@@ -59,8 +59,8 @@ cd securestor
 ### Step 2: Configure Environment
 
 ```bash
-# Copy example environment file
-cp .env.example .env
+# Generate secrets and create .env
+./scripts/bootstrap_secrets.sh
 
 # Edit configuration
 nano .env

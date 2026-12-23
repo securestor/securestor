@@ -1,5 +1,9 @@
 #!/usr/bin/env sh
+# Generates this installation's own secrets: ./secrets/* and .env.
+# Existing files are kept, so it is safe to run again.
 set -eu
+
+cd "$(dirname "$0")/.."
 
 SECRETS_DIR="${1:-./secrets}"
 mkdir -p "$SECRETS_DIR"
@@ -17,11 +21,25 @@ write_secret() {
   fi
 }
 
-write_secret "postgres_password" "openssl rand -base64 32"
-write_secret "postgres_replication_password" "openssl rand -base64 32"
-write_secret "redis_password" "openssl rand -base64 32"
-write_secret "jwt_secret" "openssl rand -base64 64"
-write_secret "keycloak_db_password" "openssl rand -base64 32"
+# Hex, because some of these end up in connection URLs
+write_secret "postgres_password" "openssl rand -hex 32"
+write_secret "postgres_replication_password" "openssl rand -hex 32"
+write_secret "redis_password" "openssl rand -hex 32"
+write_secret "jwt_secret" "openssl rand -hex 64"
+write_secret "keycloak_db_password" "openssl rand -hex 32"
 
-echo "\nSecret bootstrap completed."
-echo "Set KEYCLOAK_ADMIN_PASSWORD and KEYCLOAK_DB_PASSWORD in .env (or shell env) before running docker compose."
+if [ ! -f .env ]; then
+  sed -e "s|^JWT_SECRET=.*|JWT_SECRET=$(cat "$SECRETS_DIR/jwt_secret")|" \
+      -e "s|^ENCRYPTION_KEY=.*|ENCRYPTION_KEY=$(openssl rand -hex 32)|" \
+      -e "s|^KEYCLOAK_ADMIN_PASSWORD=.*|KEYCLOAK_ADMIN_PASSWORD=$(openssl rand -hex 16)|" \
+      -e "s|^KEYCLOAK_DB_PASSWORD=.*|KEYCLOAK_DB_PASSWORD=$(cat "$SECRETS_DIR/keycloak_db_password")|" \
+      .env.example > .env
+  chmod 600 .env
+  echo "Created .env"
+else
+  echo "Exists  .env (skipped)"
+fi
+
+echo
+echo "Secret bootstrap completed. Keep a backup of .env and $SECRETS_DIR."
+echo "For the ha profile, also run scripts/generate_dev_certs.sh or add your own certificates."
