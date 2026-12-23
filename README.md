@@ -108,14 +108,17 @@ Get SecureStor running in under 5 minutes with Docker Compose.
 git clone https://github.com/securestor/securestor.git
 cd securestor
 
-# 2. Start all services (PostgreSQL, Redis, API, Frontend)
+# 2. Generate this installation's own secrets (.env and secrets/)
+./scripts/bootstrap_secrets.sh
+
+# 3. Start all services (PostgreSQL, Redis, API, Frontend)
 docker-compose up -d
 
-# 3. Verify deployment
+# 4. Verify deployment
 curl http://localhost:8080/api/v1/health
 # Expected: {"status":"healthy"}
 
-# 4. Access the UI
+# 5. Access the UI
 open http://localhost:3000
 ```
 
@@ -132,8 +135,11 @@ git clone https://github.com/securestor/securestor.git
 cd securestor
 
 # Configure production environment
-cp .env.example .env
+./scripts/bootstrap_secrets.sh
 # Edit .env with production settings (see below)
+
+# TLS certificates in ./certs: your own, or self-signed ones for testing
+./scripts/generate_dev_certs.sh
 
 # Start with High Availability
 docker-compose --profile ha up -d
@@ -683,4 +689,4 @@ We welcome contributions from the community! Please read our guidelines before g
 
 ---
 
-**Built with ❤️ for the DevSecOps community**
+**Built with ❤️ for the DevSecOps community**

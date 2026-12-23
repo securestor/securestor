@@ -22,8 +22,13 @@ data/
 .env.test.local
 .env.production.local
 
-# local secrets
-.env
+# local secrets: created by scripts/bootstrap_secrets.sh and
+# scripts/generate_dev_certs.sh, never committed
+/.env
+certs/
+*.pem
+*.key
+*.p12
 secrets/*
 !secrets/.gitkeep
 !secrets/*.example
