@@ -97,10 +97,9 @@ runs:
       run: |
         set -euo pipefail
         if [ -n "$CLI_VERSION" ]; then
-          GOBIN="$RUNNER_TEMP" go install "github.com/securestor/securestor/cmd/cli@$CLI_VERSION"
-          mv "$RUNNER_TEMP/cli" "$RUNNER_TEMP/securestor-cli"
+          GOBIN="$RUNNER_TEMP" go install "github.com/securestor/securestor/cmd/securestor-cli@$CLI_VERSION"
         else
-          (cd "$ACTION_PATH/../../.." && go build -o "$RUNNER_TEMP/securestor-cli" ./cmd/cli)
+          (cd "$ACTION_PATH/../../.." && go build -o "$RUNNER_TEMP/securestor-cli" ./cmd/securestor-cli)
         fi
         echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
     - name: Publish

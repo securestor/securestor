@@ -10,11 +10,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +24,16 @@ import (
 	"github.com/securestor/securestor/internal/logger"
 	"github.com/securestor/securestor/internal/migrate"
 )
+
+// version is set by scripts/build_tools.sh. A tool installed with
+// `go install …@v1.2.3` takes it from the module instead.
+var version = "dev"
+
+func init() {
+	if info, ok := debug.ReadBuildInfo(); ok && version == "dev" && strings.HasPrefix(info.Main.Version, "v") {
+		version = strings.TrimPrefix(info.Main.Version, "v")
+	}
+}
 
 const usage = `securestor-migrate copies a repository from Artifactory or Nexus into SecureStor.
 
@@ -71,9 +83,17 @@ func run() int {
 		concurrency = fs.Int("concurrency", 4, "parallel file copies")
 		maxMB       = fs.Int64("max-file-mb", 2048, "largest file to download, in MiB")
 		timeout     = fs.Duration("http-timeout", 10*time.Minute, "timeout per HTTP request")
+		showVersion = fs.Bool("version", false, "print the version and exit")
 	)
 	if err := fs.Parse(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
+	}
+	if *showVersion {
+		fmt.Println("securestor-migrate version", version)
+		return 0
 	}
 	fail := func(msg string, args ...interface{}) int {
 		fmt.Fprintf(os.Stderr, "securestor-migrate: "+msg+"\n", args...)

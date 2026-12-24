@@ -146,11 +146,7 @@ Uploading an attestation needs the contribute permission on the repository.
 
 ## The CLI
 
-Build it from this repository:
-
-```bash
-go build -o securestor-cli ./cmd/cli
-```
+Download it, or build it from this repository: see [Command line tools](TOOLS.md).
 
 Configure it with environment variables:
 

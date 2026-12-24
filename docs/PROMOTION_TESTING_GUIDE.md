@@ -68,12 +68,9 @@ registry address. Run the `psql` check above from the bundle folder with
 ### 1.2 Build the CLI
 
 ```bash
-go build -o bin/securestor-cli ./cmd/cli
+go build -o bin/securestor-cli ./cmd/securestor-cli
 export PATH="$PWD/bin:$PATH"
 ```
-
-Build into `bin/`: `go build ./cmd/cli` without `-o` overwrites the `cli`
-binary that is checked in at the repository root.
 
 ### 1.3 Users, group and API keys
 
@@ -385,7 +382,7 @@ Add `"ci"` to a stage's requirements to accept only such builds.
 2. **Outbound HTTPS from SecureStor to the CI system's issuer**, to fetch its
    signing keys (`/.well-known/openid-configuration`).
 3. **The CLI on the runner.** Build it in the job (`go build -o securestor-cli
-   ./cmd/cli` in a checkout of SecureStor) or download a release binary.
+   ./cmd/securestor-cli` in a checkout of SecureStor) or download it ([Command line tools](TOOLS.md)).
 4. **A CI trust policy** (admin, **Access → CI Sign-in**, or
    `POST /api/v1/ci/trust-policies`). The **Setup** button of a policy shows a
    pipeline snippet for its CI system.
@@ -474,7 +471,7 @@ system's environment (part 5). The CLI looks for a token in this order:
 ## 5. Automated tests
 
 ```bash
-go test ./internal/promotion ./internal/ciauth ./internal/registry ./internal/middleware ./cmd/cli
+go test ./internal/promotion ./internal/ciauth ./internal/registry ./internal/middleware ./cmd/securestor-cli
 cd frontend && CI=true npx react-scripts test --watchAll=false src/features/lifecycles src/features/builds
 ```
 
@@ -485,7 +482,7 @@ cd frontend && CI=true npx react-scripts test --watchAll=false src/features/life
 | `internal/ciauth` | Issuer shapes, required claims and run details per CI system |
 | `internal/registry` `TestStageViewServesPromotedBuildsOnly` | A stage view lists and serves only promoted versions and never falls back to the upstream registry |
 | `internal/middleware` `TestAccessGuardPromotion` | Who may create lifecycles, promote, approve, roll back and set stage views |
-| `cmd/cli` | Token retrieval and run details per CI system; `build promote --wait`; a failed promotion fails the job |
+| `cmd/securestor-cli` | Token retrieval and run details per CI system; `build promote --wait`; a failed promotion fails the job |
 | `frontend/src/features/lifecycles` | Board, approvals, promote dialog, rollback, lifecycle editor, setup snippets |
 
 `TestPromotionLifecycle` runs only with a test database. It refuses a
