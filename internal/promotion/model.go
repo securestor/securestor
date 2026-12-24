@@ -67,9 +67,10 @@ const (
 
 // Limits.
 const (
-	MaxStages         = 20
-	MaxApprovals      = 5
-	MaxSoak           = 90 * 24 * time.Hour
+	MaxStages    = 20
+	MaxApprovals = 5
+	MaxSoak      = 90 * 24 * time.Hour
+	// PendingExpiry counts from the end of the stage's soak time.
 	PendingExpiry     = 14 * 24 * time.Hour
 	MaxArtifactChecks = 200
 )

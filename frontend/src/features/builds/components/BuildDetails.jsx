@@ -119,7 +119,15 @@ export function BuildDetails({ id, currentArtifactId, children }) {
                       </button>
                     )}
                   </span>
-                  <span className="shrink-0 font-mono text-xs text-gray-500">{a.checksum.slice(0, 19)}</span>
+                  <span className="shrink-0 text-right">
+                    <span className="font-mono text-xs text-gray-500">{a.checksum.slice(0, 19)}</span>
+                    {a.replaced && (
+                      <span className="block text-xs text-red-700 dark:text-red-300"
+                        title="Other content was uploaded under this version after the build. The build cannot be promoted: upload the content as a new version.">
+                        replaced since
+                      </span>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>

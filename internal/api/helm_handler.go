@@ -430,7 +430,7 @@ func (h *HelmHandler) ginHandleUploadChart(c *gin.Context) {
 		if stored != nil {
 			_ = h.store.Delete(ctx, tenantID, targetRepo.ID, stored.StorageID)
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to record chart"})
+		respondInternal(c, err, "Failed to record chart")
 		return
 	}
 

@@ -197,7 +197,7 @@ func (e *Engine) evaluate(ctx context.Context, q querier, tenantID uuid.UUID, b 
 
 	if override {
 		for i := range checks {
-			if checks[i].Status == CheckFail && checks[i].Name != "lifecycle" {
+			if checks[i].Status == CheckFail && checks[i].Name != "lifecycle" && !strings.HasPrefix(checks[i].Name, contentCheck) {
 				checks[i].Status = CheckOverridden
 			}
 		}
@@ -232,9 +232,13 @@ func (e *Engine) evaluate(ctx context.Context, q querier, tenantID uuid.UUID, b 
 	return checks, nil
 }
 
+// contentCheck starts the name of the check that fails when an artifact is no
+// longer what the build produced. An override does not cover it.
+const contentCheck = "content: "
+
 func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildID uuid.UUID, st *Stage, add func(string, string, string)) error {
 	rows, err := q.QueryContext(ctx, `
-		SELECT a.artifact_id, a.name, COALESCE(a.version, '') FROM build_artifacts ba
+		SELECT a.artifact_id, a.name, COALESCE(a.version, ''), ba.checksum IS DISTINCT FROM a.checksum FROM build_artifacts ba
 		JOIN artifacts a ON a.artifact_id = ba.artifact_id
 		WHERE ba.build_id = $1 ORDER BY a.name, a.version LIMIT $2`, buildID, MaxArtifactChecks+1)
 	if err != nil {
@@ -243,11 +247,12 @@ func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildI
 	type art struct {
 		id            uuid.UUID
 		name, version string
+		replaced      bool
 	}
 	var arts []art
 	for rows.Next() {
 		var a art
-		if err := rows.Scan(&a.id, &a.name, &a.version); err != nil {
+		if err := rows.Scan(&a.id, &a.name, &a.version, &a.replaced); err != nil {
 			rows.Close()
 			return err
 		}
@@ -269,6 +274,17 @@ func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildI
 	what := "scan and vulnerabilities"
 	if len(st.Requirements) > 0 {
 		what += ", " + strings.Join(st.Requirements, ", ")
+	}
+	replaced := false
+	for _, a := range arts {
+		if a.replaced {
+			replaced = true
+			add(contentCheck+a.name+" "+a.version, CheckFail,
+				"other content was uploaded under this version after the build linked it; upload it as a new version in a new build")
+		}
+	}
+	if replaced {
+		return nil
 	}
 	add("artifacts", CheckPass, fmt.Sprintf("%d artifact(s), checked for %s", len(arts), what))
 	if e.Evaluate == nil {
@@ -513,11 +529,31 @@ func waitingOrEmpty(w []string) []string {
 	return w
 }
 
+// enter puts the build in the stage. From then on the database refuses to
+// replace the content of its artifacts. The lock settles a race with an upload:
+// one that finished since the checks is seen here, a later one waits for this
+// transaction and is refused.
 func enter(ctx context.Context, tx *sql.Tx, tenantID, buildID, stageID, promotionID uuid.UUID) error {
-	_, err := tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO build_stages (build_id, stage_id, tenant_id, promotion_id) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (build_id, stage_id) DO NOTHING`, buildID, stageID, tenantID, promotionID)
-	return err
+		ON CONFLICT (build_id, stage_id) DO NOTHING`, buildID, stageID, tenantID, promotionID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		SELECT 1 FROM artifacts WHERE artifact_id IN (SELECT artifact_id FROM build_artifacts WHERE build_id = $1)
+		ORDER BY artifact_id FOR SHARE`, buildID); err != nil {
+		return err
+	}
+	var replaced bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM build_artifacts ba JOIN artifacts a ON a.artifact_id = ba.artifact_id
+			WHERE ba.build_id = $1 AND ba.checksum IS DISTINCT FROM a.checksum)`, buildID).Scan(&replaced); err != nil {
+		return err
+	}
+	if replaced {
+		return fmt.Errorf("%w: an artifact of the build was replaced during the promotion", ErrConflict)
+	}
+	return nil
 }
 
 func (e *Engine) afterChange(ctx context.Context, tenantID uuid.UUID, p *Promotion) {
@@ -854,16 +890,18 @@ func (e *Engine) Tick(ctx context.Context) error {
 	type pending struct {
 		id, tenant uuid.UUID
 		created    time.Time
+		soak       int
 	}
-	rows, err := e.Store.DB.QueryContext(sys, `SELECT promotion_id, tenant_id, created_at FROM promotions
-		WHERE status = 'pending' ORDER BY created_at LIMIT 500`)
+	rows, err := e.Store.DB.QueryContext(sys, `SELECT p.promotion_id, p.tenant_id, p.created_at, s.min_soak_seconds
+		FROM promotions p JOIN lifecycle_stages s ON s.stage_id = p.stage_id
+		WHERE p.status = 'pending' ORDER BY p.created_at LIMIT 500`)
 	if err != nil {
 		return err
 	}
 	var list []pending
 	for rows.Next() {
 		var p pending
-		if err := rows.Scan(&p.id, &p.tenant, &p.created); err != nil {
+		if err := rows.Scan(&p.id, &p.tenant, &p.created, &p.soak); err != nil {
 			rows.Close()
 			return err
 		}
@@ -876,9 +914,10 @@ func (e *Engine) Tick(ctx context.Context) error {
 		}
 		tctx := database.WithTenantScope(ctx, p.tenant)
 		err := e.Store.inTx(tctx, func(tx *sql.Tx) error {
-			if e.now().Sub(p.created) > PendingExpiry {
+			// The soak time does not count: it can be longer than the expiry.
+			if e.now().Sub(p.created) > PendingExpiry+time.Duration(p.soak)*time.Second {
 				_, err := tx.ExecContext(tctx, `UPDATE promotions SET status = 'cancelled', waiting_for = '{}', decided_at = now(),
-					checks = checks || '[{"name":"expired","status":"fail","detail":"still pending after 14 days"}]'::jsonb
+					checks = checks || '[{"name":"expired","status":"fail","detail":"still pending 14 days after its soak time"}]'::jsonb
 					WHERE tenant_id = $1 AND promotion_id = $2 AND status = 'pending'`, p.tenant, p.id)
 				return err
 			}
@@ -956,7 +995,8 @@ func (e *Engine) autoPromote(ctx context.Context, tenantID, lifecycleID, stageID
 			SELECT b.build_id, COALESCE(p.pending, false) FROM builds b
 			LEFT JOIN LATERAL (SELECT bool_or(status = 'pending') AS pending FROM promotions
 				WHERE tenant_id = $1 AND build_id = b.build_id AND stage_id = $5) p ON true
-			WHERE b.tenant_id = $1 AND b.lifecycle_id = $2 AND b.status = 'passed' AND b.started_at > now() - interval '30 days'
+			WHERE b.tenant_id = $1 AND b.lifecycle_id = $2 AND b.status = 'passed'
+				AND GREATEST(b.started_at, (SELECT MAX(entered_at) FROM build_stages WHERE build_id = b.build_id)) > now() - interval '30 days'
 				AND (SELECT COUNT(*) FROM build_stages bs WHERE bs.build_id = b.build_id AND bs.stage_id = ANY($3)) >= $4
 				AND COALESCE(p.pending, true)
 				AND NOT EXISTS (SELECT 1 FROM promotions h JOIN builds hb ON hb.build_id = h.build_id

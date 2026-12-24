@@ -85,11 +85,13 @@ type Build struct {
 
 // Artifact is an artifact a build produced.
 type Artifact struct {
-	ID           uuid.UUID `json:"id"`
-	Name         string    `json:"name"`
-	Version      string    `json:"version"`
-	Type         string    `json:"type"`
-	Checksum     string    `json:"checksum"`
+	ID       uuid.UUID `json:"id"`
+	Name     string    `json:"name"`
+	Version  string    `json:"version"`
+	Type     string    `json:"type"`
+	Checksum string    `json:"checksum"` // of the content the build produced
+	// Replaced: other content was uploaded since, so the build cannot be promoted.
+	Replaced     bool      `json:"replaced,omitempty"`
 	RepositoryID uuid.UUID `json:"repository_id"`
 	Repository   string    `json:"repository"`
 	AddedAt      time.Time `json:"added_at"`
@@ -450,9 +452,10 @@ func (s *Store) Link(ctx context.Context, tenantID, id uuid.UUID, actor Actor, a
 			}
 		}
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO build_artifacts (build_id, artifact_id, tenant_id, added_by)
-			SELECT $1, a::uuid, $2, $3 FROM unnest($4::text[]) AS a
-			ON CONFLICT DO NOTHING`, id, tenantID, nullUUID(actor.UserID), pq.Array(uniq(ids)))
+			INSERT INTO build_artifacts (build_id, artifact_id, tenant_id, added_by, checksum)
+			SELECT $1, artifact_id, $2, $3, checksum FROM artifacts WHERE tenant_id = $2 AND artifact_id::text = ANY($4)
+			ON CONFLICT (build_id, artifact_id) DO UPDATE SET checksum = EXCLUDED.checksum, added_by = EXCLUDED.added_by, added_at = now()
+			WHERE build_artifacts.checksum IS DISTINCT FROM EXCLUDED.checksum`, id, tenantID, nullUUID(actor.UserID), pq.Array(uniq(ids)))
 		if err != nil {
 			return err
 		}
@@ -549,7 +552,8 @@ func (s *Store) Detail(ctx context.Context, tenantID, id uuid.UUID, hidden map[u
 	}
 	d := Detail{Build: b, Artifacts: []Artifact{}}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT a.artifact_id, a.name, a.version, a.type, a.checksum, a.repository_id, COALESCE(r.name, ''), ba.added_at
+		SELECT a.artifact_id, a.name, a.version, a.type, COALESCE(ba.checksum, a.checksum),
+		       ba.checksum IS DISTINCT FROM a.checksum, a.repository_id, COALESCE(r.name, ''), ba.added_at
 		FROM build_artifacts ba
 		JOIN artifacts a ON a.artifact_id = ba.artifact_id
 		LEFT JOIN repositories r ON r.repository_id = a.repository_id
@@ -561,7 +565,7 @@ func (s *Store) Detail(ctx context.Context, tenantID, id uuid.UUID, hidden map[u
 	defer rows.Close()
 	for rows.Next() {
 		var a Artifact
-		if err := rows.Scan(&a.ID, &a.Name, &a.Version, &a.Type, &a.Checksum, &a.RepositoryID, &a.Repository, &a.AddedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Version, &a.Type, &a.Checksum, &a.Replaced, &a.RepositoryID, &a.Repository, &a.AddedAt); err != nil {
 			return Detail{}, err
 		}
 		if hidden[a.RepositoryID] {

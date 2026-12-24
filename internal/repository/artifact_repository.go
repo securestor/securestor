@@ -88,6 +88,9 @@ func (r *ArtifactRepository) updateExisting(artifact *models.Artifact) (bool, er
 			if IsLegalHoldViolation(err) {
 				return false, ErrUnderLegalHold
 			}
+			if IsPromotedViolation(err) {
+				return false, ErrPromoted
+			}
 			return false, err
 		}
 		// When the content was replaced, earlier scans describe the old bytes
