@@ -301,7 +301,7 @@ func (s *Service) pypiUpload(c *gin.Context, repoName string) {
 		"summary":           c.Request.FormValue("summary"),
 	}
 	// One artifact per distribution file: name = project, version = file name
-	a := newArtifact(p, repo, project, filename, size, "sha256:"+hexSum, storageID, meta)
+	a := s.newArtifact(p, repo, project, filename, size, "sha256:"+hexSum, storageID, meta)
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			pypiError(c, http.StatusConflict, "File already exists")

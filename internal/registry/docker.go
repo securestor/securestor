@@ -582,7 +582,7 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 	if len(children) > 0 {
 		meta["child_digests"] = children // the platform images of an index (stage views serve them with it)
 	}
-	a := newArtifact(p, repo, d.image, d.ref, int64(len(body)), digest, manifestID(digest), meta)
+	a := s.newArtifact(p, repo, d.image, d.ref, int64(len(body)), digest, manifestID(digest), meta)
 	if err := s.Backend.SaveArtifact(ctx, a); err != nil {
 		if errors.Is(err, repository.ErrUnderLegalHold) {
 			dockerError(c, http.StatusForbidden, "DENIED", "tag "+d.ref+" is under a legal hold and cannot be pointed at other content")

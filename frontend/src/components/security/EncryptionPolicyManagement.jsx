@@ -17,24 +17,52 @@ const MODES = {
   },
   mock: {
     name: 'Development only',
-    text: 'This server uses a test key that protects nothing. Set ENCRYPTION_MODE to local or aws.',
+    text: 'This server uses a test key that is public, so the encryption protects nothing. Set ENCRYPTION_MODE to local or aws before storing anything real.',
   },
 };
 
+const OFF = {
+  test_key: 'Backups are off because this server uses the public test key, which would not protect them. They start when ENCRYPTION_MODE is local or aws.',
+  invalid: 'Backups are off because the BACKUP_* settings of this server are not valid. The server log says why.',
+  disabled: 'Backups are off on this server (BACKUP_ENABLED=false).',
+};
+
+const POLL_MS = 5000;
+
+const card = 'rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800';
+const heading = 'text-lg font-semibold text-gray-900 dark:text-white';
+const muted = 'text-sm text-gray-600 dark:text-gray-300';
+const bad = 'text-sm text-red-700 dark:text-red-400';
+const good = 'text-sm text-green-700 dark:text-green-400';
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const contains = (parts = []) => (parts.length === 1
+  ? (parts[0] === 'database' ? 'the database only' : 'the stored files only')
+  : 'the database and the stored files');
+
 const Fact = ({ label, children }) => (
   <div>
-    <dt className="text-sm text-gray-600">{label}</dt>
-    <dd className="text-lg font-medium text-gray-900">{children}</dd>
+    <dt className={muted}>{label}</dt>
+    <dd className="text-lg font-medium text-gray-900 dark:text-white">{children}</dd>
   </div>
 );
+
+const CheckResult = ({ check, contents }) => {
+  if (!check) return null;
+  if (check.status !== 'succeeded') return <p className={`break-words ${bad}`}>Check failed {when(check.finished_at || check.started_at)}: {check.error}</p>;
+  const found = [
+    contents.includes('database') && plural(check.db_objects, 'database object'),
+    contents.includes('blobs') && plural(check.blob_files, 'file'),
+  ].filter(Boolean).join(', ');
+  return <p className={good}>Complete and readable, checked {when(check.finished_at)}: {found}</p>;
+};
 
 export const EncryptionPolicyManagement = () => {
   const { showSuccess, showError } = useToast();
   const [status, setStatus] = useState(null);
   const [backups, setBackups] = useState([]);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(''); // 'create' or the backup being checked
-  const [checks, setChecks] = useState({});
+  const [starting, setStarting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -48,109 +76,138 @@ export const EncryptionPolicyManagement = () => {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const create = async () => {
-    setBusy('create');
-    try {
-      await api.post('/encryption/backups/create', {});
-      showSuccess('Backup created');
-      await load();
-    } catch (e) {
-      showError(`The backup was not created: ${e.message}`);
-    } finally {
-      setBusy('');
-    }
-  };
+  const running = status?.backups.running;
+  const busy = starting || Boolean(running);
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(load, POLL_MS);
+    return () => clearInterval(timer);
+  }, [running, load]);
 
-  const verify = async (id) => {
-    setBusy(id);
+  const start = async (path, message) => {
+    setStarting(true);
     try {
-      const r = await api.post(`/encryption/backups/${id}/verify`, {});
-      setChecks((prev) => ({ ...prev, [id]: r }));
+      await api.post(path, {});
+      showSuccess(message);
     } catch (e) {
-      showError(`The backup could not be checked: ${e.message}`);
-    } finally {
-      setBusy('');
+      showError(`It could not be started: ${e.message}`);
     }
+    await load();
+    setStarting(false);
   };
 
   const mode = MODES[status?.mode] || { name: status?.mode, text: '' };
+  const state = status?.backups;
+  const failed = state?.last?.status === 'failed' ? state.last : null;
 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="flex items-center gap-2 text-2xl font-bold text-gray-900">
-          <Lock className="h-7 w-7 text-blue-600" aria-hidden="true" />
+        <h2 className="flex items-center gap-2 text-2xl font-bold text-gray-900 dark:text-white">
+          <Lock className="h-7 w-7 text-blue-600 dark:text-blue-400" aria-hidden="true" />
           Encryption and Backups
         </h2>
-        <p className="mt-1 text-sm text-gray-600">How the files of this installation are encrypted, and its encrypted backups</p>
+        <p className={`mt-1 ${muted}`}>How the files of this installation are encrypted, and its encrypted backups</p>
       </div>
 
       {error && (
-        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
           Could not load the encryption status: {error}{' '}
           <button type="button" onClick={load} className="underline">Retry</button>
         </p>
       )}
 
       {status && (
-        <section className="rounded-lg border border-gray-200 bg-white p-6">
-          <h3 className="mb-4 text-lg font-semibold text-gray-900">Stored files</h3>
+        <section className={card}>
+          <h3 className={`mb-4 ${heading}`}>Stored files</h3>
           <dl className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <Fact label="Master key">{mode.name}</Fact>
             <Fact label="Algorithm">{status.algorithm}</Fact>
             <Fact label="Encrypted versions">{status.encrypted_files} of {status.files}</Fact>
           </dl>
-          <p className={`mt-4 text-sm ${status.mode === 'mock' ? 'text-red-700' : 'text-gray-600'}`}>{mode.text}</p>
-          <p className="mt-2 text-sm text-gray-600">Every file has its own random key, which the master key encrypts.</p>
+          <p className={`mt-4 ${status.mode === 'mock' ? bad : muted}`}>{mode.text}</p>
+          {status.encrypt_new_files ? (
+            <p className={`mt-2 ${muted}`}>Every new file gets its own random key, which the master key encrypts.</p>
+          ) : (
+            <p className={`mt-2 ${bad}`}>New files are stored without encryption. Set ENCRYPTION_ENABLED=true on the server.</p>
+          )}
+          {status.unknown_files > 0 && (
+            <p className={`mt-2 ${muted}`}>
+              Not known yet for {plural(status.unknown_files, 'version')} pushed by package clients. The server looks at them after it starts.
+            </p>
+          )}
+          <p className={`mt-2 ${muted}`}>
+            Copies cached from remote repositories are not encrypted by SecureStor and are not counted here.
+          </p>
         </section>
       )}
 
       {status && (
-        <section className="rounded-lg border border-gray-200 bg-white p-6">
+        <section className={card}>
           <div className="mb-4 flex items-start justify-between gap-4">
             <div>
-              <h3 className="text-lg font-semibold text-gray-900">Encrypted backups</h3>
-              <p className="text-sm text-gray-600">
-                The database and the stored files. To restore one, stop the application and run{' '}
-                <code>main backup restore --id &lt;backup-id&gt;</code> on the server.
-              </p>
+              <h3 className={heading}>Encrypted backups</h3>
+              {state.configured && (
+                <p className={muted}>
+                  A backup holds {contains(state.contents)}. One is made every {plural(state.interval_hours, 'hour')} and{' '}
+                  {state.retention_days ? `kept for ${plural(state.retention_days, 'day')}; the newest ${state.keep_min} are always kept` : 'kept until you delete it'}.
+                </p>
+              )}
             </div>
-            {status.backups_configured && (
-              <button type="button" onClick={create} disabled={Boolean(busy)} className={primary}>
+            {state.configured && (
+              <button type="button" onClick={() => start('/encryption/backups/create', 'Backup started')} disabled={busy} className={`shrink-0 ${primary}`}>
                 <Archive className="h-4 w-4" aria-hidden="true" />
-                {busy === 'create' ? 'Creating…' : 'Create backup'}
+                Create backup
               </button>
             )}
           </div>
-          {!status.backups_configured ? (
-            <p className="text-sm text-amber-700">Backups are not set up on this server (see BACKUP_ENABLED and BACKUP_DIR in its settings).</p>
+
+          <div role="status">
+            {running && (
+              <p className="mb-3 text-sm text-blue-700 dark:text-blue-300">
+                {running.kind === 'check' ? 'Checking a backup' : 'Making a backup'} since {when(running.started_at)}. You can leave this page.
+              </p>
+            )}
+          </div>
+          {failed && (
+            <p role="alert" className="mb-3 break-words rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+              The last backup failed {when(failed.finished_at || failed.started_at)}: {failed.error}
+            </p>
+          )}
+
+          {!state.configured ? (
+            <p className="text-sm text-amber-700 dark:text-amber-400">{OFF[state.off_reason] || OFF.disabled}</p>
           ) : backups.length === 0 ? (
-            <p className="text-sm text-gray-600">No backups yet</p>
+            <p className={muted}>No backups yet</p>
           ) : (
-            <ul className="divide-y divide-gray-200">
-              {backups.map((b) => {
-                const check = checks[b.backup_id];
-                return (
-                  <li key={b.backup_id} className="flex items-center justify-between gap-4 py-3">
-                    <div className="min-w-0">
-                      <div className="font-medium text-gray-900">{when(b.timestamp)} · {formatBytes(b.encrypted_size)}</div>
-                      <div className="break-all font-mono text-xs text-gray-500">{b.backup_id}</div>
-                      {check && (
-                        <div role="status" className={`text-sm ${check.overall_pass ? 'text-green-700' : 'text-red-700'}`}>
-                          {check.overall_pass
-                            ? `Complete and readable: ${check.report.db_objects} database objects, ${check.report.blob_files} files`
-                            : `Damaged: ${check.error}`}
-                        </div>
-                      )}
+            <ul className="divide-y divide-gray-200 dark:divide-gray-700">
+              {backups.map((b) => (
+                <li key={b.backup_id} className="flex items-center justify-between gap-4 py-3">
+                  <div className="min-w-0">
+                    <div className="font-medium text-gray-900 dark:text-white">{when(b.timestamp)} · {formatBytes(b.encrypted_size)}</div>
+                    <div className={muted}>
+                      Holds {contains(b.contents)}{b.contents.includes('blobs') && ` (${plural(b.files, 'file')})`}
+                      {b.expires_at && `, kept at least until ${new Date(b.expires_at).toLocaleDateString()}`}
                     </div>
-                    <button type="button" onClick={() => verify(b.backup_id)} disabled={Boolean(busy)} className={button}>
-                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                      {busy === b.backup_id ? 'Checking…' : 'Check'}
-                    </button>
-                  </li>
-                );
-              })}
+                    <div className="break-all font-mono text-xs text-gray-500 dark:text-gray-400">{b.backup_id}</div>
+                    <CheckResult check={b.check} contents={b.contents} />
+                  </div>
+                  <button type="button" onClick={() => start(`/encryption/backups/${b.backup_id}/verify`, 'Check started')} disabled={busy}
+                    aria-label={`Check the backup of ${when(b.timestamp)}`} className={`shrink-0 ${button}`}>
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    {running?.kind === 'check' && running.backup_id === b.backup_id ? 'Checking…' : 'Check'}
+                  </button>
+                </li>
+              ))}
             </ul>
+          )}
+
+          {state.configured && (
+            <p className={`mt-4 ${muted}`}>
+              To restore a backup, stop the application and run{' '}
+              <code className="break-all rounded bg-gray-100 px-1 dark:bg-gray-900">/app/main backup restore --id &lt;backup-id&gt; --yes</code> in the API container.
+              Copy the backups and the master key to another place, apart from each other: a backup next to the data is lost with it.
+            </p>
           )}
         </section>
       )}

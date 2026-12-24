@@ -87,10 +87,10 @@ type Config struct {
 	MFAIssuer        string
 
 	// Backups (internal/backup). BACKUP_ENABLED turns the scheduled backup
-	// on (default: on, except with ENCRYPTION_MODE=mock, whose key does not
-	// survive a restart). BACKUP_DATABASE_URL must read every row: the schema
-	// owner or a BYPASSRLS role; it defaults to DATABASE_MIGRATION_URL, then
-	// DATABASE_URL. BACKUP_DIR defaults to <STORAGE_PATH>/backups; put it on
+	// on (default: on, except with ENCRYPTION_MODE=mock, whose key is public).
+	// BACKUP_DATABASE_URL is the schema owner or a BYPASSRLS role; it defaults
+	// to DATABASE_MIGRATION_URL, then DATABASE_URL. BACKUP_KEK_ID is the KMS key
+	// that wraps the backups' keys (AWS: AWS_KMS_KEY_ID when unset). BACKUP_DIR defaults to <STORAGE_PATH>/backups; put it on
 	// another volume or sync it off the host.
 	// SMTPEncryptionKey encrypts tenant SMTP passwords (SMTP_ENCRYPTION_KEY).
 	// Required in production; development falls back to a built-in key.
@@ -228,6 +228,12 @@ func Load() (*Config, error) {
 		backupDB = GetEnvWithFallback("DATABASE_MIGRATION_URL", "")
 	}
 
+	// AWS KMS needs a key that exists; the local KMS takes any name
+	defaultKEK := "backup-kek-v1"
+	if key := GetEnvWithFallback("AWS_KMS_KEY_ID", ""); strings.EqualFold(GetEnvWithFallback("ENCRYPTION_MODE", ""), "aws") && key != "" {
+		defaultKEK = key
+	}
+
 	return &Config{
 		Port:                  GetEnvWithFallback("PORT", "8080"),
 		DatabaseURL:           GetEnvWithFallback("DATABASE_URL", "postgresql://localhost:5432/securestor?sslmode=disable"),
@@ -294,7 +300,7 @@ func Load() (*Config, error) {
 		BackupIntervalHours: backupHours,
 		BackupRetentionDays: backupDays,
 		BackupDatabaseURL:   backupDB,
-		BackupKEKID:         GetEnvWithFallback("BACKUP_KEK_ID", "backup-kek-v1"),
+		BackupKEKID:         GetEnvWithFallback("BACKUP_KEK_ID", defaultKEK),
 		BackupIncludeBlobs:  !strings.EqualFold(strings.TrimSpace(GetEnvWithFallback("BACKUP_INCLUDE_BLOBS", "true")), "false"),
 	}, nil
 }

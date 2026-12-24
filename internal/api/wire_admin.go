@@ -32,6 +32,9 @@ func (s *Server) wirePlatformAdmin() {
 	if s.cacheService != nil || s.config.RedisURL != "" {
 		sources.Cache = s.cacheState
 	}
+	if s.encryptedBackupService != nil {
+		sources.Backups = s.encryptedBackupService.Health
+	}
 	if s.scanWorkers != nil {
 		sources.ScanWorkers = s.scanWorkerStates
 	}

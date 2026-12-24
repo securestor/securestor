@@ -116,7 +116,14 @@ if [ "$1" = "--list" ]; then
 fi
 echo "$@" > "`+dir+`/restore.args"
 env | grep '^PG' > "`+dir+`/restore.env"
-cat > "`+restored+`"
+cat >/dev/null
+[ -e "`+dir+`/restore.fails" ] && { echo 'SELECT 1;'; echo "damaged" >&2; exit 1; }
+printf 'SET lock_timeout = 0;\nSET transaction_timeout = 0;\nCREATE TABLE users();\n'
+`), 0o755)
+	os.WriteFile(filepath.Join(dir, "psql"), []byte(`#!/bin/sh
+echo "$@" > "`+dir+`/psql.args"
+env | grep '^PG' > "`+dir+`/psql.env"
+cat > "`+restored+`.partial" && mv "`+restored+`.partial" "`+restored+`"
 `), 0o755)
 	return
 }
@@ -140,10 +147,12 @@ func newTestEngine(t *testing.T) (*Engine, string, string) {
 		KEKID:       "backup-kek",
 		PgDump:      dump,
 		PgRestore:   restore,
+		Psql:        filepath.Join(dir, "psql"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.bound = func(context.Context, string) (bool, error) { return false, nil }
 	return e, dir, data
 }
 
@@ -190,14 +199,35 @@ func TestCreateVerifyRestore(t *testing.T) {
 		t.Fatalf("blob not restored: %v", err)
 	}
 	got, _ := os.ReadFile(filepath.Join(dir, "restored.pgdump"))
-	if !bytes.HasPrefix(got, []byte("PGDMP fake archive")) {
-		t.Fatalf("pg_restore got %q", got)
+	if s := string(got); !strings.Contains(s, "CREATE TABLE users") || !strings.Contains(s, "CREATE ROLE securestor_app") || strings.Contains(s, "transaction_timeout") {
+		t.Fatalf("psql got %q", got)
 	}
 	rargs, _ := os.ReadFile(filepath.Join(dir, "restore.args"))
-	for _, want := range []string{"--single-transaction", "--clean", "--exit-on-error", "--dbname restored"} {
-		if !strings.Contains(string(rargs), want) {
-			t.Errorf("pg_restore args %q missing %q", rargs, want)
+	pargs, _ := os.ReadFile(filepath.Join(dir, "psql.args"))
+	penv, _ := os.ReadFile(filepath.Join(dir, "psql.env"))
+	all := string(rargs) + string(pargs) + string(penv)
+	for _, want := range []string{"--clean", "--exit-on-error", "--single-transaction", "ON_ERROR_STOP=1", "PGDATABASE=restored"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("restore %q missing %q", all, want)
 		}
+	}
+}
+
+// psql commits what it was given when its input ends, so a restore that
+// cannot read the whole dump must end psql first.
+func TestIncompleteRestoreIsNotCommitted(t *testing.T) {
+	e, dir, _ := newTestEngine(t)
+	m, err := e.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "restore.fails"), nil, 0o600)
+	err = e.Restore(context.Background(), m.ID, RestoreOptions{DatabaseURL: "postgres://owner@newdb:5432/restored"})
+	if err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Fatalf("error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "restored.pgdump")); err == nil {
+		t.Fatal("psql saw the end of incomplete statements")
 	}
 }
 
