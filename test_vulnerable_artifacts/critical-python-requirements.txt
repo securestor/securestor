@@ -53,7 +53,7 @@ Pygments==2.7.4
 python-multipart==0.0.5
 
 # CVE-2021-33430 - NumPy Buffer Overflow - CVSS 9.8 CRITICAL
-numpy==1.21.0
+numpy==1.22.0
 
 # CVE-2022-34749 - PyYAML Deserialization - CVSS 9.8 CRITICAL
 PyYAML==5.4
