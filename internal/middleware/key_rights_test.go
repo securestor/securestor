@@ -73,3 +73,34 @@ func TestStorageNodesAreForAdministrators(t *testing.T) {
 		}
 	}
 }
+
+// A session with an issued password may do nothing until it is changed; the
+// change must count at once, and API keys are not affected.
+func TestIssuedPasswordMustBeChanged(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	account := Account{Active: true, Roles: []string{"admin"}, MustChangePassword: true}
+	guard := NewAccessGuardWithLookup(func(context.Context, uuid.UUID, uuid.UUID) (Account, bool, error) { return account, true, nil })
+	user, tenant := uuid.New(), uuid.New()
+	get := func(ceiling string) int {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set("user_id", user)
+			c.Set("tenant_id", tenant)
+			if ceiling != "" {
+				c.Set(ContextAPIKeyCeiling, ceiling)
+			}
+		}, guard.Handler())
+		r.GET("/api/v1/artifacts", func(c *gin.Context) { c.Status(http.StatusOK) })
+		return doBearer(r, "GET", "/api/v1/artifacts", "x")
+	}
+	if code := get(""); code != http.StatusForbidden {
+		t.Errorf("session: %d", code)
+	}
+	if code := get(ceilingAdmin); code != http.StatusOK {
+		t.Errorf("API key: %d", code)
+	}
+	account.MustChangePassword = false
+	if code := get(""); code != http.StatusOK {
+		t.Errorf("after the change: %d", code)
+	}
+}

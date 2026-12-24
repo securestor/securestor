@@ -14,9 +14,19 @@ if ! docker info > /dev/null 2>&1; then
     exit 1
 fi
 
+# Secrets, created once (PostgreSQL keeps the password of its first start)
+if [ ! -f .env.glitchtip ]; then
+    if docker volume ls -q | grep -q 'glitchtip-postgres-data$'; then
+        echo "A GlitchTip database exists already. Create .env.glitchtip with its GLITCHTIP_DB_PASSWORD"
+        echo "(earlier versions used: glitchtip_password) and a random GLITCHTIP_SECRET_KEY."
+        exit 1
+    fi
+    (umask 077; printf 'GLITCHTIP_DB_PASSWORD=%s\nGLITCHTIP_SECRET_KEY=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" > .env.glitchtip)
+fi
+
 # Start GlitchTip services
 echo "📦 Starting GlitchTip services..."
-docker-compose -f docker-compose.glitchtip.yml up -d
+docker-compose --env-file .env.glitchtip -f docker-compose.glitchtip.yml up -d
 
 echo ""
 echo "⏳ Waiting for services to be ready..."
@@ -53,9 +63,9 @@ echo "   - Full Guide: docs/ERROR_TRACKING_ALTERNATIVES.md"
 echo "   - GlitchTip Docs: https://glitchtip.com/documentation"
 echo ""
 echo "🛠️  Management Commands:"
-echo "   - Stop:   docker-compose -f docker-compose.glitchtip.yml stop"
-echo "   - Logs:   docker-compose -f docker-compose.glitchtip.yml logs -f"
-echo "   - Delete: docker-compose -f docker-compose.glitchtip.yml down -v"
+echo "   - Stop:   docker-compose --env-file .env.glitchtip -f docker-compose.glitchtip.yml stop"
+echo "   - Logs:   docker-compose --env-file .env.glitchtip -f docker-compose.glitchtip.yml logs -f"
+echo "   - Delete: docker-compose --env-file .env.glitchtip -f docker-compose.glitchtip.yml down -v"
 echo ""
 echo "💰 Cost: FREE forever (self-hosted, unlimited errors)"
 echo "   vs Sentry: $26-$80/month"

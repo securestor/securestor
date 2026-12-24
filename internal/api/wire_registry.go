@@ -62,6 +62,9 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 		if !found || !account.Active {
 			return nil, errors.New("account is disabled")
 		}
+		if account.MustChangePassword && !p.APIKey {
+			return nil, errors.New("change the password you were given first: sign in to the web console")
+		}
 		p.RoleMayWrite = account.MayWrite()
 		p.IsAdmin = account.IsAdmin()
 		p.SuperAdmin = account.SuperAdmin

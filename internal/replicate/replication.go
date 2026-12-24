@@ -180,6 +180,11 @@ func queryNodes(ctx context.Context, db *sql.DB, tenantID string, activeOnly boo
 			&n.S3UseSSL, &n.S3PathPrefix, &n.MarkedPath); err != nil {
 			return nil, err
 		}
+		if n.S3SecretKey, err = openSecret(n.S3SecretKey); err != nil {
+			// The node stays listed; its copies fail and are reported as such
+			slog.ErrorContext(ctx, "cannot read a storage node's secret key; enter it again in the replication settings",
+				"component", "replication", "node", n.NodeName, "error", err)
+		}
 		nodes = append(nodes, n)
 	}
 	return nodes, rows.Err()

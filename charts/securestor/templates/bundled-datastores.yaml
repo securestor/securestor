@@ -78,11 +78,18 @@ spec:
       containers:
         - name: redis
           image: {{ .Values.redis.image }}
-          args: ["--save", "", "--appendonly", "no"]
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "securestor.secretName" . }}, key: redis-password, optional: true } }
+          # The entrypoint, called again for redis-server, drops root
+          args:
+            - sh
+            - -c
+            - exec docker-entrypoint.sh redis-server --save "" --appendonly no ${REDIS_PASSWORD:+--requirepass "$REDIS_PASSWORD"}
           ports:
             - { name: redis, containerPort: 6379 }
           readinessProbe:
-            exec: { command: ["redis-cli", "ping"] }
+            exec: { command: ["sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"] }
 ---
 apiVersion: v1
 kind: Service

@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../hooks/useTranslation';
 import { getTenantApiUrl, getCurrentTenant, getTenantHeaders } from '../utils/tenant';
 import MFASignInStep from './mfa/MFASignInStep';
+import { ssoReturnUrl } from '../utils/ssoReturn';
 
 // Same tenant mapping the password login uses
 const loginTenant = () => {
@@ -36,7 +37,7 @@ const LoginForm = () => {
   }, []);
 
   const ssoLoginUrl = (providerId) => {
-    const params = new URLSearchParams({ tenant: loginTenant(), redirect_uri: window.location.origin + '/' });
+    const params = new URLSearchParams({ tenant: loginTenant(), redirect_uri: ssoReturnUrl() });
     return `${getTenantApiUrl()}/api/v1/auth/sso/login/${encodeURIComponent(providerId)}?${params}`;
   };
 
