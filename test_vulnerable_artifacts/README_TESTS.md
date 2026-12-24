@@ -27,7 +27,7 @@ This directory contains comprehensive vulnerable test artifacts designed to vali
    - And 11+ more vulnerabilities
 
 ### Python (PyPI) - 1 artifact
-4. **critical-python-requirements.txt** - 20 vulnerable packages
+4. **critical-python-requirements.txt.sample** - 20 vulnerable packages
    - CVE-2022-40897 (setuptools) - CVSS 9.8
    - CVE-2023-5752 (pip) - CVSS 8.8
    - CVE-2021-25292 (Pillow) - CVSS 9.8
@@ -76,7 +76,7 @@ This directory contains comprehensive vulnerable test artifacts designed to vali
 | critical-vulnerabilities-maven-1.0.pom | 10+ | 6+ | 4+ | Syft, Grype, OSV |
 | high-severity-maven-2.0.pom | 8+ | 3+ | 5+ | Syft, Grype, OSV |
 | critical-npm-package.json | 14+ | 3+ | 11+ | npm-audit, OSV |
-| critical-python-requirements.txt | 20+ | 8+ | 12+ | DepScan, pip-audit |
+| critical-python-requirements.txt.sample | 20+ | 8+ | 12+ | DepScan, pip-audit |
 | vulnerable-go.mod | 13+ | 2+ | 11+ | OSV, Nancy |
 | vulnerable-ruby-Gemfile | 20+ | 8+ | 12+ | bundler-audit, OSV |
 | leaked-secrets-sample.env | 30+ | N/A | N/A | TruffleHog |

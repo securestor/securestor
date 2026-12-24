@@ -1,5 +1,9 @@
 # Vulnerable Test Artifacts for SecureStor Threat Intelligence Validation
 
+> These files name old, vulnerable packages on purpose, to test scanners. SecureStor does not use them.
+> Files that GitHub would read as this project's own dependencies end in `.sample`, because it reported
+> hundreds of vulnerabilities for them. Upload them under their real name, as the examples below do.
+
 This directory contains **intentionally vulnerable** artifacts for testing SecureStor's threat intelligence integration with:
 - **NIST NVD** (National Vulnerability Database)
 - **CISA KEV** (Known Exploited Vulnerabilities Catalog)
@@ -11,7 +15,7 @@ These packages contain known security vulnerabilities and are intended **ONLY** 
 
 ## Test Artifacts
 
-### 1. Maven/Java - `pom.xml`
+### 1. Maven/Java - `pom.xml.sample`
 **Critical Vulnerabilities:**
 - ✅ **CVE-2022-22965** (Spring4Shell) - Spring Core 5.3.17
   - CWE-94: Code Injection
@@ -37,7 +41,7 @@ These packages contain known security vulnerabilities and are intended **ONLY** 
 
 **Total Maven Dependencies:** 10 vulnerable packages
 
-### 2. Python - `requirements.txt`
+### 2. Python - `requirements.txt.sample`
 **Critical Vulnerabilities:**
 - ✅ **CVE-2022-34265** - Django 2.2.0 (SQL Injection)
   - CWE-89: SQL Injection
@@ -66,7 +70,7 @@ These packages contain known security vulnerabilities and are intended **ONLY** 
 
 **Total Python Packages:** 20 vulnerable dependencies
 
-### 3. Node.js/NPM - `package.json`
+### 3. Node.js/NPM - `package.json.sample`
 **Critical Vulnerabilities:**
 - ✅ **CVE-2021-23337** - Lodash 4.17.19 (Command Injection)
   - CWE-78: OS Command Injection
@@ -164,19 +168,19 @@ CWE-400 (DoS/ReDoS): 8 vulnerabilities
 # Upload Maven pom.xml
 curl -X POST "$API_URL/api/v1/artifacts/upload" \
   -H "Authorization: Bearer $TOKEN" \
-  -F "file=@pom.xml" \
+  -F "file=@pom.xml.sample;filename=pom.xml" \
   -F "type=maven"
 
 # Upload Python requirements.txt
 curl -X POST "$API_URL/api/v1/artifacts/upload" \
   -H "Authorization: Bearer $TOKEN" \
-  -F "file=@requirements.txt" \
+  -F "file=@requirements.txt.sample;filename=requirements.txt" \
   -F "type=pypi"
 
 # Upload NPM package.json
 curl -X POST "$API_URL/api/v1/artifacts/upload" \
   -H "Authorization: Bearer $TOKEN" \
-  -F "file=@package.json" \
+  -F "file=@package.json.sample;filename=package.json" \
   -F "type=npm"
 ```
 
@@ -314,10 +318,10 @@ Frontend Components:
 
 ## Files Included
 
-1. **pom.xml** - Maven project with 10 vulnerable Java dependencies
+1. **pom.xml.sample** - Maven project with 10 vulnerable Java dependencies
 2. **VulnerableController.java** - Sample Spring controller demonstrating vulnerabilities
-3. **requirements.txt** - Python dependencies with 20 vulnerable packages
-4. **package.json** - NPM dependencies with 18 vulnerable packages
+3. **requirements.txt.sample** - Python dependencies with 20 vulnerable packages
+4. **package.json.sample** - NPM dependencies with 18 vulnerable packages
 5. **index.js** - Node.js Express app demonstrating vulnerabilities
 6. **README.md** - This file
 

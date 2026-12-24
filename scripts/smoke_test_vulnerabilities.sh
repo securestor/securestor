@@ -28,7 +28,7 @@ TOTAL=$((TOTAL + 1))
 REQUIRED_FILES=(
     "critical-vulnerabilities-maven-1.0.pom"
     "critical-npm-package.json"
-    "critical-python-requirements.txt"
+    "critical-python-requirements.txt.sample"
     "leaked-secrets-sample.env"
     "vulnerable-go.mod"
     "vulnerable-ruby-Gemfile"
@@ -133,7 +133,7 @@ echo -e "${BLUE}[TEST 6]${NC} Counting CVEs in test artifacts..."
 TOTAL=$((TOTAL + 1))
 
 MAVEN_CVES=$(grep -c "CVE-" "$TEST_DIR/critical-vulnerabilities-maven-1.0.pom" || true)
-PYTHON_CVES=$(grep -c "CVE-" "$TEST_DIR/critical-python-requirements.txt" || true)
+PYTHON_CVES=$(grep -c "CVE-" "$TEST_DIR/critical-python-requirements.txt.sample" || true)
 NPM_CVES=$(grep -c "CVE-" "$TEST_DIR/critical-npm-package.json" || true)
 
 TOTAL_CVES=$((MAVEN_CVES + PYTHON_CVES + NPM_CVES))
