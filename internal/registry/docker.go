@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -260,6 +261,7 @@ func (s *Service) blobBlocked(ctx context.Context, repo *models.Repository, dige
 		slog.ErrorContext(ctx, "download policy image lookup failed", "component", "registry", "repository_id", repo.ID, "digest", digest, "error", err)
 		return "download policy could not be evaluated", true // fail closed
 	}
+	images = slices.DeleteFunc(images, func(a *models.Artifact) bool { return !pushedImage(a) })
 	if len(images) == 0 {
 		return "", false
 	}
@@ -274,6 +276,16 @@ func (s *Service) blobBlocked(ctx context.Context, repo *models.Repository, dige
 		}
 	}
 	return reason, true
+}
+
+// pushedImage reports whether a manifest push made the record.
+func pushedImage(a *models.Artifact) bool { return a.Metadata["registry"] == "native" }
+
+// foreignLayer reports whether clients fetch the layer from its URL (Windows
+// base layers). Other layers are checked and scanned whether or not the
+// manifest lists URLs for them.
+func foreignLayer(d descriptor) bool {
+	return len(d.URLs) > 0 && (strings.Contains(d.MediaType, ".foreign.") || strings.Contains(d.MediaType, ".nondistributable."))
 }
 
 type uploadSession struct {
@@ -532,14 +544,14 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 		}
 		refs := append([]descriptor{*m.Config}, m.Layers...)
 		for _, ref := range refs {
-			if len(ref.URLs) > 0 { // foreign layer, fetched from its URL
-				continue
-			}
 			if !digestRe.MatchString(ref.Digest) {
 				dockerError(c, http.StatusBadRequest, "MANIFEST_INVALID", "invalid blob digest")
 				return
 			}
 			if _, err := s.blobSize(ctx, repo, blobID(ref.Digest)); err != nil {
+				if foreignLayer(ref) && errors.Is(err, ErrNotFound) {
+					continue
+				}
 				dockerError(c, http.StatusBadRequest, "MANIFEST_BLOB_UNKNOWN", "blob unknown to registry: "+ref.Digest)
 				return
 			}
@@ -622,7 +634,9 @@ func (s *Service) missingBlob(ctx context.Context, repo *models.Repository, ids 
 
 // findManifest returns the artifact record for a tag or digest reference.
 func (s *Service) findManifest(ctx context.Context, repo *models.Repository, image, ref string) (*models.Artifact, error) {
-	if a, err := s.Backend.FindArtifact(ctx, repo, image, ref); err == nil {
+	// Files uploaded to the repository in other ways are not pushed images,
+	// even with an image's name or checksum
+	if a, err := s.Backend.FindArtifact(ctx, repo, image, ref); err == nil && pushedImage(a) {
 		return a, nil
 	}
 	if !digestRe.MatchString(ref) {
@@ -633,7 +647,7 @@ func (s *Service) findManifest(ctx context.Context, repo *models.Repository, ima
 		return nil, err
 	}
 	for _, a := range all {
-		if a.Checksum == ref {
+		if a.Checksum == ref && pushedImage(a) {
 			return a, nil
 		}
 	}
@@ -835,11 +849,11 @@ func (s *Service) ScanSource(ctx context.Context, a *models.Artifact, w io.Write
 		return true, err
 	}
 	for _, ref := range append([]descriptor{*m.Config}, m.Layers...) {
-		if len(ref.URLs) > 0 {
-			continue
-		}
 		err := func() error {
 			blob, err := s.openBlob(ctx, repo, blobID(ref.Digest))
+			if foreignLayer(ref) && errors.Is(err, ErrNotFound) {
+				return nil // not stored here
+			}
 			if err != nil {
 				return fmt.Errorf("blob %s: %w", ref.Digest, err)
 			}

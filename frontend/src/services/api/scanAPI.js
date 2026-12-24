@@ -1,4 +1,5 @@
 import { getAPIBaseURL } from "../../constants/apiConfig";
+import logger from '../../utils/logger';
 
 class ScanAPI {
   constructor() {
@@ -38,7 +39,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to start scan:', error);
+      logger.error('Failed to start scan:', error);
       throw error;
     }
   }
@@ -58,7 +59,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get scan results:', error);
+      logger.error('Failed to get scan results:', error);
       throw error;
     }
   }
@@ -80,7 +81,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get scan history:', error);
+      logger.error('Failed to get scan history:', error);
       throw error;
     }
   }
@@ -97,7 +98,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get scan details:', error);
+      logger.error('Failed to get scan details:', error);
       throw error;
     }
   }
@@ -116,7 +117,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to cancel scan:', error);
+      logger.error('Failed to cancel scan:', error);
       throw error;
     }
   }
@@ -146,7 +147,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get vulnerabilities:', error);
+      logger.error('Failed to get vulnerabilities:', error);
       throw error;
     }
   }
@@ -163,7 +164,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get available scanners:', error);
+      logger.error('Failed to get available scanners:', error);
       throw error;
     }
   }
@@ -180,7 +181,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get scanner health:', error);
+      logger.error('Failed to get scanner health:', error);
       throw error;
     }
   }
@@ -216,7 +217,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to start bulk scan:', error);
+      logger.error('Failed to start bulk scan:', error);
       throw error;
     }
   }
@@ -279,7 +280,7 @@ class ScanAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get scan statistics:', error);
+      logger.error('Failed to get scan statistics:', error);
       throw error;
     }
   }

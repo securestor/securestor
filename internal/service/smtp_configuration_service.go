@@ -11,10 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/securestor/securestor/internal/netguard"
 	"io"
 	"log/slog"
 	"time"
+
+	"github.com/securestor/securestor/internal/netguard"
 
 	"github.com/google/uuid"
 	"gopkg.in/gomail.v2"
@@ -251,7 +252,11 @@ func (s *SMTPConfigurationService) CreateConfiguration(ctx context.Context, conf
 			smtp_host = EXCLUDED.smtp_host,
 			smtp_port = EXCLUDED.smtp_port,
 			smtp_username = EXCLUDED.smtp_username,
-			smtp_password_enc = EXCLUDED.smtp_password_enc,
+			-- never shown, so an empty one means unchanged; it stays with its server and account
+			smtp_password_enc = CASE WHEN EXCLUDED.smtp_password_enc = ''
+				AND EXCLUDED.smtp_host = tenant_smtp_configurations.smtp_host
+				AND EXCLUDED.smtp_username IS NOT DISTINCT FROM tenant_smtp_configurations.smtp_username
+				THEN tenant_smtp_configurations.smtp_password_enc ELSE EXCLUDED.smtp_password_enc END,
 			smtp_encryption = EXCLUDED.smtp_encryption,
 			from_email = EXCLUDED.from_email,
 			from_name = EXCLUDED.from_name,

@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Package, ShieldCheck } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
+import { safeUrl } from '../../../utils/safeUrl';
 
 // Metadata the native NuGet feed stores with each package
 // (internal/registry/nuget.go). The panel shows it in place of the raw
@@ -83,7 +84,7 @@ const NuGetPackagePanel = ({ artifact }) => {
         {manifest.authors && <Row label={t('nuget.authors')}>{manifest.authors}</Row>}
         {manifest.project_url && (
           <Row label={t('nuget.projectUrl')}>
-            <a href={manifest.project_url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">
+            <a href={safeUrl(manifest.project_url)} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">
               {manifest.project_url}
             </a>
           </Row>

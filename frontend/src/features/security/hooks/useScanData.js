@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { securityScanService } from '../services/securityScanService';
+import logger from '../../../utils/logger';
 
 export const useScanData = () => {
   const [scans, setScans] = useState([]);
@@ -14,7 +15,7 @@ export const useScanData = () => {
       setScans(scanData || []);
       // Don't show error for empty scans - it's valid for new tenants
     } catch (err) {
-      console.error('Error loading scans:', err);
+      logger.error('Error loading scans:', err);
       // Only set error for actual problems, not for empty data
       if (err.message && !err.message.includes('404')) {
         setError(err.message);

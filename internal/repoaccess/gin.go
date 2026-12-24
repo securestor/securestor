@@ -224,6 +224,36 @@ func HiddenFor(c *gin.Context) (map[uuid.UUID]bool, error) {
 	return s.HiddenRepositories(c.Request.Context(), caller)
 }
 
+// HiddenIDs is HiddenFor as a list, for queries that leave them out.
+func HiddenIDs(c *gin.Context) ([]uuid.UUID, error) {
+	hidden, err := HiddenFor(c)
+	ids := make([]uuid.UUID, 0, len(hidden))
+	for id := range hidden {
+		ids = append(ids, id)
+	}
+	return ids, err
+}
+
+// RequireArtifact is Require for the repository an artifact is in, for
+// routes that name something about an artifact (a scan, an attestation).
+func RequireArtifact(c *gin.Context, artifactID uuid.UUID, need Level) bool {
+	s := storeFrom(c)
+	if s == nil {
+		return true
+	}
+	caller, ok := CallerFrom(c)
+	if !ok || caller.TenantAdmin {
+		return true
+	}
+	repoID, found, err := s.RepositoryOfArtifact(c.Request.Context(), caller.TenantID, artifactID)
+	if err != nil {
+		slog.ErrorContext(c.Request.Context(), "repository permission lookup failed", "component", "repoaccess", "error", err)
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Unable to verify access, try again"})
+		return false
+	}
+	return !found || enforce(c, s, caller, repoID, need)
+}
+
 // Enforced reports whether Middleware runs for this request.
 func Enforced(c *gin.Context) bool { return storeFrom(c) != nil }
 

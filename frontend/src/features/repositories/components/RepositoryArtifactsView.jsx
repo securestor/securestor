@@ -34,6 +34,7 @@ import RepositoryAccessPanel from './RepositoryAccessPanel';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
 import { shortLabel } from '../../../utils/shorten';
+import logger from '../../../utils/logger';
 
 export const RepositoryArtifactsView = ({ repository, onBack }) => {
   const { t } = useTranslation('repositories');
@@ -80,7 +81,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
       setStats(response.stats || {});
       setPagination(response.pagination || {});
     } catch (err) {
-      console.error('Failed to fetch repository artifacts:', err);
+      logger.error('Failed to fetch repository artifacts:', err);
       setError(err.message);
     } finally {
       setLoading(false);

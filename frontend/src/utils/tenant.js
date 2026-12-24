@@ -286,18 +286,6 @@ export const getTenantHeaders = () => {
   };
 };
 
-/**
- * Debug utility - logs current tenant state (disabled in production)
- */
-export const debugTenantInfo = () => {
-  if (process.env.NODE_ENV === 'development') {
-    const info = getTenantInfo();
-    console.group('[Tenant Debug Info]');
-    console.table(info);
-    console.groupEnd();
-  }
-};
-
 // Export configuration for advanced use cases
 export const tenantConfig = CONFIG;
 
@@ -313,6 +301,5 @@ export default {
   getTenantApiUrl,
   isOnTenantSubdomain,
   getTenantHeaders,
-  debugTenantInfo,
   config: CONFIG,
 };

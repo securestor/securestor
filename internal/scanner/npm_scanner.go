@@ -160,6 +160,8 @@ func (s *NPMPackageScanner) Scan(ctx context.Context, artifactPath string, artif
 	return result, nil
 }
 
+const maxPackageJSON = 16 << 20
+
 // extractNPMPackage extracts npm package information from tarball
 func (s *NPMPackageScanner) extractNPMPackage(tarballPath string) (*NPMPackageData, error) {
 	// Create temporary directory for extraction
@@ -170,14 +172,21 @@ func (s *NPMPackageScanner) extractNPMPackage(tarballPath string) (*NPMPackageDa
 	defer os.RemoveAll(tempDir)
 
 	// Extract tarball
-	if err := s.extractTarball(tarballPath, tempDir); err != nil {
+	if err := unpackTarGz(tarballPath, tempDir); err != nil {
 		return nil, err
 	}
 
 	// Look for package.json in package/ directory
 	packageJsonPath := filepath.Join(tempDir, "package", "package.json")
-	if _, err := os.Stat(packageJsonPath); os.IsNotExist(err) {
+	info, err := os.Stat(packageJsonPath)
+	if os.IsNotExist(err) {
 		return nil, fmt.Errorf("package.json not found in tarball")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > maxPackageJSON {
+		return nil, fmt.Errorf("package.json is larger than %d MB", maxPackageJSON>>20)
 	}
 
 	// Parse package.json
@@ -223,12 +232,6 @@ func (s *NPMPackageScanner) extractNPMPackage(tarballPath string) (*NPMPackageDa
 		HasPackageLock:  hasPackageLock,
 		HasNodeModules:  hasNodeModules,
 	}, nil
-}
-
-// extractTarball extracts a gzipped tarball to a directory
-func (s *NPMPackageScanner) extractTarball(tarballPath, destDir string) error {
-	cmd := toolenv.Command(context.Background(), "tar", "-xzf", tarballPath, "-C", destDir)
-	return cmd.Run()
 }
 
 // runNPMSecurityChecks runs npm-specific security checks

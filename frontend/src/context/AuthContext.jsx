@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { getTenantApiUrl, getCurrentTenant, getTenantHeaders } from '../utils/tenant';
+import logger from '../utils/logger';
 
 const AuthContext = createContext();
 
@@ -67,7 +68,7 @@ export const AuthProvider = ({ children }) => {
             headers: { ...getRequestHeaders(), Authorization: `Bearer ${ssoToken}` },
           });
         } catch (error) {
-          console.error('[Auth] Could not keep the single sign-on session:', error);
+          logger.error('[Auth] Could not keep the single sign-on session:', error);
         }
       }
 
@@ -75,7 +76,7 @@ export const AuthProvider = ({ children }) => {
         const response = await fetch(getApiUrl('/api/auth/me'), { headers: getRequestHeaders() });
         setUser(response.ok ? await response.json() : null);
       } catch (error) {
-        console.error('[Auth] Verification failed:', error);
+        logger.error('[Auth] Verification failed:', error);
         setUser(null);
       }
 
@@ -132,7 +133,7 @@ export const AuthProvider = ({ children }) => {
       }
       return completeSignIn(data);
     } catch (error) {
-      console.error('[Auth] Login error:', error);
+      logger.error('[Auth] Login error:', error);
       return { success: false, error: error.message };
     }
   };
@@ -199,7 +200,7 @@ export const AuthProvider = ({ children }) => {
 
       return { success: true };
     } catch (error) {
-      console.error('[Auth] Password change error:', error);
+      logger.error('[Auth] Password change error:', error);
       return { success: false, error: error.message };
     }
   };

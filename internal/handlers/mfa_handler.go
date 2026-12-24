@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"errors"
-	"github.com/securestor/securestor/internal/metrics"
 	"net/http"
 	"time"
+
+	"github.com/securestor/securestor/internal/metrics"
+	"github.com/securestor/securestor/internal/middleware"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -407,6 +409,7 @@ func (h *AuthBasicHandler) RegisterMFARoutes(public, protected *gin.RouterGroup)
 	public.POST("/mfa/enroll/start", h.StartEnrollmentForChallenge)
 	public.POST("/mfa/enroll/confirm", h.ConfirmEnrollmentForChallenge)
 
+	protected = protected.Group("", middleware.HumansOnly())
 	protected.GET("/mfa", h.MFAStatus)
 	protected.POST("/mfa/setup/start", h.StartSetup)
 	protected.POST("/mfa/setup/confirm", h.ConfirmSetup)

@@ -3,12 +3,13 @@ package handlers
 import (
 	"errors"
 	"fmt"
-	"github.com/securestor/securestor/internal/tenantpolicy"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/securestor/securestor/internal/tenantpolicy"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -32,7 +33,7 @@ func scopesAllowedFor(c *gin.Context, scopes []string) (string, bool) {
 // scopeRefusal says why the caller may not put scope on a key, or "" when
 // they may. The text is shown to the user as it is.
 func scopeRefusal(c *gin.Context, scope string) string {
-	if middleware.CallerIsAdmin(c) {
+	if middleware.CallerActsAsAdmin(c) {
 		return ""
 	}
 	if middleware.ScopeIsAdmin(scope) {
@@ -82,7 +83,7 @@ func (h *APIKeyManagementHandler) RegisterRoutes(rg *gin.RouterGroup) {
 // mayManageKey reports whether the caller may see or revoke the key: its
 // owner, or an administrator of the tenant. Callers check the tenant first.
 func mayManageKey(c *gin.Context, key *service.APIKey) bool {
-	if middleware.CallerIsAdmin(c) {
+	if middleware.CallerActsAsAdmin(c) {
 		return true
 	}
 	callerID, _ := c.Get("user_id")
@@ -137,7 +138,7 @@ func (h *APIKeyManagementHandler) GetAPIKeys(c *gin.Context) {
 	// ENFORCE: Use tenant UUID directly for filtering
 	filter.TenantID = &tenantID
 	// Users list only their own keys; administrators see the whole tenant's
-	if !middleware.CallerIsAdmin(c) {
+	if !middleware.CallerActsAsAdmin(c) {
 		callerID, ok := c.Get("user_id")
 		uid, isUUID := callerID.(uuid.UUID)
 		if !ok || !isUUID {
@@ -222,6 +223,12 @@ func (h *APIKeyManagementHandler) CreateAPIKey(c *gin.Context) {
 		ExpiresAt        *string  `json:"expires_at,omitempty"`
 		RateLimitPerHour int      `json:"rate_limit_per_hour"`
 		RateLimitPerDay  int      `json:"rate_limit_per_day"`
+	}
+
+	// An upload key or a CI job must not outlive itself as a new key
+	if middleware.IsMachine(c) && !middleware.CallerActsAsAdmin(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Sign in to create API keys. This key or CI token cannot create them."})
+		return
 	}
 
 	var req CreateAPIKeyRequest

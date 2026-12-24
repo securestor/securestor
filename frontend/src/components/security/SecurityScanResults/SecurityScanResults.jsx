@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Shield, AlertTriangle, CheckCircle, Clock, Download, RefreshCw } from 'lucide-react';
 import scanAPI from '../../../services/api/scanAPI';
 import { useToast } from '../../../context/ToastContext';
+import logger from '../../../utils/logger';
 
 export const SecurityScanResults = ({ artifactId, onScanStart }) => {
   const { showSuccess, showError, showInfo } = useToast();
@@ -21,7 +22,7 @@ export const SecurityScanResults = ({ artifactId, onScanStart }) => {
       const results = await scanAPI.getScanResults(artifactId);
       setScanResults(results);
     } catch (error) {
-      console.error('Failed to load scan results:', error);
+      logger.error('Failed to load scan results:', error);
       setScanResults(null);
     } finally {
       setLoading(false);
@@ -41,7 +42,7 @@ export const SecurityScanResults = ({ artifactId, onScanStart }) => {
         }
       }
     } catch (error) {
-      console.error('Failed to check active scan:', error);
+      logger.error('Failed to check active scan:', error);
     }
   };
 

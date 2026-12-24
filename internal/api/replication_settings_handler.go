@@ -41,11 +41,6 @@ func (h *ReplicationSettingsHandler) RegisterRoutes(router *gin.RouterGroup) {
 	router.PUT("/nodes/:id", h.HandleUpdateReplicationNode)
 	router.DELETE("/nodes/:id", h.HandleDeleteReplicationNode)
 	router.GET("/nodes/:id/health", h.HandleGetNodeHealth)
-
-	// Repository-specific replication settings
-	router.GET("/repositories/:id", h.HandleGetRepositoryReplicationSettings)
-	router.PUT("/repositories/:id", h.HandleUpdateRepositoryReplicationSettings)
-	router.GET("/repositories/:id/effective", h.HandleGetEffectiveReplicationConfig)
 }
 
 // HandleGetGlobalReplicationConfig returns the global replication configuration
@@ -237,76 +232,6 @@ func (h *ReplicationSettingsHandler) HandleGetConfigHistory(c *gin.Context) {
 		"limit":   limit,
 		"offset":  offset,
 	})
-}
-
-// HandleGetRepositoryReplicationSettings returns replication settings for a specific repository
-func (h *ReplicationSettingsHandler) HandleGetRepositoryReplicationSettings(c *gin.Context) {
-	tenantID := h.getTenantIDFromContext(c)
-
-	repoID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid repository ID"})
-		return
-	}
-
-	settings, err := h.replicationConfigService.GetRepositoryReplicationSettings(tenantID, repoID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, settings)
-}
-
-// HandleUpdateRepositoryReplicationSettings updates replication settings for a specific repository
-func (h *ReplicationSettingsHandler) HandleUpdateRepositoryReplicationSettings(c *gin.Context) {
-	tenantID := h.getTenantIDFromContext(c)
-
-	repoID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid repository ID"})
-		return
-	}
-
-	var req models.UpdateRepositoryReplicationRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request payload"})
-		return
-	}
-
-	err = h.replicationConfigService.UpdateRepositoryReplicationSettings(tenantID, repoID, &req)
-	if err != nil {
-		respondInternal(c, err, "")
-		return
-	}
-
-	// Return updated settings
-	settings, err := h.replicationConfigService.GetRepositoryReplicationSettings(tenantID, repoID)
-	if err != nil {
-		respondInternal(c, err, "")
-		return
-	}
-
-	c.JSON(http.StatusOK, settings)
-}
-
-// HandleGetEffectiveReplicationConfig returns the effective (global or override) replication config for a repo
-func (h *ReplicationSettingsHandler) HandleGetEffectiveReplicationConfig(c *gin.Context) {
-	tenantID := h.getTenantIDFromContext(c)
-
-	repoID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid repository ID"})
-		return
-	}
-
-	effectiveConfig, err := h.replicationConfigService.GetEffectiveReplicationConfig(tenantID, repoID)
-	if err != nil {
-		respondInternal(c, err, "")
-		return
-	}
-
-	c.JSON(http.StatusOK, effectiveConfig)
 }
 
 // Helper function to get tenant ID from context (Gin version)

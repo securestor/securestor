@@ -17,6 +17,7 @@ import {
   Package
 } from 'lucide-react';
 import { formatBytes, formatRelativeTime } from '../../utils/formatters';
+import logger from '../../utils/logger';
 
 const PAGE_SIZE = 50;
 // While a scan runs, the list is refreshed this often so its result shows up.
@@ -95,7 +96,7 @@ const CacheManagement = () => {
       setCacheItems(data.items || []);
       setTotalPages(data.total_pages || 0);
     } catch (error) {
-      console.error('Failed to fetch cache items:', error);
+      logger.error('Failed to fetch cache items:', error);
       if (!quiet) {
         setCacheItems([]);
         setTotalPages(0);
@@ -109,7 +110,7 @@ const CacheManagement = () => {
     try {
       setStats(await api.get('/cache/stats'));
     } catch (error) {
-      console.error('Failed to fetch cache stats:', error);
+      logger.error('Failed to fetch cache stats:', error);
       setStats(null);
     }
   }, []);
@@ -147,7 +148,7 @@ const CacheManagement = () => {
       await fetchCacheItems({ quiet: true });
       fetchCacheStats();
     } catch (error) {
-      console.error('Failed to trigger scan:', error);
+      logger.error('Failed to trigger scan:', error);
       alert(`${t('messages.scanFailed')} ${item.artifact_path}`);
     } finally {
       setScanningItems(prev => {
@@ -169,7 +170,7 @@ const CacheManagement = () => {
       }
       refresh();
     } catch (error) {
-      console.error('Failed to delete cached item:', error);
+      logger.error('Failed to delete cached item:', error);
       alert(`${t('messages.deleteFailed')} ${item.artifact_path}`);
     }
   };
@@ -198,7 +199,7 @@ const CacheManagement = () => {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (error) {
-      console.error('Failed to download:', error);
+      logger.error('Failed to download:', error);
       alert(`${t('messages.downloadFailed')} ${item.artifact_path}`);
     }
   };
@@ -211,7 +212,7 @@ const CacheManagement = () => {
       await api.post('/cache/flush');
       refresh();
     } catch (error) {
-      console.error('Failed to flush cache:', error);
+      logger.error('Failed to flush cache:', error);
       alert(t('messages.flushFailed'));
     }
   };

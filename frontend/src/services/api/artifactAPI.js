@@ -1,6 +1,7 @@
 import { getAPIBaseURL } from "../../constants/apiConfig";
 import { downloadError } from './repositoryArtifactsAPI';
 import { splitTags } from '../../utils/artifactFields';
+import logger from '../../utils/logger';
 
 class ArtifactAPI {
   constructor() {
@@ -107,9 +108,9 @@ class ArtifactAPI {
       });
 
       xhr.addEventListener("error", (e) => {
-        console.error("XHR Error:", e);
-        console.error("XHR Status:", xhr.status);
-        console.error("XHR Response:", xhr.responseText);
+        logger.error("XHR Error:", e);
+        logger.error("XHR Status:", xhr.status);
+        logger.error("XHR Response:", xhr.responseText);
         reject(new Error(`Network error: Unable to connect to ${this.baseURL}/artifacts/deploy. Make sure the backend server is running.`));
       });
 

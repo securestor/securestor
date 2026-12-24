@@ -3,6 +3,7 @@ import { ShieldCheck, ExternalLink } from 'lucide-react';
 import { buildsService, STATUS_STYLES } from '../buildsService';
 import { useDashboard } from '../../../context/DashboardContext/useDashboard';
 import { shortName, shortVersion } from '../../../utils/shorten';
+import { safeUrl } from '../../../utils/safeUrl';
 
 export const when = (t) => (t ? new Date(t).toLocaleString() : '—');
 
@@ -96,7 +97,7 @@ export function BuildDetails({ id, currentArtifactId, children }) {
             )}
             {build.run_url && (
               <div><dt className="text-gray-500">CI run</dt>
-                <dd><a href={build.run_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-600 hover:underline">
+                <dd><a href={safeUrl(build.run_url)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-600 hover:underline">
                   Open run <ExternalLink className="h-3 w-3" aria-hidden="true" /></a></dd></div>
             )}
           </dl>

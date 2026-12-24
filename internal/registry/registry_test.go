@@ -399,6 +399,38 @@ func TestDockerPolicyBlocksPull(t *testing.T) {
 	}
 }
 
+// A file uploaded in another way must not stand in for a blocked image.
+func TestDockerServesPushedImagesOnly(t *testing.T) {
+	f := newFixture(t)
+	cfg, layer := f.pushBlob("app", []byte(`{}`)), f.pushBlob("app", []byte("l"))
+	digest := f.expect(f.do("PUT", "/v2/containers/app/manifests/bad", "key-a:rw", bytes.NewReader(imageManifest(cfg, layer, 2, 1))), http.StatusCreated).Header().Get("Docker-Content-Digest")
+	f.blocked["app@bad"] = true
+	repo := f.mem.repos[0]
+	f.mem.artifacts = append(f.mem.artifacts, &models.Artifact{ID: uuid.New(), Name: "app", Version: "clean", Type: "docker", TenantID: f.tenantA,
+		RepositoryID: repo.ID, Checksum: digest, Metadata: map[string]interface{}{"layer_digests": []string{cfg, layer}}})
+	f.expect(f.do("GET", "/v2/containers/app/manifests/clean", "key-a:ro", nil), http.StatusNotFound)
+	f.expect(f.do("GET", "/v2/containers/app/manifests/"+digest, "key-a:ro", nil), http.StatusForbidden)
+	f.expect(f.do("GET", "/v2/containers/app/blobs/"+layer, "key-a:ro", nil), http.StatusForbidden)
+}
+
+// URLs do not make a layer foreign: it is still checked and scanned.
+func TestDockerLayerWithURLs(t *testing.T) {
+	f := newFixture(t)
+	cfg, layer := f.pushBlob("app", []byte(`{}`)), f.pushBlob("app", []byte("l"))
+	put := func(tag, mediaType, digest string) *httptest.ResponseRecorder {
+		m, _ := json.Marshal(map[string]interface{}{"schemaVersion": 2, "mediaType": mtOCIManifest,
+			"config": descriptor{MediaType: "application/vnd.oci.image.config.v1+json", Digest: cfg, Size: 2},
+			"layers": []map[string]interface{}{{"mediaType": mediaType, "digest": digest, "size": 1, "urls": []string{"https://example.test/l"}}}})
+		return f.do("PUT", "/v2/containers/app/manifests/"+tag, "key-a:rw", bytes.NewReader(m), "Content-Type", mtOCIManifest)
+	}
+	missing := "sha256:" + strings.Repeat("a", 64)
+	f.expect(put("a", "application/vnd.oci.image.layer.v1.tar+gzip", missing), http.StatusBadRequest)
+	f.expect(put("b", "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip", missing), http.StatusCreated)
+	f.expect(put("c", "application/vnd.oci.image.layer.v1.tar+gzip", layer), http.StatusCreated)
+	f.blocked["app@c"] = true
+	f.expect(f.do("GET", "/v2/containers/app/blobs/"+layer, "key-a:ro", nil), http.StatusForbidden)
+}
+
 func TestDockerMultiArchAndScanSource(t *testing.T) {
 	f := newFixture(t)
 	cfg := []byte(`{"os":"linux"}`)

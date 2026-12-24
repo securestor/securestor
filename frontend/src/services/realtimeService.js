@@ -11,6 +11,7 @@
  */
 import { getAPIBaseURL } from '../constants/apiConfig';
 import { csrfToken } from '../utils/httpSession';
+import logger from '../utils/logger';
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 const BASE_RECONNECT_DELAY = 1000;
@@ -81,7 +82,7 @@ export class RealtimeService {
       // The browser sends the session cookie with the upgrade (same origin only).
       ws = new WS(`${this.wsURL}/ws/updates`, ['securestor.v1']);
     } catch (error) {
-      console.error('[RealtimeService] Error creating WebSocket:', error);
+      logger.error('[RealtimeService] Error creating WebSocket:', error);
       this.scheduleReconnect();
       return;
     }
@@ -99,7 +100,7 @@ export class RealtimeService {
       try {
         this.handleMessage(JSON.parse(event.data));
       } catch (error) {
-        console.error('[RealtimeService] Error parsing WebSocket message:', error);
+        logger.error('[RealtimeService] Error parsing WebSocket message:', error);
       }
     };
 
@@ -158,7 +159,7 @@ export class RealtimeService {
       try {
         callback(data);
       } catch (error) {
-        console.error(`[RealtimeService] Error in subscriber callback for ${event}:`, error);
+        logger.error(`[RealtimeService] Error in subscriber callback for ${event}:`, error);
       }
     });
   }

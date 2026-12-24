@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { DashboardContext } from './DashboardContext';
 import repositoryAPI from '../../services/api/repositoryAPI';
 import { parseDashboardPath, tabPath, repositoryPath, artifactPath } from '../../routing/dashboardRoutes';
+import logger from '../../utils/logger';
 
 export const DashboardProvider = ({ children }) => {
   const location = useLocation();
@@ -30,7 +31,7 @@ export const DashboardProvider = ({ children }) => {
       // Don't show error for empty repositories - it's a valid state for new tenants
       return repos;
     } catch (err) {
-      console.error('Failed to fetch repositories:', err);
+      logger.error('Failed to fetch repositories:', err);
       // Only set error for actual errors, not for empty data
       if (err.message && !err.message.includes('404')) {
         setRepositoriesError(err.message);

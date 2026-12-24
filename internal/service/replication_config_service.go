@@ -163,6 +163,7 @@ func (s *ReplicationConfigService) GetReplicationNodes(tenantID uuid.UUID) ([]mo
 		}
 		if s3SecretKey.Valid {
 			node.S3SecretKey = s3SecretKey.String
+			node.HasS3Secret = node.S3SecretKey != ""
 		}
 		if s3UseSSL.Valid {
 			node.S3UseSSL = s3UseSSL.Bool
@@ -232,6 +233,7 @@ func (s *ReplicationConfigService) GetReplicationNodeByID(tenantID, nodeID uuid.
 	}
 	if s3SecretKey.Valid {
 		node.S3SecretKey = s3SecretKey.String
+		node.HasS3Secret = node.S3SecretKey != ""
 	}
 	if s3UseSSL.Valid {
 		node.S3UseSSL = s3UseSSL.Bool
@@ -305,6 +307,7 @@ func (s *ReplicationConfigService) CreateReplicationNode(tenantID uuid.UUID, req
 	}
 	if s3SecretKey.Valid {
 		node.S3SecretKey = s3SecretKey.String
+		node.HasS3Secret = node.S3SecretKey != ""
 	}
 	if s3UseSSL.Valid {
 		node.S3UseSSL = s3UseSSL.Bool
@@ -314,9 +317,20 @@ func (s *ReplicationConfigService) CreateReplicationNode(tenantID uuid.UUID, req
 	}
 
 	// Log to audit trail
-	s.logConfigChange(tenantID, nil, "NODE_CONFIG", "CREATE", nil, req)
+	s.logConfigChange(tenantID, nil, "NODE_CONFIG", "CREATE", nil, nodeWithoutSecret(*req))
 
 	return &node, nil
+}
+
+// Secrets do not belong in the change history.
+func nodeWithoutSecret(r models.CreateReplicationNodeRequest) models.CreateReplicationNodeRequest {
+	r.S3SecretKey = ""
+	return r
+}
+
+func updateWithoutSecret(r models.UpdateReplicationNodeRequest) models.UpdateReplicationNodeRequest {
+	r.S3SecretKey = ""
+	return r
 }
 
 // UpdateReplicationNode updates a replication node
@@ -332,8 +346,10 @@ func (s *ReplicationConfigService) UpdateReplicationNode(tenantID, nodeID uuid.U
 	result, err := s.db.Exec(`
 		UPDATE replication_nodes
 		SET node_path = $1, priority = $2, is_active = $3, 
-		    s3_endpoint = $4, s3_region = $5, s3_bucket = $6, 
-		    s3_access_key = $7, s3_secret_key = $8, s3_use_ssl = $9, 
+		    s3_endpoint = $4::text, s3_region = $5, s3_bucket = $6, 
+		    s3_access_key = $7::text,
+		    s3_secret_key = CASE WHEN $8::text = '' AND s3_access_key = $7::text AND s3_endpoint = $4::text THEN s3_secret_key ELSE $8::text END,
+		    s3_use_ssl = $9, 
 		    s3_path_prefix = $10, updated_at = $11,
 		    marked_path = NULL -- the disk may have been replaced: the next copy marks it again
 		WHERE id = $12 AND tenant_id = $13
@@ -351,7 +367,7 @@ func (s *ReplicationConfigService) UpdateReplicationNode(tenantID, nodeID uuid.U
 	}
 
 	// Log to audit trail
-	s.logConfigChange(tenantID, nil, "NODE_CONFIG", "UPDATE", oldNode, req)
+	s.logConfigChange(tenantID, nil, "NODE_CONFIG", "UPDATE", oldNode, updateWithoutSecret(*req))
 
 	return s.GetReplicationNodeByID(tenantID, nodeID)
 }
@@ -397,143 +413,11 @@ func (s *ReplicationConfigService) UpdateNodeHealth(tenantID, nodeID uuid.UUID, 
 	return err
 }
 
-// GetRepositoryReplicationSettings retrieves replication settings for a specific repository
-func (s *ReplicationConfigService) GetRepositoryReplicationSettings(tenantID, repositoryID uuid.UUID) (*models.RepositoryReplicationSettings, error) {
-	settings := &models.RepositoryReplicationSettings{
-		RepositoryID: repositoryID,
-	}
-
-	var nodeIDsJSON sql.NullString
-	var syncFreq sql.NullString
-	var customQuorum sql.NullInt64
-
-	err := s.db.QueryRow(`
-		SELECT enable_replication, replication_node_ids, sync_frequency, 
-		       override_global_replication, custom_quorum_size, last_replication_sync, 
-		       replication_status
-		FROM repositories
-		WHERE id = $1 AND tenant_id = $2
-	`, repositoryID, tenantID).Scan(
-		&settings.EnableReplication, &nodeIDsJSON, &syncFreq,
-		&settings.OverrideGlobalSettings, &customQuorum, &settings.LastReplicationSync,
-		&settings.ReplicationStatus,
-	)
-
-	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("repository not found")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to query repository replication settings: %w", err)
-	}
-
-	// Parse node IDs
-	if nodeIDsJSON.Valid {
-		if err := json.Unmarshal([]byte(nodeIDsJSON.String), &settings.ReplicationNodeIDs); err != nil {
-			return nil, fmt.Errorf("failed to parse node IDs: %w", err)
-		}
-	}
-
-	if syncFreq.Valid {
-		settings.SyncFrequency = syncFreq.String
-	}
-
-	if customQuorum.Valid {
-		customQuorumInt := int(customQuorum.Int64)
-		settings.CustomQuorumSize = &customQuorumInt
-	}
-
-	// Calculate effective configuration
-	effectiveConfig, err := s.GetEffectiveReplicationConfig(tenantID, repositoryID)
-	if err == nil {
-		settings.EffectiveConfig = effectiveConfig
-	}
-
-	return settings, nil
-}
-
-// GetEffectiveReplicationConfig calculates the effective replication config (global or repo override)
-func (s *ReplicationConfigService) GetEffectiveReplicationConfig(tenantID, repositoryID uuid.UUID) (*models.EffectiveReplicationConfig, error) {
-	settings, err := s.GetRepositoryReplicationSettings(tenantID, repositoryID)
-	if err != nil {
-		return nil, err
-	}
-
-	globalConfig, err := s.GetGlobalConfig(tenantID)
-	if err != nil {
-		return nil, err
-	}
-
-	effective := &models.EffectiveReplicationConfig{
-		IsUsingGlobalDefaults: !settings.OverrideGlobalSettings,
-	}
-
-	if settings.OverrideGlobalSettings {
-		// Use repository-specific settings
-		effective.EnableReplication = settings.EnableReplication
-		effective.SyncFrequency = settings.SyncFrequency
-		if settings.CustomQuorumSize != nil {
-			effective.QuorumSize = *settings.CustomQuorumSize
-		} else {
-			effective.QuorumSize = globalConfig.DefaultQuorumSize
-		}
-
-		// Load specified nodes
-		if len(settings.ReplicationNodeIDs) > 0 {
-			for _, nodeID := range settings.ReplicationNodeIDs {
-				node, err := s.GetReplicationNodeByID(tenantID, nodeID)
-				if err == nil {
-					effective.Nodes = append(effective.Nodes, *node)
-				}
-			}
-		}
-	} else {
-		// Use global defaults
-		effective.EnableReplication = globalConfig.EnableReplicationDefault
-		effective.SyncFrequency = globalConfig.SyncFrequencyDefault
-		effective.QuorumSize = globalConfig.DefaultQuorumSize
-		effective.Nodes = globalConfig.Nodes
-	}
-
-	effective.RequiredReplicas = effective.QuorumSize
-	effective.ReplicaCount = len(effective.Nodes)
-	effective.LastSync = settings.LastReplicationSync
-	effective.SyncStatus = settings.ReplicationStatus
-
-	return effective, nil
-}
-
-// UpdateRepositoryReplicationSettings updates replication settings for a repository
-func (s *ReplicationConfigService) UpdateRepositoryReplicationSettings(tenantID, repositoryID uuid.UUID, req *models.UpdateRepositoryReplicationRequest) error {
-	// Get current settings for audit trail
-	oldSettings, _ := s.GetRepositoryReplicationSettings(tenantID, repositoryID)
-
-	nodeIDsJSON, _ := json.Marshal(req.ReplicationNodeIDs)
-
-	now := time.Now()
-	_, err := s.db.Exec(`
-		UPDATE repositories
-		SET enable_replication = $1, replication_node_ids = $2::uuid[], 
-		    sync_frequency = $3, override_global_replication = $4, 
-		    custom_quorum_size = $5, updated_at = $6
-		WHERE id = $7 AND tenant_id = $8
-	`, req.EnableReplication, string(nodeIDsJSON), req.SyncFrequency,
-		req.OverrideGlobalSettings, req.CustomQuorumSize, now, repositoryID, tenantID)
-
-	if err != nil {
-		return fmt.Errorf("failed to update repository replication settings: %w", err)
-	}
-
-	// Log to audit trail
-	s.logConfigChange(tenantID, &repositoryID, "REPO_CONFIG", "UPDATE", oldSettings, req)
-
-	return nil
-}
-
 // GetConfigHistory retrieves the audit trail for replication configuration changes
 func (s *ReplicationConfigService) GetConfigHistory(tenantID uuid.UUID, limit, offset int) ([]models.ReplicationConfigHistory, error) {
 	rows, err := s.db.Query(`
 		SELECT id, tenant_id, repository_id, entity_type, change_type, 
-		       old_value, new_value, changed_by, ip_address, changed_at
+		       old_value, new_value, changed_by, COALESCE(ip_address, ''), changed_at
 		FROM replication_config_history
 		WHERE tenant_id = $1
 		ORDER BY changed_at DESC

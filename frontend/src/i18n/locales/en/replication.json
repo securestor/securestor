@@ -119,7 +119,8 @@
     },
     "secretKey": {
       "label": "Secret Key",
-      "placeholder": "Enter secret key"
+      "placeholder": "Enter secret key",
+      "keep": "Saved. Leave empty to keep it"
     },
     "pathPrefix": {
       "label": "Path Prefix (Optional)",

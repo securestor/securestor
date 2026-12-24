@@ -1,4 +1,5 @@
 import { api } from '../../../services/api';
+import logger from '../../../utils/logger';
 
 // withArtifactInfo names the artifact a scan from GET /scanning belongs to.
 // The API puts the name and version of a stored artifact in
@@ -50,7 +51,7 @@ export const securityScanService = {
       
       return scansWithArtifacts;
     } catch (error) {
-      console.error('Error fetching scans:', error);
+      logger.error('Error fetching scans:', error);
       // Handle specific error cases
       if (error.message && error.message.includes('403')) {
         throw new Error('Access denied to this tenant');
@@ -69,7 +70,7 @@ export const securityScanService = {
       const response = await api.get(`/scanning/${scanId}`);
       return response;
     } catch (error) {
-      console.error('Error fetching scan details:', error);
+      logger.error('Error fetching scan details:', error);
       throw new Error(error.message || 'Failed to fetch scan details');
     }
   },
@@ -80,7 +81,7 @@ export const securityScanService = {
       const response = await api.post('/scanning', scanData);
       return response;
     } catch (error) {
-      console.error('Error creating scan:', error);
+      logger.error('Error creating scan:', error);
       throw new Error(error.message || 'Failed to create scan');
     }
   },
@@ -91,7 +92,7 @@ export const securityScanService = {
       const response = await api.post(`/scanning/${scanId}/cancel`);
       return response;
     } catch (error) {
-      console.error('Error cancelling scan:', error);
+      logger.error('Error cancelling scan:', error);
       throw new Error(error.message || 'Failed to cancel scan');
     }
   },
@@ -102,7 +103,7 @@ export const securityScanService = {
       const response = await api.get(`/scanning/${scanId}/results`);
       return response;
     } catch (error) {
-      console.error('Error fetching scan results:', error);
+      logger.error('Error fetching scan results:', error);
       throw new Error(error.message || 'Failed to fetch scan results');
     }
   },
@@ -113,7 +114,7 @@ export const securityScanService = {
       const response = await api.get('/scanning/scanners');
       return response.scanners || [];
     } catch (error) {
-      console.error('Error fetching available scanners:', error);
+      logger.error('Error fetching available scanners:', error);
       throw new Error(error.message || 'Failed to fetch available scanners');
     }
   },
@@ -124,7 +125,7 @@ export const securityScanService = {
       const response = await api.get('/scanning/scanners/health');
       return response;
     } catch (error) {
-      console.error('Error fetching scanner health:', error);
+      logger.error('Error fetching scanner health:', error);
       throw new Error(error.message || 'Failed to fetch scanner health');
     }
   }

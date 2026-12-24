@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Modal } from '../../modals/Modal';
 import { Clock, Shield, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
 import scanAPI from '../../../services/api/scanAPI';
+import logger from '../../../utils/logger';
 
 export const ScanHistoryModal = ({ isOpen, onClose, artifactId }) => {
   const [scans, setScans] = useState([]);
@@ -26,7 +27,7 @@ export const ScanHistoryModal = ({ isOpen, onClose, artifactId }) => {
       setScans(response.scans || []);
       setTotal(response.total_count || 0);
     } catch (error) {
-      console.error('Failed to load scan history:', error);
+      logger.error('Failed to load scan history:', error);
       setScans([]);
     } finally {
       setLoading(false);

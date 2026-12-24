@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -143,6 +144,25 @@ func ceilingAllows(ceiling string, level accessLevel) bool {
 		return level == levelRead
 	}
 	return false
+}
+
+// HumansOnly refuses API keys and CI tokens: a leaked key must not change how
+// its owner signs in, or live on as another key.
+func HumansOnly() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if IsMachine(c) {
+			deny(c, http.StatusForbidden, "Sign in to do this. API keys and CI tokens cannot.")
+			return
+		}
+		c.Next()
+	}
+}
+
+// IsMachine reports whether the request was made with an API key or CI token.
+func IsMachine(c *gin.Context) bool {
+	_, key := c.Get(ContextAPIKeyCeiling)
+	_, ci := c.Get(ContextCIIdentity)
+	return key || ci
 }
 
 // SetAPIKeyValidator lets RequireAuth accept API keys as bearer tokens.

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Globe, MapPin, Shield, Server, CheckCircle, XCircle, AlertTriangle, Settings } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
+import logger from '../../utils/logger';
 
 export const SovereignDeploymentConfiguration = () => {
   const { showSuccess, showError } = useToast();
@@ -73,7 +74,7 @@ export const SovereignDeploymentConfiguration = () => {
         setResidencyRules(data.rules || []);
       }
     } catch (error) {
-      console.error('Failed to load residency rules:', error);
+      logger.error('Failed to load residency rules:', error);
     }
   };
 
@@ -88,7 +89,7 @@ export const SovereignDeploymentConfiguration = () => {
         setDeploymentRegions(data.regions || []);
       }
     } catch (error) {
-      console.error('Failed to load deployment regions:', error);
+      logger.error('Failed to load deployment regions:', error);
     }
   };
 
@@ -103,7 +104,7 @@ export const SovereignDeploymentConfiguration = () => {
         setComplianceSettings(data.settings || complianceSettings);
       }
     } catch (error) {
-      console.error('Failed to load compliance settings:', error);
+      logger.error('Failed to load compliance settings:', error);
     }
   };
 

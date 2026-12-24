@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"github.com/securestor/securestor/internal/metrics"
-	"github.com/securestor/securestor/internal/tenantpolicy"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/securestor/securestor/internal/metrics"
+	"github.com/securestor/securestor/internal/tenantpolicy"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -156,13 +156,7 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 		}
 
 		if h.auditLogService != nil {
-			xForwardedFor := c.GetHeader("X-Forwarded-For")
-			xRealIP := c.GetHeader("X-Real-IP")
-			remoteIP := c.ClientIP()
-			if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
-				remoteIP = host
-			}
-			ipAddress := service.ExtractIPFromRequest(remoteIP, xForwardedFor, xRealIP)
+			ipAddress := c.ClientIP() // believes only TRUSTED_PROXIES
 			userAgent := c.GetHeader("User-Agent")
 
 			// The audit log requires an existing tenant. For unknown users, fall back
@@ -188,32 +182,28 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 		}
 	}
 
-	// Get user by username
-	user, err := h.userService.GetUserByUsername(c.Request.Context(), req.Username)
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			h.burnPasswordCheck(req.Password)
-			logFailedLogin(req.Username, "user_not_found", nil)
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
-			return
+	user, err := h.userService.SignIn(c.Request.Context(), req.Username, func(hash string) bool {
+		return h.passwordService.VerifyPassword(req.Password, hash) == nil
+	})
+	if errors.Is(err, service.ErrWrongPassword) {
+		reason := "invalid_password"
+		switch {
+		case user == nil:
+			reason = "user_not_found"
+		case user.PasswordHash == nil:
+			reason = "no_password_configured"
 		}
+		if reason != "invalid_password" {
+			// Same answer and timing as a wrong password: no hint that the account exists
+			h.burnPasswordCheck(req.Password)
+		}
+		logFailedLogin(req.Username, reason, user)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+		return
+	}
+	if err != nil {
 		logFailedLogin(req.Username, "authentication_error", nil)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Authentication failed"})
-		return
-	}
-
-	// Verify password
-	if user.PasswordHash == nil {
-		// Same answer and timing as a wrong password: no hint that the account exists
-		h.burnPasswordCheck(req.Password)
-		logFailedLogin(req.Username, "no_password_configured", user)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
-		return
-	}
-
-	if err := h.passwordService.VerifyPassword(req.Password, *user.PasswordHash); err != nil {
-		logFailedLogin(req.Username, "invalid_password", user)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
 		return
 	}
 
@@ -267,12 +257,8 @@ func (h *AuthBasicHandler) AuditSignIn(c *gin.Context, tenantID, userID uuid.UUI
 	if h.auditLogService == nil || h.userSessionService == nil {
 		return
 	}
-	remoteIP := c.ClientIP()
-	if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
-		remoteIP = host
-	}
 	ctx := c.Request.Context()
-	ipAddress := service.ExtractIPFromRequest(remoteIP, c.GetHeader("X-Forwarded-For"), c.GetHeader("X-Real-IP"))
+	ipAddress := c.ClientIP()
 	userAgent := c.GetHeader("User-Agent")
 
 	// The sign-in happened even if its session record cannot be stored
@@ -670,6 +656,7 @@ func ptrString(s string) *string { return &s }
 // RegisterProtectedRoutes registers authentication routes that require authentication
 func (h *AuthBasicHandler) RegisterProtectedRoutes(router *gin.RouterGroup) {
 	router.GET("/me", h.GetCurrentUser)
+	router.Use(middleware.HumansOnly())
 	router.POST("/change-password", h.ChangePassword)
 	router.POST("/logout-all", h.LogoutAll)
 	router.POST("/session", h.AdoptSession)

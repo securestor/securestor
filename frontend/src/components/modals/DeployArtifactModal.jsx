@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom';
 import { artifactPath } from '../../routing/dashboardRoutes';
 import { DashboardContext } from '../../context/DashboardContext/DashboardContext';
 import { ARTIFACT_LIMITS, artifactFieldErrors } from '../../utils/artifactFields';
+import logger from '../../utils/logger';
 
 const inputClass = (error) => `w-full px-4 py-2 border rounded-lg focus:ring-2 focus:border-transparent ${
   error ? 'border-red-500 focus:ring-red-500' : 'border-gray-300 focus:ring-blue-500'}`;
@@ -73,7 +74,7 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit, defaultReposito
     Promise.resolve(load)
       .then(repos => { if (!cancelled) setFetchedRepositories(repos || []); })
       .catch(error => {
-        console.error('Failed to fetch repositories:', error);
+        logger.error('Failed to fetch repositories:', error);
         if (!cancelled) setFetchedRepositories([]);
       })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -257,11 +258,7 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit, defaultReposito
         navigate(artifactPath(response.id, response.repository));
       }
     } catch (error) {
-      console.error('Failed to deploy artifact:', error);
-      console.error('Error details:', {
-        message: error.message,
-        stack: error.stack
-      });
+      logger.error('Failed to deploy artifact:', error);
       
       // Handle specific error types with user-friendly messages
       let errorMessage = error.message;

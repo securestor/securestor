@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/securestor/securestor/internal/repoaccess"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/findings"
@@ -53,7 +55,12 @@ func (h *SecurityFindingsHandler) ListFindings(c *gin.Context) {
 	if !ok {
 		return
 	}
-	all, err := h.store.Findings(c.Request.Context(), tenantID)
+	hidden, err := repoaccess.HiddenIDs(c)
+	if err != nil {
+		respondInternal(c, err, "Failed to check repository access")
+		return
+	}
+	all, err := h.store.Findings(c.Request.Context(), tenantID, hidden...)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "findings list failed", "tenant_id", tenantID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load findings"})
@@ -91,6 +98,12 @@ func (h *SecurityFindingsHandler) ListWaivers(c *gin.Context) {
 		}
 		filter.AppliesTo = &id
 	}
+	hidden, err := repoaccess.HiddenIDs(c)
+	if err != nil {
+		respondInternal(c, err, "Failed to check repository access")
+		return
+	}
+	filter.Hidden = hidden
 	list, total, err := h.store.ListWaivers(c.Request.Context(), tenantID, filter)
 	if err != nil {
 		h.writeError(c, err)
@@ -113,6 +126,12 @@ func (h *SecurityFindingsHandler) GetWaiver(c *gin.Context) {
 	w, err := h.store.GetWaiver(c.Request.Context(), tenantID, id)
 	if err != nil {
 		h.writeError(c, err)
+		return
+	}
+	if w.RepositoryID != nil && !repoaccess.Require(c, *w.RepositoryID, repoaccess.Read) {
+		return
+	}
+	if w.ArtifactID != nil && !repoaccess.RequireArtifact(c, *w.ArtifactID, repoaccess.Read) {
 		return
 	}
 	c.JSON(http.StatusOK, w)

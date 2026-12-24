@@ -7,10 +7,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"github.com/securestor/securestor/internal/tenantpolicy"
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/securestor/securestor/internal/tenantpolicy"
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
@@ -313,6 +314,9 @@ func (s *APIKeyManagementService) GetAPIKeys(ctx context.Context, filter *APIKey
 
 // GetAPIKeyByID retrieves an API key by ID
 func (s *APIKeyManagementService) GetAPIKeyByID(ctx context.Context, keyID string) (*APIKey, error) {
+	if _, err := uuid.Parse(keyID); err != nil {
+		return nil, fmt.Errorf("API key not found")
+	}
 	query := `
 		SELECT ak.key_id, ak.name, ak.description, ak.key_id, ak.key_prefix, ak.user_id, ak.tenant_id,
 		       ak.scopes, ak.is_active, ak.last_used_at, ak.last_used_ip, ak.usage_count,

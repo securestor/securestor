@@ -1,4 +1,5 @@
 import { getAPIBaseURL } from "../../constants/apiConfig";
+import logger from '../../utils/logger';
 
 // downloadError turns a refused download into an Error that carries the
 // server's reason, its HTTP status and code (policy_violation when the
@@ -74,7 +75,7 @@ class RepositoryArtifactsAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Error fetching repository artifacts:', error);
+      logger.error('Error fetching repository artifacts:', error);
       throw error;
     }
   }
@@ -96,7 +97,7 @@ class RepositoryArtifactsAPI {
 
       return response;
     } catch (error) {
-      console.error('Error downloading artifact:', error);
+      logger.error('Error downloading artifact:', error);
       throw error;
     }
   }
@@ -122,7 +123,7 @@ class RepositoryArtifactsAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Error fetching scan results:', error);
+      logger.error('Error fetching scan results:', error);
       throw error;
     }
   }
@@ -152,7 +153,7 @@ class RepositoryArtifactsAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Error triggering scan:', error);
+      logger.error('Error triggering scan:', error);
       throw error;
     }
   }
@@ -178,7 +179,7 @@ class RepositoryArtifactsAPI {
 
       return response.status === 204 ? {} : await response.json();
     } catch (error) {
-      console.error('Error deleting artifact:', error);
+      logger.error('Error deleting artifact:', error);
       throw error;
     }
   }

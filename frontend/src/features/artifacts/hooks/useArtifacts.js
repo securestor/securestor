@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import ArtifactAPI from '../../../services/api/artifactAPI';
+import logger from '../../../utils/logger';
 
 export const useArtifacts = () => {
   const [artifacts, setArtifacts] = useState([]);
@@ -14,7 +15,7 @@ export const useArtifacts = () => {
       setArtifacts(data.artifacts || []);
     } catch (err) {
       setError(err.message || 'Failed to fetch artifacts');
-      console.error('Error fetching artifacts:', err);
+      logger.error('Error fetching artifacts:', err);
     } finally {
       setLoading(false);
     }

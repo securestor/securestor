@@ -1,0 +1,1 @@
+-- Removed secrets are not restored.

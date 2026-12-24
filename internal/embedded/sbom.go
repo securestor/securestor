@@ -328,7 +328,7 @@ func (s *Service) ListSBOMComponents(ctx context.Context, tenantID, artifactID u
 // FindArtifactsByComponent lists the artifacts whose SBOM contains the named component
 // (case-insensitive exact name), optionally at one exact version. It answers "which of
 // our products are affected?" when a new vulnerability is published.
-func (s *Service) FindArtifactsByComponent(ctx context.Context, tenantID uuid.UUID, name, version string, limit int) ([]ComponentHit, error) {
+func (s *Service) FindArtifactsByComponent(ctx context.Context, tenantID uuid.UUID, name, version string, limit int, hidden ...uuid.UUID) ([]ComponentHit, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -344,7 +344,8 @@ func (s *Service) FindArtifactsByComponent(ctx context.Context, tenantID uuid.UU
 		FROM artifact_sbom_components c
 		JOIN artifacts a ON a.artifact_id = c.artifact_id AND a.tenant_id = c.tenant_id
 		WHERE c.tenant_id = $1 AND lower(c.name) = lower($2) AND ($3 = '' OR c.version = $3)
-		ORDER BY a.name, a.version, c.component_id LIMIT $4`, tenantID, name, version, limit)
+		  AND a.repository_id <> ALL(COALESCE($5::uuid[], '{}'))
+		ORDER BY a.name, a.version, c.component_id LIMIT $4`, tenantID, name, version, limit, pq.Array(hidden))
 	if err != nil {
 		return nil, err
 	}

@@ -139,9 +139,12 @@ func (h *UserManagementHandler) GetUsers(c *gin.Context) {
 	}
 
 	if roleIDStr := c.Query("role_id"); roleIDStr != "" {
-		if roleID, err := strconv.ParseInt(roleIDStr, 10, 64); err == nil {
-			filter.RoleID = &roleID
+		roleID, err := uuid.Parse(roleIDStr)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "role_id is not a valid ID"})
+			return
 		}
+		filter.RoleID = &roleID
 	}
 
 	// Always the caller's tenant; platform admins may ask for another one
@@ -161,6 +164,12 @@ func (h *UserManagementHandler) GetUsers(c *gin.Context) {
 		slog.ErrorContext(c.Request.Context(), "list users failed", "error", err) // detail stays in the log, not the response
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get users"})
 		return
+	}
+
+	if !middleware.CallerIsAdmin(c) {
+		for i, u := range users {
+			users[i] = colleague(u)
+		}
 	}
 
 	// Prepare response
@@ -185,7 +194,17 @@ func (h *UserManagementHandler) GetUser(c *gin.Context) {
 		return
 	}
 
+	if caller, _ := c.Get("user_id"); caller != user.ID && !middleware.CallerIsAdmin(c) {
+		user = colleague(user)
+	}
 	c.JSON(http.StatusOK, user)
+}
+
+// colleague is what users who are not administrators see of others: enough
+// to choose someone to grant access to, not their roles or last sign-in.
+func colleague(u *models.User) *models.User {
+	return &models.User{ID: u.ID, TenantID: u.TenantID, Username: u.Username, Email: u.Email,
+		FirstName: u.FirstName, LastName: u.LastName, DisplayName: u.DisplayName, IsActive: u.IsActive}
 }
 
 // CreateUser handles POST /users - Create new user
@@ -259,6 +278,12 @@ func (h *UserManagementHandler) UpdateUser(c *gin.Context) {
 
 	target, ok := h.userInCallerTenant(c, userID)
 	if !ok {
+		return
+	}
+
+	// With their address a tenant administrator could reset their password
+	if _, callerIsPlatformAdmin, _ := callerTenant(c); target.IsSuperAdmin && !callerIsPlatformAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "This person is a platform administrator. Only platform administrators can change this account."})
 		return
 	}
 

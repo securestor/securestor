@@ -17,6 +17,7 @@ import {
   FileText,
   Database
 } from 'lucide-react';
+import logger from '../utils/logger';
 
 const AuditLogs = () => {
   const { t } = useTranslation('audit');
@@ -61,9 +62,10 @@ const AuditLogs = () => {
       const response = await auditAPI.getAuditLogs(params);
       
       setLogs(response.logs || []);
-      setCurrentPage(response.pagination?.current_page || 1);
-      setTotalPages(response.pagination?.total_pages || 1);
-      setTotalItems(response.pagination?.total_items || 0);
+      const total = response.total || 0;
+      setCurrentPage(response.page || 1);
+      setTotalPages(Math.max(1, Math.ceil(total / (response.limit || itemsPerPage))));
+      setTotalItems(total);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -77,7 +79,7 @@ const AuditLogs = () => {
       const statsData = await auditAPI.getAuditStats(filterParams);
       setStats(statsData);
     } catch (err) {
-      console.error('Failed to load audit stats:', err);
+      logger.error('Failed to load audit stats:', err);
     }
   };
 
@@ -99,7 +101,8 @@ const AuditLogs = () => {
   const applyFilters = () => {
     const activeFilters = Object.entries(filters).reduce((acc, [key, value]) => {
       if (value && value !== '') {
-        acc[key] = value;
+        // The date fields hold local time without a zone
+        acc[key] = key.endsWith('_time') ? new Date(value).toISOString() : value;
       }
       return acc;
     }, {});

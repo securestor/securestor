@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Mail, Send, Check, AlertCircle, Loader, Trash2, TestTube } from 'lucide-react';
 import { smtpApi } from '../services/smtpApi';
+import logger from '../utils/logger';
 
 const SMTPConfiguration = ({ tenantId }) => {
   const [providers, setProviders] = useState([]);
@@ -35,7 +36,7 @@ const SMTPConfiguration = ({ tenantId }) => {
       const data = await smtpApi.getProviderPresets();
       setProviders(data.providers || []);
     } catch (err) {
-      console.error('Failed to load providers:', err);
+      logger.error('Failed to load providers:', err);
     }
   };
 
@@ -51,7 +52,7 @@ const SMTPConfiguration = ({ tenantId }) => {
       }
     } catch (err) {
       // No config yet - use defaults
-      console.log('No SMTP config found, using defaults');
+      logger.debug('No SMTP config found, using defaults');
     } finally {
       setLoading(false);
     }
@@ -62,7 +63,7 @@ const SMTPConfiguration = ({ tenantId }) => {
       const data = await smtpApi.getStatistics();
       setStatistics(data);
     } catch (err) {
-      console.error('Failed to load statistics:', err);
+      logger.error('Failed to load statistics:', err);
     }
   };
 

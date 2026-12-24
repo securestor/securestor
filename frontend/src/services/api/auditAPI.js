@@ -1,4 +1,5 @@
 import { getAPIBaseURL } from "../../constants/apiConfig";
+import logger from '../../utils/logger';
 
 class AuditAPI {
   constructor() {
@@ -45,15 +46,8 @@ class AuditAPI {
 
       return await response.json();
     } catch (error) {
-      console.warn('Audit logs endpoint not available, using defaults:', error.message);
-      // Return empty audit logs when endpoint is not available
-      return {
-        logs: [],
-        total: 0,
-        page: params.page || 1,
-        limit: params.limit || 20,
-        total_pages: 0
-      };
+      logger.error('Failed to load audit logs:', error);
+      throw error; // an empty list would look like "nothing happened"
     }
   }
 
@@ -78,15 +72,8 @@ class AuditAPI {
 
       return await response.json();
     } catch (error) {
-      console.warn('Audit stats endpoint not available, using defaults:', error.message);
-      // Return default stats when endpoint is not available
-      return {
-        total_logs: 0,
-        by_action: {},
-        by_resource: {},
-        by_user: {},
-        recent_activity: []
-      };
+      logger.error('Failed to load audit stats:', error);
+      throw error;
     }
   }
 
@@ -104,7 +91,7 @@ class AuditAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get audit log:', error);
+      logger.error('Failed to get audit log:', error);
       throw error;
     }
   }
@@ -124,7 +111,7 @@ class AuditAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to create audit log:', error);
+      logger.error('Failed to create audit log:', error);
       throw error;
     }
   }

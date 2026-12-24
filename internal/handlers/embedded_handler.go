@@ -556,7 +556,12 @@ func (h *EmbeddedHandler) SearchComponents(c *gin.Context) {
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	hits, err := h.svc.FindArtifactsByComponent(c.Request.Context(), tenantID, c.Query("name"), c.Query("version"), limit)
+	hidden, err := repoaccess.HiddenIDs(c)
+	if err != nil {
+		respondInternal(c, err, "Failed to check repository access")
+		return
+	}
+	hits, err := h.svc.FindArtifactsByComponent(c.Request.Context(), tenantID, c.Query("name"), c.Query("version"), limit, hidden...)
 	if err != nil {
 		h.writeError(c, err)
 		return
