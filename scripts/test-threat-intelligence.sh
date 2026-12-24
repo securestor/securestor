@@ -22,7 +22,8 @@ DB_PASSWORD="${DB_PASSWORD:-securestor123}"
 ADMIN_TOKEN="${ADMIN_TOKEN:-}"
 
 # Test artifacts directory
-TEST_DIR="$(dirname "$0")/../test_vulnerable_artifacts"
+# Outside the repository: GitHub would count these files as its dependencies
+TEST_DIR="${TMPDIR:-/tmp}/securestor-threat-intelligence"
 mkdir -p "$TEST_DIR"
 
 # Track test results

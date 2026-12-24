@@ -16,7 +16,7 @@ This directory contains comprehensive vulnerable test artifacts designed to vali
 - **malicious-scripts-npm.json** - Packages with malicious install scripts
 
 ### 3. PyPI (Python)
-- **critical-python-requirements.txt** - Critical Python vulnerabilities
+- **critical-python-requirements.txt.sample** - Critical Python vulnerabilities
 - **insecure-deserialization-python.txt** - Pickle/YAML deserialization issues
 - **backdoor-python-setup.py** - Supply chain attack simulation
 
@@ -36,7 +36,7 @@ Each artifact should trigger specific vulnerability detections:
 |----------|---------------|----------|---------|
 | critical-vulnerabilities-maven-1.0.pom | CVE-2021-44228, CVE-2022-22965 | CRITICAL | Syft/Grype, OSV |
 | critical-npm-package.json | CVE-2021-23337, CVE-2022-24434 | CRITICAL | npm-audit, OSV |
-| critical-python-requirements.txt | CVE-2022-40897, CVE-2023-5752 | CRITICAL | DepScan, Bandit |
+| critical-python-requirements.txt.sample | CVE-2022-40897, CVE-2023-5752 | CRITICAL | DepScan, Bandit |
 | leaked-secrets-sample.env | AWS, GitHub, Slack tokens | HIGH | TruffleHog |
 | vulnerable-dockerfile | Base image CVEs | HIGH | Trivy, Grype |
 
