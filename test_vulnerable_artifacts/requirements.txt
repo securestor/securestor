@@ -1,4 +1,4 @@
-Django==2.2.0
+Django==5.2.20
 Flask==1.1.1
 requests==2.25.0
 Pillow==8.0.0

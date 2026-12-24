@@ -11,7 +11,7 @@ pip==23.2.1
 Mako==1.2.2
 
 # CVE-2023-23969 - Django SQL Injection - CVSS 7.5 HIGH
-Django==3.2.16
+Django==5.2.20
 
 # CVE-2022-34749 - Mistune ReDos - CVSS 7.5 HIGH
 mistune==0.8.4
