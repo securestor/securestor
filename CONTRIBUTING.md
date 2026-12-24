@@ -42,8 +42,15 @@ go test ./cmd/... ./internal/...
 cd frontend && npm ci && CI=true npx react-scripts test --watchAll=false
 ```
 
-Tests that need a database are skipped unless `TEST_DATABASE_URL` points to an
-**empty PostgreSQL database made for them**. Never point it at real data.
+Tests that need PostgreSQL are skipped unless `TEST_DATABASE_URL` is set. This runs
+them too, each package in a new database that is dropped afterwards:
+
+```bash
+export TEST_DATABASE_URL='postgres://user:password@localhost:5432/postgres?sslmode=disable'
+go test -exec "$PWD/scripts/with-test-database.sh" ./cmd/... ./internal/...
+```
+
+Use a PostgreSQL server made for tests, never one with real data.
 
 ## What a good change looks like
 

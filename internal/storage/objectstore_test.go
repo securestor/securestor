@@ -116,7 +116,7 @@ func TestMemStoreMeetsTheContract(t *testing.T) {
 	testObjectStoreContract(t, NewMemoryStore(), 1<<20)
 }
 
-// The S3 driver against a real S3 API. CI runs MinIO:
+// The S3 driver against a real S3 API. CI runs Versity S3 Gateway:
 //
 //	TEST_S3_ENDPOINT=http://localhost:9000 TEST_S3_BUCKET=securestor-test \
 //	AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... go test ./internal/storage -run S3

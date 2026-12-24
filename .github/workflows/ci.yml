@@ -58,31 +58,28 @@ jobs:
       - name: Install PostgreSQL client tools (backup tests)
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
-      # MinIO gives the S3 object-storage driver a real S3 API to test against
-      # (TEST_S3_ENDPOINT below). Pin the image by digest when updating it.
-      - name: Start MinIO
+      # Gives the S3 object-storage driver a real S3 API to test against
+      # (TEST_S3_ENDPOINT below); a bucket is a folder
+      - name: Start an S3 server
         run: |
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-            minio/minio:latest server /data
-          for i in $(seq 1 30); do curl -sf http://localhost:9000/minio/health/live && break; sleep 1; done
-          aws --endpoint-url http://localhost:9000 s3 mb s3://securestor-test
-        env:
-          AWS_ACCESS_KEY_ID: minioadmin
-          AWS_SECRET_ACCESS_KEY: minioadmin
-          AWS_DEFAULT_REGION: us-east-1
+          go install github.com/versity/versitygw/cmd/versitygw@v1.12.0
+          mkdir -p "$RUNNER_TEMP/s3/securestor-test"
+          ROOT_ACCESS_KEY=s3test ROOT_SECRET_KEY=s3test-secret \
+            nohup "$(go env GOPATH)/bin/versitygw" --port 127.0.0.1:9000 --health /health posix "$RUNNER_TEMP/s3" > "$RUNNER_TEMP/s3.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:9000/health && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/s3.log"; exit 1
 
       # TEST_DATABASE_URL turns on the integration tests (row-level security
       # isolation, bootstrap, audit chain, migrations, scan queue, leader
       # election) against the service above
       - name: Unit and integration tests
-        run: go test -race ./cmd/... ./internal/... ./k8s/...
+        run: go test -race -exec "$PWD/scripts/with-test-database.sh" ./cmd/... ./internal/... ./k8s/...
         env:
           TEST_DATABASE_URL: postgres://securestor:test123@localhost:5432/securestor_test?sslmode=disable
           TEST_S3_ENDPOINT: http://localhost:9000
           TEST_S3_BUCKET: securestor-test
-          AWS_ACCESS_KEY_ID: minioadmin
-          AWS_SECRET_ACCESS_KEY: minioadmin
+          AWS_ACCESS_KEY_ID: s3test
+          AWS_SECRET_ACCESS_KEY: s3test-secret
 
   frontend:
     name: Frontend
