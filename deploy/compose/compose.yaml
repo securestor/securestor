@@ -52,6 +52,11 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
     networks: [edge]
     logging: *logging
 

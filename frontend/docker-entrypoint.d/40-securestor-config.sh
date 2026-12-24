@@ -4,7 +4,7 @@
 # nginx image's entrypoint, before nginx starts.
 set -eu
 
-out=${SECURESTOR_CONFIG_OUT:-/usr/share/nginx/html/config.js}
+out=${SECURESTOR_CONFIG_OUT:-/tmp/nginx/config.js}
 
 # Allow only characters valid in host names and tenant slugs, so the values
 # cannot break out of the JavaScript string.
