@@ -7,22 +7,22 @@ import { MemoryRouter } from 'react-router-dom';
 import { FindingsPage } from './FindingsPage';
 import { findingsService } from '../../services/findingsService';
 
-const mockOpenArtifact = jest.fn();
+const mockOpenArtifact = vi.fn();
 
-jest.mock('../../../../hooks/useTranslation', () => ({
+vi.mock('../../../../hooks/useTranslation', () => ({
   useTranslation: () => ({
     t: (key, options) => (options && !options.defaultValue ? `${key} ${JSON.stringify(options)}` : key)
   })
 }));
-jest.mock('../../../../context/ToastContext', () => ({
-  useToast: () => ({ showError: jest.fn(), showSuccess: jest.fn() })
+vi.mock('../../../../context/ToastContext', () => ({
+  useToast: () => ({ showError: vi.fn(), showSuccess: vi.fn() })
 }));
-jest.mock('../../../../context/DashboardContext/useDashboard', () => ({
+vi.mock('../../../../context/DashboardContext/useDashboard', () => ({
   useDashboard: () => ({ openArtifact: mockOpenArtifact })
 }));
-jest.mock('../../services/findingsService', () => ({
-  ...jest.requireActual('../../services/findingsService'),
-  findingsService: { getFindings: jest.fn(), listWaivers: jest.fn(), createWaiver: jest.fn(), revokeWaiver: jest.fn() },
+vi.mock('../../services/findingsService', async () => ({
+  ...await vi.importActual('../../services/findingsService'),
+  findingsService: { getFindings: vi.fn(), listWaivers: vi.fn(), createWaiver: vi.fn(), revokeWaiver: vi.fn() },
 }));
 
 const page = {
@@ -46,7 +46,7 @@ const renderPage = (path = '/findings') => render(
 );
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   findingsService.getFindings.mockResolvedValue(page);
   findingsService.listWaivers.mockResolvedValue({ waivers: [] });
 });
@@ -113,7 +113,7 @@ describe('FindingsPage', () => {
   });
 
   it('lists and revokes waivers on the Waivers tab', async () => {
-    window.confirm = jest.fn(() => true);
+    window.confirm = vi.fn(() => true);
     findingsService.listWaivers.mockResolvedValue({
       waivers: [{
         id: 'w1', vulnerability_id: 'CVE-2026-1111', scope: 'repository', repository_name: 'npm-internal',

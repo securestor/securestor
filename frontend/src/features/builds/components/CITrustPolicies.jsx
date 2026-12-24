@@ -101,7 +101,6 @@ function PolicyForm({ policy, onSaved, onCancel }) {
           ({hints[0].claim}) to an exact name.
         </p>
         {form.rules.map((r, i) => (
-          // eslint-disable-next-line react/no-array-index-key
           <div key={i} className="mt-2 flex gap-2">
             <input className={input} aria-label={`Claim ${i + 1}`} value={r.claim} onChange={setRule(i, 'claim')} placeholder="claim" />
             <input className={input} aria-label={`Pattern ${i + 1}`} value={r.pattern} onChange={setRule(i, 'pattern')}
@@ -145,7 +144,6 @@ export function CITrustPolicies() {
   useEffect(() => { load(); }, [load]);
 
   const remove = async (p) => {
-    // eslint-disable-next-line no-alert
     if (!window.confirm(`Delete ${p.name}? Pipelines using it can no longer sign in, and its account ${p.service_username} is deactivated.`)) return;
     try {
       await buildsService.deletePolicy(p.id);

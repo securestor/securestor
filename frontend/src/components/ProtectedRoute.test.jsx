@@ -7,7 +7,7 @@ const answer = (status, body) => ({ ok: status < 400, status, json: async () => 
 
 test('an issued password must be changed before the application opens', async () => {
   let mustChange = true;
-  global.fetch = jest.fn(async (url, options = {}) => {
+  global.fetch = vi.fn(async (url, options = {}) => {
     if (url.endsWith('/api/auth/me')) return answer(200, { username: 'admin', must_change_password: mustChange });
     if (url.endsWith('/api/auth/change-password')) {
       if (JSON.parse(options.body).current_password !== 'given') return answer(400, { error: 'Current password is incorrect' });

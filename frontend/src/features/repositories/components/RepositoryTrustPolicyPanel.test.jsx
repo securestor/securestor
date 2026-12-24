@@ -6,18 +6,18 @@ import '@testing-library/jest-dom';
 import RepositoryTrustPolicyPanel from './RepositoryTrustPolicyPanel';
 import { trustPolicyService, toForm, toPayload, policyProblems } from '../utils/trustPolicy';
 
-const mockShowError = jest.fn();
-const mockShowSuccess = jest.fn();
+const mockShowError = vi.fn();
+const mockShowSuccess = vi.fn();
 
-jest.mock('../../../hooks/useTranslation', () => ({
+vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key, options) => (options ? `${key} ${JSON.stringify(options)}` : key) }),
 }));
-jest.mock('../../../context/ToastContext', () => ({
+vi.mock('../../../context/ToastContext', () => ({
   useToast: () => ({ showError: mockShowError, showSuccess: mockShowSuccess }),
 }));
-jest.mock('../utils/trustPolicy', () => {
-  const actual = jest.requireActual('../utils/trustPolicy');
-  return { ...actual, trustPolicyService: { get: jest.fn(), save: jest.fn(), verifier: jest.fn() } };
+vi.mock('../utils/trustPolicy', async () => {
+  const actual = await vi.importActual('../utils/trustPolicy');
+  return { ...actual, trustPolicyService: { get: vi.fn(), save: vi.fn(), verifier: vi.fn() } };
 });
 
 const PEM = '-----BEGIN PUBLIC KEY-----\nMFkw\n-----END PUBLIC KEY-----';
@@ -28,7 +28,7 @@ const stored = {
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   trustPolicyService.get.mockResolvedValue(stored);
   trustPolicyService.verifier.mockResolvedValue({ supported: true, version: 'v3.1.6', post_quantum: 'ML-DSA-65', min_version: '3.0.4' });
   trustPolicyService.save.mockImplementation((_id, p) => Promise.resolve(p));

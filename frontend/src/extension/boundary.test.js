@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'fs';
 import { dirname, join, relative, resolve, sep } from 'path';
 import { SCREEN_ACCESS } from '../features/access/screenAccess';
 import { SCREEN_ALIASES, SCREEN_ENTITLEMENTS } from '../features/licensing/screenEntitlements';
+import paid from 'paid-screens';
 import { paidScreen, signInForm } from './index';
 
 const src = resolve(__dirname, '..');
@@ -15,7 +16,7 @@ const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) =
 
 // Relative imports of a file, as paths below src/
 const imports = (file) => [
-  ...readFileSync(file, 'utf8').matchAll(/(?:from|import|import\(|require\(|jest\.mock\()\s*['"](\.[^'"]*)['"]/g),
+  ...readFileSync(file, 'utf8').matchAll(/(?:from|import|import\(|require\(|vi\.mock\()\s*['"](\.[^'"]*)['"]/g),
 ].map((m) => relative(src, resolve(dirname(file), m[1])).split(sep).join('/'));
 
 const inPaid = (path) => path === 'ee' || path.startsWith('ee/');
@@ -57,7 +58,7 @@ test('every paid screen, under each of its IDs, has an access rule in the core',
 });
 
 (hasPaid ? test : test.skip)('with src/ee, exactly the declared screens are there', () => {
-  const { screens } = require('../ee').default;
+  const { screens } = paid;
   expect(Object.keys(screens).sort()).toEqual([...paidIds].sort());
   expect(paidScreen('policy-editor').Component).toBeTruthy();
   expect(signInForm('saml')).toBeTruthy();

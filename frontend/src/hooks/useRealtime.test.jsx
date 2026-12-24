@@ -3,9 +3,9 @@ import { render } from '@testing-library/react';
 import { useArtifactUpdates } from './useRealtime';
 import realtimeService from '../services/realtimeService';
 
-jest.mock('../services/realtimeService', () => ({
+vi.mock('../services/realtimeService', () => ({
   __esModule: true,
-  default: { isConnected: false, subscribe: jest.fn(() => () => {}), connect: jest.fn() },
+  default: { isConnected: false, subscribe: vi.fn(() => () => {}), connect: vi.fn() },
 }));
 
 const Probe = ({ n }) => {

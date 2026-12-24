@@ -472,7 +472,7 @@ system's environment (part 5). The CLI looks for a token in this order:
 
 ```bash
 go test ./internal/promotion ./internal/ciauth ./internal/registry ./internal/middleware ./cmd/securestor-cli
-cd frontend && CI=true npx react-scripts test --watchAll=false src/features/lifecycles src/features/builds
+cd frontend && npm test -- src/features/lifecycles src/features/builds
 ```
 
 | Test | Covers |

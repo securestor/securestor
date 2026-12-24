@@ -198,7 +198,6 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
   const { product, releases = [] } = data;
 
   const handleDelete = async () => {
-    // eslint-disable-next-line no-alert
     if (!window.confirm(t('products.deleteConfirm', { name: product.name }))) return;
     try {
       await productsService.remove(product.id);
@@ -448,7 +447,6 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
   const { release, artifacts = [], decision } = data;
 
   const handleDelete = async () => {
-    // eslint-disable-next-line no-alert
     if (!window.confirm(t('products.release.deleteConfirm', { version: release.version }))) return;
     try {
       await productsService.removeRelease(productId, releaseId);

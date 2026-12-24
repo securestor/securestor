@@ -8,19 +8,19 @@ import PendingInvites from './components/PendingInvites';
 import GroupsPanel from './components/GroupsPanel';
 import RepositoryAccessPanel from '../repositories/components/RepositoryAccessPanel';
 
-const mockShowError = jest.fn();
-const mockShowSuccess = jest.fn();
-jest.mock('../../context/ToastContext', () => ({
+const mockShowError = vi.fn();
+const mockShowSuccess = vi.fn();
+vi.mock('../../context/ToastContext', () => ({
   useToast: () => ({ showError: mockShowError, showSuccess: mockShowSuccess }),
 }));
-jest.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
-jest.mock('./accessService', () => ({
+vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
+vi.mock('./accessService', () => ({
   accessService: {
-    groups: jest.fn(), createGroup: jest.fn(), renameGroup: jest.fn(), deleteGroup: jest.fn(),
-    groupMembers: jest.fn(), setGroupMembers: jest.fn(), searchUsers: jest.fn(),
-    repoPermissions: jest.fn(), setRepoPermissions: jest.fn(),
-    invites: jest.fn(), resendInvite: jest.fn(), cancelInvite: jest.fn(),
-    groupSettings: jest.fn(), setGroupSettings: jest.fn(),
+    groups: vi.fn(), createGroup: vi.fn(), renameGroup: vi.fn(), deleteGroup: vi.fn(),
+    groupMembers: vi.fn(), setGroupMembers: vi.fn(), searchUsers: vi.fn(),
+    repoPermissions: vi.fn(), setRepoPermissions: vi.fn(),
+    invites: vi.fn(), resendInvite: vi.fn(), cancelInvite: vi.fn(),
+    groupSettings: vi.fn(), setGroupSettings: vi.fn(),
   },
 }));
 
@@ -28,7 +28,7 @@ const future = new Date(Date.now() + 86400000).toISOString();
 const past = new Date(Date.now() - 86400000).toISOString();
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   accessService.groups.mockResolvedValue([
     { id: 'g-local', display_name: 'firmware-release', member_count: 2, source: 'local' },
     { id: 'g-scim', display_name: 'Engineering', member_count: 40, source: 'scim' },
@@ -72,7 +72,7 @@ describe('PendingInvites', () => {
       { id: 'i2', email: 'old@example.com', email_status: 'sent', expires_at: past, is_expired: true },
     ]);
     accessService.resendInvite.mockResolvedValue({});
-    const onMessage = jest.fn();
+    const onMessage = vi.fn();
     render(<PendingInvites onMessage={onMessage} />);
 
     expect(await screen.findByText(/Email is not configured/)).toBeInTheDocument();
@@ -87,7 +87,7 @@ describe('PendingInvites', () => {
   it('reports a resend the server refuses', async () => {
     accessService.invites.mockResolvedValue([{ id: 'i1', email: 'bob@example.com', email_status: 'failed', expires_at: future }]);
     accessService.resendInvite.mockRejectedValue(new Error('Email is not configured.'));
-    const onMessage = jest.fn();
+    const onMessage = vi.fn();
     render(<PendingInvites onMessage={onMessage} />);
     fireEvent.click(await screen.findByLabelText('Resend invitation to bob@example.com'));
     await waitFor(() => expect(onMessage).toHaveBeenCalledWith({ type: 'error', text: 'Email is not configured.' }));
@@ -97,7 +97,7 @@ describe('PendingInvites', () => {
 describe('GroupsPanel', () => {
   it('creates a group and keeps SCIM groups read-only', async () => {
     accessService.createGroup.mockResolvedValue({});
-    render(<GroupsPanel onMessage={jest.fn()} />);
+    render(<GroupsPanel onMessage={vi.fn()} />);
     expect(await screen.findByText('firmware-release')).toBeInTheDocument();
     expect(screen.getByLabelText('Rename firmware-release')).toBeInTheDocument();
     expect(screen.queryByLabelText('Rename Engineering')).not.toBeInTheDocument();
@@ -111,7 +111,7 @@ describe('GroupsPanel', () => {
   it('edits members of a local group', async () => {
     accessService.groupMembers.mockResolvedValue([{ user_id: 'u-bo', username: 'bo', email: 'bo@example.com' }]);
     accessService.setGroupMembers.mockResolvedValue({ member_count: 1 });
-    render(<GroupsPanel onMessage={jest.fn()} />);
+    render(<GroupsPanel onMessage={vi.fn()} />);
     fireEvent.click(await screen.findByLabelText('Members of firmware-release'));
     expect(await screen.findByText('bo@example.com')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Remove bo@example.com'));
@@ -135,7 +135,7 @@ describe('GroupsPanel with identity-provider groups', () => {
       { id: 'g-local', display_name: 'firmware-release', member_count: 2, source: 'local' },
       { id: 'g-sso', display_name: '6a1c-guid', member_count: 3, source: 'sso' },
     ]);
-    render(<GroupsPanel onMessage={jest.fn()} />);
+    render(<GroupsPanel onMessage={vi.fn()} />);
     expect(await screen.findByText(/come from your identity provider/)).toBeInTheDocument();
     expect(screen.queryByLabelText('New group')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Rename firmware-release')).not.toBeInTheDocument();

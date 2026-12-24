@@ -6,20 +6,20 @@ import { MainContent } from './MainContent';
 import { useDashboard } from '../../context/DashboardContext';
 import { currentUserAs, setTestUser } from '../../testUtils/currentUser';
 
-jest.mock('../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
-jest.mock('../../context/DashboardContext', () => ({ useDashboard: jest.fn() }));
-jest.mock('../../context/TenantContext', () => ({ useTenant: () => ({ tenantId: 't1', loading: false }) }));
-jest.mock('../../context/LicenseContext', () => ({ useLicense: () => ({ entitlements: null, loading: false }) }));
-jest.mock('../../features/licensing/screenEntitlements', () => ({
+vi.mock('../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock('../../context/DashboardContext', () => ({ useDashboard: vi.fn() }));
+vi.mock('../../context/TenantContext', () => ({ useTenant: () => ({ tenantId: 't1', loading: false }) }));
+vi.mock('../../context/LicenseContext', () => ({ useLicense: () => ({ entitlements: null, loading: false }) }));
+vi.mock('../../features/licensing/screenEntitlements', () => ({
   evaluateScreen: () => ({ visible: true, state: 'available' }),
   resolveScreen: (id) => id,
   showPreviewFeatures: () => true,
 }));
-jest.mock('../../components/AuditLogs', () => () => <p>audit logs screen</p>);
-jest.mock('../../components/UserManagementDashboard', () => () => <p>users screen</p>);
+vi.mock('../../components/AuditLogs', () => ({ default: () => <p>audit logs screen</p> }));
+vi.mock('../../components/UserManagementDashboard', () => ({ default: () => <p>users screen</p> }));
 
 const dashboard = (activeTab) => ({
-  activeTab, setActiveTab: jest.fn(), isSidebarOpen: true, setIsSidebarOpen: jest.fn(),
+  activeTab, setActiveTab: vi.fn(), isSidebarOpen: true, setIsSidebarOpen: vi.fn(),
 });
 
 // Groups start collapsed; open every one to see its screens

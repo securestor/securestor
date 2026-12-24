@@ -1,6 +1,6 @@
 import { RealtimeService } from './realtimeService';
 
-jest.mock('../constants/apiConfig', () => ({ getAPIBaseURL: () => 'https://registry.example.com' }));
+vi.mock('../constants/apiConfig', () => ({ getAPIBaseURL: () => 'https://registry.example.com' }));
 
 class FakeSocket {
   static instances = [];
@@ -22,10 +22,10 @@ const make = () => new RealtimeService({ WebSocketImpl: FakeSocket });
 beforeEach(() => {
   FakeSocket.instances = [];
   document.cookie = 'securestor_csrf=c1; path=/';
-  jest.useFakeTimers();
+  vi.useFakeTimers();
 });
 afterEach(() => {
-  jest.useRealTimers();
+  vi.useRealTimers();
   document.cookie = 'securestor_csrf=; path=/; max-age=0';
 });
 
@@ -40,8 +40,8 @@ describe('RealtimeService', () => {
 
   it('delivers events and reports the connection', () => {
     const rt = make();
-    const status = jest.fn();
-    const onUpload = jest.fn();
+    const status = vi.fn();
+    const onUpload = vi.fn();
     rt.subscribe('connection', status);
     rt.subscribe('artifact.uploaded', onUpload);
     const ws = FakeSocket.instances[0];
@@ -53,19 +53,19 @@ describe('RealtimeService', () => {
 
   it('retries with backoff through one timer, then gives up', () => {
     const rt = make();
-    const status = jest.fn();
+    const status = vi.fn();
     rt.subscribe('connection', status);
     FakeSocket.instances[0].fail();
     rt.subscribe('more', () => {}); // a subscription during the wait does not open another socket
     expect(FakeSocket.instances).toHaveLength(1);
 
     for (let attempt = 1; attempt <= 5; attempt++) {
-      jest.advanceTimersByTime(1000 * 2 ** (attempt - 1));
+      vi.advanceTimersByTime(1000 * 2 ** (attempt - 1));
       expect(FakeSocket.instances).toHaveLength(attempt + 1);
       FakeSocket.instances[attempt].fail();
     }
     expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed' }));
-    jest.advanceTimersByTime(30000);
+    vi.advanceTimersByTime(30000);
     rt.subscribe('later', () => {});
     expect(FakeSocket.instances).toHaveLength(6); // no new attempt within a minute of giving up
   });
@@ -81,7 +81,7 @@ describe('RealtimeService', () => {
     rt.subscribe('x', () => {});
     FakeSocket.instances[0].fail();
     rt.disconnect();
-    jest.advanceTimersByTime(60000);
+    vi.advanceTimersByTime(60000);
     expect(FakeSocket.instances).toHaveLength(1);
   });
 });

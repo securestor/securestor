@@ -5,16 +5,16 @@ import '@testing-library/jest-dom';
 import SSOConfiguration from './SSOConfiguration';
 import { signInForm } from '../../extension';
 
-jest.mock('../../context/LicenseContext', () => ({
+vi.mock('../../context/LicenseContext', () => ({
   useEntitlement: () => ({ loading: false, available: true, licensed: true, requiredPlan: 'Team' }),
 }));
-jest.mock('../../extension', () => ({ signInForm: jest.fn() }));
+vi.mock('../../extension', () => ({ signInForm: vi.fn() }));
 
 const saved = { provider_id: 'p-1', provider_name: 'Example IdP', provider_type: 'saml', protocol: 'saml', saml_entity_id: 'https://idp.test/e' };
 const originalFetch = global.fetch;
 
 const edit = async () => {
-  global.fetch = jest.fn(async (url) => ({
+  global.fetch = vi.fn(async (url) => ({
     ok: true, status: 200, json: async () => (/providers$/.test(url) ? [saved] : /roles/.test(url) ? { roles: [] } : saved),
   }));
   render(<SSOConfiguration />);

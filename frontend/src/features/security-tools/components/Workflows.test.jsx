@@ -8,7 +8,7 @@ import {
   toDefinition, validateDefinition,
 } from './workflowModel';
 
-jest.mock('../services/workflowService', () => {
+vi.mock('../services/workflowService', () => {
   class WorkflowAPIError extends Error {
     constructor(message, status, fields = []) {
       super(message);
@@ -22,35 +22,33 @@ jest.mock('../services/workflowService', () => {
     __esModule: true,
     WorkflowAPIError,
     default: {
-      scanners: jest.fn(),
-      catalog: jest.fn(),
-      run: jest.fn(),
-      runs: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-      get: jest.fn(),
-      remove: jest.fn(),
-      setEnabled: jest.fn(),
-      versions: jest.fn(),
-      statistics: jest.fn(),
-      dryRun: jest.fn(),
-      dryRunSaved: jest.fn(),
+      scanners: vi.fn(),
+      catalog: vi.fn(),
+      run: vi.fn(),
+      runs: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      get: vi.fn(),
+      remove: vi.fn(),
+      setEnabled: vi.fn(),
+      versions: vi.fn(),
+      statistics: vi.fn(),
+      dryRun: vi.fn(),
+      dryRunSaved: vi.fn(),
     },
   };
 });
-jest.mock('../../../services/api/repositoryAPI', () => ({
+vi.mock('../../../services/api/repositoryAPI', () => ({
   __esModule: true,
-  default: { listRepositories: jest.fn() },
+  default: { listRepositories: vi.fn() },
 }));
-jest.mock('../../../services/api/artifactAPI', () => ({
+vi.mock('../../../services/api/artifactAPI', () => ({
   __esModule: true,
-  default: { fetchArtifacts: jest.fn() },
+  default: { fetchArtifacts: vi.fn() },
 }));
-/* eslint-disable import/first */
 import workflowService, { WorkflowAPIError } from '../services/workflowService';
 import repositoryAPI from '../../../services/api/repositoryAPI';
 import artifactAPI from '../../../services/api/artifactAPI';
-/* eslint-enable import/first */
 
 const scanners = [
   { name: 'Firmware SBOM Scanner', supported_types: ['firmware'] },
@@ -84,7 +82,7 @@ const systemWorkflow = {
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   workflowService.scanners.mockResolvedValue(scanners);
   workflowService.catalog.mockResolvedValue({ scanners, vulnerabilityData: { available: true, built_at: '2026-12-19T04:00:00Z' } });
   repositoryAPI.listRepositories.mockResolvedValue({ repositories: [{ id: 'r1', name: 'firmware-releases' }] });
@@ -133,7 +131,7 @@ describe('workflow model', () => {
 
 describe('WorkflowsTab', () => {
   const renderTab = (props = {}) => {
-    const onRefresh = jest.fn().mockResolvedValue();
+    const onRefresh = vi.fn().mockResolvedValue();
     render(<WorkflowsTab workflows={[tenantWorkflow]} system={[systemWorkflow]} onRefresh={onRefresh} {...props} />);
     return onRefresh;
   };
@@ -281,7 +279,7 @@ describe('WorkflowsTab automation', () => {
     gates: { download: { mode: 'block', max_critical: 0 }, promotion: { mode: 'warn', require_current_version: true } },
   };
   const renderTab = () => {
-    const onRefresh = jest.fn().mockResolvedValue();
+    const onRefresh = vi.fn().mockResolvedValue();
     render(<WorkflowsTab workflows={[automated]} system={[systemWorkflow]} onRefresh={onRefresh} />);
   };
 
@@ -313,7 +311,7 @@ describe('WorkflowsTab automation', () => {
   });
 
   it('cannot run a disabled workflow', () => {
-    const onRefresh = jest.fn().mockResolvedValue();
+    const onRefresh = vi.fn().mockResolvedValue();
     render(<WorkflowsTab workflows={[{ ...automated, enabled: false }]} system={[]} onRefresh={onRefresh} />);
     expect(within(screen.getByRole('article', { name: 'Firmware release' })).getByRole('button', { name: 'Run now' })).toBeDisabled();
   });

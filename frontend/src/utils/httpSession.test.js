@@ -4,7 +4,7 @@ describe('httpSession', () => {
   let nativeFetch;
 
   beforeAll(() => {
-    nativeFetch = jest.fn(() => Promise.resolve({ ok: true }));
+    nativeFetch = vi.fn(() => Promise.resolve({ ok: true }));
     window.fetch = nativeFetch;
     installSessionTransport();
   });

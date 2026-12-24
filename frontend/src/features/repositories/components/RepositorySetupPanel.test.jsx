@@ -5,30 +5,30 @@ import '@testing-library/jest-dom';
 
 import RepositorySetupPanel from './RepositorySetupPanel';
 
-const mockSetActiveTab = jest.fn();
-const mockShowSuccess = jest.fn();
+const mockSetActiveTab = vi.fn();
+const mockShowSuccess = vi.fn();
 
-jest.mock('../../../hooks/useTranslation', () => ({
+vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key) => key }),
 }));
-jest.mock('../../../context/ToastContext', () => ({
-  useToast: () => ({ showSuccess: mockShowSuccess, showError: jest.fn() }),
+vi.mock('../../../context/ToastContext', () => ({
+  useToast: () => ({ showSuccess: mockShowSuccess, showError: vi.fn() }),
 }));
-jest.mock('../../../context/DashboardContext/useDashboard', () => ({
+vi.mock('../../../context/DashboardContext/useDashboard', () => ({
   useDashboard: () => ({ setActiveTab: mockSetActiveTab }),
 }));
-jest.mock('../../../constants/apiConfig', () => ({
+vi.mock('../../../constants/apiConfig', () => ({
   getAPIBaseURL: () => 'https://registry.example.com',
 }));
 
 beforeEach(() => {
-  jest.clearAllMocks();
-  Object.assign(navigator, { clipboard: { writeText: jest.fn().mockResolvedValue() } });
+  vi.clearAllMocks();
+  Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue() } });
 });
 
 describe('RepositorySetupPanel', () => {
   it('shows numbered, copyable commands for a Docker repository', async () => {
-    render(<RepositorySetupPanel repository={{ id: 'r1', name: 'containers', type: 'docker' }} onUpload={jest.fn()} />);
+    render(<RepositorySetupPanel repository={{ id: 'r1', name: 'containers', type: 'docker' }} onUpload={vi.fn()} />);
 
     expect(screen.getByText('setup.steps.login')).toBeInTheDocument();
     expect(screen.getByText(/docker push registry.example.com\/containers\/my-app:1.0.0/)).toBeInTheDocument();
@@ -38,7 +38,7 @@ describe('RepositorySetupPanel', () => {
   });
 
   it('links to API keys and to the browser upload', () => {
-    const onUpload = jest.fn();
+    const onUpload = vi.fn();
     render(<RepositorySetupPanel repository={{ id: 'r1', name: 'fw', type: 'firmware' }} onUpload={onUpload} />);
 
     userEvent.click(screen.getByText('setup.createKey'));
@@ -49,7 +49,7 @@ describe('RepositorySetupPanel', () => {
   });
 
   it('gives pull commands for a remote repository and no upload', () => {
-    render(<RepositorySetupPanel repository={{ id: 'r2', name: 'npmjs', type: 'npm', remote_url: 'https://registry.npmjs.org' }} onUpload={jest.fn()} />);
+    render(<RepositorySetupPanel repository={{ id: 'r2', name: 'npmjs', type: 'npm', remote_url: 'https://registry.npmjs.org' }} onUpload={vi.fn()} />);
     expect(screen.getByText('setup.proxyTitle')).toBeInTheDocument();
     expect(screen.getByText('setup.proxyIntro')).toBeInTheDocument();
     expect(screen.getByText('setup.steps.install')).toBeInTheDocument();

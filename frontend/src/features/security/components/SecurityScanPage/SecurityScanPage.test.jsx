@@ -4,10 +4,10 @@ import '@testing-library/jest-dom';
 import { SecurityScanPage, sinceOf } from './SecurityScanPage';
 import { api } from '../../../../services/api';
 
-jest.mock('../../../../services/api', () => ({ api: { get: jest.fn() } }));
-jest.mock('../../../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key, v) => (v ? `${key} ${Object.values(v).join(' ')}` : key) }) }));
-jest.mock('../../../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: jest.fn(), showError: jest.fn() }) }));
-jest.mock('../../../../context/DashboardContext/useDashboard', () => ({ useDashboard: () => ({ openArtifact: jest.fn() }) }));
+vi.mock('../../../../services/api', () => ({ api: { get: vi.fn() } }));
+vi.mock('../../../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key, v) => (v ? `${key} ${Object.values(v).join(' ')}` : key) }) }));
+vi.mock('../../../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }));
+vi.mock('../../../../context/DashboardContext/useDashboard', () => ({ useDashboard: () => ({ openArtifact: vi.fn() }) }));
 
 const scans = (n) => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, status: 'completed', scan_type: 'full', priority: 'normal', started_at: '2026-12-22T10:00:00Z' }));
 const lastQuery = () => new URLSearchParams(api.get.mock.calls[api.get.mock.calls.length - 1][0].split('?')[1]);

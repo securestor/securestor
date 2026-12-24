@@ -104,6 +104,6 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
-          CI=true npx react-scripts test --watchAll=false
-          # GitHub sets CI=true, which would turn lint warnings into errors
-          CI='' npx react-scripts build
+          npm run lint -- --quiet
+          npm test
+          npm run build

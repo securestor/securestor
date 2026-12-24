@@ -7,27 +7,27 @@ import TenantSettings, { changesFrom, ipv4InRange } from './TenantSettings';
 import { tenantAdminApi } from '../../services/tenantAdminApi';
 
 // Like the real hook, t is a new function on every render
-jest.mock('../../hooks/useTranslation', () => ({
+vi.mock('../../hooks/useTranslation', () => ({
   useTranslation: () => ({
     t: (key, opts) => (opts && opts.count !== undefined ? `${key}:${opts.count}` : opts && opts.ip ? `${key}:${opts.ip}` : key),
   }),
 }));
-const mockShowSuccess = jest.fn();
-const mockShowError = jest.fn();
-jest.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: mockShowError }) }));
-jest.mock('../../components/SMTPConfiguration', () => () => <div>smtp</div>);
-jest.mock('../../services/tenantAdminApi', () => ({
+const mockShowSuccess = vi.fn();
+const mockShowError = vi.fn();
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: mockShowError }) }));
+vi.mock('../../components/SMTPConfiguration', () => ({ default: () => <div>smtp</div> }));
+vi.mock('../../services/tenantAdminApi', () => ({
   tenantAdminApi: {
-    getSettings: jest.fn(),
-    patchSettings: jest.fn(),
-    getHistory: jest.fn(),
-    restoreSettings: jest.fn(),
-    getLifecycle: jest.fn(),
-    getMfaPolicy: jest.fn(),
-    setMfaPolicy: jest.fn(),
-    exportOwnData: jest.fn(),
+    getSettings: vi.fn(),
+    patchSettings: vi.fn(),
+    getHistory: vi.fn(),
+    restoreSettings: vi.fn(),
+    getLifecycle: vi.fn(),
+    getMfaPolicy: vi.fn(),
+    setMfaPolicy: vi.fn(),
+    exportOwnData: vi.fn(),
   },
-  downloadJson: jest.fn(),
+  downloadJson: vi.fn(),
 }));
 
 const schema = [
@@ -56,12 +56,12 @@ const doc = (values = {}, overridden = [], version = 3) => ({
 });
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   tenantAdminApi.getSettings.mockResolvedValue(doc());
   tenantAdminApi.getLifecycle.mockResolvedValue({ status: 'active' });
   tenantAdminApi.getMfaPolicy.mockResolvedValue({ policy: 'admins', effective: 'admins', minimum: 'off' });
   tenantAdminApi.getHistory.mockResolvedValue({ entries: [], nextBefore: null });
-  window.confirm = jest.fn(() => true);
+  window.confirm = vi.fn(() => true);
 });
 
 describe('helpers', () => {

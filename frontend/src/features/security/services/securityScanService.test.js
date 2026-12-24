@@ -1,6 +1,6 @@
 import { withArtifactInfo } from './securityScanService';
 
-jest.mock('../../../services/api', () => ({ api: { get: jest.fn() } }));
+vi.mock('../../../services/api', () => ({ api: { get: vi.fn() } }));
 
 describe('withArtifactInfo', () => {
   it('names a stored artifact from the joined metadata', () => {

@@ -39,7 +39,7 @@ The interface is at http://localhost:3000 and the API at http://localhost:8080.
 ```bash
 go vet ./cmd/... ./internal/...
 go test ./cmd/... ./internal/...
-cd frontend && npm ci && CI=true npx react-scripts test --watchAll=false
+cd frontend && npm ci && npm run lint -- --quiet && npm test
 ```
 
 Tests that need PostgreSQL are skipped unless `TEST_DATABASE_URL` is set. This runs

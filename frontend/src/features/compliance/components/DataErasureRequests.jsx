@@ -559,7 +559,6 @@ export function ErasureDrawer({ requestId, me, onClose, onChanged, onError }) {
           <h3 className={sectionTitle}>Audit trail</h3>
           <ol className="space-y-2 border-l border-gray-200 pl-4 dark:border-gray-700">
             {req.audit.map((a, i) => (
-              // eslint-disable-next-line react/no-array-index-key
               <li key={i} className="text-sm">
                 <span className="font-medium text-gray-900 dark:text-white">{AUDIT_LABELS[a.action] || a.action}</span>
                 <span className="text-gray-500"> · {a.actor || 'system'} · {when(a.at)}</span>

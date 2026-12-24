@@ -9,24 +9,24 @@ import repositoryAPI from '../../../services/api/repositoryAPI';
 const ME = { id: 'u-me', username: 'me' };
 const OTHER = { id: 'u-other', name: 'dana' };
 
-jest.mock('../../../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u-me', username: 'me' } }) }));
-const mockShowSuccess = jest.fn();
-const mockShowError = jest.fn();
-jest.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: mockShowError }) }));
-jest.mock('../../../services/api/complianceAPI', () => ({
+vi.mock('../../../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u-me', username: 'me' } }) }));
+const mockShowSuccess = vi.fn();
+const mockShowError = vi.fn();
+vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: mockShowError }) }));
+vi.mock('../../../services/api/complianceAPI', () => ({
   __esModule: true,
   default: {
-    getLegalHolds: jest.fn(),
-    getLegalHold: jest.fn(),
-    createLegalHold: jest.fn(),
-    updateLegalHold: jest.fn(),
-    requestLegalHoldRelease: jest.fn(),
-    confirmLegalHoldRelease: jest.fn(),
-    cancelLegalHoldRelease: jest.fn(),
+    getLegalHolds: vi.fn(),
+    getLegalHold: vi.fn(),
+    createLegalHold: vi.fn(),
+    updateLegalHold: vi.fn(),
+    requestLegalHoldRelease: vi.fn(),
+    confirmLegalHoldRelease: vi.fn(),
+    cancelLegalHoldRelease: vi.fn(),
   },
 }));
-jest.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: jest.fn() } }));
-jest.mock('../../../services/api/artifactAPI', () => ({ __esModule: true, default: { listArtifacts: jest.fn() } }));
+vi.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: vi.fn() } }));
+vi.mock('../../../services/api/artifactAPI', () => ({ __esModule: true, default: { listArtifacts: vi.fn() } }));
 
 const hold = (over = {}) => ({
   hold_id: 'h1', case_number: 'CV-1', case_name: 'Acme v. Us', reason: 'Litigation', scope_type: 'repository',
@@ -38,7 +38,7 @@ const hold = (over = {}) => ({
 });
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   repositoryAPI.listRepositories.mockResolvedValue({ repositories: [{ id: 'r1', name: 'containers' }] });
 });
 

@@ -7,15 +7,15 @@ import CacheManagement from './CacheManagement';
 import { api } from '../../services/api';
 import { useCurrentUser } from '../../hooks/useCurrentUser';
 
-jest.mock('../../hooks/useTranslation', () => ({
+vi.mock('../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key) => key }),
 }));
-jest.mock('../../hooks/useCurrentUser', () => ({ useCurrentUser: jest.fn() }));
-jest.mock('../../services/api', () => ({
+vi.mock('../../hooks/useCurrentUser', () => ({ useCurrentUser: vi.fn() }));
+vi.mock('../../services/api', () => ({
   api: {
-    get: jest.fn(),
-    post: jest.fn(),
-    delete: jest.fn(),
+    get: vi.fn(),
+    post: vi.fn(),
+    delete: vi.fn(),
     getCurrentTenantSlug: () => 'acme',
     getCurrentTenantId: () => null,
     baseURL: '/api/v1',
@@ -44,9 +44,9 @@ const mockApi = ({ withStore = false, totalPages = 1 } = {}) => {
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
-  window.confirm = jest.fn(() => true);
-  window.alert = jest.fn();
+  vi.clearAllMocks();
+  window.confirm = vi.fn(() => true);
+  window.alert = vi.fn();
 });
 
 describe('CacheManagement', () => {
@@ -108,7 +108,7 @@ describe('CacheManagement', () => {
   });
 
   it('refreshes the list while a scan is in progress', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       useCurrentUser.mockReturnValue({ isSuperAdmin: false });
       let status = 'scanning';
@@ -125,10 +125,10 @@ describe('CacheManagement', () => {
       expect(await screen.findByText('status.scanning')).toBeInTheDocument();
 
       status = 'completed';
-      await act(async () => { jest.advanceTimersByTime(5000); });
+      await act(async () => { vi.advanceTimersByTime(5000); });
       expect(await screen.findByText('status.completed')).toBeInTheDocument();
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 

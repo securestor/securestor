@@ -13,31 +13,31 @@ import { api } from '../../../services/api';
 import { securityScanService } from '../../security/services/securityScanService';
 import { findingsService } from '../../security/services/findingsService';
 
-jest.mock('../../../hooks/useTranslation', () => ({
+vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({
     t: (key, options) => (options && !options.defaultValue ? `${key} ${JSON.stringify(options)}` : key)
   })
 }));
-jest.mock('../../../context/ToastContext', () => ({
-  useToast: () => ({ showError: jest.fn(), showSuccess: jest.fn() })
+vi.mock('../../../context/ToastContext', () => ({
+  useToast: () => ({ showError: vi.fn(), showSuccess: vi.fn() })
 }));
-jest.mock('../../../hooks/useRealtime', () => ({ useScanUpdates: jest.fn() }));
-jest.mock('../../../services/api/artifactAPI', () => ({ __esModule: true, default: { getArtifact: jest.fn() } }));
-jest.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: jest.fn() } }));
-jest.mock('../../../services/api/repositoryArtifactsAPI', () => ({
+vi.mock('../../../hooks/useRealtime', () => ({ useScanUpdates: vi.fn() }));
+vi.mock('../../../services/api/artifactAPI', () => ({ __esModule: true, default: { getArtifact: vi.fn() } }));
+vi.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: vi.fn() } }));
+vi.mock('../../../services/api/repositoryArtifactsAPI', () => ({
   __esModule: true,
-  default: { downloadArtifact: jest.fn(), scanArtifact: jest.fn() }
+  default: { downloadArtifact: vi.fn(), scanArtifact: vi.fn() }
 }));
-jest.mock('../../../services/api', () => ({ api: { get: jest.fn() } }));
-jest.mock('../../security/services/securityScanService', () => ({
-  securityScanService: { getScanDetails: jest.fn() }
+vi.mock('../../../services/api', () => ({ api: { get: vi.fn() } }));
+vi.mock('../../security/services/securityScanService', () => ({
+  securityScanService: { getScanDetails: vi.fn() }
 }));
-jest.mock('../../security/services/findingsService', () => ({
-  ...jest.requireActual('../../security/services/findingsService'),
-  findingsService: { listWaivers: jest.fn(), createWaiver: jest.fn(), revokeWaiver: jest.fn() },
+vi.mock('../../security/services/findingsService', async () => ({
+  ...await vi.importActual('../../security/services/findingsService'),
+  findingsService: { listWaivers: vi.fn(), createWaiver: vi.fn(), revokeWaiver: vi.fn() },
 }));
-jest.mock('./VulnerabilityReportModal', () => () => null);
-jest.mock('./ArtifactSBOMPanel', () => ({ __esModule: true, default: () => null, supportsSBOM: () => false }));
+vi.mock('./VulnerabilityReportModal', () => ({ default: () => null }));
+vi.mock('./ArtifactSBOMPanel', () => ({ __esModule: true, default: () => null, supportsSBOM: () => false }));
 
 const artifact = {
   id: 'a1', name: 'payments-api', version: '2.3.1', type: 'docker',
@@ -81,7 +81,7 @@ const renderAt = (path) => render(
 );
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   artifactAPI.getArtifact.mockResolvedValue(artifact);
   repositoryAPI.listRepositories.mockResolvedValue({ repositories: [{ id: 'r1', name: 'docker-prod' }] });
   api.get.mockResolvedValue({ scans, total: 2 });

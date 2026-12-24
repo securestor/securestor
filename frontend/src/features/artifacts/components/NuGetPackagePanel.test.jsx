@@ -5,7 +5,7 @@ import '@testing-library/jest-dom';
 import NuGetPackagePanel, { groupDependencies, isNuGetArtifact } from './NuGetPackagePanel';
 import ArtifactDetailsPanel from './ArtifactDetailsPanel';
 
-jest.mock('../../../hooks/useTranslation', () => ({
+vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key) => key })
 }));
 

@@ -8,19 +8,9 @@
 //   screens:     { [screen ID]: { Component, className? } }
 //   signInForms: { [protocol]: Component }   settings in the sign-in provider dialog
 
-const loadPaid = () => {
-  if (process.env.NODE_ENV === 'test') {
-    // Jest has no require.context; webpack leaves this branch out
-    const { existsSync } = require('fs');
-    const { join } = require('path');
-    return existsSync(join(__dirname, '..', 'ee', 'index.js')) ? require('../ee').default : {};
-  }
-  // Unlike an import, this also builds when src/ee does not exist
-  const found = require.context('..', true, /^\.\/ee\/index\.js$/);
-  return found.keys().length ? found('./ee/index.js').default : {};
-};
+import paid from 'paid-screens'; // src/ee, or none.js without it (see paidEntry.js)
 
-const { screens = {}, signInForms = {} } = loadPaid();
+const { screens = {}, signInForms = {} } = paid;
 
 export const paidScreen = (screenId) => (Object.hasOwn(screens, screenId) ? screens[screenId] : null);
 

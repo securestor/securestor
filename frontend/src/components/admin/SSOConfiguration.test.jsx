@@ -5,7 +5,7 @@ import '@testing-library/jest-dom';
 import SSOConfiguration, { BUILT_IN_ROLES, currentRole } from './SSOConfiguration';
 
 // SAML is a paid feature; these tests cover the form, with SAML licensed.
-jest.mock('../../context/LicenseContext', () => ({
+vi.mock('../../context/LicenseContext', () => ({
   useEntitlement: () => ({ loading: false, available: true, licensed: true, requiredPlan: null }),
 }));
 
@@ -21,7 +21,7 @@ const ROLES = { roles: [{ name: 'developer', display_name: 'Developer' }, { name
 
 // Answers role requests itself and hands the rest to the test's fetch mock.
 const withRoles = (mock) => {
-  global.fetch = jest.fn((url, ...rest) => (String(url).startsWith('/api/v1/roles')
+  global.fetch = vi.fn((url, ...rest) => (String(url).startsWith('/api/v1/roles')
     ? Promise.resolve(response(200, ROLES)) : mock(url, ...rest)));
   return mock;
 };
@@ -32,7 +32,7 @@ describe('SSOConfiguration', () => {
   beforeEach(() => {
     localStorage.setItem('user', JSON.stringify({ tenant_id: 'tenant-1' }));
     localStorage.setItem('token', 'session-token');
-    api = withRoles(jest.fn()
+    api = withRoles(vi.fn()
       .mockResolvedValueOnce(response(200, []))
       .mockResolvedValueOnce(response(201, {
         provider_id: 'provider-1',
@@ -84,7 +84,7 @@ describe('SSOConfiguration', () => {
   });
 
   it('loads the saved configuration when editing a provider', async () => {
-    api = withRoles(jest.fn()
+    api = withRoles(vi.fn()
       .mockResolvedValueOnce(response(200, [{
         provider_id: 'provider-1',
         provider_name: 'Example Identity',

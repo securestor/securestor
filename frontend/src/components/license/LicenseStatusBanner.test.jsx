@@ -5,7 +5,7 @@ import { LicenseStatusBanner } from './LicenseStatusBanner';
 import { ViewOnlyBanner } from './UpgradeNotice';
 import { useLicense } from '../../context/LicenseContext';
 
-jest.mock('../../context/LicenseContext', () => ({ useLicense: jest.fn() }));
+vi.mock('../../context/LicenseContext', () => ({ useLicense: vi.fn() }));
 
 const show = (entitlements) => {
   useLicense.mockReturnValue({ entitlements: { community: false, status: 'read_only', read_only: true, days_until_expiry: 0, ...entitlements } });

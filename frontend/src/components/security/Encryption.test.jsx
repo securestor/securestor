@@ -3,9 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { api } from '../../services/api';
 import { EncryptionPolicyManagement } from './EncryptionPolicyManagement';
 
-jest.mock('../../services/api', () => ({ api: { get: jest.fn(), post: jest.fn() } }));
-jest.mock('../../context/ToastContext', () => {
-  const toast = { showSuccess: jest.fn(), showError: jest.fn() };
+vi.mock('../../services/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../../context/ToastContext', () => {
+  const toast = { showSuccess: vi.fn(), showError: vi.fn() };
   return { useToast: () => toast };
 });
 

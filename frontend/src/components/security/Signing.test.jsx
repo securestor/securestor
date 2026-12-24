@@ -7,18 +7,18 @@ import ArtifactSigningManagement from './ArtifactSigningManagement';
 import ArtifactSignaturePanel, { showSignatureBadge } from '../../features/artifacts/components/ArtifactSignaturePanel';
 import * as signing from '../../services/api/signingAPI';
 
-const mockNavigate = jest.fn();
-jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }));
-const mockOpenArtifact = jest.fn();
-jest.mock('../../context/DashboardContext', () => ({ useDashboard: () => ({ openArtifact: mockOpenArtifact }) }));
-const mockShowSuccess = jest.fn();
-jest.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: jest.fn() }) }));
-jest.mock('../../hooks/useTranslation', () => ({
+const mockNavigate = vi.fn();
+vi.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }));
+const mockOpenArtifact = vi.fn();
+vi.mock('../../context/DashboardContext', () => ({ useDashboard: () => ({ openArtifact: mockOpenArtifact }) }));
+const mockShowSuccess = vi.fn();
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: vi.fn() }) }));
+vi.mock('../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key, opts) => (opts && opts.message !== undefined ? `${key}|${opts.message}` : key) }),
 }));
-jest.mock('../../services/api/signingAPI', () => {
-  const actual = jest.requireActual('../../services/api/signingAPI');
-  return { ...actual, getSigningOverview: jest.fn(), attachSignature: jest.fn(), verifyArtifactSignature: jest.fn() };
+vi.mock('../../services/api/signingAPI', async () => {
+  const actual = await vi.importActual('../../services/api/signingAPI');
+  return { ...actual, getSigningOverview: vi.fn(), attachSignature: vi.fn(), verifyArtifactSignature: vi.fn() };
 });
 
 const overview = {
@@ -34,7 +34,7 @@ const overview = {
   ],
 };
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => vi.clearAllMocks());
 
 test('the signing page shows totals, what needs attention, and links instead of asking for IDs', async () => {
   signing.getSigningOverview.mockResolvedValue(overview);
@@ -83,7 +83,7 @@ test('showSignatureBadge', () => {
 test('the artifact panel attaches a bundle and starts verification', async () => {
   signing.attachSignature.mockResolvedValue({});
   signing.verifyArtifactSignature.mockResolvedValue({ scan_id: 's1' });
-  const onChanged = jest.fn();
+  const onChanged = vi.fn();
   render(<ArtifactSignaturePanel artifact={artifact} repositoryName="firmware" state={state} onChanged={onChanged} />);
   expect(screen.getByText('signature mismatch')).toBeInTheDocument();
   expect(screen.getByText('versionPage.signature.required')).toBeInTheDocument();
@@ -97,7 +97,7 @@ test('the artifact panel attaches a bundle and starts verification', async () =>
 });
 
 test('the artifact panel explains bad input and a forbidden role', async () => {
-  render(<ArtifactSignaturePanel artifact={artifact} repositoryName="firmware" state={state} onChanged={jest.fn()} />);
+  render(<ArtifactSignaturePanel artifact={artifact} repositoryName="firmware" state={state} onChanged={vi.fn()} />);
   userEvent.click(screen.getByRole('button', { name: 'versionPage.signature.attach' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('versionPage.signature.errors.nothingChosen');
 
@@ -113,7 +113,7 @@ test('the artifact panel explains bad input and a forbidden role', async () => {
 });
 
 test('container images point to registry signing', () => {
-  render(<ArtifactSignaturePanel artifact={artifact} state={{ ...state, signs_blob: false }} onChanged={jest.fn()} />);
+  render(<ArtifactSignaturePanel artifact={artifact} state={{ ...state, signs_blob: false }} onChanged={vi.fn()} />);
   expect(screen.getByText('versionPage.signature.registry')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'versionPage.signature.attach' })).not.toBeInTheDocument();
 });

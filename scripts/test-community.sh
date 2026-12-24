@@ -28,10 +28,9 @@ if [ "${1:-}" = screens ]; then
   fi
   cd frontend
   ln -s "$modules" node_modules
-  # CI would turn lint warnings into errors; this checks that it builds
-  CI='' DISABLE_ESLINT_PLUGIN=true GENERATE_SOURCEMAP=false npx react-scripts build &
+  npm run build &
   build=$!
-  CI=true npx react-scripts test --watchAll=false --maxWorkers="${WORKERS:-50%}" || { wait "$build"; exit 1; }
+  npm test -- --maxWorkers="${WORKERS:-50%}" || { wait "$build"; exit 1; }
   wait "$build"
   echo "Community screens: ok"
   exit

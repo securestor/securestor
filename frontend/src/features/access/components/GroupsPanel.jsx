@@ -269,7 +269,6 @@ const GroupsPanel = ({ onMessage }) => {
                     <>
                       <button type="button"
                         onClick={() => {
-                          // eslint-disable-next-line no-alert
                           if (window.confirm(`Delete ${g.display_name}? Repository access granted to the group is removed too.`)) {
                             run(() => accessService.deleteGroup(g.id), `Group ${g.display_name} deleted.`);
                             if (open?.id === g.id) setOpen(null);

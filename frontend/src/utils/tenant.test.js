@@ -1,11 +1,8 @@
 // CONFIG is read when the module loads, so each case loads it afresh.
 const load = (runtime) => {
   window.__SECURESTOR_CONFIG__ = runtime;
-  let mod;
-  jest.isolateModules(() => {
-    mod = require('./tenant');
-  });
-  return mod;
+  vi.resetModules();
+  return import('./tenant');
 };
 
 afterEach(() => {
@@ -13,8 +10,8 @@ afterEach(() => {
 });
 
 describe('extractTenantFromSubdomain', () => {
-  test('without a base domain, keeps the localhost and three-label behaviour', () => {
-    const { extractTenantFromSubdomain } = load(undefined);
+  test('without a base domain, keeps the localhost and three-label behaviour', async () => {
+    const { extractTenantFromSubdomain } = await load(undefined);
     expect(extractTenantFromSubdomain('localhost')).toBeNull();
     expect(extractTenantFromSubdomain('alpha.localhost')).toBe('alpha');
     expect(extractTenantFromSubdomain('alpha.securestor.io')).toBe('alpha');
@@ -22,8 +19,8 @@ describe('extractTenantFromSubdomain', () => {
     expect(extractTenantFromSubdomain('127.0.0.1')).toBeNull();
   });
 
-  test('with a base domain, only a label directly under it is a tenant', () => {
-    const { extractTenantFromSubdomain } = load({ baseDomain: 'artifacts.acme.com' });
+  test('with a base domain, only a label directly under it is a tenant', async () => {
+    const { extractTenantFromSubdomain } = await load({ baseDomain: 'artifacts.acme.com' });
     expect(extractTenantFromSubdomain('artifacts.acme.com')).toBeNull();
     expect(extractTenantFromSubdomain('ARTIFACTS.acme.com:443')).toBeNull();
     expect(extractTenantFromSubdomain('alpha.artifacts.acme.com')).toBe('alpha');
@@ -34,8 +31,8 @@ describe('extractTenantFromSubdomain', () => {
 });
 
 describe('getCurrentTenant', () => {
-  test('a single-tenant host uses the configured default tenant', () => {
-    const { getCurrentTenant } = load({ baseDomain: 'artifacts.acme.com', defaultTenant: 'acme' });
+  test('a single-tenant host uses the configured default tenant', async () => {
+    const { getCurrentTenant } = await load({ baseDomain: 'artifacts.acme.com', defaultTenant: 'acme' });
     // jsdom serves the test page from localhost, which is not under the base domain
     expect(getCurrentTenant()).toBe('acme');
   });

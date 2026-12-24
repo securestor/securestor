@@ -8,14 +8,14 @@ import { CreateRepositoryModal } from './CreateRepositoryModal';
 import RepositoryAPI from '../../services/api/repositoryAPI';
 import { api } from '../../services/api';
 
-jest.mock('../../hooks/useTranslation', () => ({
+vi.mock('../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key) => key }),
 }));
-jest.mock('../../context/ToastContext', () => ({
-  useToast: () => ({ showError: jest.fn() }),
+vi.mock('../../context/ToastContext', () => ({
+  useToast: () => ({ showError: vi.fn() }),
 }));
-jest.mock('../../services/api/repositoryAPI', () => ({ __esModule: true, default: { createRepository: jest.fn() } }));
-jest.mock('../../services/api', () => ({ api: { get: jest.fn() } }));
+vi.mock('../../services/api/repositoryAPI', () => ({ __esModule: true, default: { createRepository: vi.fn() } }));
+vi.mock('../../services/api', () => ({ api: { get: vi.fn() } }));
 
 let location;
 const LocationProbe = () => {
@@ -26,13 +26,13 @@ const LocationProbe = () => {
 const renderWizard = (props = {}) => render(
   <MemoryRouter initialEntries={['/repositories']}>
     <Routes>
-      <Route path="*" element={<><CreateRepositoryModal isOpen onClose={jest.fn()} {...props} /><LocationProbe /></>} />
+      <Route path="*" element={<><CreateRepositoryModal isOpen onClose={vi.fn()} {...props} /><LocationProbe /></>} />
     </Routes>
   </MemoryRouter>
 );
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   api.get.mockResolvedValue({
     types: [
       { value: 'docker', label: 'Docker', description: 'Container images', category: 'containers' },
@@ -51,7 +51,7 @@ describe('CreateRepositoryModal', () => {
   });
 
   it('walks format → name and storage → review, then opens the repository on Set me up', async () => {
-    const onSubmit = jest.fn();
+    const onSubmit = vi.fn();
     renderWizard({ onSubmit });
 
     userEvent.click(screen.getByText('create.wizard.next'));
