@@ -35,7 +35,8 @@ COPY . .
 
 # Build the application, without the source maps that would publish its source
 ENV GENERATE_SOURCEMAP=false
-RUN npm run build
+# (readable for the user nginx runs as, whatever the modes of the checkout)
+RUN npm run build && chmod -R a+rX build
 
 # Stage 2: Serve with nginx
 FROM nginx:alpine
@@ -43,16 +44,26 @@ FROM nginx:alpine
 # Copy custom nginx configuration as a template; the official nginx entrypoint
 # substitutes ${API_UPSTREAM} at container start (other $vars are left intact).
 ENV API_UPSTREAM=http://api:8080
+ENV NGINX_ENVSUBST_OUTPUT_DIR=/tmp/nginx/conf.d
+COPY nginx/nginx.conf /etc/nginx/nginx.conf
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
-COPY docker-entrypoint.d/40-securestor-config.sh /docker-entrypoint.d/40-securestor-config.sh
+COPY docker-entrypoint.d/ /docker-entrypoint.d/
+RUN rm -f /etc/nginx/conf.d/default.conf && chmod -R a+rX /etc/nginx && chmod 755 /docker-entrypoint.d /docker-entrypoint.d/*.sh
 
 # Copy built assets from builder stage
 COPY --from=builder /app/build /usr/share/nginx/html
 
+# Run as the image's nginx user, by number so that Kubernetes can check it is
+# not root. nginx writes only to /tmp, so the rest can be read-only.
+USER 101:101
+
+# Stop the build if nginx would not start with this configuration
+RUN /docker-entrypoint.sh nginx -t && rm -rf /tmp/nginx
+
 # Add healthcheck
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget --quiet --tries=1 --spider http://localhost:3000/ || exit 1
+  CMD wget --quiet --tries=1 --spider http://127.0.0.1:3000/health || exit 1
 
 # Expose port
 EXPOSE 3000
