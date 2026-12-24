@@ -246,7 +246,9 @@
       "back": "Back",
       "next": "Next"
     },
-    "remoteUrlHint": "Packages are fetched from this public registry through SecureStor, which caches them, checks their integrity and applies your download policy. Private mirrors and upstream credentials are not supported yet."
+    "remoteUrlHint": "Packages are fetched from this public registry through SecureStor, which caches them, checks their integrity and applies your download policy. Private mirrors and upstream credentials are not supported yet.",
+    "testConnection": "Test connection",
+    "testingConnection": "Testing…"
   },
   "validation": {
     "repositoryNameRequired": "Repository name is required",

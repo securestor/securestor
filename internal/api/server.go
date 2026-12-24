@@ -148,7 +148,6 @@ type Server struct {
 	tenantResolver             *tenant.TenantResolver
 	tmkService                 *encrypt.TMKService
 	encryptionService          *encrypt.EncryptionService
-	rewrapService              *encrypt.RewrapService
 	encryptedBackupService     *service.EncryptedBackupService
 	healthChecker              *health.HealthChecker
 	nodeMonitor                *replicate.ReplicationService
@@ -276,7 +275,6 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 		tenantResolver:             id.tenantResolver,
 		tmkService:                 p.tmkService,
 		encryptionService:          p.encryptionService,
-		rewrapService:              p.rewrapService,
 		encryptedBackupService:     p.encryptedBackupService,
 
 		healthChecker:   p.healthChecker,
@@ -533,7 +531,7 @@ func (s *Server) setupRoutes() {
 		slog.Warn("remote proxy handler unavailable; proxy routes not registered", "component", "proxy")
 	}
 
-	// Register Encryption Admin routes (TMK, DEK rewrap, encrypted backups)
+	// Register Encryption Admin routes (status, encrypted backups)
 	if s.encryptionAdminHandler != nil {
 		encryptionGroup := apiV1.Group("/encryption")
 		s.encryptionAdminHandler.RegisterRoutes(encryptionGroup)

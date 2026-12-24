@@ -257,3 +257,45 @@ func TestAccountMustChangeIssuedPassword(t *testing.T) {
 		}
 	}
 }
+
+func TestPeopleChangeOnlyTheirOwnName(t *testing.T) {
+	f := newRemovalFixture(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	g := r.Group("/api/auth", func(c *gin.Context) { c.Set("user_id", f.user); c.Set("tenant_id", f.tenant) })
+	handlers.NewAuthBasicHandler(service.NewUserManagementService(f.db, nil), nil, nil, nil, nil, nil).RegisterProtectedRoutes(g)
+	put := func(body string) int {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, "/api/auth/me", strings.NewReader(body))
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := put(`{"first_name":" Ada ","display_name":"Ada L.","email":"other@example.test","is_super_admin":true,"is_active":false}`); code != 200 {
+		t.Fatalf("update: %d", code)
+	}
+	var first, display, email string
+	var active, super bool
+	f.scan(&first, `SELECT first_name FROM users WHERE user_id = $1`, f.user)
+	f.scan(&display, `SELECT display_name FROM users WHERE user_id = $1`, f.user)
+	f.scan(&email, `SELECT email FROM users WHERE user_id = $1`, f.user)
+	f.scan(&active, `SELECT is_active FROM users WHERE user_id = $1`, f.user)
+	f.scan(&super, `SELECT is_super_admin FROM users WHERE user_id = $1`, f.user)
+	if first != "Ada" || display != "Ada L." || email == "other@example.test" || !active || super {
+		t.Errorf("%q %q %q %v %v", first, display, email, active, super)
+	}
+	if code := put(`{"first_name":"` + strings.Repeat("x", 101) + `"}`); code != 400 {
+		t.Errorf("long name: %d", code)
+	}
+}
+
+func TestEncryptionStatusCountsFiles(t *testing.T) {
+	f := newRemovalFixture(t)
+	svc := service.NewEncryptedBackupService(f.db, 30)
+	total, encrypted, err := svc.EncryptedFiles(f.ctx)
+	if err != nil || encrypted > total {
+		t.Errorf("%d %d %v", total, encrypted, err)
+	}
+	if list, err := svc.ListBackups(); err != nil || list == nil || len(list) != 0 {
+		t.Errorf("without a backup directory: %v %v", list, err)
+	}
+}

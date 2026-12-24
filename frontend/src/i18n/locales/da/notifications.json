@@ -14,6 +14,7 @@
     "downloads": "Blokerede downloads",
     "audit": "Revisionslogens integritet",
     "account": "Din konto",
+    "retention": "Dataopbevaring",
     "promotions": "Promoveringer til godkendelse"
   },
   "categoryHints": {
@@ -22,7 +23,8 @@
     "signatures": "En signatur kan ikke verificeres, kunne ikke kontrolleres eller mangler, hvor repositoriet kræver en.",
     "downloads": "Downloadpolitikken afviste en artefakt.",
     "audit": "Revisionsloggen bestod ikke integritetskontrollen.",
-    "account": "Ændringer af din egen konto, fx en ny adgangskode eller API-nøgle."
+    "account": "Ændringer af din egen konto, fx en ny adgangskode eller API-nøgle.",
+    "retention": "En planlagt opbevaringsregel slettede versioner eller mislykkedes."
   },
   "severities": {
     "info": "Info",

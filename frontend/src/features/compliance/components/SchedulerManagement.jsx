@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Bell, CheckCircle, Clock, Play, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle, Clock, Play, RefreshCw, Trash2 } from 'lucide-react';
 import complianceAPI from '../../../services/api/complianceAPI';
 
 // The jobs the server runs (internal/scheduler/compliance_scheduler.go).
@@ -11,10 +11,6 @@ const JOBS = {
   erasure: {
     name: 'Data erasure', icon: Trash2, tone: 'text-red-600',
     description: 'Runs approved erasure requests whose scheduled time has come.',
-  },
-  notifications: {
-    name: 'Retention notifications', icon: Bell, tone: 'text-purple-600',
-    description: 'Sends the retention notifications that are waiting, including those that failed before.',
   },
 };
 

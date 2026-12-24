@@ -55,7 +55,6 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	blobStorage := p.blobStorage
 	tmkService := p.tmkService
 	encryptionService := p.encryptionService
-	rewrapService := p.rewrapService
 	encryptedBackupService := p.encryptedBackupService
 	scannerManager := sc.scannerManager
 	scanService := sc.scanService
@@ -86,12 +85,8 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		slog.Warn("remote proxy handler not initialized; the scanner manager is missing", "component", "proxy")
 	}
 
-	// Initialize encryption admin handler for TMK rotation, DEK rewrap, encrypted backups
-	encryptionAdminHandler := handlers.NewEncryptionAdminHandler(
-		tmkService,
-		rewrapService,
-		encryptedBackupService,
-	)
+	// Initialize encryption admin handler (status, encrypted backups)
+	encryptionAdminHandler := handlers.NewEncryptionAdminHandler(cfg.EncryptionMode, encryptedBackupService)
 	slog.Debug("encryption admin handler initialized")
 
 	// Installed scanners, how often scans used them, and the settings in use

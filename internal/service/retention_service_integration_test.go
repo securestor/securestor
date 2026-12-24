@@ -102,7 +102,7 @@ func TestRetentionServiceTenantScope(t *testing.T) {
 	db := retentionTestDB(t)
 	ctx := context.Background()
 	owner, other := seedRetentionTenant(t, db), seedRetentionTenant(t, db)
-	svc := NewRetentionService(db, nil)
+	svc := NewRetentionService(db)
 
 	// Creating: only the tenant's own artifact and policy.
 	foreignArtifact := newRetentionRecord(owner, other.tenant)

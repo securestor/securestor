@@ -148,18 +148,17 @@ class RepositoryAPI {
   }
 
   // Test repository connection
-  async testConnection(repositoryData) {
+  async testConnection({ type, remoteUrl }) {
     const response = await fetch(`${this.baseURL}/repositories/test-connection`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(repositoryData)
+      headers: { 'Content-Type': 'application/json', ...this.getHeaders() },
+      body: JSON.stringify({ type, repository_type: 'remote', remote_url: remoteUrl })
     });
-    
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error('Connection test failed');
+      throw new Error(data.error || `HTTP ${response.status}`);
     }
-    
-    return response.json();
+    return data; // { success, message }
   }
 
   // Delete repository

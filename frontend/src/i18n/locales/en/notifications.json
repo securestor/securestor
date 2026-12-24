@@ -14,6 +14,7 @@
     "downloads": "Blocked downloads",
     "audit": "Audit log integrity",
     "account": "Your account",
+    "retention": "Data retention",
     "promotions": "Promotions to approve"
   },
   "categoryHints": {
@@ -22,7 +23,8 @@
     "signatures": "A signature does not verify, could not be checked, or is missing where the repository requires one.",
     "downloads": "The download policy refused an artifact.",
     "audit": "The audit log failed its integrity check.",
-    "account": "Changes to your own account, such as a new password or API key."
+    "account": "Changes to your own account, such as a new password or API key.",
+    "retention": "A scheduled retention rule deleted versions, or did not work."
   },
   "severities": {
     "info": "Info",

@@ -62,6 +62,7 @@
       "low": "(Low)"
     },
     "noData": "No data",
+    "noCapacity": "Object store: no fixed capacity",
     "tooltips": {
       "refreshAll": "Check health and storage for all nodes",
       "checkHealth": "Check Health",

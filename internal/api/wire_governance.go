@@ -91,15 +91,10 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 		db,
 	)
 
-	// Initialize notification service first (without retention service)
-	notificationConfig := service.DefaultNotificationConfig()
-	notificationService := service.NewNotificationService(db, notificationConfig)
-
-	// Initialize retention service with notification service
-	retentionService := service.NewRetentionService(db, notificationService)
+	retentionService := service.NewRetentionService(db)
 
 	// Initialize retention handler for retention policy management
-	retentionHandler := handlers.NewRetentionHandler(retentionService, notificationService, repository.NewRetentionRepository(db))
+	retentionHandler := handlers.NewRetentionHandler(retentionService, repository.NewRetentionRepository(db))
 	slog.Debug("retention handler initialized")
 
 	// Tamper-evident audit log: signed checkpoints of each tenant's hash chain
@@ -229,10 +224,10 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 
 	// Initialize compliance scheduler
 	schedulerConfig := complianceSchedulerConfig()
-	complianceScheduler := scheduler.NewComplianceScheduler(retentionService, notificationService, schedulerConfig)
+	complianceScheduler := scheduler.NewComplianceScheduler(schedulerConfig)
 
 	contentRemover := newContentRemover(db, p.blobStorage, cfg.StoragePath)
-	wireCompliance(db, p, id, auditLogService, auditSigner, auditChain, complianceHandler, complianceScheduler, contentRemover)
+	wireCompliance(db, p, id, auditLogService, auditSigner, auditChain, complianceHandler, complianceScheduler, contentRemover, sc.notifications)
 
 	// The Compliance Dashboard: controls computed from the data above, cached
 	// per replica and snapshotted daily for the history.

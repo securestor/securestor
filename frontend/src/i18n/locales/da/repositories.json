@@ -142,7 +142,9 @@
       "back": "Tilbage",
       "next": "Næste"
     },
-    "remoteUrlHint": "Pakker hentes fra dette offentlige registry gennem SecureStor, som cacher dem, kontrollerer deres integritet og anvender jeres downloadpolitik. Private spejle og upstream-legitimationsoplysninger understøttes endnu ikke."
+    "remoteUrlHint": "Pakker hentes fra dette offentlige registry gennem SecureStor, som cacher dem, kontrollerer deres integritet og anvender jeres downloadpolitik. Private spejle og upstream-legitimationsoplysninger understøttes endnu ikke.",
+    "testConnection": "Test forbindelsen",
+    "testingConnection": "Tester…"
   },
   "list": {
     "title": "Repositorier",

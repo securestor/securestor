@@ -105,8 +105,8 @@ func TestTenantGuard(t *testing.T) {
 
 func TestClassifySharedInstallationRoutes(t *testing.T) {
 	cases := map[string]guardPolicy{
-		"POST /api/v1/encryption/tmk/rotate":       policySuperAdmin,
-		"GET /api/v1/encryption/tmk/status":        policySuperAdmin,
+		"POST /api/v1/encryption/backups/create":   policySuperAdmin,
+		"GET /api/v1/encryption/status":            policySuperAdmin,
 		"POST /api/v1/proxy/cache/flush":           policySuperAdmin,
 		"DELETE /api/v1/cache/items/:id":           policySuperAdmin,
 		"POST /api/v1/proxy/cache/items/:id/scan":  policyNone,

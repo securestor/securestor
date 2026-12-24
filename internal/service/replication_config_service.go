@@ -604,13 +604,7 @@ func (s *ReplicationConfigService) CheckNodeHealth(tenantID, nodeID uuid.UUID) (
 				isHealthy = false
 				healthStatus = "s3_bucket_inaccessible"
 			} else {
-				// Try to get bucket size (this is an approximation)
-				// For production, you might want to use CloudWatch metrics or S3 analytics
-				healthStatus = "healthy"
-				// Note: S3 doesn't provide direct storage metrics without additional API calls
-				// Setting placeholder values - in production, integrate with CloudWatch or S3 analytics
-				storageTotalGB = 1000 // Placeholder: 1TB (unlimited for S3)
-				storageAvailGB = 900  // Placeholder: 90% available
+				healthStatus = "healthy" // an object store has no capacity to report
 			}
 		}
 	default:
