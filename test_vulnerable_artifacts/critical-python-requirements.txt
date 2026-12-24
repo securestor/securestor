@@ -14,7 +14,7 @@ Mako==1.2.2
 Django==3.2.16
 
 # CVE-2022-34749 - Mistune ReDos - CVSS 7.5 HIGH
-mistune==0.8.4
+mistune==3.3.4
 
 # CVE-2022-40897 - wheel Path Traversal - CVSS 8.8 HIGH
 wheel==0.37.1
