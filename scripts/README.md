@@ -14,7 +14,7 @@ Run scripts from the repository root unless the script explicitly says otherwise
 - `init-secrets.sh` - generate protected first-run bootstrap credentials
 - `setup.sh` / `dev_setup.sh` - local environment setup
 - `deploy_production.sh` - production deployment entry point
-- `setup-backup.sh`, `rotate-tmk.sh` - backup and encryption key operations
+- `setup-backup.sh` - backup operations
 - `setup-monitoring.sh`, `setup-glitchtip.sh` - monitoring setup
 - `postgres_setup.sh`, `postgres_standby_setup.sh`, `sentinel-start.sh`, `sentinel-dynamic.sh` - infrastructure setup
 

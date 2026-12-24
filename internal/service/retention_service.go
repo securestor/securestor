@@ -26,15 +26,13 @@ var ErrRetentionState = errors.New("retention record status does not allow this 
 // Every method that takes a record, policy or artifact ID also takes the
 // tenant, and matches on both, so tenant isolation does not rest on RLS alone.
 type RetentionService struct {
-	db        *sql.DB
-	notifySvc *NotificationService
+	db *sql.DB
 }
 
 // NewRetentionService creates a new retention service
-func NewRetentionService(db *sql.DB, notifySvc *NotificationService) *RetentionService {
+func NewRetentionService(db *sql.DB) *RetentionService {
 	return &RetentionService{
-		db:        db,
-		notifySvc: notifySvc,
+		db: db,
 	}
 }
 

@@ -18,15 +18,13 @@ import (
 // RetentionHandler handles data retention policy enforcement and management
 type RetentionHandler struct {
 	retentionSvc *service.RetentionService
-	notifySvc    *service.NotificationService
 	repo         *repository.RetentionRepository
 }
 
 // NewRetentionHandler creates a new retention handler
-func NewRetentionHandler(retentionSvc *service.RetentionService, notifySvc *service.NotificationService, repo *repository.RetentionRepository) *RetentionHandler {
+func NewRetentionHandler(retentionSvc *service.RetentionService, repo *repository.RetentionRepository) *RetentionHandler {
 	return &RetentionHandler{
 		retentionSvc: retentionSvc,
-		notifySvc:    notifySvc,
 		repo:         repo,
 	}
 }
@@ -54,11 +52,6 @@ func (h *RetentionHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/retention/metrics", h.GetRetentionMetrics)
 	rg.GET("/retention/policy/:policyId/report", h.GetPolicyReport)
 	rg.GET("/retention/dashboard", h.GetRetentionDashboard)
-
-	// Notifications
-	rg.GET("/retention/notifications", h.GetRetentionNotifications)
-	rg.POST("/retention/notifications/:id/resend", h.ResendNotification)
-	rg.POST("/retention/notifications/process-pending", h.ProcessPendingNotifications)
 
 	// Alerts
 	rg.GET("/retention/alerts", h.GetRetentionAlerts)
@@ -499,69 +492,6 @@ func (h *RetentionHandler) GetRetentionDashboard(c *gin.Context) {
 		"critical_alerts":    h.countAlertsBySeverity(alerts, models.RetentionWarningCritical),
 		"high_alerts":        h.countAlertsBySeverity(alerts, models.RetentionWarningHigh),
 	})
-}
-
-// GetRetentionNotifications handles GET /retention/notifications
-func (h *RetentionHandler) GetRetentionNotifications(c *gin.Context) {
-	tenantID, err := h.getTenantID(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Tenant not found"})
-		return
-	}
-
-	status := c.Query("status")
-	limit := h.getQueryInt(c, "limit", 50)
-	offset := h.getQueryInt(c, "offset", 0)
-
-	items, total, err := h.repo.ListNotifications(c.Request.Context(), tenantID, status, limit, offset)
-	if err != nil {
-		respondInternal(c, err, "Failed to query notifications")
-		return
-	}
-
-	var notifications []map[string]interface{}
-	for _, n := range items {
-		notifications = append(notifications, map[string]interface{}{
-			"id":                  n.ID,
-			"retention_record_id": n.RetentionRecordID,
-			"artifact_id":         n.ArtifactID,
-			"type":                n.Type,
-			"subject":             n.Subject,
-			"days_until_expiry":   n.DaysUntilExpiry,
-			"sent_at":             n.SentAt,
-			"status":              n.Status,
-			"error":               n.Error,
-		})
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"notifications": notifications,
-		"total":         total,
-		"limit":         limit,
-		"offset":        offset,
-	})
-}
-
-// ResendNotification handles POST /retention/notifications/:id/resend
-// Resending one notification is not supported: failed ones are retried by
-// process-pending and the scheduler. It answers so rather than claim success.
-func (h *RetentionHandler) ResendNotification(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Resending a single retention notification is not supported; failed notifications are retried automatically"})
-}
-
-// ProcessPendingNotifications handles POST /retention/notifications/process-pending
-func (h *RetentionHandler) ProcessPendingNotifications(c *gin.Context) {
-	tenantID, err := h.getTenantID(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Tenant context required"})
-		return
-	}
-	if err := h.notifySvc.ProcessPendingNotificationsForTenant(c.Request.Context(), tenantID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process pending notifications"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "Pending notifications processed successfully"})
 }
 
 // GetRetentionAlerts handles GET /retention/alerts

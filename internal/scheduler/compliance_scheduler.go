@@ -12,9 +12,8 @@ import (
 
 // The compliance jobs.
 const (
-	JobRetention     = "retention"
-	JobErasure       = "erasure"
-	JobNotifications = "notifications"
+	JobRetention = "retention"
+	JobErasure   = "erasure"
 )
 
 var (
@@ -30,10 +29,8 @@ var (
 // ComplianceScheduler runs the compliance jobs: retention rules, scheduled
 // erasures and retention notifications.
 type ComplianceScheduler struct {
-	retentionSvc *service.RetentionService
-	notifySvc    *service.NotificationService
-	retention    *service.RetentionEngine
-	erasure      *service.ErasureService
+	retention *service.RetentionEngine
+	erasure   *service.ErasureService
 
 	jobs []*complianceJob
 	now  func() time.Time
@@ -80,27 +77,24 @@ type SchedulerStatus struct {
 
 // SchedulerConfig holds configuration for the compliance scheduler
 type SchedulerConfig struct {
-	RetentionInterval    time.Duration `json:"retention_interval"`    // How often to look for retention rules that are due
-	ErasureInterval      time.Duration `json:"erasure_interval"`      // How often to run erasure requests that are due
-	NotificationInterval time.Duration `json:"notification_interval"` // How often to send retention notifications
+	RetentionInterval time.Duration `json:"retention_interval"` // How often to look for retention rules that are due
+	ErasureInterval   time.Duration `json:"erasure_interval"`   // How often to run erasure requests that are due
 }
 
 // DefaultSchedulerConfig returns default scheduler configuration
 func DefaultSchedulerConfig() SchedulerConfig {
 	return SchedulerConfig{
-		RetentionInterval:    24 * time.Hour,
-		ErasureInterval:      6 * time.Hour,
-		NotificationInterval: 4 * time.Hour,
+		RetentionInterval: 24 * time.Hour,
+		ErasureInterval:   6 * time.Hour,
 	}
 }
 
 // NewComplianceScheduler creates a new compliance scheduler
-func NewComplianceScheduler(retentionSvc *service.RetentionService, notifySvc *service.NotificationService, config SchedulerConfig) *ComplianceScheduler {
-	cs := &ComplianceScheduler{retentionSvc: retentionSvc, notifySvc: notifySvc, now: time.Now}
+func NewComplianceScheduler(config SchedulerConfig) *ComplianceScheduler {
+	cs := &ComplianceScheduler{now: time.Now}
 	cs.jobs = []*complianceJob{
 		{name: JobRetention, interval: config.RetentionInterval, atStart: true, timeout: 30 * time.Minute, run: cs.enforceRetentionPolicies},
 		{name: JobErasure, interval: config.ErasureInterval, timeout: 30 * time.Minute, run: cs.processErasureRequests},
-		{name: JobNotifications, interval: config.NotificationInterval, atStart: true, timeout: 15 * time.Minute, run: cs.sendRetentionNotifications},
 	}
 	return cs
 }
@@ -239,19 +233,6 @@ func (cs *ComplianceScheduler) processErasureRequests(ctx context.Context) error
 		slog.InfoContext(ctx, "scheduled erasures run", "component", "compliance_scheduler", "runs", runs)
 	}
 	return errors.Join(errs...)
-}
-
-// sendRetentionNotifications sends the retention notifications that are
-// pending, including those that failed before.
-func (cs *ComplianceScheduler) sendRetentionNotifications(ctx context.Context) error {
-	if cs.retentionSvc == nil || cs.notifySvc == nil {
-		return nil
-	}
-	err := cs.notifySvc.ProcessPendingNotifications(ctx)
-	if err != nil {
-		slog.WarnContext(ctx, "pending retention notifications processing failed", "component", "compliance_scheduler", "error", err)
-	}
-	return err
 }
 
 // Status returns what the scheduler is doing on this server.

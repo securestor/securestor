@@ -1,15 +1,19 @@
 package handlers
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/remoteupstream"
 	"github.com/securestor/securestor/internal/repoaccess"
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
@@ -23,6 +27,7 @@ type RepositoryHandler struct {
 	// virtualMembers stores a new virtual repository's members (set by
 	// SetVirtualMembers); without it virtual repositories cannot be created.
 	virtualMembers func(c *gin.Context, repo *models.Repository, members []uuid.UUID, deploy *uuid.UUID) bool
+	reach          func(ctx context.Context, rawURL string) error
 }
 
 // SetVirtualMembers enables creating virtual repositories with members.
@@ -54,7 +59,31 @@ func NewRepositoryHandler(repositoryService *service.RepositoryService, artifact
 	return &RepositoryHandler{
 		repositoryService: repositoryService,
 		artifactService:   artifactService,
+		reach:             reachUpstream,
 	}
+}
+
+// reachUpstream reports whether a public registry answers, over the same kind
+// of connection the proxy uses. Any answer but a server error counts: the
+// Docker registry, for one, answers its bare address with "not found".
+func reachUpstream(ctx context.Context, rawURL string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	client := newProxyHTTPClient(proxyConfig{}, func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse })
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("the registry answered %s", resp.Status)
+	}
+	return nil
 }
 
 // RegisterRoutes registers all repository routes
@@ -260,9 +289,7 @@ func (h *RepositoryHandler) TestRepositoryConnection(c *gin.Context) {
 
 	// Test connection for remote repositories
 	if req.RepositoryType == "remote" && req.RemoteURL != "" {
-		// TODO: Implement actual connection test
-		// For now, just validate URL format
-		if err := validation.ValidateCreateRepository(&req); err != nil {
+		if err := remoteupstream.Check(req.Type, req.RemoteURL); err != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
 				"message": err.Error(),
@@ -270,17 +297,20 @@ func (h *RepositoryHandler) TestRepositoryConnection(c *gin.Context) {
 			return
 		}
 
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "Connection successful",
-		})
+		// The proxy reads from this address, whichever accepted one was entered
+		if err := h.reach(c.Request.Context(), remoteupstream.Suggested(req.Type)); err != nil {
+			slog.WarnContext(c.Request.Context(), "upstream registry not reachable", "component", "proxy", "type", req.Type, "error", err)
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "SecureStor could not reach the registry. Check that the server may connect to the internet.",
+			})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "message": "The registry answers"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "No connection test needed for local repositories",
-	})
+	c.JSON(http.StatusBadRequest, gin.H{"error": "Only remote repositories with a URL have a connection to test"})
 }
 
 // GetRepositoryWithStats returns a repository with detailed statistics

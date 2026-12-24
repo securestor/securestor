@@ -8,7 +8,7 @@ import (
 )
 
 func testScheduler(run func(context.Context) error) *ComplianceScheduler {
-	cs := NewComplianceScheduler(nil, nil, DefaultSchedulerConfig())
+	cs := NewComplianceScheduler(DefaultSchedulerConfig())
 	cs.jobs = []*complianceJob{{name: "job", interval: time.Hour, timeout: time.Minute, run: run}}
 	return cs
 }

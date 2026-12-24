@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/securestor/securestor/internal/metrics"
 	"github.com/securestor/securestor/internal/tenantpolicy"
@@ -304,6 +306,7 @@ func (h *AuthBasicHandler) completeLogin(c *gin.Context, user *models.User, meth
 		"email":             user.Email,
 		"first_name":        user.FirstName,
 		"last_name":         user.LastName,
+		"display_name":      user.DisplayName,
 		"is_active":         user.IsActive,
 		"is_email_verified": user.IsEmailVerified,
 		"is_super_admin":    user.IsSuperAdmin,
@@ -422,6 +425,7 @@ func (h *AuthBasicHandler) GetCurrentUser(c *gin.Context) {
 		"email":             user.Email,
 		"first_name":        user.FirstName,
 		"last_name":         user.LastName,
+		"display_name":      user.DisplayName,
 		"is_active":         user.IsActive,
 		"is_email_verified": user.IsEmailVerified,
 		"is_super_admin":    user.IsSuperAdmin,
@@ -447,6 +451,44 @@ func (h *AuthBasicHandler) GetCurrentUser(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+// UpdateCurrentUser handles PUT /api/auth/me: people change their own name.
+// Everything else about an account (address, roles, status) is changed by an
+// administrator.
+func (h *AuthBasicHandler) UpdateCurrentUser(c *gin.Context) {
+	v, _ := c.Get("user_id")
+	userID, ok := v.(uuid.UUID)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found in context"})
+		return
+	}
+	var req struct {
+		FirstName   *string `json:"first_name"`
+		LastName    *string `json:"last_name"`
+		DisplayName *string `json:"display_name"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+	updates := map[string]interface{}{}
+	for field, value := range map[string]*string{"first_name": req.FirstName, "last_name": req.LastName, "display_name": req.DisplayName} {
+		if value == nil {
+			continue
+		}
+		name := strings.TrimSpace(*value)
+		if utf8.RuneCountInString(name) > 100 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "A name can have at most 100 characters, on one line"})
+			return
+		}
+		updates[field] = name
+	}
+	if _, err := h.userService.UpdateUser(c.Request.Context(), userID, updates); err != nil {
+		respondInternal(c, err, "Failed to update the profile")
+		return
+	}
+	h.GetCurrentUser(c)
 }
 
 // ChangePassword handles POST /api/gin/auth/change-password
@@ -668,6 +710,7 @@ func ptrString(s string) *string { return &s }
 func (h *AuthBasicHandler) RegisterProtectedRoutes(router *gin.RouterGroup) {
 	router.GET("/me", h.GetCurrentUser)
 	router.Use(middleware.HumansOnly())
+	router.PUT("/me", h.UpdateCurrentUser)
 	router.POST("/change-password", h.ChangePassword)
 	router.POST("/logout-all", h.LogoutAll)
 	router.POST("/session", h.AdoptSession)

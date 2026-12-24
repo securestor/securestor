@@ -39,8 +39,8 @@ func accessRouter(t *testing.T, account Account, found bool, lookupErr error) (*
 	api.DELETE("/repositories/:id", ok)
 	api.PATCH("/users/:id", ok)
 	api.POST("/roles", ok)
-	api.POST("/encryption/tmk/rotate", ok)
-	api.GET("/encryption/tmk/status", ok)
+	api.POST("/encryption/backups/create", ok)
+	api.GET("/encryption/status", ok)
 	api.POST("/artifacts/upload", ok)
 	api.POST("/artifacts/search", ok)
 	api.POST("/keys", ok)
@@ -103,8 +103,8 @@ func TestAccessGuardRoles(t *testing.T) {
 			"DELETE /api/v1/repositories" + id:              403,
 			"PATCH /api/v1/users" + id:                      403,
 			"POST /api/v1/roles":                            403,
-			"POST /api/v1/encryption/tmk/rotate":            403,
-			"GET /api/v1/encryption/tmk/status":             403,
+			"POST /api/v1/encryption/backups/create":        403,
+			"GET /api/v1/encryption/status":                 403,
 			"GET /api/v1/audit/logs":                        403,
 			"GET /api/v1/compliance/overview":               403,
 			"GET /api/v1/compliance/export/cra-bundle":      403,
@@ -147,9 +147,9 @@ func TestAccessGuardRoles(t *testing.T) {
 			"POST /api/v1/artifacts/upload":            403,
 		}},
 		{"admin can do everything", []string{"admin"}, false, map[string]int{
-			"PATCH /api/v1/users" + id:           200,
-			"POST /api/v1/encryption/tmk/rotate": 200,
-			"POST /api/v1/some/new/route":        200,
+			"PATCH /api/v1/users" + id:               200,
+			"POST /api/v1/encryption/backups/create": 200,
+			"POST /api/v1/some/new/route":            200,
 		}},
 		{"platform admin without roles", nil, true, map[string]int{
 			"POST /api/v1/roles": 200,

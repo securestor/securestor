@@ -234,68 +234,6 @@ func (r *RetentionRepository) RecentEnforcementLogs(ctx context.Context, tenantI
 	return logs, nil
 }
 
-// RetentionNotificationListItem is one row of the notifications list.
-type RetentionNotificationListItem struct {
-	ID                uuid.UUID
-	RetentionRecordID uuid.UUID
-	ArtifactID        uuid.UUID
-	Type              string
-	Subject           string
-	DaysUntilExpiry   *int
-	SentAt            *time.Time
-	Status            string
-	Error             string
-}
-
-// ListNotifications returns one page of the tenant's retention
-// notifications, newest first, optionally filtered by status, and the total.
-func (r *RetentionRepository) ListNotifications(ctx context.Context, tenantID uuid.UUID, status string, limit, offset int) ([]RetentionNotificationListItem, int, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT notification_id, retention_record_id, artifact_id,
-			   notification_type, subject, days_until_expiry, sent_at, status, error_message
-		FROM retention_notifications
-		WHERE tenant_id = $1
-		  AND ($2 = '' OR status = $2)
-		ORDER BY sent_at DESC
-		LIMIT $3 OFFSET $4`, tenantID, status, limit, offset)
-	if err != nil {
-		return nil, 0, fmt.Errorf("query retention notifications: %w", err)
-	}
-	defer rows.Close()
-
-	var items []RetentionNotificationListItem
-	for rows.Next() {
-		var it RetentionNotificationListItem
-		var days sql.NullInt64
-		var sentAt sql.NullTime
-		var st, errMsg sql.NullString
-		if err := rows.Scan(&it.ID, &it.RetentionRecordID, &it.ArtifactID, &it.Type, &it.Subject,
-			&days, &sentAt, &st, &errMsg); err != nil {
-			return nil, 0, fmt.Errorf("scan retention notification: %w", err)
-		}
-		if days.Valid {
-			d := int(days.Int64)
-			it.DaysUntilExpiry = &d
-		}
-		if sentAt.Valid {
-			it.SentAt = &sentAt.Time
-		}
-		it.Status, it.Error = st.String, errMsg.String
-		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("read retention notifications: %w", err)
-	}
-
-	var total int
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM retention_notifications WHERE tenant_id = $1 AND ($2 = '' OR status = $2)`,
-		tenantID, status).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count retention notifications: %w", err)
-	}
-	return items, total, nil
-}
-
 // AcknowledgeAlert marks one of the tenant's retention alerts acknowledged.
 // It returns ErrNotFound when the tenant has no such alert.
 func (r *RetentionRepository) AcknowledgeAlert(ctx context.Context, tenantID, alertID uuid.UUID) error {

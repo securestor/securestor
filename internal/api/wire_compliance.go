@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/auditchain"
 	"github.com/securestor/securestor/internal/handlers"
+	"github.com/securestor/securestor/internal/notify"
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/scheduler"
 	"github.com/securestor/securestor/internal/service"
@@ -25,9 +28,14 @@ func complianceSchedulerConfig() scheduler.SchedulerConfig {
 // stored content is removed once no row points at it; erasure certificates
 // are signed with the audit checkpoint key.
 func wireCompliance(db *sql.DB, p *platformStage, id *identityStage, auditLog *service.AuditLogService,
-	signer *auditchain.Signer, chain *auditchain.Service, h *handlers.ComplianceHandler, sched *scheduler.ComplianceScheduler, remover *service.ContentRemover) {
+	signer *auditchain.Signer, chain *auditchain.Service, h *handlers.ComplianceHandler, sched *scheduler.ComplianceScheduler, remover *service.ContentRemover, notifications *notify.Service) {
 	rules := repository.NewRetentionRuleRepository(db)
 	engine := service.NewRetentionEngine(rules, auditLog, remover.Purge)
+	engine.OnRun = func(_ context.Context, tenantID uuid.UUID, t repository.RunTotals) {
+		if ev, ok := service.RetentionRunNotice(tenantID, t); ok {
+			notifications.Publish(ev)
+		}
+	}
 	erasure := &service.ErasureService{
 		Repo: repository.NewErasureRepository(db), Audit: auditLog, Purge: remover.Purge, Notifier: id.notifier,
 		Sign: signer.Sign, KeyID: signer.KeyID(),

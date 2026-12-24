@@ -34,7 +34,6 @@ const UserProfile = () => {
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
-  const [userId, setUserId] = useState(null);
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
   
   // Profile form state
@@ -69,8 +68,6 @@ const UserProfile = () => {
       
       if (response.ok) {
         const data = await response.json();
-        // Store user ID for updates
-        setUserId(data.id);
         // Set profile form with user data (only editable fields)
         setProfileForm({
           first_name: data.first_name || '',
@@ -95,18 +92,14 @@ const UserProfile = () => {
       setError(null);
       setSuccess(null);
 
-      if (!userId) {
-        throw new Error('User ID not available');
-      }
-
       // Only send fields that can be updated
       const updateData = {
-        first_name: profileForm.first_name || null,
-        last_name: profileForm.last_name || null,
-        display_name: profileForm.display_name || null
+        first_name: profileForm.first_name,
+        last_name: profileForm.last_name,
+        display_name: profileForm.display_name
       };
 
-      const response = await fetch(`${API_BASE_URL}/api/v1/users/${userId}`, {
+      const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',

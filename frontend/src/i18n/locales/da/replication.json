@@ -62,6 +62,7 @@
       "low": "(Lav)"
     },
     "noData": "Ingen data",
+    "noCapacity": "Objektlager: ingen fast kapacitet",
     "tooltips": {
       "refreshAll": "Tjek sundhed og lager for alle noder",
       "checkHealth": "Tjek sundhed",

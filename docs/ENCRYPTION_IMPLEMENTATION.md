@@ -1,5 +1,12 @@
 # SecureStor Encryption - Implementation Guide
 
+> **Design notes, not a description of the product.** What SecureStor does today:
+> every stored file is encrypted with its own random key (AES-256-GCM), and that
+> key is encrypted by the installation's master key: a key file on the server
+> (`ENCRYPTION_MODE=local`) or AWS KMS (`ENCRYPTION_MODE=aws`). There is no
+> per-tenant key hierarchy. With AWS KMS, turn on its automatic key rotation; a
+> local master key cannot be replaced yet. See **Encryption & Backups** in the app.
+
 ## Quick Start
 
 ### 1. Dependencies Required

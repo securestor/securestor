@@ -15,7 +15,7 @@ const status = {
   jobs: [
     { job: 'retention', interval_seconds: 3600, active: false, last_run: '2026-12-23T08:00:00Z', next_run: '2026-12-23T09:00:00Z' },
     { job: 'erasure', interval_seconds: 300, active: false, last_run: '2026-12-23T08:55:00Z', last_failed: true, next_run: '2026-12-23T09:00:00Z' },
-    { job: 'notifications', interval_seconds: 14400, active: false },
+    { job: 'another job', interval_seconds: 14400, active: false },
   ],
 };
 

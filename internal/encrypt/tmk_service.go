@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/base64"
 	"fmt"
 	"time"
 
@@ -160,147 +159,6 @@ func (s *TMKService) GetActiveTMK(ctx context.Context, tenantID uuid.UUID) ([]by
 	return tmkPlaintext, nil
 }
 
-// RotateTMK creates a new TMK version and marks the old one inactive
-func (s *TMKService) RotateTMK(ctx context.Context, tenantID, rotatedBy uuid.UUID, kmsKeyID string) (*TenantMasterKey, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	// Get current active TMK version
-	var currentVersion int
-	err = tx.QueryRowContext(ctx,
-		"SELECT key_version FROM tenant_master_keys WHERE tenant_id = $1 AND is_active = true",
-		tenantID,
-	).Scan(&currentVersion)
-
-	if err != nil && err != sql.ErrNoRows {
-		return nil, fmt.Errorf("failed to query current TMK version: %w", err)
-	}
-
-	// Mark current TMK as inactive
-	if err != sql.ErrNoRows {
-		_, err = tx.ExecContext(ctx,
-			"UPDATE tenant_master_keys SET is_active = false, rotated_at = $1 WHERE tenant_id = $2 AND is_active = true",
-			time.Now(), tenantID,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to deactivate old TMK: %w", err)
-		}
-
-		// Invalidate cache for old TMK
-		oldCacheKey := fmt.Sprintf("tmk:%s:v%d", tenantID.String(), currentVersion)
-		s.keyCache.Delete(oldCacheKey)
-	}
-
-	// Generate new TMK
-	tmkPlaintext := make([]byte, 32)
-	if _, err := rand.Read(tmkPlaintext); err != nil {
-		return nil, fmt.Errorf("failed to generate new TMK: %w", err)
-	}
-
-	// Encrypt with KMS
-	encryptedTMK, err := s.kmsClient.Encrypt(kmsKeyID, tmkPlaintext)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encrypt new TMK: %w", err)
-	}
-
-	// Insert new TMK
-	newTMK := &TenantMasterKey{
-		ID:           uuid.New(),
-		TenantID:     tenantID,
-		EncryptedKey: encryptedTMK,
-		KMSKeyID:     kmsKeyID,
-		KeyVersion:   currentVersion + 1,
-		IsActive:     true,
-		CreatedAt:    time.Now(),
-		CreatedBy:    rotatedBy,
-	}
-
-	query := `
-		INSERT INTO tenant_master_keys 
-		(id, tenant_id, encrypted_key, kms_key_id, key_version, is_active, created_at, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`
-
-	_, err = tx.ExecContext(ctx, query,
-		newTMK.ID, newTMK.TenantID, newTMK.EncryptedKey, newTMK.KMSKeyID,
-		newTMK.KeyVersion, newTMK.IsActive, newTMK.CreatedAt, newTMK.CreatedBy,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to insert new TMK: %w", err)
-	}
-
-	// Commit transaction
-	if err = tx.Commit(); err != nil {
-		return nil, fmt.Errorf("failed to commit TMK rotation: %w", err)
-	}
-
-	// Cache new TMK
-	newCacheKey := fmt.Sprintf("tmk:%s:v%d", tenantID.String(), newTMK.KeyVersion)
-	s.keyCache.Set(newCacheKey, tmkPlaintext)
-
-	// Zero out plaintext
-	for i := range tmkPlaintext {
-		tmkPlaintext[i] = 0
-	}
-
-	// Log rotation
-	s.logKeyAudit(ctx, tenantID, rotatedBy, "TMK", newTMK.ID.String(), "rotate", true, nil, 0)
-
-	return newTMK, nil
-}
-
-// GetTMKStatus returns encryption status for a tenant
-func (s *TMKService) GetTMKStatus(ctx context.Context, tenantID uuid.UUID) (map[string]interface{}, error) {
-	query := `
-		SELECT 
-			key_version, 
-			created_at, 
-			rotated_at,
-			EXTRACT(DAY FROM NOW() - COALESCE(rotated_at, created_at)) as days_since_rotation,
-			access_count
-		FROM tenant_master_keys
-		WHERE tenant_id = $1 AND is_active = true
-	`
-
-	var version int
-	var createdAt time.Time
-	var rotatedAt sql.NullTime
-	var daysSinceRotation float64
-	var accessCount int64
-
-	err := s.db.QueryRowContext(ctx, query, tenantID).Scan(
-		&version, &createdAt, &rotatedAt, &daysSinceRotation, &accessCount,
-	)
-
-	if err == sql.ErrNoRows {
-		return map[string]interface{}{
-			"has_tmk": false,
-			"message": "No TMK found for tenant",
-		}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to query TMK status: %w", err)
-	}
-
-	status := map[string]interface{}{
-		"has_tmk":              true,
-		"key_version":          version,
-		"created_at":           createdAt,
-		"days_since_rotation":  int(daysSinceRotation),
-		"access_count":         accessCount,
-		"rotation_recommended": daysSinceRotation > 90,
-	}
-
-	if rotatedAt.Valid {
-		status["last_rotated"] = rotatedAt.Time
-	}
-
-	return status, nil
-}
-
 // logKeyAudit logs key operations to audit log
 func (s *TMKService) logKeyAudit(ctx context.Context, tenantID, userID uuid.UUID, keyType, keyID, operation string, success bool, err error, durationMS int) {
 	var errorMsg *string
@@ -326,29 +184,4 @@ func (s *TMKService) logKeyAudit(ctx context.Context, tenantID, userID uuid.UUID
 			tenantID, userIDPtr, keyType, keyID, operation, success, errorMsg, durationMS,
 		)
 	}()
-}
-
-// ExportTMKForBackup exports encrypted TMK (for disaster recovery)
-func (s *TMKService) ExportTMKForBackup(ctx context.Context, tenantID, requestedBy uuid.UUID) (string, error) {
-	query := `
-		SELECT encrypted_key, kms_key_id, key_version
-		FROM tenant_master_keys
-		WHERE tenant_id = $1 AND is_active = true
-	`
-
-	var encryptedKey []byte
-	var kmsKeyID string
-	var version int
-
-	err := s.db.QueryRowContext(ctx, query, tenantID).Scan(&encryptedKey, &kmsKeyID, &version)
-	if err != nil {
-		return "", fmt.Errorf("failed to export TMK: %w", err)
-	}
-
-	// Log export operation
-	s.logKeyAudit(ctx, tenantID, requestedBy, "TMK", "", "export", true, nil, 0)
-
-	// Return base64-encoded encrypted key with metadata
-	export := fmt.Sprintf("v%d:%s:%s", version, kmsKeyID, base64.StdEncoding.EncodeToString(encryptedKey))
-	return export, nil
 }

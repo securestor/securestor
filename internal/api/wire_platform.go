@@ -35,7 +35,6 @@ type platformStage struct {
 	blobStorage            *storage.BlobStorage
 	tmkService             *encrypt.TMKService
 	encryptionService      *encrypt.EncryptionService
-	rewrapService          *encrypt.RewrapService
 	encryptedBackupService *service.EncryptedBackupService
 	backupScheduler        *backup.Scheduler
 }
@@ -133,29 +132,7 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 	encryptionService := encrypt.NewEncryptionService(kmsClient)
 	slog.Debug("encryption service initialized", "component", "encryption")
 
-	// Initialize RewrapService for DEK re-wrap operations
-	rewrapService := encrypt.NewRewrapService(db, tmkService, kmsClient, cfg.StoragePath, encrypt.RewrapConfig{
-		BatchSize:      100,
-		DelayBetween:   1 * time.Second,
-		MaxRetries:     3,
-		RetryDelay:     5 * time.Second,
-		MaxConcurrency: 5,
-	})
-	slog.Debug("rewrap service initialized", "component", "encryption")
-
-	// Initialize EncryptedBackupService for encrypted backups
-	encryptedBackupService := service.NewEncryptedBackupService(
-		db,
-		tmkService,
-		kmsClient,
-		service.EncryptedBackupConfig{
-			StoragePath:       cfg.StoragePath + "/backups",
-			RetentionDays:     90,
-			CrossRegionCopy:   false,
-			BackupKEKID:       "backup-kek-v1",
-			VerifyAfterBackup: true,
-		},
-	)
+	encryptedBackupService := service.NewEncryptedBackupService(db, cfg.BackupRetentionDays)
 	slog.Debug("encrypted backup service initialized", "component", "backup")
 
 	// Decompression-bomb check on every artifact before the scanners unpack it
@@ -188,7 +165,6 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 		blobStorage:            blobStorage,
 		tmkService:             tmkService,
 		encryptionService:      encryptionService,
-		rewrapService:          rewrapService,
 		encryptedBackupService: encryptedBackupService,
 		backupScheduler:        backupScheduler,
 	}

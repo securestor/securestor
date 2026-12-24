@@ -83,7 +83,9 @@ const ReplicationSettings = () => {
       if (response && Array.isArray(response)) {
         const mappedNodes = response.map((node) => {
           // Only calculate capacity/used if backend provides the data
-          const totalGB = node.storage_total_gb || 0;
+          // Object stores report no capacity; earlier versions stored invented numbers
+          const objectStore = !['local', '', undefined].includes(node.node_type);
+          const totalGB = objectStore ? 0 : node.storage_total_gb || 0;
           const availableGB = node.storage_available_gb || 0;
           const usedGB = totalGB > 0 ? totalGB - availableGB : 0;
           
@@ -110,7 +112,7 @@ const ReplicationSettings = () => {
               default:
                 healthMessage = node.health_status || 'Node is unhealthy';
             }
-          } else if (totalGB === 0) {
+          } else if (totalGB === 0 && !objectStore) {
             status = 'warning';
             healthMessage = 'Storage metrics not yet collected - click "Check now"';
           }
@@ -119,6 +121,7 @@ const ReplicationSettings = () => {
             id: node.node_id || node.id,
             name: node.node_name || node.name,
             path: node.node_path || node.path,
+            objectStore,
             nodeType: node.node_type || 'local',
             status,
             healthMessage,
@@ -716,6 +719,8 @@ const ReplicationSettings = () => {
                               ></div>
                             </div>
                           </div>
+                        ) : node.objectStore ? (
+                          <span className="text-sm text-gray-500 dark:text-gray-400">{t('nodes.noCapacity')}</span>
                         ) : (
                           <div className="flex items-center gap-2">
                             <span className="text-sm text-gray-500 dark:text-gray-400 italic">

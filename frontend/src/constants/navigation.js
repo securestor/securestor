@@ -62,7 +62,7 @@ export const NAV_ITEMS = [
       { id: "policy-editor", icon: Code, label: "Security policies" },
       { id: "artifact-signing", icon: FileCheck, label: "Artifact Signing" },
       { id: "security-tools", icon: Wrench, label: "Scanners" },
-      { id: "encryption-policies", icon: Lock, label: "Encryption Policies" },
+      { id: "encryption-policies", icon: Lock, label: "Encryption & Backups" },
     ],
   },
 
@@ -97,7 +97,7 @@ export const NAV_ITEMS = [
       { id: "api-keys", icon: Key, label: "API Keys" },
       { id: "ci-trust", icon: Workflow, label: "CI Sign-in" },
       { id: "sso-config", icon: LogIn, label: "SSO Configuration" },
-      { id: "scim-provisioning", icon: UserCheck, label: "SCIM Provisioning" },
+      { id: "scim-provisioning", icon: UserCheck, label: "User Sync (SCIM)" },
     ],
   },
 

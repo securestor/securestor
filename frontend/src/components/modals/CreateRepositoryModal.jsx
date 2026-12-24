@@ -93,6 +93,7 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
   const [formats, setFormats] = useState(FALLBACK_FORMATS);
   const [query, setQuery] = useState('');
   const [saving, setSaving] = useState(false);
+  const [connection, setConnection] = useState(null); // result of the connection test
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -121,10 +122,12 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
 
   const close = () => {
     reset();
+    setConnection(null);
     onClose();
   };
 
   const update = (field, value) => {
+    setConnection(null);
     setForm(prev => {
       const next = { ...prev, [field]: value };
       // A format change can remove remote storage; fall back to local.
@@ -169,6 +172,15 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
     } catch (error) {
       showError(t('errors.failedToCreate', { message: error.message }));
       setSaving(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setConnection({ busy: true });
+    try {
+      setConnection(await RepositoryAPI.testConnection(form));
+    } catch (error) {
+      setConnection({ success: false, message: error.message });
     }
   };
 
@@ -324,6 +336,19 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
                   />
                   {fieldError('remoteUrl')}
                   <p id="repo-remote-url-hint" className="mt-1 text-xs text-gray-500">{t('create.remoteUrlHint')}</p>
+                  <div className="mt-2 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={testConnection}
+                      disabled={!form.remoteUrl || connection?.busy}
+                      className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                      {connection?.busy ? t('create.testingConnection') : t('create.testConnection')}
+                    </button>
+                    {connection && !connection.busy && (
+                      <span role="status" className={`text-sm ${connection.success ? 'text-green-700' : 'text-red-700'}`}>{connection.message}</span>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
