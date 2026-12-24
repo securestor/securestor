@@ -419,6 +419,10 @@ func TestScanListFiltersAndSummaries(t *testing.T) {
 		if !reflect.DeepEqual(s.ResultSummary, want[s.ID]) {
 			t.Errorf("summary of %s %s: %+v", s.Status, s.ScanType, s.ResultSummary)
 		}
+		// The details have results exactly when the list shows findings
+		if d, err := repo.GetByUUID(s.ID); err != nil || (d.Results != nil) != (s.ResultSummary != nil) {
+			t.Errorf("details of %s %s: %+v %v", s.Status, s.ScanType, d, err)
+		}
 	}
 }
 
