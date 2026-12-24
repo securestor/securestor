@@ -7,15 +7,15 @@ import { useLicense } from '../../context/LicenseContext';
 import { paidScreen } from '../../extension';
 import { currentUserAs, setTestUser } from '../../testUtils/currentUser';
 
-jest.mock('../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
-jest.mock('../../context/DashboardContext', () => ({ useDashboard: jest.fn() }));
-jest.mock('../../context/TenantContext', () => ({ useTenant: () => ({ tenantId: 't1', loading: false }) }));
-jest.mock('../../context/LicenseContext', () => ({ useLicense: jest.fn() }));
-jest.mock('../../extension', () => ({ paidScreen: jest.fn(), signInForm: () => null }));
+vi.mock('../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock('../../context/DashboardContext', () => ({ useDashboard: vi.fn() }));
+vi.mock('../../context/TenantContext', () => ({ useTenant: () => ({ tenantId: 't1', loading: false }) }));
+vi.mock('../../context/LicenseContext', () => ({ useLicense: vi.fn() }));
+vi.mock('../../extension', () => ({ paidScreen: vi.fn(), signInForm: () => null }));
 
 const open = (activeTab, bundles) => {
   setTestUser(currentUserAs('admin'));
-  useDashboard.mockReturnValue({ activeTab, setActiveTab: jest.fn(), selectedRepo: null });
+  useDashboard.mockReturnValue({ activeTab, setActiveTab: vi.fn(), selectedRepo: null });
   useLicense.mockReturnValue({ entitlements: { features: { air_gapped_mode: { required_plan: 'Enterprise', ...bundles } } }, loading: false });
   render(<MainContent />);
 };

@@ -300,7 +300,6 @@ export const WorkflowsTab = ({ workflows = [], system = [], onRefresh }) => {
   };
 
   const remove = (w) => {
-    // eslint-disable-next-line no-alert
     if (!window.confirm(`Delete "${w.name}" and its version history? Scans that ran it keep its name and version.`)) return;
     act(w, () => workflowService.remove(w.id));
   };

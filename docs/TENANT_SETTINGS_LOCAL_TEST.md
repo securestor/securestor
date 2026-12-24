@@ -26,7 +26,7 @@ cd ~/securestor && go test ./internal/tenantpolicy/ ./internal/middleware/ ./int
 Expected: every test `PASS`; `TestServiceLifecycle` shows `SKIP` (it needs Part 2).
 
 ```bash
-cd ~/securestor/frontend && CI=true npx react-scripts test --watchAll=false src/features/tenant-settings
+cd ~/securestor/frontend && npm test -- src/features/tenant-settings
 ```
 
 Expected: `Tests: 10 passed`.

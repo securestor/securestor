@@ -32,7 +32,6 @@ const Activity = () => {
           <>
             <Table label="Platform activity" columns={['When', 'Who', 'What', 'Tenant', 'Details']} empty="Nothing recorded.">
               {d.entries.map((e, i) => (
-                // eslint-disable-next-line react/no-array-index-key
                 <tr key={`${e.time}-${i}`}><td className={`${td} whitespace-nowrap`}>{when(e.time)}</td><td className={td}>{actorText(e)}</td>
                   <td className={td}>{actionText(e.action)}{e.status >= 400 && <span className="ml-2"><Badge tone="amber">Refused ({e.status})</Badge></span>}</td>
                   <td className={td}>{e.tenant || e.tenant_id || ''}</td><td className={`${td} max-w-md break-words`}>{e.detail}</td></tr>

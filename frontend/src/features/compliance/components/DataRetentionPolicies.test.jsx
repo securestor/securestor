@@ -6,23 +6,23 @@ import DataRetentionPolicies, { describeRule, humanBytes, ruleBody, runSummary }
 import complianceAPI from '../../../services/api/complianceAPI';
 import repositoryAPI from '../../../services/api/repositoryAPI';
 
-const mockShowSuccess = jest.fn();
-const mockShowError = jest.fn();
-jest.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: mockShowError }) }));
-jest.mock('../../../services/api/complianceAPI', () => ({
+const mockShowSuccess = vi.fn();
+const mockShowError = vi.fn();
+vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: mockShowError }) }));
+vi.mock('../../../services/api/complianceAPI', () => ({
   __esModule: true,
   default: {
-    getRetentionRules: jest.fn(),
-    getRetentionRuns: jest.fn(),
-    getRetentionRun: jest.fn(),
-    createRetentionRule: jest.fn(),
-    updateRetentionRule: jest.fn(),
-    deleteRetentionRule: jest.fn(),
-    previewRetentionRule: jest.fn(),
-    runRetentionRule: jest.fn(),
+    getRetentionRules: vi.fn(),
+    getRetentionRuns: vi.fn(),
+    getRetentionRun: vi.fn(),
+    createRetentionRule: vi.fn(),
+    updateRetentionRule: vi.fn(),
+    deleteRetentionRule: vi.fn(),
+    previewRetentionRule: vi.fn(),
+    runRetentionRule: vi.fn(),
   },
 }));
-jest.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: jest.fn() } }));
+vi.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: vi.fn() } }));
 
 const rule = (over = {}) => ({
   id: 'r1', name: 'Nightlies', enabled: true, mode: 'delete', max_age_days: 30, keep_latest: 5,
@@ -31,7 +31,7 @@ const rule = (over = {}) => ({
 });
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   repositoryAPI.listRepositories.mockResolvedValue({ repositories: [{ id: 'repo1', name: 'builds' }] });
   complianceAPI.getRetentionRuns.mockResolvedValue({ runs: [] });
   complianceAPI.previewRetentionRule.mockResolvedValue({

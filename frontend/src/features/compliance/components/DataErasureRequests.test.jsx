@@ -6,27 +6,27 @@ import DataErasureRequests, { deadline, scopeOf, subjectOf } from './DataErasure
 import complianceAPI from '../../../services/api/complianceAPI';
 import repositoryAPI from '../../../services/api/repositoryAPI';
 
-jest.mock('../../../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u-me', username: 'me' } }) }));
-const mockShowSuccess = jest.fn();
-const mockShowError = jest.fn();
-jest.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: mockShowError }) }));
-jest.mock('../../../services/api/complianceAPI', () => ({
+vi.mock('../../../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u-me', username: 'me' } }) }));
+const mockShowSuccess = vi.fn();
+const mockShowError = vi.fn();
+vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: mockShowError }) }));
+vi.mock('../../../services/api/complianceAPI', () => ({
   __esModule: true,
   default: {
-    getErasureRequests: jest.fn(),
-    getErasureRequest: jest.fn(),
-    createErasureRequest: jest.fn(),
-    approveErasureRequest: jest.fn(),
-    rejectErasureRequest: jest.fn(),
-    cancelErasureRequest: jest.fn(),
-    executeErasureRequest: jest.fn(),
-    extendErasureDeadline: jest.fn(),
-    downloadErasureCertificate: jest.fn(),
-    searchUsers: jest.fn(),
+    getErasureRequests: vi.fn(),
+    getErasureRequest: vi.fn(),
+    createErasureRequest: vi.fn(),
+    approveErasureRequest: vi.fn(),
+    rejectErasureRequest: vi.fn(),
+    cancelErasureRequest: vi.fn(),
+    executeErasureRequest: vi.fn(),
+    extendErasureDeadline: vi.fn(),
+    downloadErasureCertificate: vi.fn(),
+    searchUsers: vi.fn(),
   },
 }));
-jest.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: jest.fn() } }));
-jest.mock('../../../services/api/artifactAPI', () => ({ __esModule: true, default: { listArtifacts: jest.fn() } }));
+vi.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: vi.fn() } }));
+vi.mock('../../../services/api/artifactAPI', () => ({ __esModule: true, default: { listArtifacts: vi.fn() } }));
 
 const DAY = 86400000;
 const request = (over = {}) => ({
@@ -39,7 +39,7 @@ const request = (over = {}) => ({
 });
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   repositoryAPI.listRepositories.mockResolvedValue({ repositories: [] });
 });
 

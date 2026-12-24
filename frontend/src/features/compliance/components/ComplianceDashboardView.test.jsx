@@ -8,14 +8,14 @@ import { getComplianceOverview } from '../../../services/api/complianceOverviewA
 
 // Like the real hook, t is a new function on every render. Parameters are
 // appended so tests can see what a sentence was given.
-jest.mock('../../../hooks/useTranslation', () => ({
+vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({
     t: (key, opts) => (opts ? `${key}|${JSON.stringify(opts)}` : key),
   }),
 }));
-const mockSetActiveTab = jest.fn();
-jest.mock('../../../context/DashboardContext', () => ({ useDashboard: () => ({ setActiveTab: mockSetActiveTab }) }));
-jest.mock('../../../services/api/complianceOverviewApi', () => ({ getComplianceOverview: jest.fn() }));
+const mockSetActiveTab = vi.fn();
+vi.mock('../../../context/DashboardContext', () => ({ useDashboard: () => ({ setActiveTab: mockSetActiveTab }) }));
+vi.mock('../../../services/api/complianceOverviewApi', () => ({ getComplianceOverview: vi.fn() }));
 
 const overview = {
   tenant_id: 't1',
@@ -38,7 +38,7 @@ const overview = {
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   getComplianceOverview.mockResolvedValue(overview);
 });
 

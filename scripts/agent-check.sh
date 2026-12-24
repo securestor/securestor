@@ -24,7 +24,8 @@ run_go_checks() {
 run_frontend_checks() {
   (
     cd frontend
-    npm test -- --watchAll=false --passWithNoTests
+    npm run lint -- --quiet
+    npm test
     npm run build
   )
 }

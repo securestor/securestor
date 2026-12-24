@@ -5,9 +5,9 @@ import '@testing-library/jest-dom';
 import ArtifactViews from './ArtifactViews';
 import { menuItemOf, NAV_ITEMS } from '../../../constants/navigation';
 
-const mockSetActiveTab = jest.fn();
-jest.mock('../../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
-jest.mock('../../../context/DashboardContext/useDashboard', () => ({
+const mockSetActiveTab = vi.fn();
+vi.mock('../../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock('../../../context/DashboardContext/useDashboard', () => ({
   useDashboard: () => ({ activeTab: 'builds', setActiveTab: mockSetActiveTab }),
 }));
 

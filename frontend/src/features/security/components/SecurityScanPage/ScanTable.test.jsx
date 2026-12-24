@@ -3,15 +3,15 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { ScanTable } from './ScanTable';
 
-jest.mock('../../../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
-jest.mock('../../../../context/DashboardContext/useDashboard', () => ({ useDashboard: () => ({ openArtifact: jest.fn() }) }));
+vi.mock('../../../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock('../../../../context/DashboardContext/useDashboard', () => ({ useDashboard: () => ({ openArtifact: vi.fn() }) }));
 
 test('lists scans by artifact, without their IDs', () => {
   const scan = {
     id: 'b7c0e3a2-1111-2222-3333-444444444444', artifact_id: 'a1', artifact_name: 'lodash', artifact_version: '4.17.4',
     status: 'completed', scan_type: 'full', priority: 'normal', started_at: '2026-12-22T10:00:00Z', duration: 28,
   };
-  const onViewDetails = jest.fn();
+  const onViewDetails = vi.fn();
   const { container } = render(<ScanTable scans={[scan]} loading={false} onViewDetails={onViewDetails} onRefresh={() => {}} />);
   expect(container).not.toHaveTextContent('b7c0e3a2');
   const headers = screen.getAllByRole('columnheader');

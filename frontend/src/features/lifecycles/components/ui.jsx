@@ -64,7 +64,6 @@ export function GateChecklist({ checks, label = 'Checks' }) {
       {checks.map((c, i) => {
         const Icon = CHECK_ICONS[c.status] || Clock;
         return (
-          // eslint-disable-next-line react/no-array-index-key
           <li key={i} className="flex gap-2 text-sm">
             <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${CHECK_STYLES[c.status] || 'text-gray-400'}`} aria-hidden="true" />
             <div className="min-w-0">

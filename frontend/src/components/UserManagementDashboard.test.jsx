@@ -3,13 +3,12 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import UserManagementDashboard from './UserManagementDashboard';
 
-jest.mock('../context/AuthContext', () => ({
+vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ getAuthHeaders: () => ({ Authorization: 'Bearer t' }), user: { id: 'me', tenant_id: 't1' } }),
 }));
-jest.mock('../features/access/accessService', () => ({
-  accessService: { invites: jest.fn(), groups: jest.fn() },
+vi.mock('../features/access/accessService', () => ({
+  accessService: { invites: vi.fn(), groups: vi.fn() },
 }));
-// eslint-disable-next-line import/first
 import { accessService } from '../features/access/accessService';
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
@@ -19,7 +18,7 @@ beforeEach(() => {
   accessService.invites.mockResolvedValue([]);
   accessService.groups.mockResolvedValue([]);
   inviteResponse = { message: 'Invitation sent to new@example.com', email_sent: true };
-  global.fetch = jest.fn((url, opts = {}) => {
+  global.fetch = vi.fn((url, opts = {}) => {
     if (url.includes('/api/v1/roles')) {
       return json({ roles: [
         { id: 'r-admin', name: 'admin', display_name: 'Administrator', description: 'Full system access', is_system_role: true },

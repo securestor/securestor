@@ -5,13 +5,13 @@ import userEvent from '@testing-library/user-event';
 import ComplianceAuditLogs, { actionLabel } from './ComplianceAuditLogs';
 import complianceAPI from '../../../services/api/complianceAPI';
 
-jest.mock('../../../services/api/complianceAPI', () => ({
+vi.mock('../../../services/api/complianceAPI', () => ({
   __esModule: true,
   default: {
-    getComplianceAuditLogs: jest.fn(),
-    getComplianceAuditSummary: jest.fn(),
-    verifyComplianceAuditTrail: jest.fn(),
-    exportComplianceAuditLogs: jest.fn(),
+    getComplianceAuditLogs: vi.fn(),
+    getComplianceAuditSummary: vi.fn(),
+    verifyComplianceAuditTrail: vi.fn(),
+    exportComplianceAuditLogs: vi.fn(),
   },
 }));
 
@@ -22,7 +22,7 @@ const event = (over = {}) => ({
 });
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   complianceAPI.getComplianceAuditSummary.mockResolvedValue({
     summary: { total: 7, failures: 1, by_area: { erasure: 3, retention: 4 }, actions: [], actors: [{ id: 'u1', name: 'dana' }] },
   });

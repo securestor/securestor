@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 
 import MFASettingsDashboard from './MFASettingsDashboard';
 
-jest.mock('../context/AuthContext', () => ({
+vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ getAuthHeaders: () => ({ Authorization: 'Bearer t' }) }),
 }));
 
@@ -13,7 +13,7 @@ const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, js
 
 // Routes by method and path; each value is a list of replies used in order.
 const serve = (routes) => {
-  global.fetch = jest.fn(async (url, opts = {}) => {
+  global.fetch = vi.fn(async (url, opts = {}) => {
     const key = `${opts.method || 'GET'} ${new URL(url, 'http://x').pathname}`;
     const queue = routes[key];
     if (!queue || queue.length === 0) throw new Error(`unexpected ${key}`);

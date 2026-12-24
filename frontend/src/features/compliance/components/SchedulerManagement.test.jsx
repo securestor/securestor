@@ -5,9 +5,9 @@ import '@testing-library/jest-dom';
 import SchedulerManagement, { every } from './SchedulerManagement';
 import complianceAPI from '../../../services/api/complianceAPI';
 
-jest.mock('../../../services/api/complianceAPI', () => ({
+vi.mock('../../../services/api/complianceAPI', () => ({
   __esModule: true,
-  default: { getSchedulerStatus: jest.fn(), triggerSchedulerJob: jest.fn() },
+  default: { getSchedulerStatus: vi.fn(), triggerSchedulerJob: vi.fn() },
 }));
 
 const status = {
@@ -20,7 +20,7 @@ const status = {
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   complianceAPI.getSchedulerStatus.mockResolvedValue(status);
 });
 

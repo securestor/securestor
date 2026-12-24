@@ -11,14 +11,14 @@ import UsagePage, { metricText } from './UsagePage';
 import { licenseApi, platformApi, tenantAdminApi } from './platformApi';
 import { UsageRow } from './ui';
 
-const mockSuccess = jest.fn();
-const mockError = jest.fn();
-jest.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockSuccess, showError: mockError }) }));
-jest.mock('../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: { id: 'me', username: 'root' } }) }));
-const mockChanged = jest.fn();
-jest.mock('../../context/LicenseContext', () => ({ notifyLicenseChanged: () => mockChanged() }));
-jest.mock('./platformApi', () => {
-  const fns = (...names) => Object.fromEntries(names.map((n) => [n, jest.fn()]));
+const mockSuccess = vi.fn();
+const mockError = vi.fn();
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockSuccess, showError: mockError }) }));
+vi.mock('../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: { id: 'me', username: 'root' } }) }));
+const mockChanged = vi.fn();
+vi.mock('../../context/LicenseContext', () => ({ notifyLicenseChanged: () => mockChanged() }));
+vi.mock('./platformApi', () => {
+  const fns = (...names) => Object.fromEntries(names.map((n) => [n, vi.fn()]));
   return {
     platformApi: fns('overview', 'security', 'auditIntegrity', 'users', 'grantAdministrator', 'revokeAdministrator', 'tenants', 'exportTenants', 'createTenant', 'updateTenant'),
     licenseApi: fns('current', 'entitlements', 'features', 'preview', 'activate', 'remove', 'history', 'audit', 'usage', 'usageHistory', 'notifications', 'dismissNotification', 'downloadOfflineFile', 'downloadReport'),
@@ -43,11 +43,11 @@ const TENANT = { id: 't1', name: 'Acme', slug: 'acme', plan: 'basic', status: 'a
 
 const licensePage = (license) => {
   licenseApi.current.mockResolvedValue(license);
-  render(<LicensePage open={jest.fn()} />);
+  render(<LicensePage open={vi.fn()} />);
 };
 
 beforeEach(() => {
-  jest.resetAllMocks();
+  vi.resetAllMocks();
   licenseApi.entitlements.mockResolvedValue({ features: { legal_hold: { available: false, required_plan: 'Enterprise', required_tier: 'enterprise' } } });
   licenseApi.features.mockResolvedValue({ features: [{ feature_code: 'legal_hold', feature_name: 'Legal hold' }] });
   licenseApi.usage.mockResolvedValue({ items: ITEMS, current_storage_bytes: 1024, peak_storage_bytes: 4096, current_artifacts: 3 });
@@ -160,7 +160,7 @@ describe('platform overview', () => {
 
   it('lists what needs attention and links to it', async () => {
     platformApi.overview.mockResolvedValue(overview);
-    const open = jest.fn();
+    const open = vi.fn();
     render(<PlatformOverview open={open} />);
     const item = (await screen.findByText('Cache is not working.')).closest('li');
     await userEvent.click(within(item).getByRole('button', { name: 'Open' }));
@@ -170,7 +170,7 @@ describe('platform overview', () => {
 
   it('never claims health it could not read', async () => {
     platformApi.overview.mockRejectedValue(new Error('HTTP 500'));
-    render(<PlatformOverview open={jest.fn()} />);
+    render(<PlatformOverview open={vi.fn()} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 500');
     expect(screen.queryByText(/Healthy/)).not.toBeInTheDocument();
   });

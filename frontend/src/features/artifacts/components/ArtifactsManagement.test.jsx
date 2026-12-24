@@ -8,31 +8,31 @@ import ArtifactAPI from '../../../services/api/artifactAPI';
 import { readState, requestParams } from '../hooks/useArtifactList';
 import { scanState } from './inventory/badges';
 
-const mockSetActiveTab = jest.fn();
-const mockOpenArtifact = jest.fn();
+const mockSetActiveTab = vi.fn();
+const mockOpenArtifact = vi.fn();
 
-jest.mock('../../../hooks/useTranslation', () => ({
+vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key, options) => (options ? `${key} ${JSON.stringify(options)}` : key) }),
 }));
-jest.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showError: jest.fn(), showSuccess: jest.fn() }) }));
-jest.mock('../../../context/DashboardContext/useDashboard', () => ({
+vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showError: vi.fn(), showSuccess: vi.fn() }) }));
+vi.mock('../../../context/DashboardContext/useDashboard', () => ({
   useDashboard: () => ({
     repositories: [{ id: 'r1', name: 'firmware' }],
-    setSelectedRepo: jest.fn(),
+    setSelectedRepo: vi.fn(),
     openArtifact: mockOpenArtifact,
     setActiveTab: mockSetActiveTab,
   }),
 }));
-jest.mock('./ArtifactSBOMPanel', () => ({ __esModule: true, default: () => null, supportsSBOM: () => false }));
-jest.mock('./PropertiesDialog', () => ({ __esModule: true, default: () => null }));
-jest.mock('../../../services/api/artifactAPI', () => ({
+vi.mock('./ArtifactSBOMPanel', () => ({ __esModule: true, default: () => null, supportsSBOM: () => false }));
+vi.mock('./PropertiesDialog', () => ({ __esModule: true, default: () => null }));
+vi.mock('../../../services/api/artifactAPI', () => ({
   __esModule: true,
   default: {
-    fetchArtifacts: jest.fn(),
-    fetchArtifactSummary: jest.fn(),
-    exportArtifacts: jest.fn(),
-    downloadArtifact: jest.fn(),
-    deleteArtifact: jest.fn(),
+    fetchArtifacts: vi.fn(),
+    fetchArtifactSummary: vi.fn(),
+    exportArtifacts: vi.fn(),
+    downloadArtifact: vi.fn(),
+    deleteArtifact: vi.fn(),
   },
 }));
 
@@ -51,7 +51,7 @@ const renderPage = (url = '/artifacts') => render(
 );
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   ArtifactAPI.fetchArtifactSummary.mockResolvedValue(summary);
   ArtifactAPI.fetchArtifacts.mockResolvedValue({
     total: 3,

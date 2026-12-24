@@ -8,12 +8,12 @@ import repositoryAPI from '../../services/api/repositoryAPI';
 import artifactAPI from '../../services/api/artifactAPI';
 import { DashboardContext } from '../../context/DashboardContext/DashboardContext';
 
-jest.mock('../../context/ToastContext', () => ({
-  useToast: () => ({ showError: jest.fn(), showSuccess: jest.fn() }),
+vi.mock('../../context/ToastContext', () => ({
+  useToast: () => ({ showError: vi.fn(), showSuccess: vi.fn() }),
 }));
-jest.mock('../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: jest.fn() } }));
-jest.mock('../../services/api/artifactAPI', () => ({ __esModule: true, default: { deployArtifact: jest.fn() } }));
-jest.mock('../../services/realtimeService', () => ({ __esModule: true, default: { subscribe: jest.fn(), unsubscribe: jest.fn() } }));
+vi.mock('../../services/api/repositoryAPI', () => ({ __esModule: true, default: { listRepositories: vi.fn() } }));
+vi.mock('../../services/api/artifactAPI', () => ({ __esModule: true, default: { deployArtifact: vi.fn() } }));
+vi.mock('../../services/realtimeService', () => ({ __esModule: true, default: { subscribe: vi.fn(), unsubscribe: vi.fn() } }));
 
 const libs = { id: 'r-1', name: 'libs', type: 'maven' };
 const apps = { id: 'r-2', name: 'apps', type: 'generic' };
@@ -22,16 +22,16 @@ const renderModal = (dashboard, props = {}) =>
   render(
     <MemoryRouter>
       <DashboardContext.Provider value={dashboard}>
-        <DeployArtifactModal isOpen onClose={jest.fn()} {...props} />
+        <DeployArtifactModal isOpen onClose={vi.fn()} {...props} />
       </DashboardContext.Provider>
     </MemoryRouter>
   );
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => vi.clearAllMocks());
 
 describe('DeployArtifactModal repository list', () => {
   it('uses the repositories the dashboard already holds, without a request', () => {
-    const fetchRepositories = jest.fn();
+    const fetchRepositories = vi.fn();
     renderModal({ repositories: [libs, apps], fetchRepositories }, { defaultRepositoryId: 'r-2' });
     const select = screen.getByRole('combobox');
     expect(select).toBeEnabled();
@@ -49,7 +49,7 @@ describe('DeployArtifactModal repository list', () => {
   });
 
   it('loads the list through the dashboard when it has none', async () => {
-    const fetchRepositories = jest.fn().mockResolvedValue([libs]);
+    const fetchRepositories = vi.fn().mockResolvedValue([libs]);
     renderModal({ repositories: [], fetchRepositories });
     expect(screen.getByRole('combobox')).toBeDisabled();
     expect(await screen.findByRole('option', { name: 'libs (maven)' })).toBeInTheDocument();
@@ -67,7 +67,7 @@ describe('DeployArtifactModal field lengths', () => {
   const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
   it('explains a value that is too long and does not upload', () => {
-    renderModal({ repositories: [apps], fetchRepositories: jest.fn() }, { defaultRepositoryId: 'r-2' });
+    renderModal({ repositories: [apps], fetchRepositories: vi.fn() }, { defaultRepositoryId: 'r-2' });
     const submit = screen.getByRole('button', { name: 'Deploy Artifact' });
     type(/Artifact Name/, 'n'.repeat(256));
     expect(screen.getByRole('alert')).toHaveTextContent('Name has 256 characters. The limit is 255.');
@@ -86,8 +86,8 @@ describe('DeployArtifactModal field lengths', () => {
 
   it('sends the name and version without the spaces around them', async () => {
     artifactAPI.deployArtifact.mockRejectedValue(new Error('stop here'));
-    jest.spyOn(console, 'error').mockImplementation(() => {});
-    const { container } = renderModal({ repositories: [apps], fetchRepositories: jest.fn() }, { defaultRepositoryId: 'r-2' });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { container } = renderModal({ repositories: [apps], fetchRepositories: vi.fn() }, { defaultRepositoryId: 'r-2' });
     type(/Artifact Name/, ' app ');
     type(/Version/, ' 1.0 ');
     fireEvent.change(container.ownerDocument.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'a.txt')] } });

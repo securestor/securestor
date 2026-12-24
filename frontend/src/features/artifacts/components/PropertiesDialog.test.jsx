@@ -5,12 +5,12 @@ import userEvent from '@testing-library/user-event';
 import axios from 'axios';
 import PropertiesDialog from './PropertiesDialog';
 
-jest.mock('axios', () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() } }));
-const mockShowSuccess = jest.fn();
-const mockToast = { showSuccess: mockShowSuccess, showError: jest.fn() };
-jest.mock('../../../context/ToastContext', () => ({ useToast: () => mockToast }));
+vi.mock('axios', () => ({ __esModule: true, default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
+const mockShowSuccess = vi.fn();
+const mockToast = { showSuccess: mockShowSuccess, showError: vi.fn() };
+vi.mock('../../../context/ToastContext', () => ({ useToast: () => mockToast }));
 let mockCanEdit = true;
-jest.mock('../../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ can: () => mockCanEdit }) }));
+vi.mock('../../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ can: () => mockCanEdit }) }));
 
 const artifact = { id: 'a1', name: 'app.jar', version: '1' };
 const plain = { id: 'p1', key: 'team', value: 'core', value_type: 'string', tags: ['x'], updated_at: '2026-12-01T00:00:00Z' };
@@ -22,7 +22,7 @@ const open = async () => {
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   mockCanEdit = true;
   axios.get.mockResolvedValue({ data: { properties: [plain, secret] } });
 });

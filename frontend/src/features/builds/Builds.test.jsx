@@ -8,19 +8,19 @@ import BuildsPage from './components/BuildsPage';
 import CITrustPolicies from './components/CITrustPolicies';
 import { ArtifactBuilds } from './components/ArtifactBuilds';
 
-const mockOpenArtifact = jest.fn();
-jest.mock('../../context/DashboardContext/useDashboard', () => ({ useDashboard: () => ({ openArtifact: mockOpenArtifact }) }));
-jest.mock('../../hooks/useTranslation', () => ({
+const mockOpenArtifact = vi.fn();
+vi.mock('../../context/DashboardContext/useDashboard', () => ({ useDashboard: () => ({ openArtifact: mockOpenArtifact }) }));
+vi.mock('../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key, options) => (options ? `${key} ${JSON.stringify(options)}` : key) }),
 }));
-jest.mock('../../context/TenantContext', () => ({ useTenant: () => ({ tenantSlug: 'acme' }) }));
-jest.mock('./buildsService', () => {
-  const actual = jest.requireActual('./buildsService');
+vi.mock('../../context/TenantContext', () => ({ useTenant: () => ({ tenantSlug: 'acme' }) }));
+vi.mock('./buildsService', async () => {
+  const actual = await vi.importActual('./buildsService');
   return {
     ...actual,
     buildsService: {
-      list: jest.fn(), names: jest.fn(), get: jest.fn(), forArtifact: jest.fn(),
-      policies: jest.fn(), createPolicy: jest.fn(), updatePolicy: jest.fn(), deletePolicy: jest.fn(),
+      list: vi.fn(), names: vi.fn(), get: vi.fn(), forArtifact: vi.fn(),
+      policies: vi.fn(), createPolicy: vi.fn(), updatePolicy: vi.fn(), deletePolicy: vi.fn(),
     },
   };
 });
@@ -185,7 +185,7 @@ describe('CITrustPolicies', () => {
   });
 
   it('deletes a policy after confirmation', async () => {
-    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<CITrustPolicies />);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete fw-main' }));
     await waitFor(() => expect(buildsService.deletePolicy).toHaveBeenCalledWith('p-1'));

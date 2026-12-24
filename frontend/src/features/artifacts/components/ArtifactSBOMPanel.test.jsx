@@ -6,27 +6,27 @@ import '@testing-library/jest-dom';
 import ArtifactSBOMPanel, { supportsSBOM } from './ArtifactSBOMPanel';
 import SBOMAPI, { MAX_SBOM_BYTES } from '../../../services/api/sbomAPI';
 
-const mockShowError = jest.fn();
-const mockShowSuccess = jest.fn();
+const mockShowError = vi.fn();
+const mockShowSuccess = vi.fn();
 
-jest.mock('../../../hooks/useTranslation', () => ({
+vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({
     t: (key, options) => (options ? `${key} ${JSON.stringify(options)}` : key)
   })
 }));
 
-jest.mock('../../../context/ToastContext', () => ({
+vi.mock('../../../context/ToastContext', () => ({
   useToast: () => ({ showError: mockShowError, showSuccess: mockShowSuccess })
 }));
 
-jest.mock('../../../services/api/sbomAPI', () => ({
+vi.mock('../../../services/api/sbomAPI', () => ({
   __esModule: true,
   MAX_SBOM_BYTES: 20 * 1024 * 1024,
   default: {
-    getSBOM: jest.fn(),
-    uploadSBOM: jest.fn(),
-    listComponents: jest.fn(),
-    downloadSBOM: jest.fn()
+    getSBOM: vi.fn(),
+    uploadSBOM: vi.fn(),
+    listComponents: vi.fn(),
+    downloadSBOM: vi.fn()
   }
 }));
 

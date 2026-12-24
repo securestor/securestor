@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import userEvent from '@testing-library/user-event';
 import APIKeyManagement from './APIKeyManagement';
 
-jest.mock('../context/AuthContext', () => ({
+vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ getAuthHeaders: () => ({ Authorization: 'Bearer t' }) }),
 }));
 
@@ -13,7 +13,7 @@ const json = (status, body) => Promise.resolve({ ok: status < 300, status, json:
 const REFUSAL = 'Your role can only create read-only keys. Remove the scope "artifacts:write" and choose read scopes only.';
 
 beforeEach(() => {
-  global.fetch = jest.fn((url, opts = {}) => {
+  global.fetch = vi.fn((url, opts = {}) => {
     if (url.endsWith('/api/v1/scopes')) {
       return json(200, {
         scopes: [

@@ -191,7 +191,6 @@ const RepositoryAccessPanel = ({ repository }) => {
         {restricted && (
           <button type="button" disabled={saving}
             onClick={() => {
-              // eslint-disable-next-line no-alert
               if (window.confirm('Remove all restrictions? Everyone in the organisation will be able to use this repository as their role allows.')) save([]);
             }}
             className="rounded-lg px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50">

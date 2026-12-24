@@ -8,26 +8,26 @@ import { NotificationPreferences } from './NotificationPreferences';
 import { relativeTime } from './notificationUi';
 import * as api from '../../services/api/notificationsAPI';
 
-jest.mock('../../hooks/useTranslation', () => ({
+vi.mock('../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key, opts) => (opts && opts.n !== undefined ? `${key}|${opts.n}` : key) }),
 }));
-const mockOpenArtifact = jest.fn();
-const mockSetActiveTab = jest.fn();
-jest.mock('../../context/DashboardContext', () => ({
+const mockOpenArtifact = vi.fn();
+const mockSetActiveTab = vi.fn();
+vi.mock('../../context/DashboardContext', () => ({
   useDashboard: () => ({ openArtifact: mockOpenArtifact, setActiveTab: mockSetActiveTab }),
 }));
-const mockShowSuccess = jest.fn();
-jest.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: jest.fn() }) }));
-jest.mock('../../services/api/notificationsAPI', () => {
-  const actual = jest.requireActual('../../services/api/notificationsAPI');
+const mockShowSuccess = vi.fn();
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: mockShowSuccess, showError: vi.fn() }) }));
+vi.mock('../../services/api/notificationsAPI', async () => {
+  const actual = await vi.importActual('../../services/api/notificationsAPI');
   return {
     ...actual,
-    listNotifications: jest.fn(),
-    markRead: jest.fn(() => Promise.resolve({ updated: 1 })),
-    markAllRead: jest.fn(() => Promise.resolve({ updated: 2 })),
-    deleteNotification: jest.fn(() => Promise.resolve(null)),
-    getPreferences: jest.fn(),
-    savePreferences: jest.fn(),
+    listNotifications: vi.fn(),
+    markRead: vi.fn(() => Promise.resolve({ updated: 1 })),
+    markAllRead: vi.fn(() => Promise.resolve({ updated: 2 })),
+    deleteNotification: vi.fn(() => Promise.resolve(null)),
+    getPreferences: vi.fn(),
+    savePreferences: vi.fn(),
   };
 });
 
@@ -37,7 +37,7 @@ const item = (over) => ({
 });
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   api.listNotifications.mockResolvedValue({
     items: [item(), item({ id: 'n2', category: 'account', severity: 'high', title: 'Password changed', link: 'tab:profile', read_at: '2026-01-01T00:00:00Z' })],
     next_cursor: 'c2',
@@ -62,7 +62,7 @@ test('relativeTime', () => {
 });
 
 test('lists, filters and pages the inbox', async () => {
-  render(<NotificationsCenter isOpen onClose={jest.fn()} />);
+  render(<NotificationsCenter isOpen onClose={vi.fn()} />);
   expect(await screen.findByText('CVE-2026-1 in app 1.0')).toBeInTheDocument();
   expect(api.listNotifications).toHaveBeenLastCalledWith({ limit: 25, cursor: undefined, category: undefined, unread: false });
 
@@ -79,8 +79,8 @@ test('lists, filters and pages the inbox', async () => {
 });
 
 test('opening a notification marks it read and goes to the artifact', async () => {
-  const onClose = jest.fn();
-  const onChanged = jest.fn();
+  const onClose = vi.fn();
+  const onChanged = vi.fn();
   render(<NotificationsCenter isOpen onClose={onClose} onChanged={onChanged} />);
   await screen.findByText('CVE-2026-1 in app 1.0');
   userEvent.click(screen.getAllByRole('button', { name: 'center.open' })[0]);
@@ -91,7 +91,7 @@ test('opening a notification marks it read and goes to the artifact', async () =
 });
 
 test('mark all read, delete, and a failed action is reported', async () => {
-  render(<NotificationsCenter isOpen onClose={jest.fn()} />);
+  render(<NotificationsCenter isOpen onClose={vi.fn()} />);
   await screen.findByText('CVE-2026-1 in app 1.0');
   userEvent.click(screen.getByRole('button', { name: 'center.markAllRead' }));
   await waitFor(() => expect(api.markAllRead).toHaveBeenCalled());
@@ -110,7 +110,7 @@ test('mark all read, delete, and a failed action is reported', async () => {
 
 test('a load failure offers a retry', async () => {
   api.listNotifications.mockRejectedValueOnce(new Error('down'));
-  render(<NotificationsCenter isOpen onClose={jest.fn()} />);
+  render(<NotificationsCenter isOpen onClose={vi.fn()} />);
   userEvent.click(await screen.findByRole('button', { name: 'center.retry' }));
   expect(await screen.findByText('CVE-2026-1 in app 1.0')).toBeInTheDocument();
 });
@@ -126,7 +126,7 @@ const prefs = {
 test('preferences load, save what was changed, and only then report success', async () => {
   api.getPreferences.mockResolvedValue(prefs);
   api.savePreferences.mockImplementation(async (p) => ({ preferences: p }));
-  const onClose = jest.fn();
+  const onClose = vi.fn();
   render(<NotificationPreferences isOpen onClose={onClose} />);
   const email = await screen.findByRole('checkbox', { name: 'categories.vulnerabilities: preferences.email' });
   userEvent.click(email);
@@ -150,7 +150,7 @@ test('preferences load, save what was changed, and only then report success', as
 test('a failed save says so and keeps the dialog open', async () => {
   api.getPreferences.mockResolvedValue(prefs);
   api.savePreferences.mockRejectedValue(new Error('500'));
-  const onClose = jest.fn();
+  const onClose = vi.fn();
   render(<NotificationPreferences isOpen onClose={onClose} />);
   await screen.findByRole('checkbox', { name: 'categories.vulnerabilities: preferences.email' });
   userEvent.click(screen.getByRole('button', { name: 'preferences.save' }));

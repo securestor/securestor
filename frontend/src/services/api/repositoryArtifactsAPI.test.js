@@ -20,11 +20,11 @@ test('other refusals keep the server reason after the fallback text', async () =
 
 test('a scan refused because one is running keeps the status and the reason', async () => {
   const reason = 'A security scan of this artifact is already running (started 2026-12-22 11:00 UTC); its results will appear when it finishes.';
-  global.fetch = jest.fn(() => Promise.resolve({
+  global.fetch = vi.fn(() => Promise.resolve({
     ok: false, status: 409, statusText: '',
     json: () => Promise.resolve({ error: reason, code: 'scan_in_progress', message: 'Scan already in progress' }),
   }));
-  jest.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
   const err = await repositoryArtifactsAPI.scanArtifact('a-1').catch(e => e);
   expect(err.status).toBe(409);
   expect(err.code).toBe('scan_in_progress');

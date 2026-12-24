@@ -159,7 +159,7 @@ go test ./internal/posture/ ./internal/handlers/ -run 'Threshold|Healthy|Summari
 ```
 
 ```bash
-cd frontend && CI=true npx react-scripts test --watchAll=false src/features/compliance/components/ComplianceDashboardView
+cd frontend && npm test -- src/features/compliance/components/ComplianceDashboardView
 ```
 
 The fact queries run against real PostgreSQL in `TestGatherAgainstSchema`, so a

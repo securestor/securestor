@@ -154,7 +154,6 @@ export default function LifecycleEditor({ lifecycle, onSaved, onClose, onDeleted
     }
   };
   const remove = async () => {
-    // eslint-disable-next-line no-alert
     if (!window.confirm(`Delete lifecycle ${lifecycle.name}? This is only possible while no build was promoted through it.`)) return;
     try {
       await lifecyclesService.remove(lifecycle.id);
@@ -190,7 +189,6 @@ export default function LifecycleEditor({ lifecycle, onSaved, onClose, onDeleted
           </div>
           <ol className="mt-3 space-y-2">
             {form.stages.map((s, i) => (
-              // eslint-disable-next-line react/no-array-index-key
               <StageRow key={i} index={i} stage={s} stages={form.stages} groups={groups} open={openRow === i}
                 onToggle={() => setOpenRow(openRow === i ? null : i)} onChange={setStage(i)} onRemove={() => removeStage(i)} />
             ))}

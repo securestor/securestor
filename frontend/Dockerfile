@@ -27,15 +27,14 @@ ENV REACT_APP_BACKEND_PORT=${REACT_APP_BACKEND_PORT}
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies with legacy peer deps to handle TypeScript version conflicts
-RUN for try in 1 2 3 4 5; do npm ci --legacy-peer-deps && exit 0; echo "interrupted, attempt $try of 5"; sleep 5; done; exit 1
+# Install dependencies
+RUN for try in 1 2 3 4 5; do npm ci && exit 0; echo "interrupted, attempt $try of 5"; sleep 5; done; exit 1
 
 # Copy source code
 COPY . .
 
-# Build the application, without the source maps that would publish its source
-ENV GENERATE_SOURCEMAP=false
-# (readable for the user nginx runs as, whatever the modes of the checkout)
+# Build the application, readable for the user nginx runs as whatever the
+# modes of the checkout
 RUN npm run build && chmod -R a+rX build
 
 # Stage 2: Serve with nginx

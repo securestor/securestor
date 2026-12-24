@@ -5,12 +5,12 @@ import '@testing-library/jest-dom';
 import MFASignInStep from './MFASignInStep';
 
 const mockAuth = {
-  verifyMfa: jest.fn(),
-  startMfaEnrollment: jest.fn(),
-  confirmMfaEnrollment: jest.fn(),
-  completeSignIn: jest.fn(),
+  verifyMfa: vi.fn(),
+  startMfaEnrollment: vi.fn(),
+  confirmMfaEnrollment: vi.fn(),
+  completeSignIn: vi.fn(),
 };
-jest.mock('../../context/AuthContext', () => ({ useAuth: () => mockAuth }));
+vi.mock('../../context/AuthContext', () => ({ useAuth: () => mockAuth }));
 
 describe('MFASignInStep', () => {
   beforeEach(() => Object.values(mockAuth).forEach((f) => f.mockReset()));
@@ -18,7 +18,7 @@ describe('MFASignInStep', () => {
   it('verifies a code and shows the server error on a wrong one', async () => {
     mockAuth.verifyMfa.mockResolvedValueOnce({ success: false, error: 'Invalid code' })
       .mockResolvedValueOnce({ success: true });
-    render(<MFASignInStep mode="verify" mfaToken="tok" onRestart={jest.fn()} />);
+    render(<MFASignInStep mode="verify" mfaToken="tok" onRestart={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '111111' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
@@ -31,7 +31,7 @@ describe('MFASignInStep', () => {
 
   it('accepts a recovery code instead', async () => {
     mockAuth.verifyMfa.mockResolvedValue({ success: true });
-    render(<MFASignInStep mode="verify" mfaToken="tok" onRestart={jest.fn()} />);
+    render(<MFASignInStep mode="verify" mfaToken="tok" onRestart={vi.fn()} />);
     fireEvent.click(screen.getByText('Use a recovery code'));
     fireEvent.change(screen.getByLabelText('Recovery code'), { target: { value: 'abcde-fghij' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
@@ -39,7 +39,7 @@ describe('MFASignInStep', () => {
   });
 
   it('goes back to the password form when the sign-in expired', async () => {
-    const onRestart = jest.fn();
+    const onRestart = vi.fn();
     mockAuth.verifyMfa.mockResolvedValue({ success: false, restart: true, error: 'Sign in again' });
     render(<MFASignInStep mode="verify" mfaToken="tok" onRestart={onRestart} />);
     fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '111111' } });
@@ -54,7 +54,7 @@ describe('MFASignInStep', () => {
     const session = { token: 't', user: { id: 'u' } };
     mockAuth.confirmMfaEnrollment.mockResolvedValue({ success: true, session, recoveryCodes: ['aaaaa-bbbbb', 'ccccc-ddddd'] });
 
-    render(<MFASignInStep mode="enroll" mfaToken="tok" onRestart={jest.fn()} />);
+    render(<MFASignInStep mode="enroll" mfaToken="tok" onRestart={vi.fn()} />);
     expect(await screen.findByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
     expect(screen.getByTestId('mfa-qr')).toBeInTheDocument();
 

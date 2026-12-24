@@ -7,13 +7,13 @@ import LifecyclesPage from './components/LifecyclesPage';
 import { setupSnippet } from '../builds/buildsService';
 import { currentUserAs, setTestUser } from '../../testUtils/currentUser';
 
-jest.mock('./lifecyclesService', () => {
-  const actual = jest.requireActual('./lifecyclesService');
+vi.mock('./lifecyclesService', async () => {
+  const actual = await vi.importActual('./lifecyclesService');
   return {
     ...actual,
     lifecyclesService: {
-      list: jest.fn(), get: jest.fn(), create: jest.fn(), update: jest.fn(), remove: jest.fn(), board: jest.fn(),
-      check: jest.fn(), promote: jest.fn(), rollback: jest.fn(), awaitingMe: jest.fn(), decide: jest.fn(), cancel: jest.fn(), groups: jest.fn(),
+      list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), board: vi.fn(),
+      check: vi.fn(), promote: vi.fn(), rollback: vi.fn(), awaitingMe: vi.fn(), decide: vi.fn(), cancel: vi.fn(), groups: vi.fn(),
     },
   };
 });

@@ -5,15 +5,15 @@ import { SecurityToolsManagement } from '../SecurityToolsManagement';
 import securityToolsService from '../services/securityToolsService';
 import workflowService from '../services/workflowService';
 
-jest.mock('../services/securityToolsService', () => {
-  const service = { list: jest.fn(), healthCheck: jest.fn(), settings: jest.fn() };
+vi.mock('../services/securityToolsService', () => {
+  const service = { list: vi.fn(), healthCheck: vi.fn(), settings: vi.fn() };
   return { __esModule: true, default: service, securityToolsService: service };
 });
-jest.mock('../services/workflowService', () => {
-  const service = { list: jest.fn() };
+vi.mock('../services/workflowService', () => {
+  const service = { list: vi.fn() };
   return { __esModule: true, default: service, workflowService: service };
 });
-jest.mock('./WorkflowsTab', () => ({ WorkflowsTab: () => null }));
+vi.mock('./WorkflowsTab', () => ({ WorkflowsTab: () => null }));
 
 const tools = [
   {

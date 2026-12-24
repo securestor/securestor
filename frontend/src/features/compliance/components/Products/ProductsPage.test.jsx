@@ -7,41 +7,41 @@ import '@testing-library/jest-dom';
 import { ProductsPage } from './ProductsPage';
 import { productsService, productPayload, supportNeedsJustification } from '../../services/productsService';
 
-const mockShowError = jest.fn();
-const mockShowSuccess = jest.fn();
-const mockOpenArtifact = jest.fn();
+const mockShowError = vi.fn();
+const mockShowSuccess = vi.fn();
+const mockOpenArtifact = vi.fn();
 
-jest.mock('../../../../hooks/useTranslation', () => ({
+vi.mock('../../../../hooks/useTranslation', () => ({
   useTranslation: () => ({
     t: (key, options) => (options ? `${key} ${JSON.stringify(options)}` : key),
   }),
 }));
-jest.mock('../../../../context/ToastContext', () => ({
+vi.mock('../../../../context/ToastContext', () => ({
   useToast: () => ({ showError: mockShowError, showSuccess: mockShowSuccess }),
 }));
-jest.mock('../../../../context/DashboardContext/useDashboard', () => ({
+vi.mock('../../../../context/DashboardContext/useDashboard', () => ({
   useDashboard: () => ({ openArtifact: mockOpenArtifact }),
 }));
-jest.mock('../../services/productsService', () => {
-  const actual = jest.requireActual('../../services/productsService');
+vi.mock('../../services/productsService', async () => {
+  const actual = await vi.importActual('../../services/productsService');
   return {
     ...actual,
     productsService: {
-      list: jest.fn(),
-      get: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-      remove: jest.fn(),
-      getRelease: jest.fn(),
-      createRelease: jest.fn(),
-      updateRelease: jest.fn(),
-      removeRelease: jest.fn(),
-      vulnerabilities: jest.fn(),
-      checklist: jest.fn(),
-      downloadReleaseVEX: jest.fn(),
-      downloadCSAF: jest.fn(),
-      downloadTechnicalFile: jest.fn(),
-      searchArtifacts: jest.fn(),
+      list: vi.fn(),
+      get: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
+      getRelease: vi.fn(),
+      createRelease: vi.fn(),
+      updateRelease: vi.fn(),
+      removeRelease: vi.fn(),
+      vulnerabilities: vi.fn(),
+      checklist: vi.fn(),
+      downloadReleaseVEX: vi.fn(),
+      downloadCSAF: vi.fn(),
+      downloadTechnicalFile: vi.fn(),
+      searchArtifacts: vi.fn(),
     },
   };
 });
@@ -59,7 +59,7 @@ const renderAt = (path) =>
   );
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   productsService.searchArtifacts.mockResolvedValue({ artifacts: [] });
 });
 
