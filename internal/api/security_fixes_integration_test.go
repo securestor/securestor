@@ -10,10 +10,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/embedded"
+	"github.com/securestor/securestor/internal/encrypt"
 	"github.com/securestor/securestor/internal/findings"
 	"github.com/securestor/securestor/internal/handlers"
 	"github.com/securestor/securestor/internal/middleware"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/replicate"
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
 )
@@ -208,5 +210,50 @@ func TestUsersByRoleAndForColleagues(t *testing.T) {
 	}
 	if out := get(""); !strings.Contains(out, `"total_count":2`) || strings.Contains(out, "last_login_at") || strings.Contains(out, "reviewer") {
 		t.Errorf("a colleague sees: %s", out)
+	}
+}
+
+func TestStorageSecretsAreEncrypted(t *testing.T) {
+	f := newRemovalFixture(t)
+	kms, err := encrypt.NewLocalKMSClient([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := func(name string) (s string) {
+		f.scan(&s, `SELECT s3_secret_key FROM replication_nodes WHERE tenant_id = $1 AND node_name = $2`, f.tenant, name)
+		return s
+	}
+	// The fixture's node was stored in plain text by an earlier version
+	replicate.SetSecretKeys(kms, "")
+	t.Cleanup(func() { replicate.SetSecretKeys(nil, "") })
+	for i := 0; i < 2; i++ {
+		if err := replicate.SealStoredSecrets(f.ctx, f.db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := stored("s3"); !strings.HasPrefix(s, "kms1:") {
+		t.Errorf("not encrypted: %q", s)
+	}
+	if _, err := service.NewReplicationConfigService(f.db).CreateReplicationNode(f.tenant, &models.CreateReplicationNodeRequest{
+		NodeName: "new", NodeType: "s3", Priority: 1, S3Endpoint: "s3.example.test", S3AccessKey: "AK", S3SecretKey: "TOPSECRET"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := stored("new"); !strings.HasPrefix(s, "kms1:") || strings.Contains(s, "TOPSECRET") {
+		t.Errorf("new node: %q", s)
+	}
+}
+
+func TestAccountMustChangeIssuedPassword(t *testing.T) {
+	f := newRemovalFixture(t)
+	lookup := middleware.DBAccountLookup(f.db)
+	for _, tc := range []struct {
+		force bool
+		hash  interface{}
+		want  bool
+	}{{true, "x", true}, {false, "x", false}, {true, nil, false}} {
+		f.exec(`UPDATE users SET force_password_change = $2, password_hash = $3 WHERE user_id = $1`, f.user, tc.force, tc.hash)
+		if a, found, err := lookup(f.ctx, f.user, f.tenant); err != nil || !found || a.MustChangePassword != tc.want {
+			t.Errorf("%+v: %+v %v %v", tc, a, found, err)
+		}
 	}
 }

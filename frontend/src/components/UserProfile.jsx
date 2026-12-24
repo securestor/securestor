@@ -158,7 +158,7 @@ const UserProfile = () => {
         setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
       } else {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to change password');
+        throw new Error(errorData.error || errorData.message || 'Failed to change password');
       }
     } catch (err) {
       setError(err.message);

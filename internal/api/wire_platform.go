@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/securestor/securestor/internal/backup"
@@ -116,6 +117,13 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 	if err != nil {
 		slog.Error("failed to create KMS client", "error", err)
 		os.Exit(1)
+	}
+
+	if !strings.EqualFold(cfg.EncryptionMode, "mock") {
+		replicate.SetSecretKeys(kmsClient, cfg.AWSKMSKeyID)
+		if err := replicate.SealStoredSecrets(ctx, db); err != nil {
+			slog.Error("could not encrypt stored storage node secrets", "component", "replication", "error", err)
+		}
 	}
 
 	tmkService := encrypt.NewTMKService(db, kmsClient)

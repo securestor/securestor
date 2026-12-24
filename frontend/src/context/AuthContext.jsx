@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { getTenantApiUrl, getCurrentTenant, getTenantHeaders } from '../utils/tenant';
 import logger from '../utils/logger';
+import { takeSsoToken } from '../utils/ssoReturn';
 
 const AuthContext = createContext();
 
@@ -55,13 +56,10 @@ export const AuthProvider = ({ children }) => {
         sessionStorage.removeItem(key);
       }
 
-      // Single sign-on that finished on another host hands the token over as
-      // #sso_token=<jwt> (fragments never reach servers). Move it into this
-      // host's HttpOnly cookie at once and clear it from the URL.
-      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-      const ssoToken = hashParams.get('sso_token');
+      // Single sign-on that finished on another host hands the token over in
+      // the address. Move it into this host's HttpOnly cookie at once.
+      const ssoToken = takeSsoToken();
       if (ssoToken) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
         try {
           await fetch(getApiUrl('/api/auth/session'), {
             method: 'POST',
@@ -192,12 +190,12 @@ export const AuthProvider = ({ children }) => {
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(errorText || 'Password change failed');
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || data.message || 'Password change failed');
       }
 
       // Other sessions were signed out; the server renewed this one's cookie
-
+      setUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
       return { success: true };
     } catch (error) {
       logger.error('[Auth] Password change error:', error);

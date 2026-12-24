@@ -41,7 +41,8 @@ spec:
       labels:
         {{- include "securestor.selector" (dict "root" . "component" "api") | nindent 8 }}
       annotations:
-        checksum/config: {{ toJson .Values | sha256sum }}
+        # The chart version is part of it: an upgrade can change the generated secret
+        checksum/config: {{ printf "%s %s" .Chart.Version (toJson .Values) | sha256sum }}
         {{- with .Values.api.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

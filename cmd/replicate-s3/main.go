@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/securestor/securestor/internal/api"
 	"github.com/securestor/securestor/internal/config"
 	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/logger"
@@ -37,6 +38,13 @@ func main() {
 	if tenantID == "" {
 		tenantID = "00000000-0000-0000-0000-000000000001" // admin-org
 	}
+
+	// The storage nodes' secret keys are encrypted with the KMS
+	kms, err := api.NewKMSClient(context.Background(), cfg)
+	if err != nil {
+		fatal("failed to create the KMS client", err)
+	}
+	replicate.SetSecretKeys(kms, cfg.AWSKMSKeyID)
 
 	// Initialize replication service with database
 	rs := replicate.InitReplicationServiceWithDB(db, tenantID)

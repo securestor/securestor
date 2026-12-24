@@ -311,6 +311,11 @@ func (h *AuthBasicHandler) completeLogin(c *gin.Context, user *models.User, meth
 		"updated_at":        user.UpdatedAt,
 		"tenant_id":         user.TenantID,
 	}
+	if h.accounts != nil {
+		if account, found, err := h.accounts(c.Request.Context(), user.ID, user.TenantID); err == nil && found {
+			userResponse["must_change_password"] = account.MustChangePassword
+		}
+	}
 
 	// Browsers keep the session in the HttpOnly cookie; API clients read the
 	// token from the body as before.
@@ -438,6 +443,7 @@ func (h *AuthBasicHandler) GetCurrentUser(c *gin.Context) {
 			}
 			resp["roles"] = roles
 			resp["capabilities"] = account.Capabilities()
+			resp["must_change_password"] = account.MustChangePassword
 		}
 	}
 	c.JSON(http.StatusOK, resp)
@@ -487,6 +493,11 @@ func (h *AuthBasicHandler) ChangePassword(c *gin.Context) {
 
 	if err := h.passwordService.VerifyPassword(req.CurrentPassword, *user.PasswordHash); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Current password is incorrect"})
+		return
+	}
+
+	if req.NewPassword == req.CurrentPassword {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The new password must differ from the current one"})
 		return
 	}
 

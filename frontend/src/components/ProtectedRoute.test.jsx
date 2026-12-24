@@ -1,0 +1,38 @@
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { AuthProvider } from '../context/AuthContext';
+import ProtectedRoute from './ProtectedRoute';
+
+const answer = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+
+test('an issued password must be changed before the application opens', async () => {
+  let mustChange = true;
+  global.fetch = jest.fn(async (url, options = {}) => {
+    if (url.endsWith('/api/auth/me')) return answer(200, { username: 'admin', must_change_password: mustChange });
+    if (url.endsWith('/api/auth/change-password')) {
+      if (JSON.parse(options.body).current_password !== 'given') return answer(400, { error: 'Current password is incorrect' });
+      mustChange = false;
+      return answer(200, {});
+    }
+    return answer(404, {});
+  });
+  render(<AuthProvider><ProtectedRoute><p>the application</p></ProtectedRoute></AuthProvider>);
+
+  const fill = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  await screen.findByText('Choose your own password');
+  expect(screen.queryByText('the application')).not.toBeInTheDocument();
+
+  fill('Current password', 'wrong');
+  fill('New password', 'My-own-password-1');
+  fill('New password again', 'other');
+  fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('do not match');
+
+  fill('New password again', 'My-own-password-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+  expect(await screen.findByText('Current password is incorrect')).toBeInTheDocument();
+
+  fill('Current password', 'given');
+  fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+  expect(await screen.findByText('the application')).toBeInTheDocument();
+});

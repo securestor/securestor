@@ -49,7 +49,13 @@ type Account struct {
 	Active     bool
 	SuperAdmin bool
 	Roles      []string
+	// MustChangePassword: the password was issued to the user and still has to
+	// be replaced. Until then a signed-in session may do nothing else.
+	MustChangePassword bool
 }
+
+// PasswordChangeRequired is the "code" of the answer to such a session.
+const PasswordChangeRequired = "password_change_required"
 
 // AccountLookup loads a user's account; found is false when the user does not
 // exist in the token's tenant.
@@ -107,13 +113,14 @@ func dbAccountLookup(db *sql.DB) AccountLookup {
 		var roles pq.StringArray
 		err := db.QueryRowContext(ctx, `
 			SELECT COALESCE(u.is_active, false), COALESCE(u.is_super_admin, false),
-			       COALESCE(array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL), '{}')
+			       COALESCE(array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL), '{}'),
+			       COALESCE(u.force_password_change, false) AND u.password_hash IS NOT NULL
 			FROM users u
 			LEFT JOIN user_roles ur ON ur.user_id = u.user_id
 			     AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
 			LEFT JOIN roles r ON r.role_id = ur.role_id
 			WHERE u.user_id = $1 AND u.tenant_id = $2
-			GROUP BY u.user_id, u.is_active, u.is_super_admin`, userID, tenantID).Scan(&a.Active, &a.SuperAdmin, &roles)
+			GROUP BY u.user_id, u.is_active, u.is_super_admin, u.force_password_change, u.password_hash`, userID, tenantID).Scan(&a.Active, &a.SuperAdmin, &roles, &a.MustChangePassword)
 		if err == sql.ErrNoRows {
 			return Account{}, false, nil
 		}
@@ -145,6 +152,14 @@ func (g *AccessGuard) Handler() gin.HandlerFunc {
 		}
 		if !found || !account.Active {
 			deny(c, http.StatusUnauthorized, "Account is disabled or no longer exists")
+			return
+		}
+
+		if account.MustChangePassword && !IsMachine(c) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"error": "Change the password you were given before you continue",
+				"code":  PasswordChangeRequired,
+			})
 			return
 		}
 
@@ -202,6 +217,11 @@ func (g *AccessGuard) account(ctx context.Context, userID, tenantID uuid.UUID) (
 		return Account{}, false, err
 	}
 	g.mu.Lock()
+	if account.MustChangePassword { // over as soon as the password is changed
+		delete(g.cache, userID)
+		g.mu.Unlock()
+		return account, found, nil
+	}
 	if len(g.cache) > 10000 {
 		g.cache = map[uuid.UUID]cachedAccount{}
 	}

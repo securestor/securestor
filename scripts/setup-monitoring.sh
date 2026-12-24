@@ -232,110 +232,16 @@ echo "✓ Created Grafana dashboard provisioning"
 # Docker Compose for Monitoring Stack
 # ==============================================================================
 
-cat > monitoring/docker-compose.monitoring.yml <<'EOF'
-version: '3.8'
-
-networks:
-  securestor:
-    external: true
-    name: securestor_securestor
-
-services:
-  prometheus:
-    image: prom/prometheus:latest
-    container_name: securestor-prometheus
-    restart: unless-stopped
-    command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
-      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
-      - '--web.console.templates=/usr/share/prometheus/consoles'
-      - '--storage.tsdb.retention.time=30d'
-      - '--web.enable-lifecycle'
-    volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./prometheus/alerts:/etc/prometheus/alerts:ro
-      - prometheus_data:/prometheus
-    ports:
-      - "9090:9090"
-    networks:
-      - securestor
-    healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  grafana:
-    image: grafana/grafana:latest
-    container_name: securestor-grafana
-    restart: unless-stopped
-    environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-      - GF_USERS_ALLOW_SIGN_UP=false
-      - GF_SERVER_ROOT_URL=http://localhost:3001
-      - GF_INSTALL_PLUGINS=grafana-piechart-panel
-    volumes:
-      - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports:
-      - "3001:3000"
-    networks:
-      - securestor
-    depends_on:
-      - prometheus
-    healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/api/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # PostgreSQL Exporter
-  postgres-exporter:
-    image: prometheuscommunity/postgres-exporter:latest
-    container_name: securestor-postgres-exporter
-    restart: unless-stopped
-    environment:
-      DATA_SOURCE_NAME: "postgresql://securestor:securestor123@securestor-postgres-primary-1:5432/securestor?sslmode=disable"
-    ports:
-      - "9187:9187"
-    networks:
-      - securestor
-
-  # Redis Exporter
-  redis-exporter:
-    image: oliver006/redis_exporter:latest
-    container_name: securestor-redis-exporter
-    restart: unless-stopped
-    environment:
-      REDIS_ADDR: "securestor-redis-master-1:6379"
-    ports:
-      - "9121:9121"
-    networks:
-      - securestor
-
-  # Node Exporter (for host metrics)
-  node-exporter:
-    image: prom/node-exporter:latest
-    container_name: securestor-node-exporter
-    restart: unless-stopped
-    command:
-      - '--path.rootfs=/host'
-    volumes:
-      - '/:/host:ro,rslave'
-    ports:
-      - "9100:9100"
-    networks:
-      - securestor
-
-volumes:
-  prometheus_data:
-    driver: local
-  grafana_data:
-    driver: local
+# The stack itself is monitoring/docker-compose.monitoring.yml. Its passwords
+# live in monitoring/.env (not in git).
+if [ ! -f monitoring/.env ]; then
+  (umask 077; cat > monitoring/.env <<EOF
+GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)
+# A database user for the exporter: the password of the local development stack
+POSTGRES_EXPORTER_DSN=postgresql://securestor:securestor123@securestor-postgres-primary-1:5432/securestor?sslmode=disable
 EOF
+  )
+fi
 
 echo "✓ Created monitoring Docker Compose file"
 
@@ -359,14 +265,14 @@ echo "╚═══════════════════════�
 echo ""
 echo "  Prometheus:  http://localhost:9090"
 echo "  Grafana:     http://localhost:3001"
-echo "               (Login: admin / admin - CHANGE ON FIRST LOGIN)"
+echo "               (Login: admin, password: GRAFANA_ADMIN_PASSWORD in monitoring/.env)"
 echo ""
 echo "╔════════════════════════════════════════════════════════════╗"
 echo "║   Next Steps                                               ║"
 echo "╚════════════════════════════════════════════════════════════╝"
 echo ""
 echo "  1. Open Grafana: http://localhost:3001"
-echo "  2. Login with admin/admin and change password"
+echo "  2. Login as admin with GRAFANA_ADMIN_PASSWORD from monitoring/.env"
 echo "  3. Import dashboards:"
 echo "     - PostgreSQL: Dashboard ID 9628"
 echo "     - Redis: Dashboard ID 11835"

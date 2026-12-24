@@ -1,9 +1,10 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
 import LoginForm from './LoginForm';
+import RequiredPasswordChange from './RequiredPasswordChange';
 
 const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, user } = useAuth();
 
   if (loading) {
     return (
@@ -18,6 +19,10 @@ const ProtectedRoute = ({ children }) => {
 
   if (!isAuthenticated()) {
     return <LoginForm />;
+  }
+
+  if (user?.must_change_password) {
+    return <RequiredPasswordChange />;
   }
 
   return children;

@@ -261,6 +261,8 @@ postgresql:
   password: ""             # required when enabled (with secrets.existingSecret, add key postgres-password)
   storage: 20Gi
 redis:
+  # The chart sets a random password. With secrets.existingSecret, add the key
+  # redis-password and put the same password in redis-url.
   enabled: false
   image: redis:7-alpine
   # Use Sentinel instead of a single Redis: "host1:26379,host2:26379"

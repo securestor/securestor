@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/replicate"
 )
 
 // ReplicationConfigService manages global replication configuration
@@ -256,12 +257,17 @@ func (s *ReplicationConfigService) CreateReplicationNode(tenantID uuid.UUID, req
 		nodeType = "local"
 	}
 
+	secret, err := replicate.SealSecret(req.S3SecretKey)
+	if err != nil {
+		return nil, err
+	}
+
 	var node models.ReplicationNode
 	var storageAvail, storageTotal sql.NullInt64
 	var s3Endpoint, s3Region, s3Bucket, s3AccessKey, s3SecretKey, s3PathPrefix sql.NullString
 	var s3UseSSL sql.NullBool
 
-	err := s.db.QueryRow(`
+	err = s.db.QueryRow(`
 		INSERT INTO replication_nodes 
 		(id, tenant_id, node_name, node_path, node_type, priority, is_active, is_healthy, 
 		 health_status, s3_endpoint, s3_region, s3_bucket, s3_access_key, s3_secret_key, 
@@ -273,7 +279,7 @@ func (s *ReplicationConfigService) CreateReplicationNode(tenantID uuid.UUID, req
 		          s3_bucket, s3_access_key, s3_secret_key, s3_use_ssl, s3_path_prefix, 
 		          created_at, updated_at
 	`, nodeID, tenantID, req.NodeName, req.NodePath, nodeType, req.Priority,
-		req.S3Endpoint, req.S3Region, req.S3Bucket, req.S3AccessKey, req.S3SecretKey,
+		req.S3Endpoint, req.S3Region, req.S3Bucket, req.S3AccessKey, secret,
 		req.S3UseSSL, req.S3PathPrefix, now, now).Scan(
 		&node.ID, &node.TenantID, &node.NodeName, &node.NodePath, &node.NodeType, &node.Priority,
 		&node.IsActive, &node.LastHealthCheck, &node.IsHealthy, &node.HealthStatus,
@@ -341,6 +347,10 @@ func (s *ReplicationConfigService) UpdateReplicationNode(tenantID, nodeID uuid.U
 		return nil, err
 	}
 
+	secret, err := replicate.SealSecret(req.S3SecretKey)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now()
 
 	result, err := s.db.Exec(`
@@ -355,7 +365,7 @@ func (s *ReplicationConfigService) UpdateReplicationNode(tenantID, nodeID uuid.U
 		WHERE id = $12 AND tenant_id = $13
 	`, req.NodePath, req.Priority, req.IsActive,
 		req.S3Endpoint, req.S3Region, req.S3Bucket,
-		req.S3AccessKey, req.S3SecretKey, req.S3UseSSL,
+		req.S3AccessKey, secret, req.S3UseSSL,
 		req.S3PathPrefix, now, nodeID, tenantID)
 
 	if err != nil {
