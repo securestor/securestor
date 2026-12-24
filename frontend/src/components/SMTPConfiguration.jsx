@@ -51,8 +51,8 @@ const SMTPConfiguration = ({ tenantId }) => {
         });
       }
     } catch (err) {
-      // No config yet - use defaults
-      logger.debug('No SMTP config found, using defaults');
+      logger.error('Failed to load SMTP configuration:', err);
+      setError('The email settings could not be loaded. Try again before changing them.');
     } finally {
       setLoading(false);
     }

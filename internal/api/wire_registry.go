@@ -107,7 +107,7 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 				if err != nil {
 					return nil, err
 				}
-				go apiKeyService.UpdateAPIKeyUsage(context.Background(), k.KeyID, "")
+				go recordAPIKeyUse(ctx, apiKeyService, k.KeyID)
 				return withRole(ctx, &registry.Principal{UserID: k.UserID, TenantID: k.TenantID, Username: k.Username, Scopes: k.Scopes, APIKey: true}, nil)
 			},
 			// The tenant's allowed networks apply to registry clients too

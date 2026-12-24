@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -794,231 +796,121 @@ func (s *ScanService) ListVulnerableArtifacts(tenantID uuid.UUID, severity strin
 	return result, nil
 }
 
-// GetSecurityDashboard returns security statistics
+// GetSecurityDashboard returns security statistics. Vulnerabilities are
+// counted once per artifact, from its latest completed scan.
 func (s *ScanService) GetSecurityDashboard(tenantID uuid.UUID, hidden ...uuid.UUID) (map[string]interface{}, error) {
-	slog.Debug("security dashboard generation started", "component", "dashboard", "tenant_id", tenantID)
-	startTime := time.Now()
-
-	// Initialize statistics structure
-	stats := map[string]interface{}{
-		"total_artifacts_scanned":        0,
-		"artifacts_with_critical":        0,
-		"artifacts_with_high":            0,
-		"artifacts_with_vulnerabilities": 0,
-		"artifacts_clean":                0,
-		"total_vulnerabilities":          0,
-		"critical_vulnerabilities":       0,
-		"high_vulnerabilities":           0,
-		"medium_vulnerabilities":         0,
-		"low_vulnerabilities":            0,
-		"top_vulnerable_artifacts":       []map[string]interface{}{},
-		"recent_scans":                   []map[string]interface{}{},
-		"generated_at":                   time.Now().Format(time.RFC3339),
-	}
-
-	// Get all scans with a reasonable limit for statistics
-	allScans, totalScans, err := s.scanRepo.GetAllWithFiltersByTenant(tenantID, models.ScanFilter{Limit: 10000, ExcludeRepositories: hidden})
+	findings, err := s.scanRepo.LatestFindings(tenantID, hidden)
 	if err != nil {
-		slog.Error("dashboard scan retrieval failed", "component", "dashboard", "tenant_id", tenantID, "error", err)
-		return stats, fmt.Errorf("failed to retrieve scan data: %w", err)
+		return nil, err
+	}
+	completionRate, err := s.scanRepo.CompletionRate(tenantID, hidden)
+	if err != nil {
+		return nil, fmt.Errorf("failed to compute scan completion rate: %w", err)
+	}
+	scans, _, err := s.ListScans(tenantID, models.ScanFilter{Limit: 10, ExcludeRepositories: hidden})
+	if err != nil {
+		return nil, err
 	}
 
-	slog.Debug("dashboard processing scans", "component", "dashboard", "tenant_id", tenantID, "scans", len(allScans), "total_scans", totalScans)
-
-	// Track unique artifacts and aggregate vulnerabilities
-	scannedArtifacts := make(map[uuid.UUID]bool)
-	vulnerabilityByArtifact := make(map[uuid.UUID]*models.VulnerabilityResults)
-	artifactNames := make(map[uuid.UUID]string)
-	var recentScans []map[string]interface{}
-
-	// Process each scan to build statistics
-	for _, scan := range allScans {
-		// Track unique artifacts
-		scannedArtifacts[scan.ArtifactID] = true
-
-		// Get artifact name for reporting
-		if artifact, err := s.artifactRepo.GetByID(scan.ArtifactID); err == nil {
-			artifactNames[scan.ArtifactID] = artifact.Name
+	var sum models.ScanSummary
+	var vulnerable, critical, high, infected, incomplete, clean int
+	for _, f := range findings {
+		sum.Total += f.Total
+		sum.Critical += f.Critical
+		sum.High += f.High
+		sum.Medium += f.Medium
+		sum.Low += f.Low
+		if f.Total > 0 {
+			vulnerable++
 		}
-
-		// Process scan results if available
-		if scan.Results != nil && scan.Results.VulnerabilityResults != nil {
-			vulnResults := scan.Results.VulnerabilityResults
-
-			// Aggregate total vulnerabilities across all scans
-			stats["total_vulnerabilities"] = stats["total_vulnerabilities"].(int) + vulnResults.TotalFound
-			stats["critical_vulnerabilities"] = stats["critical_vulnerabilities"].(int) + vulnResults.Critical
-			stats["high_vulnerabilities"] = stats["high_vulnerabilities"].(int) + vulnResults.High
-			stats["medium_vulnerabilities"] = stats["medium_vulnerabilities"].(int) + vulnResults.Medium
-			stats["low_vulnerabilities"] = stats["low_vulnerabilities"].(int) + vulnResults.Low
-
-			// Track per-artifact vulnerabilities for top vulnerable artifacts
-			if existingVuln, exists := vulnerabilityByArtifact[scan.ArtifactID]; exists {
-				// Keep the latest or most severe scan result
-				if vulnResults.TotalFound > existingVuln.TotalFound {
-					vulnerabilityByArtifact[scan.ArtifactID] = vulnResults
-				}
-			} else {
-				vulnerabilityByArtifact[scan.ArtifactID] = vulnResults
-			}
-
-			// Count artifacts by severity
-			if vulnResults.Critical > 0 {
-				stats["artifacts_with_critical"] = stats["artifacts_with_critical"].(int) + 1
-			}
-			if vulnResults.High > 0 {
-				stats["artifacts_with_high"] = stats["artifacts_with_high"].(int) + 1
-			}
-			if vulnResults.TotalFound > 0 {
-				stats["artifacts_with_vulnerabilities"] = stats["artifacts_with_vulnerabilities"].(int) + 1
-			} else {
-				stats["artifacts_clean"] = stats["artifacts_clean"].(int) + 1
-			}
+		if f.Critical > 0 {
+			critical++
 		}
-
-		// Collect recent scans (limit to 10 most recent)
-		if len(recentScans) < 10 {
-			scanInfo := map[string]interface{}{
-				"scan_id":       scan.ID,
-				"artifact_id":   scan.ArtifactID,
-				"artifact_name": artifactNames[scan.ArtifactID],
-				"scan_type":     scan.ScanType,
-				"status":        scan.Status,
-				"started_at":    scan.StartedAt.Format(time.RFC3339),
-			}
-			if scan.CompletedAt != nil {
-				scanInfo["completed_at"] = scan.CompletedAt.Format(time.RFC3339)
-			}
-			if scan.Results != nil && scan.Results.VulnerabilityResults != nil {
-				scanInfo["vulnerabilities_found"] = scan.Results.VulnerabilityResults.TotalFound
-				scanInfo["risk_level"] = scan.Results.RiskLevel
-				scanInfo["score"] = scan.Results.OverallScore
-			}
-			recentScans = append(recentScans, scanInfo)
+		if f.High > 0 {
+			high++
+		}
+		if f.Malware > 0 {
+			infected++
+		}
+		if f.Incomplete {
+			incomplete++
+		}
+		if f.Total == 0 && f.Malware == 0 && !f.Incomplete {
+			clean++
 		}
 	}
-
-	// Set total artifacts scanned
-	stats["total_artifacts_scanned"] = len(scannedArtifacts)
-
-	// Build top vulnerable artifacts list (top 10 by total vulnerability count)
-	type artifactVuln struct {
-		ArtifactID uuid.UUID
-		Name       string
-		TotalVulns int
-		Critical   int
-		High       int
-		Medium     int
-		Low        int
-		RiskLevel  string
-		Score      int
+	average := 0.0
+	if len(findings) > 0 {
+		average = float64(sum.Total) / float64(len(findings))
 	}
 
-	var topVulnList []artifactVuln
-	for artifactID, vulnResults := range vulnerabilityByArtifact {
-		if vulnResults.TotalFound > 0 {
-			riskLevel := "low"
-			if vulnResults.Critical > 0 {
-				riskLevel = "critical"
-			} else if vulnResults.High > 0 {
-				riskLevel = "high"
-			} else if vulnResults.Medium > 0 {
-				riskLevel = "medium"
-			}
-
-			score := s.calculateScore(vulnResults)
-
-			topVulnList = append(topVulnList, artifactVuln{
-				ArtifactID: artifactID,
-				Name:       artifactNames[artifactID],
-				TotalVulns: vulnResults.TotalFound,
-				Critical:   vulnResults.Critical,
-				High:       vulnResults.High,
-				Medium:     vulnResults.Medium,
-				Low:        vulnResults.Low,
-				RiskLevel:  riskLevel,
-				Score:      score,
-			})
+	// The worst first: malware, then by severity
+	slices.SortFunc(findings, func(a, b models.ArtifactFindings) int {
+		return cmp.Or(cmp.Compare(b.Malware, a.Malware), cmp.Compare(b.Critical, a.Critical), cmp.Compare(b.High, a.High),
+			cmp.Compare(b.Medium, a.Medium), cmp.Compare(b.Total, a.Total), cmp.Compare(a.Name, b.Name))
+	})
+	top := []map[string]interface{}{}
+	for _, f := range findings {
+		if len(top) == 10 || (f.Total == 0 && f.Malware == 0) {
+			break
 		}
-	}
-
-	// Sort by total vulnerabilities (descending) and take top 10
-	for i := 0; i < len(topVulnList); i++ {
-		for j := i + 1; j < len(topVulnList); j++ {
-			if topVulnList[j].TotalVulns > topVulnList[i].TotalVulns {
-				topVulnList[i], topVulnList[j] = topVulnList[j], topVulnList[i]
-			}
-		}
-	}
-
-	// Limit to top 10
-	if len(topVulnList) > 10 {
-		topVulnList = topVulnList[:10]
-	}
-
-	// Convert to map format
-	var topVulnMaps []map[string]interface{}
-	for _, av := range topVulnList {
-		topVulnMaps = append(topVulnMaps, map[string]interface{}{
-			"artifact_id":           av.ArtifactID,
-			"artifact_name":         av.Name,
-			"total_vulnerabilities": av.TotalVulns,
-			"critical":              av.Critical,
-			"high":                  av.High,
-			"medium":                av.Medium,
-			"low":                   av.Low,
-			"risk_level":            av.RiskLevel,
-			"security_score":        av.Score,
+		top = append(top, map[string]interface{}{
+			"artifact_id":           f.ArtifactID,
+			"artifact_name":         f.Name,
+			"total_vulnerabilities": f.Total,
+			"critical":              f.Critical,
+			"high":                  f.High,
+			"medium":                f.Medium,
+			"low":                   f.Low,
+			"malware":               f.Malware,
+			"risk_level":            f.RiskLevel,
+			"security_score":        f.OverallScore,
 		})
 	}
 
-	stats["top_vulnerable_artifacts"] = topVulnMaps
-	stats["recent_scans"] = recentScans
-
-	// Add additional analytics
-	stats["scan_completion_rate"] = calculateCompletionRate(allScans)
-	stats["average_vulnerabilities_per_artifact"] = calculateAverageVulnerabilities(vulnerabilityByArtifact)
-	stats["distribution"] = map[string]int{
-		"critical": stats["critical_vulnerabilities"].(int),
-		"high":     stats["high_vulnerabilities"].(int),
-		"medium":   stats["medium_vulnerabilities"].(int),
-		"low":      stats["low_vulnerabilities"].(int),
-	}
-
-	duration := time.Since(startTime)
-	slog.Info("security dashboard generated", "component", "dashboard", "tenant_id", tenantID, "duration_ms", duration.Milliseconds(), "artifacts_scanned", stats["total_artifacts_scanned"], "vulnerabilities", stats["total_vulnerabilities"])
-
-	return stats, nil
-}
-
-// Helper function to calculate scan completion rate
-func calculateCompletionRate(scans []*models.SecurityScan) float64 {
-	if len(scans) == 0 {
-		return 0.0
-	}
-
-	completed := 0
+	recent := []map[string]interface{}{}
 	for _, scan := range scans {
-		if scan.Status == "completed" {
-			completed++
+		name, _ := scan.Metadata["artifact_name"].(string)
+		info := map[string]interface{}{
+			"scan_id":       scan.ID,
+			"artifact_id":   scan.ArtifactID,
+			"artifact_name": name,
+			"scan_type":     scan.ScanType,
+			"status":        scan.Status,
+			"started_at":    scan.StartedAt.Format(time.RFC3339),
 		}
+		if scan.CompletedAt != nil {
+			info["completed_at"] = scan.CompletedAt.Format(time.RFC3339)
+		}
+		if r := scan.ResultSummary; r != nil {
+			info["vulnerabilities_found"] = r.Total
+			info["risk_level"] = r.RiskLevel
+			info["score"] = r.OverallScore
+			info["incomplete"] = r.Incomplete
+		}
+		recent = append(recent, info)
 	}
 
-	return float64(completed) / float64(len(scans)) * 100.0
-}
-
-// Helper function to calculate average vulnerabilities per artifact
-func calculateAverageVulnerabilities(vulnerabilityByArtifact map[uuid.UUID]*models.VulnerabilityResults) float64 {
-	if len(vulnerabilityByArtifact) == 0 {
-		return 0.0
-	}
-
-	total := 0
-	for _, vulnResults := range vulnerabilityByArtifact {
-		total += vulnResults.TotalFound
-	}
-
-	return float64(total) / float64(len(vulnerabilityByArtifact))
+	return map[string]interface{}{
+		"total_artifacts_scanned":              len(findings),
+		"artifacts_with_critical":              critical,
+		"artifacts_with_high":                  high,
+		"artifacts_with_vulnerabilities":       vulnerable,
+		"artifacts_with_malware":               infected,
+		"artifacts_incomplete":                 incomplete,
+		"artifacts_clean":                      clean,
+		"total_vulnerabilities":                sum.Total,
+		"critical_vulnerabilities":             sum.Critical,
+		"high_vulnerabilities":                 sum.High,
+		"medium_vulnerabilities":               sum.Medium,
+		"low_vulnerabilities":                  sum.Low,
+		"distribution":                         map[string]int{"critical": sum.Critical, "high": sum.High, "medium": sum.Medium, "low": sum.Low},
+		"average_vulnerabilities_per_artifact": average,
+		"scan_completion_rate":                 completionRate,
+		"top_vulnerable_artifacts":             top,
+		"recent_scans":                         recent,
+		"generated_at":                         time.Now().Format(time.RFC3339),
+	}, nil
 }
 
 // RefreshScan queues a low-priority scan of an artifact on the system's
@@ -1100,6 +992,8 @@ func (s *ScanService) generateCSVReport(stats map[string]interface{}) ([]byte, e
 	buf.WriteString(fmt.Sprintf("Artifacts with Critical Vulnerabilities,%v\n", stats["artifacts_with_critical"]))
 	buf.WriteString(fmt.Sprintf("Artifacts with High Vulnerabilities,%v\n", stats["artifacts_with_high"]))
 	buf.WriteString(fmt.Sprintf("Artifacts with Vulnerabilities,%v\n", stats["artifacts_with_vulnerabilities"]))
+	buf.WriteString(fmt.Sprintf("Artifacts with Malware,%v\n", stats["artifacts_with_malware"]))
+	buf.WriteString(fmt.Sprintf("Artifacts with Incomplete Scans,%v\n", stats["artifacts_incomplete"]))
 	buf.WriteString(fmt.Sprintf("Clean Artifacts,%v\n", stats["artifacts_clean"]))
 	buf.WriteString(fmt.Sprintf("Scan Completion Rate,%.2f%%\n", stats["scan_completion_rate"]))
 	buf.WriteString(fmt.Sprintf("Average Vulnerabilities per Artifact,%.2f\n", stats["average_vulnerabilities_per_artifact"]))
@@ -1226,13 +1120,13 @@ func (s *ScanService) generateCSVReport(stats map[string]interface{}) ([]byte, e
 	return []byte(buf.String()), nil
 }
 
-// escapeCSVField escapes special characters in CSV fields
+// escapeCSVField prepares a value for a quoted CSV cell, and stops spreadsheet
+// programs from reading it as a formula.
 func escapeCSVField(field string) string {
-	// If field contains comma, quote, or newline, wrap in quotes and escape quotes
-	if strings.ContainsAny(field, ",\"\n") {
-		return strings.ReplaceAll(field, "\"", "\"\"")
+	if field != "" && strings.ContainsRune("=+-@\t\r", rune(field[0])) {
+		field = "'" + field
 	}
-	return field
+	return strings.ReplaceAll(field, `"`, `""`)
 }
 
 // generatePDFReport generates a comprehensive PDF security report with professional formatting
@@ -1291,11 +1185,14 @@ func (s *ScanService) generatePDFReport(stats map[string]interface{}) ([]byte, e
 	criticalVulns := getIntValue(stats, "critical_vulnerabilities")
 	highVulns := getIntValue(stats, "high_vulnerabilities")
 	artifactsClean := getIntValue(stats, "artifacts_clean")
+	infected := getIntValue(stats, "artifacts_with_malware")
+	incomplete := getIntValue(stats, "artifacts_incomplete")
 
 	summaryText := fmt.Sprintf("This security report provides a comprehensive analysis of %d scanned artifacts. "+
 		"A total of %d vulnerabilities were identified, including %d critical and %d high severity issues. "+
-		"%d artifacts were found to be clean with no vulnerabilities.",
-		totalScanned, totalVulns, criticalVulns, highVulns, artifactsClean)
+		"%d artifacts contain malware. %d artifacts were found to be clean. "+
+		"The checks of %d artifacts did not all complete, so they may have more issues.",
+		totalScanned, totalVulns, criticalVulns, highVulns, infected, artifactsClean, incomplete)
 
 	pdf.MultiCell(0, 6, summaryText, "0", "L", false)
 	pdf.Ln(8)
@@ -1317,6 +1214,8 @@ func (s *ScanService) generatePDFReport(stats map[string]interface{}) ([]byte, e
 		{"High Vulnerabilities", fmt.Sprintf("%d", highVulns)},
 		{"Medium Vulnerabilities", fmt.Sprintf("%d", getIntValue(stats, "medium_vulnerabilities"))},
 		{"Low Vulnerabilities", fmt.Sprintf("%d", getIntValue(stats, "low_vulnerabilities"))},
+		{"Artifacts with Malware", fmt.Sprintf("%d", infected)},
+		{"Artifacts with Incomplete Scans", fmt.Sprintf("%d", incomplete)},
 		{"Clean Artifacts", fmt.Sprintf("%d", artifactsClean)},
 		{"Scan Completion Rate", fmt.Sprintf("%.2f%%", getFloatValue(stats, "scan_completion_rate"))},
 		{"Avg Vulnerabilities/Artifact", fmt.Sprintf("%.2f", getFloatValue(stats, "average_vulnerabilities_per_artifact"))},
@@ -1489,25 +1388,33 @@ func (s *ScanService) generatePDFReport(stats map[string]interface{}) ([]byte, e
 	pdf.SetFont("Arial", "", 10)
 	recommendations := []string{}
 
+	if infected > 0 {
+		recommendations = append(recommendations,
+			fmt.Sprintf("URGENT: Remove %d artifacts that contain malware and investigate their origin.", infected))
+	}
+	if incomplete > 0 {
+		recommendations = append(recommendations,
+			fmt.Sprintf("Scan %d artifacts again: their last scan did not complete every check.", incomplete))
+	}
 	if criticalVulns > 0 {
 		recommendations = append(recommendations,
-			fmt.Sprintf("🔴 URGENT: Address %d critical vulnerabilities immediately. Critical vulnerabilities pose severe security risks.", criticalVulns))
+			fmt.Sprintf("URGENT: Address %d critical vulnerabilities immediately. Critical vulnerabilities pose severe security risks.", criticalVulns))
 	}
 	if highVulns > 0 {
 		recommendations = append(recommendations,
-			fmt.Sprintf("🟠 HIGH PRIORITY: Address %d high severity vulnerabilities as soon as possible.", highVulns))
+			fmt.Sprintf("HIGH PRIORITY: Address %d high severity vulnerabilities as soon as possible.", highVulns))
 	}
 	if getIntValue(stats, "medium_vulnerabilities") > 0 {
 		recommendations = append(recommendations,
-			fmt.Sprintf("🟡 MEDIUM PRIORITY: Plan remediation for %d medium severity vulnerabilities.", getIntValue(stats, "medium_vulnerabilities")))
+			fmt.Sprintf("MEDIUM PRIORITY: Plan remediation for %d medium severity vulnerabilities.", getIntValue(stats, "medium_vulnerabilities")))
 	}
 
 	recommendations = append(recommendations,
-		"✓ BEST PRACTICE: Regularly update dependencies to latest secure versions",
-		"✓ BEST PRACTICE: Implement automated security scanning in CI/CD pipeline",
-		"✓ BEST PRACTICE: Review and remediate vulnerabilities within SLA timeframes",
-		"✓ BEST PRACTICE: Maintain an inventory of all artifacts and their security status",
-		"✓ BEST PRACTICE: Establish a vulnerability disclosure and response process",
+		"BEST PRACTICE: Regularly update dependencies to latest secure versions",
+		"BEST PRACTICE: Implement automated security scanning in CI/CD pipeline",
+		"BEST PRACTICE: Review and remediate vulnerabilities within SLA timeframes",
+		"BEST PRACTICE: Maintain an inventory of all artifacts and their security status",
+		"BEST PRACTICE: Establish a vulnerability disclosure and response process",
 	)
 
 	for i, rec := range recommendations {
@@ -1523,14 +1430,18 @@ func (s *ScanService) generatePDFReport(stats map[string]interface{}) ([]byte, e
 
 	pdf.SetFont("Arial", "", 10)
 	riskText := ""
-	if criticalVulns > 0 || highVulns > 0 {
-		riskText = "🔴 HIGH RISK: Critical or high severity vulnerabilities detected. Immediate action required."
+	if infected > 0 {
+		riskText = "HIGH RISK: Malware detected. Immediate action required."
+	} else if criticalVulns > 0 || highVulns > 0 {
+		riskText = "HIGH RISK: Critical or high severity vulnerabilities detected. Immediate action required."
 	} else if getIntValue(stats, "medium_vulnerabilities") > 0 {
-		riskText = "🟡 MODERATE RISK: Medium severity vulnerabilities detected. Plan remediation activities."
+		riskText = "MODERATE RISK: Medium severity vulnerabilities detected. Plan remediation activities."
 	} else if totalVulns > 0 {
-		riskText = "🟢 LOW RISK: Only low severity vulnerabilities detected. Monitor and address as resources permit."
+		riskText = "LOW RISK: Only low severity vulnerabilities detected. Monitor and address as resources permit."
+	} else if incomplete > 0 {
+		riskText = "UNKNOWN RISK: No vulnerabilities detected, but some scans did not complete every check."
 	} else {
-		riskText = "🟢 MINIMAL RISK: No vulnerabilities detected in scanned artifacts. Continue monitoring."
+		riskText = "MINIMAL RISK: No vulnerabilities detected in scanned artifacts. Continue monitoring."
 	}
 
 	pdf.MultiCell(0, 6, riskText, "0", "L", false)
@@ -1593,26 +1504,6 @@ func truncateString(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen-3] + "..."
-}
-
-// calculateScore calculates an overall security score
-func (s *ScanService) calculateScore(vulnResults *models.VulnerabilityResults) int {
-	if vulnResults.TotalFound == 0 {
-		return 100
-	}
-
-	// Simple scoring algorithm
-	score := 100
-	score -= vulnResults.Critical * 20
-	score -= vulnResults.High * 10
-	score -= vulnResults.Medium * 5
-	score -= vulnResults.Low * 1
-
-	if score < 0 {
-		score = 0
-	}
-
-	return score
 }
 
 // Tenant-aware methods for multi-tenant isolation

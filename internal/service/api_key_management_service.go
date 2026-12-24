@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"time"
 
@@ -406,7 +407,11 @@ func (s *APIKeyManagementService) UpdateAPIKeyUsage(ctx context.Context, keyID s
 		WHERE key_id = $1
 	`
 
-	_, err := s.db.ExecContext(ctx, query, keyID, ipAddress)
+	var ip interface{} // the column takes only addresses; an unknown one is NULL
+	if parsed := net.ParseIP(ipAddress); parsed != nil {
+		ip = parsed.String()
+	}
+	_, err := s.db.ExecContext(ctx, query, keyID, ip)
 	if err != nil {
 		return fmt.Errorf("failed to update API key usage: %w", err)
 	}

@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/securestor/securestor/internal/tenantpolicy"
 	"log/slog"
 	"os"
 	"time"
+
+	"github.com/securestor/securestor/internal/tenantpolicy"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -153,7 +154,7 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		if err != nil {
 			return nil, err
 		}
-		go apiKeyService.UpdateAPIKeyUsage(context.Background(), k.KeyID, "")
+		go recordAPIKeyUse(ctx, apiKeyService, k.KeyID)
 		return &middleware.APIKeyPrincipal{KeyID: k.KeyID, UserID: k.UserID, TenantID: k.TenantID, Username: k.Username, Scopes: k.Scopes}, nil
 	})
 	// CI systems sign in with their OIDC identity token (trusted publishing)
@@ -296,4 +297,12 @@ func newPropertyService(cfg *config.Config, repo *repository.PropertyRepository,
 		slog.Info("encrypted sensitive properties that were stored in plain text", "component", "properties", "count", n)
 	}
 	return svc
+}
+
+// recordAPIKeyUse notes when and from where a key was last used. It outlives
+// the request in ctx, so it cannot slow it down.
+func recordAPIKeyUse(ctx context.Context, keys *service.APIKeyManagementService, keyID string) {
+	if err := keys.UpdateAPIKeyUsage(context.WithoutCancel(ctx), keyID, auth.ClientIP(ctx)); err != nil {
+		slog.WarnContext(ctx, "recording API key use failed", "component", "auth", "error", err)
+	}
 }
