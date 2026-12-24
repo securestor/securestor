@@ -100,6 +100,7 @@ func TestDepScanFailuresAreNotCleanResults(t *testing.T) {
 	for name, script := range map[string]string{
 		"it exits with 1":              "echo broken database >&2; exit 1",
 		"it writes no report":          "echo skipped",
+		"it fails after the message":   "echo 'No vulnerabilities found!'; exit 1",
 		"the report is cut off":        reportScript(`{"bomFormat":"CycloneDX","vuln`),
 		"the report lists no findings": reportScript(`{"bomFormat":"CycloneDX"}`),
 	} {
@@ -111,6 +112,11 @@ func TestDepScanFailuresAreNotCleanResults(t *testing.T) {
 	fakeDepScan(t, reportScript(`{"bomFormat":"CycloneDX","vulnerabilities":[]}`))
 	if res, err := NewDepScanScanner().Scan(context.Background(), testArtifact(t), "pypi"); err != nil || len(res.Vulnerabilities) != 0 {
 		t.Errorf("nothing found: %+v %v", res, err)
+	}
+	// What dep-scan 6.3.2 prints when no package matched; it writes no report then
+	fakeDepScan(t, `printf '\033[2;36m[10:57:54]\033[0m\033[2;36m \033[0m\033[34mINFO    \033[0m No vulnerabilities found!\n'`)
+	if res, err := NewDepScanScanner().Scan(context.Background(), testArtifact(t), "pypi"); err != nil || len(res.Vulnerabilities) != 0 || res.Metadata["packages"] != 1 {
+		t.Errorf("nothing matched: %+v %v", res, err)
 	}
 	t.Setenv("VDB_HOME", t.TempDir())
 	if _, err := NewDepScanScanner().Scan(context.Background(), testArtifact(t), "pypi"); err == nil || !strings.Contains(err.Error(), "has not been downloaded") {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -107,8 +108,12 @@ func runDepScan(ctx context.Context, artifactPath, artifactType string, metadata
 	if err != nil { // findings do not change its exit code
 		return nil, 0, fmt.Errorf("dep-scan failed: %w: %s", err, lastOutput(output))
 	}
-	// The report has the name of the input. Without findings there still is one.
+	// The report has the name of the input. When nothing matched there is none,
+	// only this message.
 	report, err := os.ReadFile(filepath.Join(reports, name))
+	if errors.Is(err, os.ErrNotExist) && bytes.Contains(output, []byte("No vulnerabilities found!")) {
+		return []Vulnerability{}, packages, nil
+	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("dep-scan wrote no report: %s", lastOutput(output))
 	}
