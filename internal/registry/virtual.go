@@ -251,10 +251,10 @@ func (v virtualBackend) ListArtifacts(ctx context.Context, repo *models.Reposito
 	return out, nil
 }
 
-func (v virtualBackend) ListNames(ctx context.Context, repo *models.Repository) ([]string, error) {
+func (v virtualBackend) ListNames(ctx context.Context, repo *models.Repository, prefix string) ([]string, error) {
 	members, ok := v.members(ctx, repo)
 	if !ok {
-		return v.Backend.ListNames(ctx, repo)
+		return v.Backend.ListNames(ctx, repo, prefix)
 	}
 	if virtualFrom(ctx, repo).stage != nil {
 		// A stage view lists the names of the artifacts it serves.
@@ -265,7 +265,7 @@ func (v virtualBackend) ListNames(ctx context.Context, repo *models.Repository) 
 		seen := map[string]bool{}
 		out := []string{}
 		for _, a := range list {
-			if !seen[a.Name] {
+			if !seen[a.Name] && strings.HasPrefix(a.Name, prefix) {
 				seen[a.Name] = true
 				out = append(out, a.Name)
 			}
@@ -275,7 +275,7 @@ func (v virtualBackend) ListNames(ctx context.Context, repo *models.Repository) 
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range members {
-		names, err := v.Backend.ListNames(ctx, m)
+		names, err := v.Backend.ListNames(ctx, m, prefix)
 		if err != nil {
 			return nil, err
 		}

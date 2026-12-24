@@ -347,7 +347,9 @@
       "install": "Install",
       "upload": "Upload",
       "download": "Download",
-      "configureMaven": "Add a mirror to Maven's settings.xml"
+      "configureMaven": "Add a mirror to Maven's settings.xml",
+      "configureMavenServer": "Add the API key to Maven's settings.xml",
+      "configureMavenProject": "Add the repository to your project"
     },
     "proxyTitle": "Remote repository",
     "proxyBody": "Packages come from {{source}} through SecureStor. The first download fetches and caches each file, later ones are served from the cache, every file is integrity-checked, and your download policy applies. Nothing can be pushed here.",

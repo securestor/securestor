@@ -51,6 +51,16 @@ describe('buildSetupInstructions', () => {
     expect(codeOf(result)).toContain('https://registry.example.com/api/v1/artifacts/upload');
   });
 
+  it('shows how Maven reads a local repository, and the file names it needs', () => {
+    const result = buildSetupInstructions({ id: 'r-2', name: 'libs', type: 'maven' }, origin);
+    expect(result.kind).toBe('rest');
+    expect(result.steps.map(s => s.titleKey)).toEqual(['upload', 'configureMavenServer', 'configureMavenProject']);
+    const code = codeOf(result);
+    expect(code).toContain('-F "name=com/acme/core/1.0.0/$f"');
+    expect(code).toContain('<repository><id>securestor-libs</id><url>https://registry.example.com/maven/libs/</url></repository>');
+    expect(code).toContain('<server><id>securestor-libs</id>');
+  });
+
   describe('remote repositories', () => {
     const remote = (type, name) => buildSetupInstructions({ name, type, remote_url: 'https://upstream.example' }, origin);
 

@@ -124,12 +124,12 @@ func (m *memBackend) ListArtifacts(_ context.Context, repo *models.Repository, n
 	}
 	return out, nil
 }
-func (m *memBackend) ListNames(ctx context.Context, repo *models.Repository) ([]string, error) {
+func (m *memBackend) ListNames(ctx context.Context, repo *models.Repository, prefix string) ([]string, error) {
 	all, _ := m.ListArtifacts(ctx, repo, "")
 	seen := map[string]bool{}
 	var names []string
 	for _, a := range all {
-		if !seen[a.Name] {
+		if !seen[a.Name] && strings.HasPrefix(a.Name, prefix) {
 			seen[a.Name] = true
 			names = append(names, a.Name)
 		}
@@ -881,10 +881,16 @@ func testTGZ(content string) []byte {
 }
 
 // testWheel is a wheel holding content, uncompressed.
-func testWheel(content string) []byte {
+func testWheel(content string) []byte { return wheelWith(content, "Name: m\n") }
+
+func testWheelRequiring(python string) []byte {
+	return wheelWith("x", "Metadata-Version: 2.1\nName: m\nRequires-Python: "+python+"\nSummary: a test\n\nRequires-Python: not this\n")
+}
+
+func wheelWith(content, metadata string) []byte {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for _, f := range [][2]string{{"m/__init__.py", content}, {"m-1.0.dist-info/METADATA", "Name: m\n"}} {
+	for _, f := range [][2]string{{"m/__init__.py", content}, {"m-1.0.dist-info/METADATA", metadata}} {
 		w, _ := zw.CreateHeader(&zip.FileHeader{Name: f[0], Method: zip.Store})
 		_, _ = w.Write([]byte(f[1]))
 	}

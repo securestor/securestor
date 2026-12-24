@@ -430,7 +430,7 @@ func (s *Service) npmSearch(c *gin.Context, repoName string) {
 		return
 	}
 	text := strings.ToLower(c.Query("text"))
-	names, err := s.Backend.ListNames(c.Request.Context(), repo)
+	names, err := s.Backend.ListNames(c.Request.Context(), repo, "")
 	if err != nil {
 		npmError(c, http.StatusInternalServerError, "search failed")
 		return

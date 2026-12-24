@@ -11,6 +11,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | npm | `https://<host>/npm/<repository>/` | `npm` |
 | PyPI | index `https://<host>/pypi/<repository>/simple/`, upload `https://<host>/pypi/<repository>/` | `pypi` |
 | NuGet (v3) | service index `https://<host>/nuget/<repository>/v3/index.json` | `nuget` |
+| Maven (read only) | `https://<host>/maven/<repository>/`, see [Maven](#maven) | `maven` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -138,6 +139,37 @@ else constrains it) and matches it against Grype's offline database, which cover
 the GitHub advisories for NuGet. Without Grype installed it is skipped and the
 result says so. The download policy then decides, as for other formats, whether a
 package with these findings can be pulled.
+
+## Maven
+
+Maven, Gradle and other clients can read a local Maven repository at
+`https://<host>/maven/<repository>/`. Put an API key into `~/.m2/settings.xml`:
+
+```xml
+<settings>
+  <servers>
+    <server><id>securestor</id><username>ci</username><password>KEY_ID:SECRET</password></server>
+  </servers>
+</settings>
+```
+
+and the repository, with the same `id`, into the project's `pom.xml`:
+
+```xml
+<repositories>
+  <repository><id>securestor</id><url>https://securestor.example.com/maven/libs/</url></repository>
+</repositories>
+```
+
+- A file is found by its name in SecureStor, which must be its path in the Maven
+  layout: `com/acme/core/1.0.0/core-1.0.0.jar`. `securestor-migrate` stores files
+  this way. Through the upload API, send that path as `name`. Files uploaded
+  under another name are not visible to Maven.
+- `maven-metadata.xml` (versions, and the builds of a `-SNAPSHOT`) and the
+  `.md5`, `.sha1`, `.sha256` and `.sha512` files are generated.
+- The download policy applies to every file: a blocked one answers `403`.
+- Publishing with `mvn deploy` is not supported yet, and neither are plugin
+  prefixes: name a plugin stored here by its full coordinates.
 
 ## Remote repositories
 

@@ -94,7 +94,7 @@ func TestRemoteRepositoryRefusals(t *testing.T) {
 		t.Errorf("unsupported upstream message: %s", w.Body.String())
 	}
 
-	// hosted Maven repositories are not served here
+	// a hosted Maven repository answers only for what it has
 	f.expect(f.do(http.MethodGet, "/maven/libs/org/x/1.0/x-1.0.jar", "key-a:ro", nil), http.StatusNotFound)
 
 	// proxy turned off

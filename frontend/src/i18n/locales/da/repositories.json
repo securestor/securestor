@@ -234,7 +234,9 @@
       "install": "Installér",
       "upload": "Upload",
       "download": "Download",
-      "configureMaven": "Tilføj et spejl i Mavens settings.xml"
+      "configureMaven": "Tilføj et spejl i Mavens settings.xml",
+      "configureMavenServer": "Tilføj API-nøglen i Mavens settings.xml",
+      "configureMavenProject": "Tilføj repositoryet til dit projekt"
     },
     "proxyTitle": "Remote repository",
     "proxyBody": "Pakker kommer fra {{source}} gennem SecureStor. Første download henter og cacher hver fil, senere downloads leveres fra cachen, hver fil kontrolleres for integritet, og jeres downloadpolitik gælder. Der kan ikke pushes hertil.",
