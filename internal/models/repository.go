@@ -8,8 +8,8 @@ import (
 
 type CreateRepositoryRequest struct {
 	Name           string `json:"name" validate:"required,min=3,max=255"`
-	Type           string `json:"type" validate:"required,oneof=docker npm maven pypi helm generic"`
-	RepositoryType string `json:"repository_type" validate:"required,oneof=local remote cloud"`
+	Type           string `json:"type" validate:"required,oneof=docker npm maven pypi helm generic model dataset firmware sdk fpga ota"`
+	RepositoryType string `json:"repository_type" validate:"required,oneof=local remote cloud virtual"`
 	Description    string `json:"description"`
 	PublicAccess   bool   `json:"public_access"`
 	EnableIndexing bool   `json:"enable_indexing"`
@@ -41,31 +41,40 @@ type CreateRepositoryRequest struct {
 
 	MaxStorageGB  int `json:"max_storage_gb"`
 	RetentionDays int `json:"retention_days"`
+
+	// Virtual repository settings: member repositories in resolution order
+	// and the hosted member that receives pushes (optional).
+	Members            []uuid.UUID `json:"members,omitempty"`
+	DeployRepositoryID *uuid.UUID  `json:"deploy_repository_id,omitempty"`
 }
 
 type RepositoryResponse struct {
-	ID                 uuid.UUID              `json:"id"`
-	Name               string                 `json:"name"`
-	Type               string                 `json:"type"`
-	RepositoryType     string                 `json:"repository_type"`
-	Description        string                 `json:"description"`
-	PublicAccess       bool                   `json:"public_access"`
-	EnableIndexing     bool                   `json:"enable_indexing"`
-	RemoteURL          string                 `json:"remote_url,omitempty"`
-	Status             string                 `json:"status"`
-	EnableEncryption   bool                   `json:"enable_encryption"`
-	EnableReplication  bool                   `json:"enable_replication"`
-	ReplicationBuckets []string               `json:"replication_buckets,omitempty"`
-	SyncFrequency      string                 `json:"sync_frequency,omitempty"`
-	CloudProvider      string                 `json:"cloud_provider,omitempty"`
-	Region             string                 `json:"region,omitempty"`
-	BucketName         string                 `json:"bucket_name,omitempty"`
-	ArtifactCount      int                    `json:"artifact_count"`
-	TotalSize          string                 `json:"total_size"`
-	LastActivity       *time.Time             `json:"last_activity,omitempty"`
-	CreatedAt          time.Time              `json:"created_at"`
-	UpdatedAt          time.Time              `json:"updated_at"`
-	Settings           map[string]interface{} `json:"settings,omitempty"`
+	ID                 uuid.UUID `json:"id"`
+	Name               string    `json:"name"`
+	Type               string    `json:"type"`
+	RepositoryType     string    `json:"repository_type"`
+	Description        string    `json:"description"`
+	PublicAccess       bool      `json:"public_access"`
+	EnableIndexing     bool      `json:"enable_indexing"`
+	RemoteURL          string    `json:"remote_url,omitempty"`
+	Status             string    `json:"status"`
+	EnableEncryption   bool      `json:"enable_encryption"`
+	EnableReplication  bool      `json:"enable_replication"`
+	ReplicationBuckets []string  `json:"replication_buckets,omitempty"`
+	SyncFrequency      string    `json:"sync_frequency,omitempty"`
+	CloudProvider      string    `json:"cloud_provider,omitempty"`
+	Region             string    `json:"region,omitempty"`
+	BucketName         string    `json:"bucket_name,omitempty"`
+	ArtifactCount      int       `json:"artifact_count"`
+	TotalSize          string    `json:"total_size"`
+	// CachedArtifactCount and CachedSizeBytes are the part of ArtifactCount
+	// and TotalSize pulled through the proxy (remote repositories).
+	CachedArtifactCount int                    `json:"cached_artifact_count"`
+	CachedSizeBytes     int64                  `json:"cached_size_bytes"`
+	LastActivity        *time.Time             `json:"last_activity,omitempty"`
+	CreatedAt           time.Time              `json:"created_at"`
+	UpdatedAt           time.Time              `json:"updated_at"`
+	Settings            map[string]interface{} `json:"settings,omitempty"`
 }
 
 type RepositoryStats struct {

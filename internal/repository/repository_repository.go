@@ -1,21 +1,36 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/security"
 )
 
 type RepositoryRepository struct {
-	db *sql.DB
+	db             *sql.DB
+	secretsManager *security.SecretsManager
 }
 
 func NewRepositoryRepository(db *sql.DB) *RepositoryRepository {
-	return &RepositoryRepository{db: db}
+	// Initialize secrets manager with database backend
+	backend := security.NewDatabaseSecretsBackend()
+	secretsManager, err := security.NewSecretsManager(backend)
+	if err != nil {
+		// Log error but continue (fallback to less secure storage)
+		slog.Warn("secrets manager initialization failed, falling back to less secure storage", "error", err)
+	}
+
+	return &RepositoryRepository{
+		db:             db,
+		secretsManager: secretsManager,
+	}
 }
 
 func (r *RepositoryRepository) Create(req *models.CreateRepositoryRequest) (*models.RepositoryResponse, error) {
@@ -46,20 +61,53 @@ func (r *RepositoryRepository) Create(req *models.CreateRepositoryRequest) (*mod
 		"repository_type": req.RepositoryType,
 	}
 
-	// Don't store password in settings - handle securely
-	if req.Password != "" {
-		// TODO: Hash and store password securely
+	// Securely store password using secrets manager
+	if req.Password != "" && r.secretsManager != nil {
+		metadata := map[string]string{
+			"repository_id": "", // Will be set after creation
+			"username":      req.Username,
+			"purpose":       "repository_auth",
+		}
+		secretRef, err := r.secretsManager.StorePassword(req.Password, metadata)
+		if err != nil {
+			return nil, fmt.Errorf("failed to store password securely: %w", err)
+		}
+		settings["password_ref"] = secretRef.Reference
+		settings["has_credentials"] = true
+	} else if req.Password != "" {
+		// Fallback: Log warning and mark as having credentials
+		slog.Warn("secrets manager not available, password not stored securely")
 		settings["has_credentials"] = true
 	}
 
-	// Store encryption key config if encryption is enabled
-	if req.EnableEncryption && req.EncryptionKey != "" {
+	// Store encryption key securely using secrets manager
+	if req.EnableEncryption && req.EncryptionKey != "" && r.secretsManager != nil {
+		metadata := map[string]string{
+			"repository_id": "", // Will be set after creation
+			"algorithm":     "AES-256",
+			"purpose":       "repository_encryption",
+		}
+		secretRef, err := r.secretsManager.StoreEncryptionKey([]byte(req.EncryptionKey), metadata)
+		if err != nil {
+			return nil, fmt.Errorf("failed to store encryption key securely: %w", err)
+		}
+		encryptionConfig := map[string]interface{}{
+			"key_type":   "vault_managed",
+			"algorithm":  "AES-256",
+			"key_ref":    secretRef.Reference,
+			"backend":    secretRef.Backend,
+			"created_at": secretRef.CreatedAt,
+		}
+		settings["encryption_config"] = encryptionConfig
+		settings["has_encryption_key"] = true
+	} else if req.EnableEncryption && req.EncryptionKey != "" {
+		// Fallback: Log warning without storing key
+		slog.Warn("secrets manager not available, encryption key not stored")
 		encryptionConfig := map[string]interface{}{
 			"key_type":  "custom",
 			"algorithm": "AES-256",
 		}
 		settings["encryption_config"] = encryptionConfig
-		// TODO: Securely store the actual encryption key (vault/secrets manager)
 		settings["has_encryption_key"] = true
 	}
 
@@ -90,24 +138,86 @@ func (r *RepositoryRepository) Create(req *models.CreateRepositoryRequest) (*mod
 		case "s3", "s3-compatible":
 			cloudConfig["bucket_name"] = req.BucketName
 			cloudConfig["region"] = req.Region
-			// TODO: Securely store access credentials
-			if req.AccessKeyID != "" {
+
+			// Securely store AWS credentials using secrets manager
+			if req.AccessKeyID != "" && req.SecretAccessKey != "" && r.secretsManager != nil {
+				credentials := map[string]string{
+					"access_key_id":     req.AccessKeyID,
+					"secret_access_key": req.SecretAccessKey,
+				}
+				metadata := map[string]string{
+					"provider":      req.CloudProvider,
+					"region":        req.Region,
+					"bucket":        req.BucketName,
+					"repository_id": "",
+				}
+				secretRef, err := r.secretsManager.StoreCredentials("s3_credentials", credentials, metadata)
+				if err != nil {
+					return nil, fmt.Errorf("failed to store S3 credentials securely: %w", err)
+				}
+				cloudConfig["credentials_ref"] = secretRef.Reference
+				cloudConfig["has_credentials"] = true
+			} else if req.AccessKeyID != "" {
+				// Fallback: Mark as having credentials without storing
+				slog.Warn("secrets manager not available, s3 credentials not stored")
 				cloudConfig["has_credentials"] = true
 			}
+
 			if req.CloudProvider == "s3-compatible" {
 				cloudConfig["endpoint"] = req.Endpoint
 			}
 		case "github":
 			cloudConfig["org"] = req.GithubOrg
 			cloudConfig["repo"] = req.GithubRepo
-			// TODO: Securely store GitHub token
-			if req.GithubToken != "" {
+
+			// Securely store GitHub token using secrets manager
+			if req.GithubToken != "" && r.secretsManager != nil {
+				credentials := map[string]string{
+					"token": req.GithubToken,
+					"org":   req.GithubOrg,
+					"repo":  req.GithubRepo,
+				}
+				metadata := map[string]string{
+					"provider":      "github",
+					"organization":  req.GithubOrg,
+					"repository":    req.GithubRepo,
+					"repository_id": "",
+				}
+				secretRef, err := r.secretsManager.StoreCredentials("github_token", credentials, metadata)
+				if err != nil {
+					return nil, fmt.Errorf("failed to store GitHub token securely: %w", err)
+				}
+				cloudConfig["token_ref"] = secretRef.Reference
+				cloudConfig["has_token"] = true
+			} else if req.GithubToken != "" {
+				// Fallback: Mark as having token without storing
+				slog.Warn("secrets manager not available, github token not stored")
 				cloudConfig["has_token"] = true
 			}
 		case "aws-ecr":
 			cloudConfig["region"] = req.Region
-			// TODO: Securely store AWS credentials
-			if req.AccessKeyID != "" {
+
+			// Securely store AWS ECR credentials using secrets manager
+			if req.AccessKeyID != "" && req.SecretAccessKey != "" && r.secretsManager != nil {
+				credentials := map[string]string{
+					"access_key_id":     req.AccessKeyID,
+					"secret_access_key": req.SecretAccessKey,
+					"region":            req.Region,
+				}
+				metadata := map[string]string{
+					"provider":      "aws-ecr",
+					"region":        req.Region,
+					"repository_id": "",
+				}
+				secretRef, err := r.secretsManager.StoreCredentials("ecr_credentials", credentials, metadata)
+				if err != nil {
+					return nil, fmt.Errorf("failed to store ECR credentials securely: %w", err)
+				}
+				cloudConfig["credentials_ref"] = secretRef.Reference
+				cloudConfig["has_credentials"] = true
+			} else if req.AccessKeyID != "" {
+				// Fallback: Mark as having credentials without storing
+				slog.Warn("secrets manager not available, ecr credentials not stored")
 				cloudConfig["has_credentials"] = true
 			}
 		}
@@ -212,9 +322,20 @@ func (r *RepositoryRepository) GetByIDWithStats(id uuid.UUID) (*models.Repositor
             r.sync_frequency, r.cloud_provider, r.cloud_region, r.cloud_config,
             COUNT(a.artifact_id) as artifact_count,
             COALESCE(SUM(a.size), 0) as total_size,
-            MAX(a.uploaded_at) as last_activity
+            MAX(a.uploaded_at) as last_activity,
+            COALESCE(MAX(cs.cached_count), 0) as cached_count,
+            COALESCE(MAX(cs.cached_size), 0) as cached_size,
+            MAX(cs.last_served) as cached_last_served
         FROM repositories r
         LEFT JOIN artifacts a ON r.repository_id = a.repository_id
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*) FILTER (WHERE ca.content_kind = 'package') AS cached_count,
+                   COALESCE(SUM(ca.size_bytes), 0) AS cached_size,
+                   MAX(car.last_served_at) AS last_served
+            FROM cached_artifact_repositories car
+            JOIN cached_artifacts ca ON ca.id = car.cached_artifact_id
+            WHERE car.repository_id = r.repository_id
+        ) cs ON true
         WHERE r.repository_id = $1
         GROUP BY r.repository_id
     `
@@ -222,7 +343,9 @@ func (r *RepositoryRepository) GetByIDWithStats(id uuid.UUID) (*models.Repositor
 	var repo models.RepositoryResponse
 	var settingsJSON, cloudConfigJSON, replicationTargetsJSON []byte
 	var totalSize int64
-	var lastActivity sql.NullTime
+	var lastActivity, cachedLastServed sql.NullTime
+	var cachedCount int
+	var cachedSize int64
 	var syncFrequency, cloudProvider, cloudRegion sql.NullString
 
 	err := r.db.QueryRow(query, id).Scan(
@@ -247,6 +370,9 @@ func (r *RepositoryRepository) GetByIDWithStats(id uuid.UUID) (*models.Repositor
 		&repo.ArtifactCount,
 		&totalSize,
 		&lastActivity,
+		&cachedCount,
+		&cachedSize,
+		&cachedLastServed,
 	)
 
 	if err != nil {
@@ -291,6 +417,7 @@ func (r *RepositoryRepository) GetByIDWithStats(id uuid.UUID) (*models.Repositor
 	}
 
 	// Format size
+	totalSize += cachedSize
 	repo.TotalSize = formatSize(totalSize)
 
 	// Set last activity
@@ -298,7 +425,24 @@ func (r *RepositoryRepository) GetByIDWithStats(id uuid.UUID) (*models.Repositor
 		repo.LastActivity = &lastActivity.Time
 	}
 
+	addCachedStats(&repo, cachedCount, cachedSize, cachedLastServed)
+
 	return &repo, nil
+}
+
+// addCachedStats counts what a remote repository pulled through the proxy:
+// the packages it cached (not indexes, metadata or layers). A remote
+// repository holds no artifacts of its own, so these are its artifact count;
+// a hosted repository has none. The caller adds the cached bytes to the size.
+// Last activity becomes the later of the last upload and the last pull.
+func addCachedStats(repo *models.RepositoryResponse, count int, size int64, lastServed sql.NullTime) {
+	repo.CachedArtifactCount = count
+	repo.CachedSizeBytes = size
+	repo.ArtifactCount += count
+	if lastServed.Valid && (repo.LastActivity == nil || lastServed.Time.After(*repo.LastActivity)) {
+		t := lastServed.Time
+		repo.LastActivity = &t
+	}
 }
 
 func (r *RepositoryRepository) ListWithStats() ([]models.RepositoryResponse, error) {
@@ -311,9 +455,20 @@ func (r *RepositoryRepository) ListWithStats() ([]models.RepositoryResponse, err
             r.sync_frequency, r.cloud_provider, r.cloud_region, r.cloud_config,
             COUNT(a.artifact_id) as artifact_count,
             COALESCE(SUM(a.size), 0) as total_size,
-            MAX(a.uploaded_at) as last_activity
+            MAX(a.uploaded_at) as last_activity,
+            COALESCE(MAX(cs.cached_count), 0) as cached_count,
+            COALESCE(MAX(cs.cached_size), 0) as cached_size,
+            MAX(cs.last_served) as cached_last_served
         FROM repositories r
         LEFT JOIN artifacts a ON r.repository_id = a.repository_id
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*) FILTER (WHERE ca.content_kind = 'package') AS cached_count,
+                   COALESCE(SUM(ca.size_bytes), 0) AS cached_size,
+                   MAX(car.last_served_at) AS last_served
+            FROM cached_artifact_repositories car
+            JOIN cached_artifacts ca ON ca.id = car.cached_artifact_id
+            WHERE car.repository_id = r.repository_id
+        ) cs ON true
         GROUP BY r.repository_id
         ORDER BY r.created_at DESC
     `
@@ -330,7 +485,9 @@ func (r *RepositoryRepository) ListWithStats() ([]models.RepositoryResponse, err
 		var repo models.RepositoryResponse
 		var settingsJSON, cloudConfigJSON, replicationTargetsJSON []byte
 		var totalSize int64
-		var lastActivity sql.NullTime
+		var lastActivity, cachedLastServed sql.NullTime
+		var cachedCount int
+		var cachedSize int64
 		var remoteURL, syncFrequency, cloudProvider, cloudRegion sql.NullString
 
 		err := rows.Scan(
@@ -355,6 +512,9 @@ func (r *RepositoryRepository) ListWithStats() ([]models.RepositoryResponse, err
 			&repo.ArtifactCount,
 			&totalSize,
 			&lastActivity,
+			&cachedCount,
+			&cachedSize,
+			&cachedLastServed,
 		)
 
 		if err != nil {
@@ -399,6 +559,7 @@ func (r *RepositoryRepository) ListWithStats() ([]models.RepositoryResponse, err
 		}
 
 		// Format size
+		totalSize += cachedSize
 		repo.TotalSize = formatSize(totalSize)
 
 		// Set last activity
@@ -406,6 +567,7 @@ func (r *RepositoryRepository) ListWithStats() ([]models.RepositoryResponse, err
 			repo.LastActivity = &lastActivity.Time
 		}
 
+		addCachedStats(&repo, cachedCount, cachedSize, cachedLastServed)
 		repositories = append(repositories, repo)
 	}
 
@@ -418,7 +580,7 @@ func (r *RepositoryRepository) GetStats() (*models.RepositoryStats, error) {
             COUNT(*) as total,
             COUNT(CASE WHEN settings->>'repository_type' = 'local' THEN 1 END) as local_count,
             COUNT(CASE WHEN settings->>'repository_type' = 'remote' THEN 1 END) as remote_count,
-            COUNT(CASE WHEN settings->>'repository_type' = 'cloud' THEN 1 END) as virtual_count
+            COUNT(CASE WHEN settings->>'repository_type' = 'virtual' THEN 1 END) as virtual_count
         FROM repositories
     `
 
@@ -465,8 +627,8 @@ func formatSize(bytes int64) string {
 
 func (r *RepositoryRepository) GetByID(id uuid.UUID) (*models.Repository, error) {
 	query := `
-        SELECT repository_id, name, type, description, public_access, 
-               enable_indexing, COALESCE(remote_url, ''), created_at, updated_at
+        SELECT repository_id, tenant_id, name, type, COALESCE(description, ''), public_access,
+               enable_indexing, COALESCE(remote_url, ''), COALESCE(settings->>'repository_type', ''), created_at, updated_at
         FROM repositories
         WHERE repository_id = $1
     `
@@ -474,12 +636,14 @@ func (r *RepositoryRepository) GetByID(id uuid.UUID) (*models.Repository, error)
 	repo := &models.Repository{}
 	err := r.db.QueryRow(query, id).Scan(
 		&repo.ID,
+		&repo.TenantID,
 		&repo.Name,
 		&repo.Type,
 		&repo.Description,
 		&repo.PublicAccess,
 		&repo.EnableIndexing,
 		&repo.RemoteURL,
+		&repo.RepositoryType,
 		&repo.CreatedAt,
 		&repo.UpdatedAt,
 	)
@@ -550,6 +714,7 @@ func (r *RepositoryRepository) List() ([]models.Repository, error) {
 			&repo.PublicAccess,
 			&repo.EnableIndexing,
 			&repo.RemoteURL,
+			&repo.RepositoryType,
 			&repo.CreatedAt,
 			&repo.UpdatedAt,
 		)
@@ -590,9 +755,34 @@ func (r *RepositoryRepository) Update(repo *models.Repository) error {
 	return nil
 }
 
-func (r *RepositoryRepository) Delete(id uuid.UUID) error {
-	_, err := r.db.Exec("DELETE FROM repositories WHERE id = $1", id)
+// Delete removes a repository of the given tenant (and, through foreign keys,
+// its artifact records), and queues its stored content for removal. It refuses while a legal hold covers the repository.
+func (r *RepositoryRepository) Delete(tenantID, id uuid.UUID) error {
+	held, err := underLegalHold(r.db, tenantID, id, nil)
 	if err != nil {
+		return fmt.Errorf("failed to check legal holds: %w", err)
+	}
+	if held {
+		return ErrUnderLegalHold
+	}
+	ctx := context.Background()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to delete repository: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "DELETE FROM repositories WHERE repository_id = $1 AND tenant_id = $2", id, tenantID)
+	if err != nil {
+		return fmt.Errorf("failed to delete repository: %w", err)
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return fmt.Errorf("repository not found")
+	}
+	// No storage ID: everything stored for the repository
+	if err := queueContent(ctx, tx, []StoredContent{{TenantID: tenantID, RepositoryID: id}}, uuid.Nil, 0); err != nil {
+		return fmt.Errorf("failed to delete repository: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to delete repository: %w", err)
 	}
 	return nil
@@ -773,8 +963,9 @@ func (r *RepositoryRepository) CreateWithTenant(tenantID uuid.UUID, req *models.
 // ListByTenant lists all repositories for a specific tenant
 func (r *RepositoryRepository) ListByTenant(tenantID uuid.UUID) ([]models.Repository, error) {
 	query := `
-        SELECT repository_id, tenant_id, name, type, description, public_access, 
-               enable_indexing, COALESCE(remote_url, ''), created_at, updated_at
+        SELECT repository_id, tenant_id, name, type, COALESCE(description, ''), public_access, 
+               enable_indexing, COALESCE(remote_url, ''), COALESCE(settings->>'repository_type', ''),
+               created_at, updated_at
         FROM repositories
         WHERE tenant_id = $1
         ORDER BY name
@@ -798,6 +989,7 @@ func (r *RepositoryRepository) ListByTenant(tenantID uuid.UUID) ([]models.Reposi
 			&repo.PublicAccess,
 			&repo.EnableIndexing,
 			&repo.RemoteURL,
+			&repo.RepositoryType,
 			&repo.CreatedAt,
 			&repo.UpdatedAt,
 		)
@@ -823,9 +1015,20 @@ func (r *RepositoryRepository) ListWithStatsByTenant(tenantID uuid.UUID) ([]mode
             r.sync_frequency, r.cloud_provider, r.cloud_region, r.cloud_config,
             COUNT(a.artifact_id) as artifact_count,
             COALESCE(SUM(a.size), 0) as total_size,
-            MAX(a.uploaded_at) as last_activity
+            MAX(a.uploaded_at) as last_activity,
+            COALESCE(MAX(cs.cached_count), 0) as cached_count,
+            COALESCE(MAX(cs.cached_size), 0) as cached_size,
+            MAX(cs.last_served) as cached_last_served
         FROM repositories r
         LEFT JOIN artifacts a ON r.repository_id = a.repository_id AND a.tenant_id = $1
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*) FILTER (WHERE ca.content_kind = 'package') AS cached_count,
+                   COALESCE(SUM(ca.size_bytes), 0) AS cached_size,
+                   MAX(car.last_served_at) AS last_served
+            FROM cached_artifact_repositories car
+            JOIN cached_artifacts ca ON ca.id = car.cached_artifact_id
+            WHERE car.repository_id = r.repository_id
+        ) cs ON true
         WHERE r.tenant_id = $1
         GROUP BY r.repository_id
         ORDER BY r.created_at DESC
@@ -843,7 +1046,9 @@ func (r *RepositoryRepository) ListWithStatsByTenant(tenantID uuid.UUID) ([]mode
 		var repo models.RepositoryResponse
 		var settingsJSON, cloudConfigJSON, replicationTargetsJSON []byte
 		var totalSize int64
-		var lastActivity sql.NullTime
+		var lastActivity, cachedLastServed sql.NullTime
+		var cachedCount int
+		var cachedSize int64
 		var remoteURL, syncFrequency, cloudProvider, cloudRegion sql.NullString
 
 		err := rows.Scan(
@@ -868,6 +1073,9 @@ func (r *RepositoryRepository) ListWithStatsByTenant(tenantID uuid.UUID) ([]mode
 			&repo.ArtifactCount,
 			&totalSize,
 			&lastActivity,
+			&cachedCount,
+			&cachedSize,
+			&cachedLastServed,
 		)
 
 		if err != nil {
@@ -906,12 +1114,14 @@ func (r *RepositoryRepository) ListWithStatsByTenant(tenantID uuid.UUID) ([]mode
 			repo.Region = cloudRegion.String
 		}
 
+		totalSize += cachedSize
 		repo.TotalSize = formatSize(totalSize)
 
 		if lastActivity.Valid {
 			repo.LastActivity = &lastActivity.Time
 		}
 
+		addCachedStats(&repo, cachedCount, cachedSize, cachedLastServed)
 		repositories = append(repositories, repo)
 	}
 
@@ -925,7 +1135,7 @@ func (r *RepositoryRepository) GetStatsByTenant(tenantID uuid.UUID) (*models.Rep
             COUNT(*) as total,
             COUNT(CASE WHEN settings->>'repository_type' = 'local' THEN 1 END) as local_count,
             COUNT(CASE WHEN settings->>'repository_type' = 'remote' THEN 1 END) as remote_count,
-            COUNT(CASE WHEN settings->>'repository_type' = 'cloud' THEN 1 END) as virtual_count
+            COUNT(CASE WHEN settings->>'repository_type' = 'virtual' THEN 1 END) as virtual_count
         FROM repositories
         WHERE tenant_id = $1
     `

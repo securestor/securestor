@@ -3,7 +3,7 @@ package cache
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,7 +13,6 @@ import (
 // CacheService provides caching operations for SecureStor
 type CacheService struct {
 	redis  *RedisClient
-	logger *log.Logger
 	config CacheConfig
 }
 
@@ -27,7 +26,7 @@ type CacheConfig struct {
 }
 
 // NewCacheService creates a new cache service
-func NewCacheService(redis *RedisClient, config CacheConfig, logger *log.Logger) *CacheService {
+func NewCacheService(redis *RedisClient, config CacheConfig) *CacheService {
 	// Set default TTL values if not provided
 	if config.DefaultTTL == 0 {
 		config.DefaultTTL = 1 * time.Hour
@@ -47,7 +46,6 @@ func NewCacheService(redis *RedisClient, config CacheConfig, logger *log.Logger)
 
 	return &CacheService{
 		redis:  redis,
-		logger: logger,
 		config: config,
 	}
 }
@@ -188,7 +186,7 @@ func (c *CacheService) IncrementRateLimit(ctx context.Context, identifier string
 	if !exists {
 		err = c.redis.SetExpiration(ctx, key, window)
 		if err != nil {
-			c.logger.Printf("Failed to set rate limit expiration: %v", err)
+			slog.WarnContext(ctx, "rate limit expiration set failed", "component", "cache", "error", err)
 		}
 	}
 
@@ -262,7 +260,7 @@ func (c *CacheService) DequeueJob(ctx context.Context, queueName string, dest in
 
 // FlushAll clears all cache data (use with extreme caution!)
 func (c *CacheService) FlushAll(ctx context.Context) error {
-	c.logger.Println("WARNING: Flushing all cache data")
+	slog.WarnContext(ctx, "flushing all cache data", "component", "cache")
 	return c.redis.FlushDB(ctx)
 }
 

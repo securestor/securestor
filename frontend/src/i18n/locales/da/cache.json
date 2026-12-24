@@ -1,53 +1,72 @@
 {
   "page": {
     "title": "Cache-styring",
-    "description": "Vis og administrer cachede artefakter på tværs af alle cacheniveauer"
+    "description": "Artefakter, som organisationen har hentet gennem fjernproxyen, deres scanningsresultater, og om proxy-cachen stadig har dem"
   },
   "stats": {
-    "l1Cache": "L1 Cache (Redis)",
-    "l2Cache": "L2 Cache (Disk)",
-    "l3Cache": "L3 Cache (Cloud)",
-    "databaseTracking": "Database Tracking",
-    "enabled": "Aktiveret",
-    "disabled": "Deaktiveret",
+    "cachedItems": "Cachede elementer",
     "pendingScans": "Afventende scanninger",
     "quarantinedItems": "Elementer i karantæne",
-    "avgHitCount": "Gennemsnitligt træfferantal"
+    "avgHitCount": "Gennemsnitligt træfferantal",
+    "proxyStore": "Proxy-cache (denne replika)",
+    "proxyStoreLimit": "{{entries}} poster, grænse {{limit}}",
+    "proxyStoreUnbounded": "{{entries}} poster, ingen størrelsesgrænse",
+    "sharedStore": "Delt proxy-cache",
+    "sharedStoreDetail": "{{entries}} poster i {{store}}",
+    "sharedStoreNotMeasured": "{{store}}, ikke målt endnu",
+    "cachedItemsDetail": "{{packages}} pakker, {{size}}",
+    "scanBreakdown": "{{scanned}} scannet, {{failed}} fejlet, {{notScannable}} kan ikke scannes"
   },
   "filters": {
     "allTypes": "Alle typer",
     "maven": "Maven",
     "npm": "npm",
     "pypi": "PyPI",
+    "nuget": "NuGet",
     "helm": "Helm",
     "docker": "Docker",
-    "allLevels": "Alle niveauer",
-    "l1Redis": "L1 (Redis)",
-    "l2Disk": "L2 (Disk)",
-    "l3Cloud": "L3 (Cloud)"
+    "sort": "Sortering",
+    "sortRecent": "Senest brugt",
+    "sortLargest": "Største",
+    "sortMostUsed": "Mest brugt",
+    "sortName": "Navn",
+    "kind": "Art",
+    "allKinds": "Alle arter"
   },
   "buttons": {
     "refresh": "Opdater",
-    "evictUnused": "Fjern ubrugte",
-    "cleanupExpired": "Ryd udløbne",
-    "clearAll": "Ryd alle",
+    "flush": "Tøm proxy-cache",
     "previous": "Forrige",
     "next": "Næste"
   },
   "table": {
     "artifactPath": "Artefakt sti",
     "type": "Type",
-    "cacheLevel": "Cache-niveau",
+    "inCache": "I cache",
+    "cached": "Cachet",
+    "notCached": "Ikke cachet",
     "size": "Størrelse",
     "hits": "Træffere",
     "lastAccessed": "Sidst tilgået",
     "scanStatus": "Scanningsstatus",
     "actions": "Handlinger"
   },
+  "status": {
+    "pending": "Afventer",
+    "queued": "I kø",
+    "scanning": "Scanner",
+    "completed": "Fuldført",
+    "quarantined": "I karantæne",
+    "failed": "Mislykkedes",
+    "not_applicable": "Ikke relevant"
+  },
   "actions": {
     "scan": "Scan artefakt",
     "download": "Download artefakt",
-    "remove": "Fjern fra cache"
+    "remove": "Fjern fra cache",
+    "scanNotApplicable": "Intet at scanne: dette er et indeks, en metadatafil eller et imagelag",
+    "scanNotCached": "Ikke længere i proxy-cachen: den scannes, når den hentes igen",
+    "scanInProgress": "Scanning i gang"
   },
   "messages": {
     "loading": "Indlæser cache-elementer...",
@@ -57,15 +76,29 @@
     "scanFailed": "Kunne ikke scanne",
     "downloadFailed": "Kunne ikke downloade",
     "deleteFailed": "Kunne ikke slette",
-    "confirmDelete": "Slet cachet element",
-    "confirmFlush": "Ryd ALLE cache? Dette kan ikke fortrydes!",
-    "flushSuccess": "Cache ryddet med succes",
-    "flushFailed": "Kunne ikke rydde cache",
-    "evictPrompt": "Slet elementer, der ikke er tilgået i hvor mange dage?",
-    "evictSuccess": "Fjernede med succes {{count}} cachede elementer",
-    "evictFailed": "Kunne ikke fjerne ubrugt cache",
-    "confirmCleanup": "Slet alle udløbne cachede elementer?",
-    "cleanupSuccess": "Fjernede med succes {{count}} udløbne elementer",
-    "cleanupFailed": "Kunne ikke rydde cache"
+    "confirmDelete": "Fjern fra proxy-cachen",
+    "quarantineKept": "Fjernet fra cachen. Elementet er i karantæne, så registreringen bevares, og det forbliver blokeret, hvis det hentes igen.",
+    "notCachedHint": "Proxyen henter og kontrollerer det igen ved næste brug",
+    "confirmFlush": "Tøm proxy-cachen for ALLE lejere? Alle artefakter hentes og kontrolleres igen ved næste brug. Scannings- og karantæneregistreringer bevares.",
+    "flushFailed": "Kunne ikke rydde cache"
+  },
+  "kind": {
+    "package": "Pakker",
+    "metadata": "Indeks / metadata",
+    "layer": "Imagelag"
+  },
+  "kindHints": {
+    "package": "En pakkefil",
+    "metadata": "Et indeks, pakkemetadata, POM, checksum eller manifest: ingen kode at scanne",
+    "layer": "Et lag i et containerimage: images kontrolleres ud fra deres gemte scanningsresultater"
+  },
+  "statusHints": {
+    "pending": "Venter på scanning: den kører, når pakken hentes næste gang, eller scan den nu",
+    "queued": "Scanning i kø",
+    "scanning": "Scanning i gang",
+    "completed": "Scannet",
+    "quarantined": "Scannet og sat i karantæne: download er blokeret",
+    "failed": "Den seneste scanning fejlede: scan igen",
+    "not_applicable": "Indekser, metadata og imagelag scannes ikke; det gør de pakker, de viser"
   }
 }

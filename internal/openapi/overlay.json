@@ -1,0 +1,2499 @@
+{
+  "tags": [
+    {"name": "auth", "description": "Password sign-in, two-step verification (TOTP and recovery codes), sessions and sign-out. SSO (OIDC/SAML) sign-in starts under /api/v1/auth/sso."},
+    {"name": "repositories", "description": "Repositories hold artifacts of one package type. A repository is local (hosted), remote (proxy/cache of an upstream), cloud (backed by an object store bucket) or virtual (an ordered, read-only view over other repositories of the same package type, with an optional deploy repository for writes). Access follows the tenant-wide roles unless the repository has permission grants, which restrict it to the listed users and groups."},
+    {"name": "artifacts", "description": "Artifacts: upload (multipart, streamed to erasure-coded, optionally envelope-encrypted storage), metadata, download (with Range support and download policy) and deletion (refused under legal hold)."},
+    {"name": "scanning", "description": "Security scans (vulnerabilities, malware, licences, dependencies). Scans run asynchronously on a bounded worker pool: starting one answers 202 (or 201 with the scan record) and 429 when the tenant already has too many scans waiting."},
+    {"name": "groups", "description": "User groups, created by admins or provisioned over SCIM, used as subjects of repository permission grants."},
+    {"name": "admin", "description": "Tenant administration, including SCIM provisioning tokens."},
+    {"name": "scim", "description": "SCIM 2.0 provisioning (RFC 7643 / RFC 7644) for identity providers such as Okta, Microsoft Entra ID and OneLogin. Requests and responses use application/scim+json; authenticate with a SCIM bearer token from /api/v1/admin/scim/tokens. Resource bodies follow the core User and Group schemas of RFC 7643 and are not modelled here.", "externalDocs": {"url": "https://datatracker.ietf.org/doc/html/rfc7644", "description": "RFC 7644: SCIM Protocol"}},
+    {"name": "builds", "description": "CI builds: what one pipeline run produced and whether it passed. Builds reported with a CI token (POST /api/v1/ci/token) are verified: commit, branch and run link come from the CI system's signed identity token, and `require=ci` on the policy check accepts only them."},
+    {"name": "ci", "description": "CI sign-in without long-lived keys (trusted publishing): tenant admins add CI trust policies naming the OIDC issuer, audience and claims (repository, branch) allowed; CI jobs exchange their identity token for a short-lived SecureStor token."},
+    {"name": "promotion", "description": "Lifecycles and build promotion: a lifecycle is a graph of stages (nightly, QA, release). A build enters a stage when the stage's gate passes: earlier stages, the policy check of every artifact (with the stage's requirements), soak time and approvals with separation of duties. Promotions, overrides and rollbacks are append-only records. A virtual repository can be a stage view, serving only artifacts of builds that reached the stage."},
+    {"name": "openapi", "description": "This document."}
+  ],
+  "paths": {
+    "/api/auth/login": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Sign in with username and password",
+        "description": "Checks the password and either signs in (returns the session token and sets the `securestor_session` and `securestor_csrf` cookies) or, when two-step verification applies, returns a short-lived `mfa_token` for POST /api/auth/mfa/verify (authenticator enrolled) or POST /api/auth/mfa/enroll/start (tenant policy requires enrolment). Unknown users and wrong passwords get the same answer and timing. Repeated failures lock the account temporarily.",
+        "operationId": "login",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LoginRequest"}}}},
+        "responses": {
+          "200": {
+            "description": "Signed in, or a second step is required.",
+            "headers": {"Set-Cookie": {"$ref": "#/components/headers/SetSessionCookie"}},
+            "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/LoginResponse"},
+              {"$ref": "#/components/schemas/MFAChallenge"},
+              {"$ref": "#/components/schemas/MFAEnrollmentChallenge"}
+            ]}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"description": "Invalid credentials, or the account is disabled.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "403": {"description": "Account temporarily locked (`locked: true`, with Retry-After) or tenant suspended (`error: tenant_suspended`).", "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Sign out",
+        "description": "Revokes the presented session token (Authorization header or session cookie) on the server and clears the session cookies. Succeeds without a session too.",
+        "operationId": "logout",
+        "security": [],
+        "responses": {
+          "200": {"description": "Signed out.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}},
+          "503": {"description": "The session could not be revoked; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/auth/logout-all": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Sign out of every session",
+        "description": "Revokes every session of the caller on every device, including this one.",
+        "operationId": "logoutAll",
+        "responses": {
+          "200": {"description": "Signed out everywhere.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "tags": ["auth"],
+        "summary": "Current user",
+        "operationId": "getCurrentUser",
+        "responses": {
+          "200": {"description": "The signed-in user.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserSummary"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/auth/mfa/verify": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Finish sign-in with a two-step verification code",
+        "description": "Accepts a TOTP code or a single-use recovery code for the `mfa_token` returned by login. Wrong codes count towards the account lockout.",
+        "operationId": "verifyMFA",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MFACodeRequest"}}}},
+        "responses": {
+          "200": {"description": "Signed in.", "headers": {"Set-Cookie": {"$ref": "#/components/headers/SetSessionCookie"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LoginResponse"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"description": "Wrong code, or the challenge expired (`restart: true`: sign in again).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "403": {"description": "Account temporarily locked.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"$ref": "#/components/responses/TooManyRequests"}
+        }
+      }
+    },
+    "/api/auth/mfa/enroll/start": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Start required two-step enrolment during sign-in",
+        "operationId": "startMFAEnrollmentForChallenge",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MFATokenRequest"}}}},
+        "responses": {
+          "200": {"description": "Authenticator secret to add to an app.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MFAEnrollment"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"description": "The challenge is invalid or expired (`restart: true`).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/auth/mfa/enroll/confirm": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Confirm two-step enrolment and sign in",
+        "description": "Confirms the first code from the new authenticator, signs in, and returns the recovery codes once (`recovery_codes`).",
+        "operationId": "confirmMFAEnrollmentForChallenge",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MFACodeRequest"}}}},
+        "responses": {
+          "200": {"description": "Signed in; recovery codes included.", "headers": {"Set-Cookie": {"$ref": "#/components/headers/SetSessionCookie"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LoginResponse"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"description": "Wrong code, or the challenge expired.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "403": {"description": "Account temporarily locked.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": ["openapi"],
+        "summary": "This OpenAPI document",
+        "description": "Generated from the live route table with detailed documentation merged in. No authentication: it contains route shapes and schemas only. Supports If-None-Match.",
+        "operationId": "getOpenAPIDocument",
+        "security": [],
+        "responses": {
+          "200": {"description": "OpenAPI 3.1 document.", "headers": {"ETag": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"type": "object"}}}},
+          "304": {"description": "Not modified."}
+        }
+      }
+    },
+
+    "/api/v1/repositories": {
+      "get": {
+        "tags": ["repositories"],
+        "summary": "List repositories",
+        "description": "Repositories of the caller's tenant that the caller may see (restricted repositories without a grant for the caller are left out).",
+        "operationId": "listRepositories",
+        "responses": {
+          "200": {"description": "Repositories.", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Repository"}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["repositories"],
+        "summary": "Create a repository",
+        "description": "Creates a repository in the caller's tenant. Refused with 403 when the plan's repository quota or the licence limit is reached, or the caller's role may not create repositories. Credentials in the request (remote password, cloud secret key, GitHub token) are stored encrypted and never returned.",
+        "operationId": "createRepository",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateRepositoryRequest"}}}},
+        "responses": {
+          "201": {"description": "Created.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryCreated"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"description": "A repository with this name already exists.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "501": {"description": "Virtual repositories are not available on this server.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/repositories/stats": {
+      "get": {
+        "tags": ["repositories"],
+        "summary": "List repositories with statistics",
+        "operationId": "listRepositoriesWithStats",
+        "responses": {
+          "200": {"description": "Repositories with artifact counts and sizes, and tenant totals.", "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["repositories", "stats"],
+            "properties": {
+              "repositories": {"type": "array", "items": {"$ref": "#/components/schemas/RepositoryResponse"}},
+              "stats": {"$ref": "#/components/schemas/RepositoryStats"}
+            }
+          }}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}": {
+      "get": {
+        "tags": ["repositories"],
+        "summary": "Get a repository",
+        "operationId": "getRepository",
+        "parameters": [{"$ref": "#/components/parameters/RepositoryId"}],
+        "responses": {
+          "200": {"description": "The repository.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Repository"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "delete": {
+        "tags": ["repositories"],
+        "summary": "Delete a repository",
+        "description": "Deletes the repository and its artifacts. Refused while any content is under an active legal hold.",
+        "operationId": "deleteRepository",
+        "parameters": [{"$ref": "#/components/parameters/RepositoryId"}],
+        "responses": {
+          "200": {"description": "Deleted.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"description": "Content under an active legal hold.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/stats": {
+      "get": {
+        "tags": ["repositories"],
+        "summary": "Get a repository with statistics",
+        "operationId": "getRepositoryWithStats",
+        "parameters": [{"$ref": "#/components/parameters/RepositoryId"}],
+        "responses": {
+          "200": {"description": "The repository with artifact count, size and last activity.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryResponse"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/artifacts": {
+      "get": {
+        "tags": ["repositories", "artifacts"],
+        "summary": "List a repository's artifacts",
+        "operationId": "listRepositoryArtifacts",
+        "parameters": [
+          {"$ref": "#/components/parameters/RepositoryId"},
+          {"name": "page", "in": "query", "description": "Page number, from 1.", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "Page size (1-100; other values fall back to 20).", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}},
+          {"name": "search", "in": "query", "description": "Free-text search over name and metadata.", "schema": {"type": "string"}},
+          {"name": "sortBy", "in": "query", "schema": {"type": "string", "default": "created_at"}},
+          {"name": "sortOrder", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"], "default": "desc"}},
+          {"name": "type", "in": "query", "description": "Artifact type.", "schema": {"type": "string"}},
+          {"name": "complianceStatus", "in": "query", "schema": {"type": "string", "enum": ["compliant", "review", "non-compliant"]}}
+        ],
+        "responses": {
+          "200": {"description": "One page of artifacts.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryArtifactPage"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/permissions": {
+      "get": {
+        "tags": ["repositories"],
+        "summary": "Get a repository's permission grants",
+        "description": "A repository without grants follows the tenant-wide roles (`restricted: false`). With at least one grant it is restricted: apart from tenant admins, only the listed users and groups can use it, at most at the granted level and never above their tenant role.",
+        "operationId": "getRepositoryPermissions",
+        "parameters": [{"$ref": "#/components/parameters/RepositoryId"}],
+        "responses": {
+          "200": {"description": "Grants.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryPermissions"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"description": "The caller may not manage this repository.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "put": {
+        "tags": ["repositories"],
+        "summary": "Replace a repository's permission grants",
+        "description": "Replaces every grant in one transaction. An empty list removes all grants and makes the repository unrestricted again. Each subject may appear once.",
+        "operationId": "putRepositoryPermissions",
+        "parameters": [{"$ref": "#/components/parameters/RepositoryId"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PutRepositoryPermissionsRequest"}}}},
+        "responses": {
+          "200": {"description": "The grants now in force.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryPermissions"}}}},
+          "400": {"description": "Invalid subject type or level, unknown user or group, or a subject of another tenant.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"description": "The caller may not manage this repository.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/permissions/{permission_id}": {
+      "delete": {
+        "tags": ["repositories"],
+        "summary": "Remove one permission grant",
+        "description": "Removing the last grant makes the repository unrestricted again.",
+        "operationId": "deleteRepositoryPermission",
+        "parameters": [
+          {"$ref": "#/components/parameters/RepositoryId"},
+          {"name": "permission_id", "in": "path", "required": true, "description": "Grant identifier.", "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "204": {"description": "Removed."},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"description": "The caller may not manage this repository.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/members": {
+      "get": {
+        "tags": ["repositories"],
+        "summary": "Get a virtual repository's members",
+        "description": "Members are resolved in `position` order: a read returns the first member that has the requested content.",
+        "operationId": "getVirtualRepositoryMembers",
+        "parameters": [{"$ref": "#/components/parameters/RepositoryId"}],
+        "responses": {
+          "200": {"description": "Members and deploy repository.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VirtualRepositoryMembers"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"description": "The repository is not virtual.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "put": {
+        "tags": ["repositories"],
+        "summary": "Set a virtual repository's members",
+        "description": "Replaces the ordered member list (array order is resolution order) and the deploy repository, which receives writes made through the virtual repository and must be one of the members. `null` makes the virtual repository read-only.",
+        "operationId": "putVirtualRepositoryMembers",
+        "parameters": [{"$ref": "#/components/parameters/RepositoryId"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PutVirtualRepositoryMembersRequest"}}}},
+        "responses": {
+          "200": {"description": "Members now in force.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VirtualRepositoryMembers"}}}},
+          "400": {"description": "A member has another package type, is itself virtual, belongs to another tenant or does not exist, or the deploy repository is not a member.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"description": "The repository is not virtual.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+
+    "/api/v1/groups": {
+      "get": {
+        "tags": ["groups"],
+        "summary": "List groups",
+        "description": "Groups of the caller's tenant, for choosing permission grant subjects.",
+        "operationId": "listGroups",
+        "responses": {
+          "200": {"description": "Groups.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GroupList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["groups"],
+        "summary": "Create a local group",
+        "description": "Tenant admins only. Creates a group managed in SecureStor (source `local`) with optional initial members.",
+        "operationId": "createGroup",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GroupInput"}}}},
+        "responses": {
+          "201": {"description": "Created.", "content": {"application/json": {"schema": {"type": "object", "required": ["group"], "properties": {"group": {"$ref": "#/components/schemas/Group"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"description": "Local groups are turned off in the group settings (code `local_groups_off`).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/ci/token": {
+      "post": {
+        "tags": ["ci"],
+        "summary": "Exchange a CI identity token for a SecureStor token",
+        "description": "No session needed. The CI system's OIDC identity token (GitHub Actions `ACTIONS_ID_TOKEN_REQUEST_URL`, GitLab CI `id_tokens`) must be signed by the issuer of an enabled CI trust policy of the tenant, carry the policy's audience and match its claim rules. Each token id (`jti`) is accepted once. The answer is a short-lived token for the policy's service account; send it as `Authorization: Bearer`. Any refusal answers 401 with the same message, so a caller cannot learn which check failed.",
+        "operationId": "exchangeCIToken",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["tenant", "token"], "properties": {"tenant": {"type": "string", "description": "Tenant slug or ID."}, "token": {"type": "string", "description": "The CI system's OIDC identity token (JWT)."}}}}}},
+        "responses": {
+          "200": {"description": "A SecureStor token for the CI run.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CIToken"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"description": "The token was not accepted by any CI trust policy, or was already used.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"$ref": "#/components/responses/TooManyRequests"}
+        }
+      }
+    },
+    "/api/v1/ci/trust-policies": {
+      "get": {
+        "tags": ["ci"],
+        "summary": "List CI trust policies",
+        "description": "Tenant admins only.",
+        "operationId": "listCITrustPolicies",
+        "responses": {
+          "200": {"description": "CI trust policies, by name.", "content": {"application/json": {"schema": {"type": "object", "required": ["policies"], "properties": {"policies": {"type": "array", "items": {"$ref": "#/components/schemas/CITrustPolicy"}}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      },
+      "post": {
+        "tags": ["ci"],
+        "summary": "Create a CI trust policy",
+        "description": "Tenant admins only. Also creates the policy's service account `ci-<name>` with the given role; it has no password and does not count as a user seat. The claim rules must pin the repository (GitHub: `repository`, `repository_id`, `repository_owner` or `repository_owner_id`; GitLab: `project_path`, `project_id`, `namespace_path` or `namespace_id`; generic: `sub`) to a value that does not start with `*`.",
+        "operationId": "createCITrustPolicy",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CITrustPolicyInput"}}}},
+        "responses": {
+          "201": {"description": "Created.", "content": {"application/json": {"schema": {"type": "object", "required": ["policy"], "properties": {"policy": {"$ref": "#/components/schemas/CITrustPolicy"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"description": "A policy with this name already exists.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/ci/trust-policies/{policy_id}": {
+      "parameters": [{"name": "policy_id", "in": "path", "required": true, "description": "CI trust policy identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["ci"],
+        "summary": "Get a CI trust policy",
+        "operationId": "getCITrustPolicy",
+        "responses": {
+          "200": {"description": "The policy.", "content": {"application/json": {"schema": {"type": "object", "required": ["policy"], "properties": {"policy": {"$ref": "#/components/schemas/CITrustPolicy"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "put": {
+        "tags": ["ci"],
+        "summary": "Replace a CI trust policy's settings",
+        "description": "Tenant admins only. The name stays. Disabling the policy or changing its role revokes the tokens it issued.",
+        "operationId": "updateCITrustPolicy",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CITrustPolicyInput"}}}},
+        "responses": {
+          "200": {"description": "The policy.", "content": {"application/json": {"schema": {"type": "object", "required": ["policy"], "properties": {"policy": {"$ref": "#/components/schemas/CITrustPolicy"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "delete": {
+        "tags": ["ci"],
+        "summary": "Delete a CI trust policy",
+        "description": "Tenant admins only. The service account is deactivated (not deleted, so uploads and builds keep their author) and its tokens stop working.",
+        "operationId": "deleteCITrustPolicy",
+        "responses": {
+          "204": {"description": "Deleted."},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/builds": {
+      "get": {
+        "tags": ["builds"],
+        "summary": "List builds",
+        "description": "Newest first.",
+        "operationId": "listBuilds",
+        "parameters": [
+          {"name": "name", "in": "query", "schema": {"type": "string"}, "description": "Only builds with this name."},
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["running", "passed", "failed", "cancelled"]}},
+          {"name": "verified", "in": "query", "schema": {"type": "boolean"}, "description": "Only builds reported with (true) or without (false) a CI token."},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+          {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}}
+        ],
+        "responses": {
+          "200": {"description": "Builds and the total.", "content": {"application/json": {"schema": {"type": "object", "required": ["builds", "total"], "properties": {"builds": {"type": "array", "items": {"$ref": "#/components/schemas/Build"}}, "total": {"type": "integer"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "post": {
+        "tags": ["builds"],
+        "summary": "Start a build",
+        "description": "Developers and above. With a CI token the build is verified and its commit, ref and run link come from the CI identity token, not from the body. Starting the same name and number again as the same reporter returns the existing build (200), so a retried CI step is safe; anyone else gets 409.",
+        "operationId": "startBuild",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BuildInput"}}}},
+        "responses": {
+          "200": {"description": "The build already existed.", "content": {"application/json": {"schema": {"type": "object", "required": ["build"], "properties": {"build": {"$ref": "#/components/schemas/Build"}}}}}},
+          "201": {"description": "Started.", "content": {"application/json": {"schema": {"type": "object", "required": ["build"], "properties": {"build": {"$ref": "#/components/schemas/Build"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/builds/{build_id}": {
+      "parameters": [{"name": "build_id", "in": "path", "required": true, "description": "Build identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["builds"],
+        "summary": "Get a build with its artifacts",
+        "description": "Artifacts in repositories the caller cannot see are counted in `hidden_artifacts`, not listed.",
+        "operationId": "getBuild",
+        "responses": {
+          "200": {"description": "The build.", "content": {"application/json": {"schema": {"type": "object", "required": ["build"], "properties": {"build": {"$ref": "#/components/schemas/BuildDetail"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "patch": {
+        "tags": ["builds"],
+        "summary": "Finish a build",
+        "description": "Sets the final status. A verified build is finished only by the CI trust policy that started it (admins may cancel it); an unverified one by whoever started it or an admin. Repeating the same status is accepted; a finished build never changes status again (409).",
+        "operationId": "finishBuild",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["status"], "properties": {"status": {"type": "string", "enum": ["passed", "failed", "cancelled"]}, "tests": {"$ref": "#/components/schemas/BuildTests"}}}}}},
+        "responses": {
+          "200": {"description": "The build.", "content": {"application/json": {"schema": {"type": "object", "required": ["build"], "properties": {"build": {"$ref": "#/components/schemas/Build"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/builds/{build_id}/artifacts": {
+      "parameters": [{"name": "build_id", "in": "path", "required": true, "description": "Build identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "post": {
+        "tags": ["builds"],
+        "summary": "Link artifacts to a running build",
+        "description": "Only the build's reporter, only while it runs, and only artifacts in repositories the caller may write to. A verified build accepts only artifacts its CI service account uploaded.",
+        "operationId": "linkBuildArtifacts",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["artifact_ids"], "properties": {"artifact_ids": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "string", "format": "uuid"}}}}}}},
+        "responses": {
+          "200": {"description": "Linked.", "content": {"application/json": {"schema": {"type": "object", "required": ["added"], "properties": {"added": {"type": "integer", "description": "Artifacts newly linked (already linked ones are not counted)."}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/lifecycles": {
+      "get": {
+        "tags": ["promotion"],
+        "summary": "List lifecycles",
+        "description": "Any user.",
+        "operationId": "listLifecycles",
+        "responses": {
+          "200": {"description": "Lifecycles.", "content": {"application/json": {"schema": {"type": "object", "required": ["lifecycles"], "properties": {"lifecycles": {"type": "array", "items": {"$ref": "#/components/schemas/Lifecycle"}}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "post": {
+        "tags": ["promotion"],
+        "summary": "Create a lifecycle",
+        "description": "Artifact admins. Stage names are unique; upstream stages must exist and form no cycle.",
+        "operationId": "createLifecycle",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LifecycleInput"}}}},
+        "responses": {
+          "201": {"description": "Created.", "content": {"application/json": {"schema": {"type": "object", "required": ["lifecycle"], "properties": {"lifecycle": {"$ref": "#/components/schemas/Lifecycle"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/lifecycles/{lifecycle}": {
+      "parameters": [{"name": "lifecycle", "in": "path", "required": true, "description": "Lifecycle name or ID.", "schema": {"type": "string"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Get a lifecycle",
+        "description": "Any user.",
+        "operationId": "getLifecycle",
+        "responses": {
+          "200": {"description": "The lifecycle.", "content": {"application/json": {"schema": {"type": "object", "required": ["lifecycle"], "properties": {"lifecycle": {"$ref": "#/components/schemas/Lifecycle"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "put": {
+        "tags": ["promotion"],
+        "summary": "Replace a lifecycle",
+        "description": "Artifact admins. Stages are matched by name; a stage that builds were promoted to cannot be removed (409).",
+        "operationId": "updateLifecycle",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LifecycleInput"}}}},
+        "responses": {
+          "200": {"description": "The lifecycle.", "content": {"application/json": {"schema": {"type": "object", "required": ["lifecycle"], "properties": {"lifecycle": {"$ref": "#/components/schemas/Lifecycle"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      },
+      "delete": {
+        "tags": ["promotion"],
+        "summary": "Delete a lifecycle",
+        "description": "Artifact admins; only while no build was promoted through it (409).",
+        "operationId": "deleteLifecycle",
+        "responses": {
+          "204": {"description": "Deleted."},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/lifecycles/{lifecycle}/board": {
+      "parameters": [{"name": "lifecycle", "in": "path", "required": true, "description": "Lifecycle name or ID.", "schema": {"type": "string"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Lifecycle board",
+        "description": "Stages with their current, previous and waiting builds; the last 20 builds and 25 decided promotions.",
+        "operationId": "getLifecycleBoard",
+        "responses": {
+          "200": {"description": "The board.", "content": {"application/json": {"schema": {"type": "object", "required": ["board"], "properties": {"board": {"$ref": "#/components/schemas/Board"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/lifecycles/{lifecycle}/stages/{stage}/rollback": {
+      "parameters": [{"name": "lifecycle", "in": "path", "required": true, "description": "Lifecycle name or ID.", "schema": {"type": "string"}}, {"name": "stage", "in": "path", "required": true, "description": "Stage name.", "schema": {"type": "string"}}],
+      "post": {
+        "tags": ["promotion"],
+        "summary": "Roll a stage back",
+        "description": "Release managers (artifact admins) or the stage promoter group. Without gates, an earlier build that was in the stage becomes current again; the build that was current leaves this stage and the stages after it.",
+        "operationId": "rollbackStage",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollbackInput"}}}},
+        "responses": {
+          "200": {"description": "The rollback promotion.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotion"], "properties": {"promotion": {"$ref": "#/components/schemas/Promotion"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/lifecycles/{lifecycle}/stages/{stage}/artifacts/{name}": {
+      "parameters": [{"name": "lifecycle", "in": "path", "required": true, "description": "Lifecycle name or ID.", "schema": {"type": "string"}}, {"name": "stage", "in": "path", "required": true, "description": "Stage name.", "schema": {"type": "string"}}, {"name": "name", "in": "path", "required": true, "description": "Artifact name.", "schema": {"type": "string"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Current artifact of a stage",
+        "description": "Redirects (302) to the download of the artifact with this name in the stage's current build: a stable address for, e.g., the released firmware. The download applies repository permissions and the download policy.",
+        "operationId": "getStageArtifact",
+        "responses": {
+          "302": {"description": "Location: the artifact download."},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/builds/{build_id}/promotion-check": {
+      "parameters": [{"name": "build_id", "in": "path", "required": true, "description": "Build identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Check a stage gate",
+        "description": "Runs the gate of a stage for the build without promoting it.",
+        "operationId": "checkPromotion",
+        "parameters": [{"name": "stage", "in": "query", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "What a promotion would do now.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PromotionCheckResult"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/builds/{build_id}/promote": {
+      "parameters": [{"name": "build_id", "in": "path", "required": true, "description": "Build identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "post": {
+        "tags": ["promotion"],
+        "summary": "Promote a build",
+        "description": "Developers and above (and the stage promoter group when it has one). The gate runs at once. 200: the build entered the stage. 202: it waits for approvals, soak time or running checks and completes by itself. 409: a check failed; `error` names it. A pending promotion of the same build and stage is returned instead of a new one.",
+        "operationId": "promoteBuild",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PromotionInput"}}}},
+        "responses": {
+          "200": {"description": "Promoted.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotion"], "properties": {"promotion": {"$ref": "#/components/schemas/Promotion"}}}}}},
+          "202": {"description": "Pending.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotion"], "properties": {"promotion": {"$ref": "#/components/schemas/Promotion"}}}}}},
+          "409": {"description": "Failed.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotion", "error"], "properties": {"promotion": {"$ref": "#/components/schemas/Promotion"}, "error": {"type": "string"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/promotions": {
+      "get": {
+        "tags": ["promotion"],
+        "summary": "List promotions",
+        "description": "Newest first. `awaiting=me` lists pending promotions the caller may approve and has not voted on.",
+        "operationId": "listPromotions",
+        "parameters": [{"name": "status", "in": "query", "schema": {"type": "string", "enum": ["pending", "promoted", "failed", "rejected", "cancelled"]}}, {"name": "build_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}, {"name": "lifecycle_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}, {"name": "stage", "in": "query", "schema": {"type": "string"}}, {"name": "awaiting", "in": "query", "schema": {"type": "string", "enum": ["me"]}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}],
+        "responses": {
+          "200": {"description": "Promotions.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotions"], "properties": {"promotions": {"type": "array", "items": {"$ref": "#/components/schemas/Promotion"}}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/api/v1/promotions/{promotion_id}": {
+      "parameters": [{"name": "promotion_id", "in": "path", "required": true, "description": "Promotion identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Get a promotion",
+        "description": "With its checks and approvals.",
+        "operationId": "getPromotion",
+        "responses": {
+          "200": {"description": "The promotion.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotion"], "properties": {"promotion": {"$ref": "#/components/schemas/Promotion"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/promotions/{promotion_id}/approvals": {
+      "parameters": [{"name": "promotion_id", "in": "path", "required": true, "description": "Promotion identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "post": {
+        "tags": ["promotion"],
+        "summary": "Approve or reject a promotion",
+        "description": "Members of the stage approver group (administrators when it has none). With separation of duties, the requester, the build reporter and the uploaders of its artifacts may not approve. One rejection rejects the promotion.",
+        "operationId": "decidePromotion",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["decision"], "properties": {"decision": {"type": "string", "enum": ["approve", "reject"]}, "comment": {"type": "string", "maxLength": 1000}}}}}},
+        "responses": {
+          "200": {"description": "The promotion.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotion"], "properties": {"promotion": {"$ref": "#/components/schemas/Promotion"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/promotions/{promotion_id}/cancel": {
+      "parameters": [{"name": "promotion_id", "in": "path", "required": true, "description": "Promotion identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "post": {
+        "tags": ["promotion"],
+        "summary": "Cancel a pending promotion",
+        "description": "The requester or an administrator.",
+        "operationId": "cancelPromotion",
+        "responses": {
+          "200": {"description": "The promotion.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotion"], "properties": {"promotion": {"$ref": "#/components/schemas/Promotion"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/stage-view": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "description": "Repository identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Get the stage view of a repository",
+        "description": "`stage_view` is null when the repository is not a stage view.",
+        "operationId": "getStageView",
+        "responses": {
+          "200": {"description": "The stage view.", "content": {"application/json": {"schema": {"type": "object", "properties": {"stage_view": {"allOf": [{"$ref": "#/components/schemas/StageView"}], "nullable": true}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "put": {
+        "tags": ["promotion"],
+        "summary": "Make a virtual repository a stage view",
+        "description": "Artifact admins. The virtual repository then serves only artifacts of builds in the stage or a later one, and never its remote members.",
+        "operationId": "setStageView",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StageView"}}}},
+        "responses": {
+          "200": {"description": "The stage view.", "content": {"application/json": {"schema": {"type": "object", "required": ["stage_view"], "properties": {"stage_view": {"$ref": "#/components/schemas/StageView"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "delete": {
+        "tags": ["promotion"],
+        "summary": "Stop a repository being a stage view",
+        "description": "Artifact admins.",
+        "operationId": "clearStageView",
+        "responses": {
+          "204": {"description": "Cleared."},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/api/v1/groups/settings": {
+      "get": {
+        "tags": ["groups"],
+        "summary": "Get group settings",
+        "description": "Where the organisation's groups come from, and whether local groups may be changed.",
+        "operationId": "getGroupSettings",
+        "responses": {
+          "200": {"description": "Group settings.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GroupSettings"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "tags": ["groups"],
+        "summary": "Set group settings",
+        "description": "Tenant admins only.",
+        "operationId": "setGroupSettings",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GroupSettingsInput"}}}},
+        "responses": {
+          "200": {"description": "The stored group settings.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GroupSettings"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/groups/{group_id}": {
+      "parameters": [{"name": "group_id", "in": "path", "required": true, "description": "Group identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "patch": {
+        "tags": ["groups"],
+        "summary": "Rename a local group",
+        "description": "Tenant admins only. Groups provisioned over SCIM are changed by the identity provider (409).",
+        "operationId": "renameGroup",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GroupInput"}}}},
+        "responses": {
+          "204": {"description": "Renamed."},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"description": "The group is managed by the identity provider (code `group_managed_by_idp`), its members are synced at sign-in (`group_synced_at_sign_in`), or local groups are turned off in the group settings (`local_groups_off`).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "delete": {
+        "tags": ["groups"],
+        "summary": "Delete a local group",
+        "description": "Tenant admins only. Also removes every repository grant made to the group.",
+        "operationId": "deleteGroup",
+        "responses": {
+          "204": {"description": "Deleted."},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"description": "The group is managed by the identity provider (code `group_managed_by_idp`), its members are synced at sign-in (`group_synced_at_sign_in`), or local groups are turned off in the group settings (`local_groups_off`).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/groups/{group_id}/members": {
+      "parameters": [{"name": "group_id", "in": "path", "required": true, "description": "Group identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["groups"],
+        "summary": "List a group's members",
+        "description": "Tenant admins only (members are listed with their email addresses).",
+        "operationId": "listGroupMembers",
+        "responses": {
+          "200": {"description": "Members.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GroupMemberList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "put": {
+        "tags": ["groups"],
+        "summary": "Replace a local group's members",
+        "description": "Tenant admins only. Every user must belong to the tenant. Repository access through the group changes on the next request.",
+        "operationId": "setGroupMembers",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["user_ids"], "properties": {"user_ids": {"type": "array", "maxItems": 5000, "items": {"type": "string", "format": "uuid"}}}}}}},
+        "responses": {
+          "200": {"description": "Saved.", "content": {"application/json": {"schema": {"type": "object", "required": ["member_count"], "properties": {"member_count": {"type": "integer"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"description": "The group is managed by the identity provider (code `group_managed_by_idp`), its members are synced at sign-in (`group_synced_at_sign_in`), or local groups are turned off in the group settings (`local_groups_off`).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/admin/scim/tokens": {
+      "get": {
+        "tags": ["admin", "scim"],
+        "summary": "List SCIM provisioning tokens",
+        "description": "Tenant admins only. Token values are never returned after creation.",
+        "operationId": "listSCIMTokens",
+        "responses": {
+          "200": {"description": "Tokens (without their values).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScimTokenList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      },
+      "post": {
+        "tags": ["admin", "scim"],
+        "summary": "Create a SCIM provisioning token",
+        "description": "Tenant admins only. The token is returned once, in this response; only its SHA-256 is stored. Configure it in the identity provider as the SCIM bearer token, with base URL https://<host>/scim/v2.",
+        "operationId": "createSCIMToken",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateScimTokenRequest"}}}},
+        "responses": {
+          "201": {"description": "Created (Cache-Control: no-store). Store the token now; it cannot be shown again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScimTokenCreated"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"description": "Not a tenant administrator, or SCIM is not included in the licence.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"description": "The tenant already has the maximum number of active SCIM tokens.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/scim/tokens/{id}": {
+      "delete": {
+        "tags": ["admin", "scim"],
+        "summary": "Revoke a SCIM provisioning token",
+        "operationId": "revokeSCIMToken",
+        "parameters": [{"name": "id", "in": "path", "required": true, "description": "Token identifier.", "schema": {"type": "string", "format": "uuid"}}],
+        "responses": {
+          "204": {"description": "Revoked."},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+
+    "/api/v1/artifacts": {
+      "get": {
+        "tags": ["artifacts"],
+        "summary": "List artifacts",
+        "description": "Artifacts of the caller's tenant, newest first, leaving out repositories the caller may not see. The database applies every filter and sort across all matching artifacts. limit defaults to 50 and is capped at 200.",
+        "operationId": "listArtifacts",
+        "parameters": [
+          {"$ref": "#/components/parameters/Limit"},
+          {"$ref": "#/components/parameters/Offset"},
+          {"name": "search", "in": "query", "description": "Case-insensitive match on name, version, repository name or tag.", "schema": {"type": "string", "maxLength": 200}},
+          {"name": "type", "in": "query", "description": "Comma-separated artifact (package) types.", "schema": {"type": "string"}},
+          {"name": "tag", "in": "query", "description": "Comma-separated tags; an artifact matches when it has any of them.", "schema": {"type": "string"}},
+          {"name": "repository", "in": "query", "description": "Comma-separated repository names.", "schema": {"type": "string"}},
+          {"name": "repository_id", "in": "query", "description": "Only artifacts of this repository.", "schema": {"type": "string", "format": "uuid"}},
+          {"name": "compliance", "in": "query", "description": "Comma-separated statuses of the latest compliance audit; pending means never audited.", "schema": {"type": "string"}, "example": "review,non-compliant"},
+          {"name": "vulnerabilities", "in": "query", "description": "State of the latest finished scan.", "schema": {"type": "string", "enum": ["critical", "high", "any", "has_vulnerabilities", "none", "malware", "failed", "unscanned"]}},
+          {"name": "legal_hold", "in": "query", "description": "true: only artifacts an open legal hold covers; false: only those none covers.", "schema": {"type": "boolean"}},
+          {"name": "uploaded_after", "in": "query", "description": "Uploaded at or after this time (RFC 3339 or YYYY-MM-DD).", "schema": {"type": "string"}},
+          {"name": "uploaded_before", "in": "query", "description": "Uploaded before this time (RFC 3339 or YYYY-MM-DD).", "schema": {"type": "string"}},
+          {"name": "sort_by", "in": "query", "description": "Sort column; ties break on artifact id so pages are stable.", "schema": {"type": "string", "enum": ["uploaded_at", "created_at", "name", "version", "type", "size", "downloads", "repository", "critical"], "default": "uploaded_at"}},
+          {"name": "sort_order", "in": "query", "description": "Defaults to desc for dates, size, downloads and critical, asc otherwise.", "schema": {"type": "string", "enum": ["asc", "desc"]}}
+        ],
+        "responses": {
+          "200": {"description": "One page of artifacts.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactList"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/artifacts/summary": {
+      "get": {
+        "tags": ["artifacts"],
+        "summary": "Summarise artifacts",
+        "description": "Counts over every artifact the filters match, leaving out repositories the caller may not see.",
+        "operationId": "summarizeArtifacts",
+        "parameters": [
+          {"name": "search", "in": "query", "description": "Case-insensitive match on name, version, repository name or tag.", "schema": {"type": "string", "maxLength": 200}},
+          {"name": "type", "in": "query", "description": "Comma-separated artifact (package) types.", "schema": {"type": "string"}},
+          {"name": "tag", "in": "query", "description": "Comma-separated tags; an artifact matches when it has any of them.", "schema": {"type": "string"}},
+          {"name": "repository", "in": "query", "description": "Comma-separated repository names.", "schema": {"type": "string"}},
+          {"name": "repository_id", "in": "query", "description": "Only artifacts of this repository.", "schema": {"type": "string", "format": "uuid"}},
+          {"name": "compliance", "in": "query", "description": "Comma-separated statuses of the latest compliance audit; pending means never audited.", "schema": {"type": "string"}, "example": "review,non-compliant"},
+          {"name": "vulnerabilities", "in": "query", "description": "State of the latest finished scan.", "schema": {"type": "string", "enum": ["critical", "high", "any", "has_vulnerabilities", "none", "malware", "failed", "unscanned"]}},
+          {"name": "legal_hold", "in": "query", "description": "true: only artifacts an open legal hold covers; false: only those none covers.", "schema": {"type": "boolean"}},
+          {"name": "uploaded_after", "in": "query", "description": "Uploaded at or after this time (RFC 3339 or YYYY-MM-DD).", "schema": {"type": "string"}},
+          {"name": "uploaded_before", "in": "query", "description": "Uploaded before this time (RFC 3339 or YYYY-MM-DD).", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Counts.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactSummary"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/artifacts/export": {
+      "get": {
+        "tags": ["artifacts"],
+        "summary": "Export artifacts as CSV",
+        "description": "Streams every artifact the filters match as CSV, up to ARTIFACT_EXPORT_MAX_ROWS (50,000 by default), leaving out repositories the caller may not see. Cells a spreadsheet would read as a formula start with an apostrophe. When the export stops early, its last row says so.",
+        "operationId": "exportArtifacts",
+        "parameters": [
+          {"name": "search", "in": "query", "description": "Case-insensitive match on name, version, repository name or tag.", "schema": {"type": "string", "maxLength": 200}},
+          {"name": "type", "in": "query", "description": "Comma-separated artifact (package) types.", "schema": {"type": "string"}},
+          {"name": "tag", "in": "query", "description": "Comma-separated tags; an artifact matches when it has any of them.", "schema": {"type": "string"}},
+          {"name": "repository", "in": "query", "description": "Comma-separated repository names.", "schema": {"type": "string"}},
+          {"name": "repository_id", "in": "query", "description": "Only artifacts of this repository.", "schema": {"type": "string", "format": "uuid"}},
+          {"name": "compliance", "in": "query", "description": "Comma-separated statuses of the latest compliance audit; pending means never audited.", "schema": {"type": "string"}, "example": "review,non-compliant"},
+          {"name": "vulnerabilities", "in": "query", "description": "State of the latest finished scan.", "schema": {"type": "string", "enum": ["critical", "high", "any", "has_vulnerabilities", "none", "malware", "failed", "unscanned"]}},
+          {"name": "legal_hold", "in": "query", "description": "true: only artifacts an open legal hold covers; false: only those none covers.", "schema": {"type": "boolean"}},
+          {"name": "uploaded_after", "in": "query", "description": "Uploaded at or after this time (RFC 3339 or YYYY-MM-DD).", "schema": {"type": "string"}},
+          {"name": "uploaded_before", "in": "query", "description": "Uploaded before this time (RFC 3339 or YYYY-MM-DD).", "schema": {"type": "string"}},
+          {"name": "sort_by", "in": "query", "description": "Sort column; ties break on artifact id so pages are stable.", "schema": {"type": "string", "enum": ["uploaded_at", "created_at", "name", "version", "type", "size", "downloads", "repository", "critical"], "default": "uploaded_at"}},
+          {"name": "sort_order", "in": "query", "description": "Defaults to desc for dates, size, downloads and critical, asc otherwise.", "schema": {"type": "string", "enum": ["asc", "desc"]}}
+        ],
+        "responses": {
+          "200": {"description": "CSV file.", "content": {"text/csv": {"schema": {"type": "string"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/artifacts/search": {
+      "post": {
+        "tags": ["artifacts"],
+        "summary": "Search artifacts",
+        "operationId": "searchArtifacts",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactSearchRequest"}}}},
+        "responses": {
+          "200": {"description": "Matches.", "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["artifacts", "total"],
+            "properties": {
+              "artifacts": {"type": "array", "items": {"$ref": "#/components/schemas/Artifact"}},
+              "total": {"type": "integer"},
+              "query": {"type": "string"}
+            }
+          }}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/artifacts/upload": {
+      "post": {
+        "tags": ["artifacts"],
+        "summary": "Upload an artifact",
+        "description": "Multipart upload of up to 10 GiB. The file is streamed through SHA-256, envelope encryption (when the repository enables it) and erasure coding; archives are checked for decompression bombs first. A security scan is queued automatically. Docker images are pushed with `docker push` (native /v2/ API), not here.",
+        "operationId": "uploadArtifact",
+        "requestBody": {"required": true, "content": {"multipart/form-data": {
+          "schema": {"$ref": "#/components/schemas/ArtifactUpload"},
+          "encoding": {"file": {"contentType": "application/octet-stream"}}
+        }}},
+        "responses": {
+          "201": {"description": "Stored.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UploadResponse"}}}},
+          "400": {"description": "Missing file, name, version or repository; invalid JSON in tags or metadata; body too large; or the archive failed safety checks.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"description": "Repository not found in the caller's tenant.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "501": {"description": "Docker manifests and blobs must be pushed through the registry API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/artifacts/{id}": {
+      "get": {
+        "tags": ["artifacts"],
+        "summary": "Get an artifact",
+        "operationId": "getArtifact",
+        "parameters": [{"$ref": "#/components/parameters/ArtifactId"}],
+        "responses": {
+          "200": {"description": "The artifact.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Artifact"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "delete": {
+        "tags": ["artifacts"],
+        "summary": "Delete an artifact",
+        "description": "Refused while the artifact is under an active legal hold.",
+        "operationId": "deleteArtifact",
+        "parameters": [{"$ref": "#/components/parameters/ArtifactId"}],
+        "responses": {
+          "204": {"description": "Deleted."},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"description": "Under an active legal hold.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/artifacts/{id}/download": {
+      "get": {
+        "tags": ["artifacts"],
+        "summary": "Download an artifact",
+        "description": "Streams the content, decrypting on the fly. Supports Range / If-Range (206) and conditional requests (If-Modified-Since). The download policy may refuse artifacts with blocking findings (403, `code: policy_violation`). A download is counted and audited once, not per range request.",
+        "operationId": "downloadArtifact",
+        "parameters": [
+          {"$ref": "#/components/parameters/ArtifactId"},
+          {"name": "Range", "in": "header", "description": "Byte range (RFC 9110), e.g. `bytes=0-1048575`.", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The content.",
+            "headers": {
+              "Content-Disposition": {"$ref": "#/components/headers/ContentDisposition"},
+              "X-Checksum": {"$ref": "#/components/headers/XChecksum"},
+              "Accept-Ranges": {"schema": {"type": "string", "const": "bytes"}}
+            },
+            "content": {"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}}
+          },
+          "206": {"description": "Partial content for a Range request.", "content": {"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}}},
+          "304": {"description": "Not modified."},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"description": "Another tenant's artifact, or refused by the download policy (`code: policy_violation`).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "416": {"description": "Range not satisfiable."},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/artifacts/{id}/scan": {
+      "post": {
+        "tags": ["artifacts", "scanning"],
+        "summary": "Start a scan of an artifact",
+        "description": "Queues a scan on the bounded scan worker pool and answers at once. Poll GET /api/v1/artifacts/{id}/scan/results or subscribe to /ws/updates.",
+        "operationId": "startArtifactScan",
+        "parameters": [{"$ref": "#/components/parameters/ArtifactId"}],
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactScanRequest"}}}},
+        "responses": {
+          "202": {"description": "Queued.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanAccepted"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ScanInProgress"},
+          "429": {"$ref": "#/components/responses/ScanQueueFull"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/artifacts/{id}/scan/results": {
+      "get": {
+        "tags": ["artifacts", "scanning"],
+        "summary": "Latest scan of an artifact",
+        "operationId": "getArtifactScanResults",
+        "parameters": [{"$ref": "#/components/parameters/ArtifactId"}],
+        "responses": {
+          "200": {"description": "The most recent scan and the artifact.", "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["scan", "artifact"],
+            "properties": {
+              "scan": {"$ref": "#/components/schemas/SecurityScan"},
+              "artifact": {"$ref": "#/components/schemas/Artifact"}
+            }
+          }}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"description": "Artifact not found, or never scanned.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/artifacts/{id}/scan/history": {
+      "get": {
+        "tags": ["artifacts", "scanning"],
+        "summary": "Scan history of an artifact",
+        "operationId": "getArtifactScanHistory",
+        "parameters": [
+          {"$ref": "#/components/parameters/ArtifactId"},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 100}},
+          {"$ref": "#/components/parameters/Offset"}
+        ],
+        "responses": {
+          "200": {"description": "Scans, newest first.", "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["scans", "total"],
+            "properties": {
+              "scans": {"type": "array", "items": {"$ref": "#/components/schemas/SecurityScan"}},
+              "total": {"type": "integer"},
+              "artifact": {"type": "string", "description": "Artifact name."},
+              "limit": {"type": "integer"},
+              "offset": {"type": "integer"}
+            }
+          }}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+
+    "/api/v1/scanning": {
+      "get": {
+        "tags": ["scanning"],
+        "summary": "List scans",
+        "operationId": "listScans",
+        "parameters": [
+          {"name": "status", "in": "query", "schema": {"$ref": "#/components/schemas/ScanStatus"}},
+          {"name": "type", "in": "query", "description": "Scan type.", "schema": {"type": "string"}},
+          {"name": "priority", "in": "query", "schema": {"$ref": "#/components/schemas/ScanPriority"}},
+          {"name": "limit", "in": "query", "description": "1-100.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+          {"$ref": "#/components/parameters/Offset"}
+        ],
+        "responses": {
+          "200": {"description": "Scans.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["scanning"],
+        "summary": "Create a scan",
+        "description": "Creates the scan record and queues it; answers with the record.",
+        "operationId": "createScan",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateScanRequest"}}}},
+        "responses": {
+          "201": {"description": "Created and queued.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SecurityScan"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ScanInProgress"},
+          "429": {"$ref": "#/components/responses/ScanQueueFull"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/scanning/bulk": {
+      "post": {
+        "tags": ["scanning"],
+        "summary": "Scan up to 50 artifacts",
+        "description": "Queues one scan per artifact and reports each outcome; a full queue fails individual items rather than the request.",
+        "operationId": "bulkScan",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BulkScanRequest"}}}},
+        "responses": {
+          "202": {"description": "Per-artifact outcomes.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BulkScanResponse"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/api/v1/scanning/{scanId}": {
+      "get": {
+        "tags": ["scanning"],
+        "summary": "Get a scan",
+        "operationId": "getScan",
+        "parameters": [{"$ref": "#/components/parameters/ScanId"}],
+        "responses": {
+          "200": {"description": "The scan.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SecurityScan"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/scanning/{scanId}/cancel": {
+      "post": {
+        "tags": ["scanning"],
+        "summary": "Cancel a scan",
+        "operationId": "cancelScan",
+        "parameters": [{"$ref": "#/components/parameters/ScanId"}],
+        "responses": {
+          "200": {"description": "Cancelled.", "content": {"application/json": {"schema": {
+            "type": "object",
+            "properties": {"message": {"type": "string"}, "scan_id": {"type": "string", "format": "uuid"}}
+          }}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/scanning/artifacts/{id}/scan": {
+      "post": {
+        "tags": ["scanning"],
+        "summary": "Start a configured scan of an artifact",
+        "description": "Like POST /api/v1/artifacts/{id}/scan, with per-engine switches. A missing or unreadable body runs every engine at normal priority.",
+        "operationId": "startConfiguredArtifactScan",
+        "parameters": [{"$ref": "#/components/parameters/ArtifactId"}],
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanConfig"}}}},
+        "responses": {
+          "202": {"description": "Queued.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanAccepted"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ScanInProgress"},
+          "429": {"$ref": "#/components/responses/ScanQueueFull"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/scanning/artifacts/{id}/results": {
+      "get": {
+        "tags": ["scanning"],
+        "summary": "Latest scan result of an artifact, with policy decision",
+        "description": "The latest scan, with `results.policy_decision` evaluated now against the tenant's policy.",
+        "operationId": "getArtifactScanResult",
+        "parameters": [{"$ref": "#/components/parameters/ArtifactId"}],
+        "responses": {
+          "200": {"description": "The latest scan.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SecurityScan"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/scanning/artifacts/{id}/history": {
+      "get": {
+        "tags": ["scanning"],
+        "summary": "Scan history of an artifact (paged)",
+        "operationId": "listArtifactScanHistory",
+        "parameters": [
+          {"$ref": "#/components/parameters/ArtifactId"},
+          {"name": "limit", "in": "query", "description": "1-100.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10}},
+          {"$ref": "#/components/parameters/Offset"}
+        ],
+        "responses": {
+          "200": {"description": "Scans.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanList"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"description": "Artifact not found in the caller's tenant.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+
+    "/scim/v2/ServiceProviderConfig": {
+      "get": {"tags": ["scim"], "summary": "SCIM service provider configuration", "description": "RFC 7644 section 4: supported features (patch, filter, bulk, sort, etag) and authentication schemes.", "operationId": "scimServiceProviderConfig", "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "401": {"$ref": "#/components/responses/ScimError"}}}
+    },
+    "/scim/v2/ResourceTypes": {
+      "get": {"tags": ["scim"], "summary": "SCIM resource types", "description": "RFC 7644 section 4: the User and Group resource types.", "operationId": "scimResourceTypes", "responses": {"200": {"$ref": "#/components/responses/ScimList"}, "401": {"$ref": "#/components/responses/ScimError"}}}
+    },
+    "/scim/v2/ResourceTypes/{id}": {
+      "get": {"tags": ["scim"], "summary": "Get a SCIM resource type", "operationId": "scimGetResourceType", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}}
+    },
+    "/scim/v2/Schemas/{id}": {
+      "get": {"tags": ["scim"], "summary": "Get a SCIM schema", "description": "`id` is a schema URN, e.g. urn:ietf:params:scim:schemas:core:2.0:User.", "operationId": "scimGetSchema", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}}
+    },
+    "/scim/v2/Schemas": {
+      "get": {"tags": ["scim"], "summary": "SCIM schemas", "description": "RFC 7644 section 4: the schemas of the supported resources.", "operationId": "scimSchemas", "responses": {"200": {"$ref": "#/components/responses/ScimList"}, "401": {"$ref": "#/components/responses/ScimError"}}}
+    },
+    "/scim/v2/Users": {
+      "get": {"tags": ["scim"], "summary": "List or filter SCIM users", "description": "RFC 7644 section 3.4.2. Identity providers typically call `filter=userName eq \"alice\"` before creating a user.", "operationId": "scimListUsers", "parameters": [{"$ref": "#/components/parameters/ScimFilter"}, {"$ref": "#/components/parameters/ScimStartIndex"}, {"$ref": "#/components/parameters/ScimCount"}], "responses": {"200": {"$ref": "#/components/responses/ScimList"}, "400": {"$ref": "#/components/responses/ScimError"}, "401": {"$ref": "#/components/responses/ScimError"}}},
+      "post": {"tags": ["scim"], "summary": "Provision a SCIM user", "description": "RFC 7644 section 3.3. The user joins the token's tenant with the default role; `externalId` links it to the identity provider.", "operationId": "scimCreateUser", "requestBody": {"$ref": "#/components/requestBodies/ScimResource"}, "responses": {"201": {"$ref": "#/components/responses/ScimResource"}, "400": {"$ref": "#/components/responses/ScimError"}, "401": {"$ref": "#/components/responses/ScimError"}, "409": {"$ref": "#/components/responses/ScimError"}}}
+    },
+    "/scim/v2/Users/{id}": {
+      "get": {"tags": ["scim"], "summary": "Get a SCIM user", "operationId": "scimGetUser", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}},
+      "put": {"tags": ["scim"], "summary": "Replace a SCIM user", "description": "RFC 7644 section 3.5.1. `active: false` disables the account and ends its sessions.", "operationId": "scimReplaceUser", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "requestBody": {"$ref": "#/components/requestBodies/ScimResource"}, "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "400": {"$ref": "#/components/responses/ScimError"}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}},
+      "patch": {"tags": ["scim"], "summary": "Modify a SCIM user", "description": "RFC 7644 section 3.5.2 PatchOp (add, replace, remove).", "operationId": "scimPatchUser", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "requestBody": {"$ref": "#/components/requestBodies/ScimPatch"}, "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "204": {"description": "Modified."}, "400": {"$ref": "#/components/responses/ScimError"}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}},
+      "delete": {"tags": ["scim"], "summary": "Deprovision a SCIM user", "operationId": "scimDeleteUser", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "responses": {"204": {"description": "Deprovisioned."}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}}
+    },
+    "/scim/v2/Groups": {
+      "get": {"tags": ["scim"], "summary": "List or filter SCIM groups", "operationId": "scimListGroups", "parameters": [{"$ref": "#/components/parameters/ScimFilter"}, {"$ref": "#/components/parameters/ScimStartIndex"}, {"$ref": "#/components/parameters/ScimCount"}], "responses": {"200": {"$ref": "#/components/responses/ScimList"}, "400": {"$ref": "#/components/responses/ScimError"}, "401": {"$ref": "#/components/responses/ScimError"}}},
+      "post": {"tags": ["scim"], "summary": "Provision a SCIM group", "operationId": "scimCreateGroup", "requestBody": {"$ref": "#/components/requestBodies/ScimResource"}, "responses": {"201": {"$ref": "#/components/responses/ScimResource"}, "400": {"$ref": "#/components/responses/ScimError"}, "401": {"$ref": "#/components/responses/ScimError"}, "409": {"$ref": "#/components/responses/ScimError"}}}
+    },
+    "/scim/v2/Groups/{id}": {
+      "get": {"tags": ["scim"], "summary": "Get a SCIM group", "operationId": "scimGetGroup", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}},
+      "put": {"tags": ["scim"], "summary": "Replace a SCIM group", "operationId": "scimReplaceGroup", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "requestBody": {"$ref": "#/components/requestBodies/ScimResource"}, "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "400": {"$ref": "#/components/responses/ScimError"}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}},
+      "patch": {"tags": ["scim"], "summary": "Modify a SCIM group (e.g. members)", "operationId": "scimPatchGroup", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "requestBody": {"$ref": "#/components/requestBodies/ScimPatch"}, "responses": {"200": {"$ref": "#/components/responses/ScimResource"}, "204": {"description": "Modified."}, "400": {"$ref": "#/components/responses/ScimError"}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}},
+      "delete": {"tags": ["scim"], "summary": "Delete a SCIM group", "description": "Its repository permission grants are removed with it.", "operationId": "scimDeleteGroup", "parameters": [{"$ref": "#/components/parameters/ScimId"}], "responses": {"204": {"description": "Deleted."}, "401": {"$ref": "#/components/responses/ScimError"}, "404": {"$ref": "#/components/responses/ScimError"}}}
+    }
+  },
+
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT", "description": "Session token from POST /api/auth/login (or the SSO callback), sent as `Authorization: Bearer <token>`. Valid for 24 hours unless revoked by sign-out, password change or an admin."},
+      "sessionCookie": {"type": "apiKey", "in": "cookie", "name": "securestor_session", "description": "Browser session: HttpOnly, SameSite=Strict cookie set at sign-in. State-changing requests authenticated by it must echo the `securestor_csrf` cookie in the `X-CSRF-Token` header."},
+      "registryBasic": {"type": "http", "scheme": "basic", "description": "Native package-manager protocols: username and password (subject to account lockout), or any username with an API key `<key_id>:<secret>` as the password."},
+      "registryBearer": {"type": "http", "scheme": "bearer", "description": "Native package-manager protocols: an API key `<key_id>:<secret>` or a session token as the bearer credential."},
+      "scimBearer": {"type": "http", "scheme": "bearer", "description": "SCIM provisioning token created under /api/v1/admin/scim/tokens. It is scoped to one tenant and can only call /scim/v2."}
+    },
+
+    "headers": {
+      "RetryAfter": {"description": "Seconds to wait before retrying.", "schema": {"type": "integer", "minimum": 0}},
+      "RateLimitLimit": {"description": "Requests allowed in the current window.", "schema": {"type": "integer"}},
+      "RateLimitRemaining": {"description": "Requests left in the current window.", "schema": {"type": "integer"}},
+      "RateLimitReset": {"description": "Seconds until the window resets.", "schema": {"type": "integer"}},
+      "SetSessionCookie": {"description": "`securestor_session` (HttpOnly) and `securestor_csrf` cookies, SameSite=Strict, Secure over HTTPS.", "schema": {"type": "string"}},
+      "ContentDisposition": {"description": "`attachment; filename=\"<original file name>\"`.", "schema": {"type": "string"}},
+      "XChecksum": {"description": "SHA-256 of the stored content (hex).", "schema": {"type": "string"}}
+    },
+
+    "parameters": {
+      "RepositoryId": {"name": "id", "in": "path", "required": true, "description": "Repository identifier.", "schema": {"type": "string", "format": "uuid"}},
+      "ArtifactId": {"name": "id", "in": "path", "required": true, "description": "Artifact identifier.", "schema": {"type": "string", "format": "uuid"}},
+      "ScanId": {"name": "scanId", "in": "path", "required": true, "description": "Scan identifier.", "schema": {"type": "string", "format": "uuid"}},
+      "Limit": {"name": "limit", "in": "query", "description": "Page size.", "schema": {"type": "integer", "minimum": 1, "default": 50}},
+      "Offset": {"name": "offset", "in": "query", "description": "Items to skip.", "schema": {"type": "integer", "minimum": 0, "default": 0}},
+      "ScimId": {"name": "id", "in": "path", "required": true, "description": "SCIM resource id.", "schema": {"type": "string"}},
+      "ScimFilter": {"name": "filter", "in": "query", "description": "SCIM filter (RFC 7644 section 3.4.2.2), e.g. `userName eq \"alice\"`.", "schema": {"type": "string"}},
+      "ScimStartIndex": {"name": "startIndex", "in": "query", "description": "1-based index of the first result.", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+      "ScimCount": {"name": "count", "in": "query", "description": "Maximum results per page.", "schema": {"type": "integer", "minimum": 0}}
+    },
+
+    "requestBodies": {
+      "ScimResource": {"required": true, "description": "A SCIM User or Group resource (RFC 7643 sections 4.1 and 4.2).", "content": {"application/scim+json": {"schema": {"$ref": "#/components/schemas/ScimResource"}}, "application/json": {"schema": {"$ref": "#/components/schemas/ScimResource"}}}},
+      "ScimPatch": {"required": true, "description": "A SCIM PatchOp (RFC 7644 section 3.5.2).", "content": {"application/scim+json": {"schema": {"$ref": "#/components/schemas/ScimPatchOp"}}, "application/json": {"schema": {"$ref": "#/components/schemas/ScimPatchOp"}}}}
+    },
+
+    "responses": {
+      "BadRequest": {"description": "The request is malformed or fails validation.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Unauthorized": {"description": "Authentication is missing, invalid, expired or revoked.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "Authentication required"}}}},
+      "Forbidden": {"description": "Authenticated, but the role, repository permissions, tenant status, plan quota, licence entitlement or CSRF check does not allow this request.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "NotFound": {"description": "The resource does not exist in the caller's tenant.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Conflict": {"description": "The request conflicts with the resource's current state.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "TooManyRequests": {
+        "description": "Rate limited (per client IP or per user).",
+        "headers": {
+          "Retry-After": {"$ref": "#/components/headers/RetryAfter"},
+          "RateLimit-Limit": {"$ref": "#/components/headers/RateLimitLimit"},
+          "RateLimit-Remaining": {"$ref": "#/components/headers/RateLimitRemaining"},
+          "RateLimit-Reset": {"$ref": "#/components/headers/RateLimitReset"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RateLimitError"}}}
+      },
+      "InternalError": {"description": "Unexpected server error. The body never carries internal detail; quote the X-Request-ID response header.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "Internal server error"}}}},
+      "ScanInProgress": {"description": "A scan of this artifact is already running.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanInProgress"}}}},
+      "ScanQueueFull": {"description": "The tenant already has too many scans waiting; retry later.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too many scans are waiting for this tenant; try again later"}}}},
+      "ScimResource": {"description": "A SCIM resource.", "content": {"application/scim+json": {"schema": {"$ref": "#/components/schemas/ScimResource"}}}},
+      "ScimList": {"description": "A SCIM ListResponse.", "content": {"application/scim+json": {"schema": {"$ref": "#/components/schemas/ScimListResponse"}}}},
+      "ScimError": {"description": "A SCIM error (RFC 7644 section 3.12).", "content": {"application/scim+json": {"schema": {"$ref": "#/components/schemas/ScimError"}}}}
+    },
+
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "Error body used by every REST endpoint. Some errors add fields such as `message`, `code`, `locked`, `restart` or `details`.",
+        "required": ["error"],
+        "properties": {
+          "error": {"type": "string", "description": "Human-readable error, or a short code such as `tenant_suspended`."},
+          "message": {"type": "string"},
+          "code": {"type": "string", "description": "Machine-readable reason, e.g. `policy_violation`."},
+          "details": {"type": "string"}
+        },
+        "additionalProperties": true
+      },
+      "RateLimitError": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {"type": "string", "const": "rate_limited"},
+          "message": {"type": "string"},
+          "retry_after": {"type": "integer", "description": "Seconds."}
+        }
+      },
+      "Message": {"type": "object", "required": ["message"], "properties": {"message": {"type": "string"}}},
+
+      "LoginRequest": {
+        "type": "object",
+        "required": ["username", "password"],
+        "properties": {
+          "username": {"type": "string"},
+          "password": {"type": "string", "format": "password", "writeOnly": true}
+        }
+      },
+      "UserSummary": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "username": {"type": "string"},
+          "email": {"type": "string", "format": "email"},
+          "first_name": {"type": ["string", "null"]},
+          "last_name": {"type": ["string", "null"]},
+          "is_active": {"type": "boolean"},
+          "is_email_verified": {"type": "boolean"},
+          "is_super_admin": {"type": "boolean"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"},
+          "tenant_id": {"type": "string", "format": "uuid"},
+          "roles": {"type": "array", "items": {"type": "string"}, "description": "The user's role names (GET /api/auth/me only)."},
+          "capabilities": {
+            "type": "object",
+            "description": "What the roles allow, by the same rules the API enforces (GET /api/auth/me only). The web UI shows only what is true; every request is still checked.",
+            "properties": {
+              "contribute": {"type": "boolean", "description": "Upload, scan, report builds."},
+              "manage_repositories": {"type": "boolean", "description": "Create and delete repositories and lifecycles."},
+              "manage_security": {"type": "boolean", "description": "Security policies, legal holds, erasure, CRA reports."},
+              "view_audit": {"type": "boolean", "description": "Audit trail and compliance records."},
+              "tenant_admin": {"type": "boolean", "description": "Users, roles and tenant settings."},
+              "platform_admin": {"type": "boolean", "description": "The whole installation."}
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": ["token", "user"],
+        "properties": {
+          "token": {"type": "string", "description": "Session JWT for `Authorization: Bearer`. Browsers can ignore it: the session cookie is set too."},
+          "user": {"$ref": "#/components/schemas/UserSummary"},
+          "expires_at": {"type": "integer", "description": "Reserved; currently 0. Sessions last 24 hours."},
+          "recovery_codes": {"type": "array", "items": {"type": "string"}, "description": "Only after enrolling two-step verification during sign-in; shown once."}
+        }
+      },
+      "MFAChallenge": {
+        "type": "object",
+        "required": ["mfa_required", "mfa_token"],
+        "properties": {
+          "mfa_required": {"type": "boolean", "const": true},
+          "mfa_token": {"type": "string", "description": "Short-lived challenge for POST /api/auth/mfa/verify."},
+          "methods": {"type": "array", "items": {"type": "string", "enum": ["totp", "recovery_code"]}}
+        }
+      },
+      "MFAEnrollmentChallenge": {
+        "type": "object",
+        "required": ["mfa_enrollment_required", "mfa_token"],
+        "properties": {
+          "mfa_enrollment_required": {"type": "boolean", "const": true},
+          "mfa_token": {"type": "string", "description": "Short-lived challenge for POST /api/auth/mfa/enroll/start and /confirm."}
+        }
+      },
+      "MFATokenRequest": {"type": "object", "required": ["mfa_token"], "properties": {"mfa_token": {"type": "string"}}},
+      "MFACodeRequest": {
+        "type": "object",
+        "required": ["mfa_token", "code"],
+        "properties": {
+          "mfa_token": {"type": "string"},
+          "code": {"type": "string", "description": "Six-digit TOTP code or a recovery code."}
+        }
+      },
+      "MFAEnrollment": {
+        "type": "object",
+        "required": ["secret", "otpauth_uri"],
+        "properties": {
+          "secret": {"type": "string", "description": "Base32 TOTP secret."},
+          "otpauth_uri": {"type": "string", "description": "otpauth:// URI for a QR code."},
+          "issuer": {"type": "string"},
+          "account": {"type": "string"}
+        }
+      },
+
+      "PackageType": {"type": "string", "enum": ["docker", "npm", "maven", "pypi", "helm", "generic", "model", "dataset", "firmware", "sdk", "fpga", "ota"]},
+      "Repository": {
+        "type": "object",
+        "required": ["id", "tenant_id", "name", "type", "repository_type", "created_at", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "tenant_id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "type": {"$ref": "#/components/schemas/PackageType"},
+          "repository_type": {"type": "string", "description": "local, remote, cloud or virtual."},
+          "description": {"type": "string"},
+          "public_access": {"type": "boolean"},
+          "enable_indexing": {"type": "boolean"},
+          "remote_url": {"type": "string", "format": "uri", "description": "Upstream of a remote repository."},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "RepositoryResponse": {
+        "type": "object",
+        "required": ["id", "name", "type", "repository_type", "status", "artifact_count", "total_size", "created_at", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "type": {"$ref": "#/components/schemas/PackageType"},
+          "repository_type": {"type": "string", "description": "local, remote, cloud or virtual."},
+          "description": {"type": "string"},
+          "public_access": {"type": "boolean"},
+          "enable_indexing": {"type": "boolean"},
+          "remote_url": {"type": "string"},
+          "status": {"type": "string"},
+          "enable_encryption": {"type": "boolean"},
+          "enable_replication": {"type": "boolean"},
+          "replication_buckets": {"type": "array", "items": {"type": "string"}},
+          "sync_frequency": {"type": "string"},
+          "cloud_provider": {"type": "string"},
+          "region": {"type": "string"},
+          "bucket_name": {"type": "string"},
+          "artifact_count": {"type": "integer", "description": "Artifacts held, plus, for a remote repository, the packages it pulled through the proxy cache."},
+          "total_size": {"type": "string", "description": "Human-readable size, e.g. \"1.2 GB\", including bytes pulled through the proxy cache."},
+          "cached_artifact_count": {"type": "integer", "description": "Packages a remote repository pulled through the proxy cache (indexes and metadata not counted)."},
+          "cached_size_bytes": {"type": "integer", "format": "int64", "description": "Bytes a remote repository pulled through the proxy cache."},
+          "last_activity": {"type": ["string", "null"], "format": "date-time"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"},
+          "settings": {"type": "object", "additionalProperties": true}
+        }
+      },
+      "CreateRepositoryRequest": {
+        "type": "object",
+        "required": ["name", "type", "repository_type"],
+        "properties": {
+          "name": {"type": "string", "minLength": 3, "maxLength": 255},
+          "type": {"$ref": "#/components/schemas/PackageType"},
+          "repository_type": {"type": "string", "enum": ["local", "remote", "cloud", "virtual"], "description": "For virtual, give `members` (and optionally `deploy_repository_id`) here or later with PUT /api/v1/repositories/{id}/members."},
+          "description": {"type": "string"},
+          "public_access": {"type": "boolean"},
+          "enable_indexing": {"type": "boolean"},
+          "remote_url": {"type": "string", "format": "uri", "description": "Upstream URL (remote repositories)."},
+          "username": {"type": "string", "description": "Upstream username (remote repositories)."},
+          "password": {"type": "string", "format": "password", "writeOnly": true, "description": "Upstream password (remote repositories)."},
+          "enable_encryption": {"type": "boolean", "description": "Envelope-encrypt content at rest with a per-artifact data key."},
+          "encryption_key": {"type": "string", "writeOnly": true},
+          "enable_replication": {"type": "boolean"},
+          "replication_buckets": {"type": "array", "items": {"type": "string"}},
+          "sync_frequency": {"type": "string"},
+          "cloud_provider": {"type": "string", "description": "Cloud repositories: e.g. aws, gcp, azure, minio, github."},
+          "region": {"type": "string"},
+          "bucket_name": {"type": "string"},
+          "access_key_id": {"type": "string", "writeOnly": true},
+          "secret_access_key": {"type": "string", "format": "password", "writeOnly": true},
+          "endpoint": {"type": "string"},
+          "github_token": {"type": "string", "format": "password", "writeOnly": true},
+          "github_org": {"type": "string"},
+          "github_repo": {"type": "string"},
+          "max_storage_gb": {"type": "integer", "minimum": 0},
+          "retention_days": {"type": "integer", "minimum": 0},
+          "members": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true, "description": "Virtual repositories: member repository ids in resolution order (same package type, same tenant, not virtual)."},
+          "deploy_repository_id": {"type": ["string", "null"], "format": "uuid", "description": "Virtual repositories: the member that receives pushes; absent for a read-only virtual repository."}
+        }
+      },
+      "RepositoryCreated": {
+        "type": "object",
+        "required": ["message", "repository"],
+        "properties": {
+          "message": {"type": "string"},
+          "repository": {"$ref": "#/components/schemas/RepositoryResponse"}
+        }
+      },
+      "RepositoryStats": {
+        "type": "object",
+        "properties": {
+          "total_repositories": {"type": "integer"},
+          "local_count": {"type": "integer"},
+          "remote_count": {"type": "integer"},
+          "virtual_count": {"type": "integer"},
+          "total_artifacts": {"type": "integer"},
+          "total_storage_gb": {"type": "number"}
+        }
+      },
+      "PermissionLevel": {"type": "string", "enum": ["read", "write", "manage"], "description": "read: list and download; write: also upload and delete artifacts; manage: also change settings and grants."},
+      "SubjectType": {"type": "string", "enum": ["user", "group"]},
+      "RepositoryGrant": {
+        "type": "object",
+        "required": ["id", "repository_id", "subject_type", "subject_id", "level", "created_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "repository_id": {"type": "string", "format": "uuid"},
+          "subject_type": {"$ref": "#/components/schemas/SubjectType"},
+          "subject_id": {"type": "string", "format": "uuid"},
+          "subject_name": {"type": "string", "description": "Username or group display name."},
+          "level": {"$ref": "#/components/schemas/PermissionLevel"},
+          "created_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "GrantInput": {
+        "type": "object",
+        "required": ["subject_type", "subject_id", "level"],
+        "properties": {
+          "subject_type": {"$ref": "#/components/schemas/SubjectType"},
+          "subject_id": {"type": "string", "format": "uuid"},
+          "level": {"$ref": "#/components/schemas/PermissionLevel"}
+        }
+      },
+      "RepositoryPermissions": {
+        "type": "object",
+        "required": ["restricted", "grants"],
+        "properties": {
+          "restricted": {"type": "boolean", "description": "True when the repository has at least one grant."},
+          "grants": {"type": "array", "items": {"$ref": "#/components/schemas/RepositoryGrant"}}
+        }
+      },
+      "PutRepositoryPermissionsRequest": {
+        "type": "object",
+        "required": ["grants"],
+        "properties": {
+          "grants": {"type": "array", "items": {"$ref": "#/components/schemas/GrantInput"}, "description": "The complete set of grants; empty makes the repository unrestricted."}
+        }
+      },
+      "VirtualRepositoryMember": {
+        "type": "object",
+        "required": ["repository_id", "name", "repository_type", "position"],
+        "properties": {
+          "repository_id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "repository_type": {"type": "string", "description": "local, remote or cloud."},
+          "position": {"type": "integer", "description": "Resolution order, from 0 or 1 upwards."}
+        }
+      },
+      "VirtualRepositoryMembers": {
+        "type": "object",
+        "required": ["members", "deploy_repository_id"],
+        "properties": {
+          "members": {"type": "array", "items": {"$ref": "#/components/schemas/VirtualRepositoryMember"}},
+          "deploy_repository_id": {"type": ["string", "null"], "format": "uuid"}
+        }
+      },
+      "PutVirtualRepositoryMembersRequest": {
+        "type": "object",
+        "required": ["members"],
+        "properties": {
+          "members": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true, "description": "Member repository ids in resolution order."},
+          "deploy_repository_id": {"type": ["string", "null"], "format": "uuid"}
+        }
+      },
+
+      "Group": {
+        "type": "object",
+        "required": ["id", "display_name", "member_count"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "display_name": {"type": "string"},
+          "external_id": {"type": "string", "description": "Identity provider's id, for SCIM-provisioned groups (absent otherwise)."},
+          "member_count": {"type": "integer"},
+          "source": {"type": "string", "enum": ["scim", "local", "sso"], "description": "`scim`: provisioned and changed by the identity provider. `sso`: synced from the groups claim at SSO sign-in; members follow sign-ins, admins may rename or delete it. `local`: managed in SecureStor."}
+        }
+      },
+      "Build": {
+        "type": "object",
+        "required": ["id", "name", "number", "status", "ci_verified", "started_at", "artifact_count"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string", "description": "Pipeline or component, e.g. firmware-nightly."},
+          "number": {"type": "string", "description": "Unique within the name, e.g. the CI run number."},
+          "version": {"type": "string"},
+          "status": {"type": "string", "enum": ["running", "passed", "failed", "cancelled"]},
+          "commit": {"type": "string"},
+          "ref": {"type": "string", "description": "e.g. refs/heads/main"},
+          "run_url": {"type": "string", "description": "Link to the CI run."},
+          "ci_verified": {"type": "boolean", "description": "Reported with a CI token: commit, ref and run come from the CI system's signed identity token."},
+          "trust_policy": {"type": "string", "description": "The CI trust policy of a verified build."},
+          "ci_issuer": {"type": "string"},
+          "ci_subject": {"type": "string"},
+          "tests": {"$ref": "#/components/schemas/BuildTests"},
+          "created_by": {"type": "string", "description": "Username of the reporter."},
+          "started_at": {"type": "string", "format": "date-time"},
+          "finished_at": {"type": "string", "format": "date-time"},
+          "artifact_count": {"type": "integer"},
+          "ci_attested": {"type": "array", "items": {"type": "string", "enum": ["commit", "ref", "run_url"]}, "description": "Fields of a verified build that came from the CI identity token; others were reported by the pipeline (Azure DevOps tokens carry none)."},
+          "lifecycle_id": {"type": "string", "format": "uuid"},
+          "lifecycle": {"type": "string"},
+          "stages": {"type": "array", "items": {"type": "string"}, "description": "Stages of its lifecycle the build is in."}
+        }
+      },
+      "BuildDetail": {
+        "allOf": [{"$ref": "#/components/schemas/Build"}, {"type": "object", "required": ["artifacts"], "properties": {
+          "artifacts": {"type": "array", "items": {"$ref": "#/components/schemas/BuildArtifact"}},
+          "hidden_artifacts": {"type": "integer", "description": "Artifacts in repositories the caller cannot see."}
+        }}]
+      },
+      "BuildArtifact": {
+        "type": "object",
+        "required": ["id", "name", "version", "type", "checksum", "repository_id", "repository", "added_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "version": {"type": "string"},
+          "type": {"type": "string"},
+          "checksum": {"type": "string"},
+          "repository_id": {"type": "string", "format": "uuid"},
+          "repository": {"type": "string"},
+          "added_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "BuildTests": {
+        "type": "object",
+        "properties": {
+          "passed": {"type": "integer", "minimum": 0},
+          "failed": {"type": "integer", "minimum": 0},
+          "skipped": {"type": "integer", "minimum": 0}
+        }
+      },
+      "BuildInput": {
+        "type": "object",
+        "required": ["name", "number"],
+        "properties": {
+          "name": {"type": "string", "maxLength": 200},
+          "number": {"type": "string", "maxLength": 64},
+          "version": {"type": "string", "maxLength": 100},
+          "commit": {"type": "string", "description": "Ignored for verified builds."},
+          "ref": {"type": "string", "description": "Ignored for verified builds."},
+          "run_url": {"type": "string", "description": "Ignored for verified builds."},
+          "lifecycle": {"type": "string", "description": "Name or ID of the lifecycle the build is promoted through."}
+        }
+      },
+      "Lifecycle": {
+        "type": "object",
+        "required": ["id", "name", "description", "stages", "build_count", "created_at", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "description": {"type": "string"},
+          "stages": {"type": "array", "items": {"$ref": "#/components/schemas/Stage"}},
+          "build_count": {"type": "integer"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Stage": {
+        "type": "object",
+        "required": ["id", "name", "position", "upstream", "upstream_mode", "requirements", "min_soak_seconds", "approvals", "separate_duties", "auto_promote", "views"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "position": {"type": "integer"},
+          "upstream": {"type": "array", "items": {"type": "string"}, "description": "Stages a build must be in first."},
+          "upstream_mode": {"type": "string", "enum": ["all", "any"]},
+          "requirements": {"type": "array", "items": {"type": "string", "enum": ["signature", "sbom", "provenance", "ci"]}, "description": "Added to the policy check of every artifact of the build."},
+          "min_soak_seconds": {"type": "integer", "description": "How long the build must have been in its upstream stages."},
+          "approvals": {"type": "integer", "minimum": 0, "maximum": 5},
+          "approver_group": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}},
+          "promoter_group": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}},
+          "separate_duties": {"type": "boolean", "description": "The requester, the build's reporter and the uploaders of its artifacts may not approve."},
+          "auto_promote": {"type": "boolean", "description": "The newest passed build whose gate passes enters the stage without a request."},
+          "views": {"type": "array", "items": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}, "description": "Virtual repositories that serve this stage."}
+        }
+      },
+      "StageInput": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "maxLength": 64},
+          "upstream": {"type": "array", "items": {"type": "string"}},
+          "upstream_mode": {"type": "string", "enum": ["all", "any"], "default": "all"},
+          "requirements": {"type": "array", "items": {"type": "string", "enum": ["signature", "sbom", "provenance", "ci"]}},
+          "min_soak_seconds": {"type": "integer", "minimum": 0, "maximum": 7776000},
+          "approvals": {"type": "integer", "minimum": 0, "maximum": 5},
+          "approver_group_id": {"type": "string", "format": "uuid", "nullable": true, "description": "Default: administrators approve."},
+          "promoter_group_id": {"type": "string", "format": "uuid", "nullable": true, "description": "Default: anyone who may upload."},
+          "separate_duties": {"type": "boolean", "default": true},
+          "auto_promote": {"type": "boolean"}
+        }
+      },
+      "LifecycleInput": {
+        "type": "object",
+        "required": ["name", "stages"],
+        "properties": {
+          "name": {"type": "string", "maxLength": 64},
+          "description": {"type": "string"},
+          "stages": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"$ref": "#/components/schemas/StageInput"}}
+        }
+      },
+      "PromotionCheck": {
+        "type": "object",
+        "required": ["name", "status", "detail"],
+        "properties": {
+          "name": {"type": "string", "description": "e.g. upstream, soak, approvals, or policy: NAME VERSION"},
+          "status": {"type": "string", "enum": ["pass", "warn", "pending", "fail", "overridden"]},
+          "detail": {"type": "string"}
+        }
+      },
+      "PromotionApproval": {
+        "type": "object",
+        "required": ["approver", "decision", "created_at"],
+        "properties": {
+          "approver": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}},
+          "decision": {"type": "string", "enum": ["approve", "reject"]},
+          "comment": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Promotion": {
+        "type": "object",
+        "required": ["id", "build", "lifecycle_id", "lifecycle", "stage_id", "stage", "kind", "status", "checks", "approvals_needed", "created_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "build": {"type": "object", "required": ["id", "name", "number", "status", "ci_verified", "started_at"], "properties": {
+            "id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}, "number": {"type": "string"}, "version": {"type": "string"},
+            "status": {"type": "string"}, "ci_verified": {"type": "boolean"}, "started_at": {"type": "string", "format": "date-time"}}},
+          "lifecycle_id": {"type": "string", "format": "uuid"},
+          "lifecycle": {"type": "string"},
+          "stage_id": {"type": "string", "format": "uuid"},
+          "stage": {"type": "string"},
+          "kind": {"type": "string", "enum": ["promote", "override", "rollback", "auto"]},
+          "status": {"type": "string", "enum": ["pending", "promoted", "failed", "rejected", "cancelled"]},
+          "waiting_for": {"type": "array", "items": {"type": "string", "enum": ["approvals", "soak", "build", "checks"]}},
+          "checks": {"type": "array", "items": {"$ref": "#/components/schemas/PromotionCheck"}},
+          "reason": {"type": "string"},
+          "requested_by": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}},
+          "approvals": {"type": "array", "items": {"$ref": "#/components/schemas/PromotionApproval"}},
+          "approvals_needed": {"type": "integer"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "decided_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "PromotionInput": {
+        "type": "object",
+        "required": ["stage"],
+        "properties": {
+          "stage": {"type": "string"},
+          "override": {"type": "boolean", "description": "Promote despite failed checks (administrators, with a reason). Approvals still apply."},
+          "reason": {"type": "string", "maxLength": 1000},
+          "idempotency_key": {"type": "string", "maxLength": 200, "description": "A repeated request with the same key returns the first promotion. The Idempotency-Key header works too."}
+        }
+      },
+      "PromotionCheckResult": {
+        "type": "object",
+        "required": ["stage", "status", "checks"],
+        "properties": {
+          "stage": {"type": "string"},
+          "status": {"type": "string", "enum": ["promoted", "pending", "failed"], "description": "What a promotion would do now."},
+          "waiting_for": {"type": "array", "items": {"type": "string"}},
+          "checks": {"type": "array", "items": {"$ref": "#/components/schemas/PromotionCheck"}}
+        }
+      },
+      "RollbackInput": {
+        "type": "object",
+        "required": ["reason"],
+        "properties": {
+          "build_id": {"type": "string", "format": "uuid", "nullable": true, "description": "Build to go back to; default: the stage's previous build."},
+          "reason": {"type": "string", "maxLength": 1000}
+        }
+      },
+      "StageView": {
+        "type": "object",
+        "required": ["lifecycle", "stage"],
+        "properties": {
+          "lifecycle": {"type": "string"},
+          "stage": {"type": "string"}
+        }
+      },
+      "Board": {
+        "type": "object",
+        "required": ["lifecycle", "stages", "builds", "recent"],
+        "properties": {
+          "lifecycle": {"$ref": "#/components/schemas/Lifecycle"},
+          "stages": {"type": "array", "items": {"type": "object", "description": "A stage with its current and previous build, waiting promotions and how many builds reached it.", "properties": {
+            "stage": {"$ref": "#/components/schemas/Stage"},
+            "current": {"type": "object", "properties": {"build": {"type": "object"}, "since": {"type": "string", "format": "date-time"}, "kind": {"type": "string"}, "promotion_id": {"type": "string", "format": "uuid"}}},
+            "previous": {"type": "object"},
+            "pending": {"type": "array", "items": {"$ref": "#/components/schemas/Promotion"}},
+            "reached": {"type": "integer"}}}},
+          "builds": {"type": "array", "items": {"type": "object", "description": "Recent builds with the stages they reached."}},
+          "recent": {"type": "array", "items": {"$ref": "#/components/schemas/Promotion"}}
+        }
+      },
+      "CIToken": {
+        "type": "object",
+        "required": ["token", "expires_at", "policy", "username", "subject", "exchange_id"],
+        "properties": {
+          "token": {"type": "string", "description": "Send as Authorization: Bearer. Never logged or stored."},
+          "expires_at": {"type": "string", "format": "date-time"},
+          "policy": {"type": "string", "description": "The CI trust policy that accepted the token."},
+          "username": {"type": "string", "description": "The policy's service account."},
+          "subject": {"type": "string", "description": "The CI identity token's subject."},
+          "exchange_id": {"type": "string", "format": "uuid"}
+        }
+      },
+      "CITrustPolicy": {
+        "type": "object",
+        "required": ["id", "name", "provider", "issuer", "audience", "claim_rules", "role", "service_user_id", "service_username", "token_ttl_seconds", "enabled", "created_at", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "provider": {"type": "string", "enum": ["github", "gitlab", "bitbucket", "azure_devops", "jenkins", "circleci", "buildkite", "generic"]},
+          "issuer": {"type": "string"},
+          "audience": {"type": "string"},
+          "claim_rules": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Claim name to pattern; '*' matches any run of characters. Every rule must match."},
+          "role": {"type": "string", "description": "Role of the service account."},
+          "service_user_id": {"type": "string", "format": "uuid"},
+          "service_username": {"type": "string"},
+          "token_ttl_seconds": {"type": "integer"},
+          "enabled": {"type": "boolean"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"},
+          "last_used_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "CITrustPolicyInput": {
+        "type": "object",
+        "required": ["name", "provider", "audience", "claim_rules"],
+        "properties": {
+          "name": {"type": "string", "description": "Lower case; ignored on update."},
+          "provider": {"type": "string", "enum": ["github", "gitlab", "bitbucket", "azure_devops", "jenkins", "circleci", "buildkite", "generic"]},
+          "issuer": {"type": "string", "description": "https URL. Defaults to GitHub Actions or gitlab.com for those providers."},
+          "audience": {"type": "string"},
+          "claim_rules": {"type": "object", "additionalProperties": {"type": "string"}},
+          "role": {"type": "string", "enum": ["developer", "artifact_admin", "security_admin", "viewer"], "default": "developer"},
+          "token_ttl_seconds": {"type": "integer", "minimum": 60, "maximum": 3600, "default": 900},
+          "enabled": {"type": "boolean", "default": true}
+        }
+      },
+      "GroupSettings": {
+        "type": "object",
+        "required": ["local_groups", "sso_group_sync", "scim_connected", "local_groups_allowed", "sso_group_sync_active"],
+        "properties": {
+          "local_groups": {"type": "string", "enum": ["auto", "allow", "deny"], "description": "`auto`: local groups until a SCIM token is active, then the identity provider is the only source of groups. `allow`: always (identity-provider and local groups side by side). `deny`: never."},
+          "sso_group_sync": {"type": "boolean", "description": "Sync the groups claim into groups at each SSO sign-in, as configured."},
+          "scim_connected": {"type": "boolean", "description": "An active SCIM token exists."},
+          "local_groups_allowed": {"type": "boolean", "description": "Admins may create and change local groups now."},
+          "sso_group_sync_active": {"type": "boolean", "description": "Sign-in sync runs now: configured, and SCIM is not connected (SCIM is authoritative)."}
+        }
+      },
+      "GroupSettingsInput": {
+        "type": "object",
+        "required": ["local_groups", "sso_group_sync"],
+        "properties": {
+          "local_groups": {"type": "string", "enum": ["auto", "allow", "deny"]},
+          "sso_group_sync": {"type": "boolean"}
+        }
+      },
+      "GroupInput": {
+        "type": "object",
+        "properties": {
+          "display_name": {"type": "string", "minLength": 1, "maxLength": 255},
+          "member_ids": {"type": "array", "description": "Initial members (create only).", "items": {"type": "string", "format": "uuid"}}
+        }
+      },
+      "GroupMember": {
+        "type": "object",
+        "required": ["user_id", "username", "email", "is_active"],
+        "properties": {
+          "user_id": {"type": "string", "format": "uuid"},
+          "username": {"type": "string"},
+          "email": {"type": "string"},
+          "display_name": {"type": "string"},
+          "is_active": {"type": "boolean"}
+        }
+      },
+      "GroupMemberList": {"type": "object", "required": ["members"], "properties": {"members": {"type": "array", "items": {"$ref": "#/components/schemas/GroupMember"}}}},
+      "GroupList": {"type": "object", "required": ["groups"], "properties": {"groups": {"type": "array", "items": {"$ref": "#/components/schemas/Group"}}}},
+
+      "ScimToken": {
+        "type": "object",
+        "required": ["id", "name", "created_at", "active"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "created_by": {"type": "string", "format": "uuid", "description": "Admin who created it (absent when that user was deleted)."},
+          "created_at": {"type": "string", "format": "date-time"},
+          "last_used_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": "string", "format": "date-time", "description": "Absent for a token that does not expire."},
+          "revoked_at": {"type": "string", "format": "date-time"},
+          "active": {"type": "boolean", "description": "Neither revoked nor expired."}
+        }
+      },
+      "ScimTokenList": {
+        "type": "object",
+        "required": ["tokens"],
+        "properties": {
+          "tokens": {"type": "array", "items": {"$ref": "#/components/schemas/ScimToken"}},
+          "scim_base_url": {"type": "string", "format": "uri", "description": "Base URL to configure in the identity provider."}
+        }
+      },
+      "CreateScimTokenRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "description": "Label, e.g. the identity provider's name."},
+          "expires_in_days": {"type": "integer", "minimum": 1, "maximum": 3650, "description": "Lifetime in days; omit for a token that does not expire."}
+        }
+      },
+      "ScimTokenCreated": {
+        "type": "object",
+        "required": ["id", "name", "token", "created_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "token": {"type": "string", "description": "The bearer token. Shown only in this response."},
+          "created_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"},
+          "scim_base_url": {"type": "string", "format": "uri"},
+          "note": {"type": "string"}
+        }
+      },
+      "ScimResource": {
+        "type": "object",
+        "description": "A SCIM User or Group (RFC 7643). Not modelled in detail.",
+        "required": ["schemas"],
+        "properties": {
+          "schemas": {"type": "array", "items": {"type": "string"}},
+          "id": {"type": "string"},
+          "externalId": {"type": "string"},
+          "meta": {"type": "object", "additionalProperties": true}
+        },
+        "additionalProperties": true
+      },
+      "ScimPatchOp": {
+        "type": "object",
+        "required": ["schemas", "Operations"],
+        "properties": {
+          "schemas": {"type": "array", "items": {"type": "string", "const": "urn:ietf:params:scim:api:messages:2.0:PatchOp"}},
+          "Operations": {"type": "array", "items": {
+            "type": "object",
+            "required": ["op"],
+            "properties": {
+              "op": {"type": "string", "description": "add, replace or remove (case-insensitive)."},
+              "path": {"type": "string"},
+              "value": {}
+            }
+          }}
+        }
+      },
+      "ScimListResponse": {
+        "type": "object",
+        "required": ["schemas", "totalResults", "Resources"],
+        "properties": {
+          "schemas": {"type": "array", "items": {"type": "string"}},
+          "totalResults": {"type": "integer"},
+          "startIndex": {"type": "integer"},
+          "itemsPerPage": {"type": "integer"},
+          "Resources": {"type": "array", "items": {"$ref": "#/components/schemas/ScimResource"}}
+        }
+      },
+      "ScimError": {
+        "type": "object",
+        "required": ["schemas", "status"],
+        "properties": {
+          "schemas": {"type": "array", "items": {"type": "string", "const": "urn:ietf:params:scim:api:messages:2.0:Error"}},
+          "status": {"type": "string", "description": "HTTP status code as a string."},
+          "scimType": {"type": "string", "description": "e.g. uniqueness, invalidFilter, invalidValue."},
+          "detail": {"type": "string"}
+        }
+      },
+
+      "Artifact": {
+        "type": "object",
+        "required": ["id", "tenant_id", "name", "version", "type", "repository_id", "size", "checksum", "uploaded_at", "created_at", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "tenant_id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "version": {"type": "string"},
+          "type": {"type": "string", "description": "Package type of the repository (see PackageType)."},
+          "repository_id": {"type": "string", "format": "uuid"},
+          "repository": {"type": "string", "description": "Repository name."},
+          "size": {"type": "integer", "format": "int64", "description": "Bytes."},
+          "size_formatted": {"type": "string"},
+          "checksum": {"type": "string", "description": "SHA-256, hex."},
+          "uploaded_by": {"type": ["string", "null"], "description": "User id of the uploader."},
+          "uploaded_at": {"type": "string", "format": "date-time"},
+          "downloads": {"type": "integer"},
+          "license": {"type": ["string", "null"], "description": "SPDX expression when known."},
+          "metadata": {"type": "object", "additionalProperties": true, "description": "Free-form metadata, including original_filename and storage details."},
+          "tags": {"type": ["array", "null"], "items": {"type": "string"}},
+          "compliance": {"$ref": "#/components/schemas/ComplianceAudit"},
+          "vulnerabilities": {"$ref": "#/components/schemas/VulnerabilitySummary"},
+          "indexing": {"$ref": "#/components/schemas/ArtifactIndexing"},
+          "encrypted": {"type": "boolean"},
+          "encryption_version": {"type": "integer"},
+          "encrypted_dek": {"type": "string", "contentEncoding": "base64", "description": "Wrapped data-encryption key (useless without the tenant master key)."},
+          "encryption_algorithm": {"type": "string"},
+          "encryption_metadata": {"type": "object", "additionalProperties": true},
+          "sha256_hash": {"type": "string"},
+          "sha512_hash": {"type": "string"},
+          "hash_algorithm": {"type": "string"},
+          "signature_count": {"type": "integer"},
+          "legal_hold": {"type": "string", "enum": ["active", "pending"], "description": "Set when an open legal hold covers the artifact; an active hold blocks deletion."},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "ComplianceAudit": {
+        "type": "object",
+        "properties": {
+          "audit_id": {"type": "string", "format": "uuid"},
+          "tenant_id": {"type": "string", "format": "uuid"},
+          "artifact_id": {"type": "string", "format": "uuid"},
+          "status": {"type": "string", "enum": ["compliant", "review", "non-compliant"]},
+          "score": {"type": "integer"},
+          "auditor": {"type": "string"},
+          "license_compliance": {"type": "string"},
+          "security_scan": {"type": "string"},
+          "code_quality": {"type": "string"},
+          "data_privacy": {"type": "string"},
+          "audited_at": {"type": "string", "format": "date-time"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"},
+          "last_audit": {"type": "string"},
+          "checks": {"type": "object", "additionalProperties": {"type": "string"}}
+        }
+      },
+      "VulnerabilitySummary": {
+        "type": "object",
+        "description": "Finding counts from the latest finished scan.",
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "artifact_id": {"type": "string", "format": "uuid"},
+          "critical": {"type": "integer"},
+          "high": {"type": "integer"},
+          "medium": {"type": "integer"},
+          "low": {"type": "integer"},
+          "total": {"type": "integer"},
+          "malware": {"type": "integer", "description": "Malware detections."},
+          "scan_id": {"type": "string", "format": "uuid"},
+          "scan_status": {"type": "string", "enum": ["completed", "failed"], "description": "When failed, the counts are unknown."},
+          "scanned_at": {"type": "string", "format": "date-time"},
+          "last_scan": {"type": "string"}
+        }
+      },
+      "ArtifactIndexing": {
+        "type": "object",
+        "properties": {
+          "indexing_id": {"type": "string", "format": "uuid"},
+          "tenant_id": {"type": "string", "format": "uuid"},
+          "artifact_id": {"type": "string", "format": "uuid"},
+          "index_status": {"type": "string", "enum": ["pending", "indexing", "completed", "failed"]},
+          "search_content": {"type": ["string", "null"]},
+          "keywords": {"type": "array", "items": {"type": "string"}},
+          "indexed_at": {"type": ["string", "null"], "format": "date-time"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "ArtifactSummary": {
+        "type": "object",
+        "description": "Counts over every artifact the filters match.",
+        "properties": {
+          "total": {"type": "integer"},
+          "total_size": {"type": "integer", "format": "int64", "description": "Bytes."},
+          "compliant": {"type": "integer"},
+          "needs_review": {"type": "integer", "description": "Latest audit is review or non-compliant."},
+          "not_audited": {"type": "integer"},
+          "unscanned": {"type": "integer"},
+          "scan_failed": {"type": "integer"},
+          "with_critical": {"type": "integer"},
+          "with_high": {"type": "integer", "description": "High findings and no critical ones."},
+          "critical_findings": {"type": "integer"},
+          "with_malware": {"type": "integer"},
+          "on_legal_hold": {"type": "integer"},
+          "types": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "Matching artifacts by type, ignoring the type filter."}
+        }
+      },
+      "ArtifactList": {
+        "type": "object",
+        "required": ["artifacts", "total", "limit", "offset"],
+        "properties": {
+          "artifacts": {"type": "array", "items": {"$ref": "#/components/schemas/Artifact"}},
+          "total": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "offset": {"type": "integer"}
+        }
+      },
+      "RepositoryArtifactPage": {
+        "type": "object",
+        "required": ["artifacts", "repository", "pagination"],
+        "properties": {
+          "artifacts": {"type": "array", "items": {"$ref": "#/components/schemas/Artifact"}},
+          "repository": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "string", "format": "uuid"},
+              "name": {"type": "string"},
+              "type": {"type": "string"},
+              "description": {"type": "string"}
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "page": {"type": "integer"},
+              "limit": {"type": "integer"},
+              "total": {"type": "integer"},
+              "total_pages": {"type": "integer"}
+            }
+          },
+          "stats": {"type": "object", "properties": {"total_artifacts": {"type": "integer"}}}
+        }
+      },
+      "ArtifactSearchRequest": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string"},
+          "types": {"type": "array", "items": {"type": "string"}},
+          "tags": {"type": "array", "items": {"type": "string"}},
+          "limit": {"type": "integer", "minimum": 0, "default": 50},
+          "offset": {"type": "integer", "minimum": 0},
+          "sort_by": {"type": "string"},
+          "sort_order": {"type": "string", "enum": ["asc", "desc"]}
+        }
+      },
+      "ArtifactUpload": {
+        "type": "object",
+        "required": ["file", "name", "version", "repository_id"],
+        "properties": {
+          "file": {"type": "string", "contentMediaType": "application/octet-stream", "description": "The content (at most 10 GiB). Its file name is kept as metadata.original_filename."},
+          "name": {"type": "string"},
+          "version": {"type": "string"},
+          "repository_id": {"type": "string", "format": "uuid"},
+          "license": {"type": "string", "description": "SPDX expression."},
+          "tags": {"type": "string", "description": "JSON array of strings, e.g. [\"release\",\"stable\"]."},
+          "metadata": {"type": "string", "description": "JSON object of free-form metadata."},
+          "artifact_type": {"type": "string", "description": "Optional sub-type; `manifest` and `blob` are refused for Docker repositories."}
+        }
+      },
+      "UploadResponse": {
+        "type": "object",
+        "required": ["id", "name", "version", "checksum", "size"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "version": {"type": "string"},
+          "type": {"type": "string"},
+          "repository": {"type": "string", "description": "Repository name."},
+          "size": {"type": "integer", "format": "int64"},
+          "size_formatted": {"type": "string"},
+          "checksum": {"type": "string", "description": "SHA-256, hex."},
+          "uploaded_by": {"type": "string"},
+          "uploaded_at": {"type": "string", "format": "date-time"},
+          "storage_type": {"type": "string", "examples": ["erasure_coded"]},
+          "shard_count": {"type": "integer", "description": "Data plus parity shards."},
+          "message": {"type": "string"}
+        }
+      },
+
+      "ScanStatus": {"type": "string", "enum": ["initiated", "running", "completed", "failed", "cancelled"]},
+      "ScanPriority": {"type": "string", "enum": ["low", "normal", "high", "critical"]},
+      "SecurityScan": {
+        "type": "object",
+        "required": ["id", "tenant_id", "artifact_id", "status", "scan_type", "started_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "tenant_id": {"type": "string", "format": "uuid"},
+          "artifact_id": {"type": "string", "format": "uuid"},
+          "status": {"$ref": "#/components/schemas/ScanStatus"},
+          "scan_type": {"type": "string", "description": "full, quick, vulnerability, malware, license, dependency, custom or bulk."},
+          "priority": {"$ref": "#/components/schemas/ScanPriority"},
+          "vulnerability_scan": {"type": "boolean"},
+          "malware_scan": {"type": "boolean"},
+          "license_scan": {"type": "boolean"},
+          "dependency_scan": {"type": "boolean"},
+          "initiated_by": {"type": ["string", "null"], "format": "uuid"},
+          "started_at": {"type": "string", "format": "date-time"},
+          "completed_at": {"type": ["string", "null"], "format": "date-time"},
+          "duration": {"type": ["integer", "null"], "description": "Seconds."},
+          "error_message": {"type": ["string", "null"]},
+          "results": {"$ref": "#/components/schemas/ScanResults"},
+          "metadata": {"type": "object", "additionalProperties": true},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "ScanResults": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "tenant_id": {"type": "string", "format": "uuid"},
+          "scan_id": {"type": "string", "format": "uuid"},
+          "overall_score": {"type": "integer", "minimum": 0, "maximum": 100},
+          "risk_level": {"type": "string", "enum": ["low", "medium", "high", "critical"]},
+          "vulnerability_results": {"$ref": "#/components/schemas/VulnerabilityResults"},
+          "malware_results": {"type": "object", "additionalProperties": true, "description": "Malware engine results (threats, per-engine outcomes)."},
+          "license_results": {"type": "object", "additionalProperties": true, "description": "Licences found and compliance."},
+          "dependency_results": {"type": "object", "additionalProperties": true, "description": "Dependencies and security advisories."},
+          "policy_decision": {"$ref": "#/components/schemas/PolicyDecision"},
+          "summary": {"type": "string"},
+          "recommendations": {"type": ["array", "null"], "items": {"type": "string"}},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "PolicyDecision": {
+        "type": "object",
+        "properties": {
+          "allow": {"type": "boolean"},
+          "action": {"type": "string", "enum": ["allow", "warn", "quarantine", "block"]},
+          "risk_score": {"type": "integer"},
+          "risk_level": {"type": "string"},
+          "reason": {"type": "string"},
+          "timestamp": {"type": "integer", "format": "int64", "description": "Unix seconds."}
+        }
+      },
+      "VulnerabilityResults": {
+        "type": "object",
+        "properties": {
+          "status": {"type": "string", "enum": ["completed", "failed", "unavailable", "skipped"], "description": "Whether the scan really ran. Empty for scans recorded before coverage was tracked."},
+          "engines": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Engines that ran."},
+          "engine_version": {"type": "string"},
+          "message": {"type": "string", "description": "Why the scan did not complete, or which engines failed."},
+          "failed_engines": {"type": ["array", "null"], "items": {"type": "string"}},
+          "total_found": {"type": "integer"},
+          "critical": {"type": "integer"},
+          "high": {"type": "integer"},
+          "medium": {"type": "integer"},
+          "low": {"type": "integer"},
+          "info": {"type": "integer"},
+          "fixed": {"type": "integer"},
+          "unfixed": {"type": "integer"},
+          "vulnerabilities": {"type": ["array", "null"], "items": {"$ref": "#/components/schemas/VulnerabilityItem"}}
+        }
+      },
+      "VulnerabilityItem": {
+        "type": "object",
+        "required": ["id", "severity", "component"],
+        "properties": {
+          "id": {"type": "string"},
+          "cve": {"type": "string"},
+          "title": {"type": "string"},
+          "description": {"type": "string"},
+          "severity": {"type": "string"},
+          "score": {"type": "number", "description": "CVSS base score."},
+          "vector": {"type": "string", "description": "CVSS vector."},
+          "component": {"type": "string"},
+          "version": {"type": "string"},
+          "fixed_version": {"type": "string"},
+          "published_date": {"type": "string", "format": "date-time"},
+          "modified_date": {"type": "string", "format": "date-time"},
+          "references": {"type": "array", "items": {"type": "string"}},
+          "tags": {"type": "array", "items": {"type": "string"}},
+          "status": {"type": "string", "enum": ["open", "fixed", "ignored", "false_positive"]}
+        }
+      },
+      "ScanConfig": {
+        "type": "object",
+        "properties": {
+          "vulnerability_scan": {"type": "boolean"},
+          "malware_scan": {"type": "boolean"},
+          "license_scan": {"type": "boolean"},
+          "dependency_scan": {"type": "boolean"},
+          "priority": {"$ref": "#/components/schemas/ScanPriority"},
+          "timeout": {"type": "integer", "description": "Minutes."},
+          "scan_engines": {"type": "array", "items": {"type": "string"}},
+          "exclude_patterns": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "ArtifactScanRequest": {
+        "type": "object",
+        "properties": {
+          "scan_type": {"type": "string", "enum": ["full", "quick", "vulnerability", "malware", "license", "dependency"], "default": "full"},
+          "priority": {"$ref": "#/components/schemas/ScanPriority"}
+        }
+      },
+      "CreateScanRequest": {
+        "type": "object",
+        "required": ["artifact_id"],
+        "properties": {
+          "artifact_id": {"type": "string", "format": "uuid"},
+          "scan_type": {"type": "string", "default": "full"},
+          "priority": {"$ref": "#/components/schemas/ScanPriority"},
+          "vulnerability_scan": {"type": "boolean"},
+          "malware_scan": {"type": "boolean"},
+          "license_scan": {"type": "boolean"},
+          "dependency_scan": {"type": "boolean"}
+        }
+      },
+      "BulkScanRequest": {
+        "type": "object",
+        "required": ["artifact_ids"],
+        "properties": {
+          "artifact_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "maxItems": 50},
+          "config": {"$ref": "#/components/schemas/ScanConfig"}
+        }
+      },
+      "BulkScanResponse": {
+        "type": "object",
+        "required": ["results", "total"],
+        "properties": {
+          "message": {"type": "string"},
+          "total": {"type": "integer"},
+          "results": {"type": "array", "items": {
+            "type": "object",
+            "required": ["artifact_id", "status"],
+            "properties": {
+              "artifact_id": {"type": "string", "format": "uuid"},
+              "status": {"type": "string", "enum": ["initiated", "skipped", "failed"]},
+              "scan_id": {"type": "string", "format": "uuid"},
+              "message": {"type": "string"},
+              "error": {"type": "string"}
+            }
+          }}
+        }
+      },
+      "ScanAccepted": {
+        "type": "object",
+        "required": ["scan_id", "status"],
+        "properties": {
+          "message": {"type": "string"},
+          "scan_id": {"type": "string", "format": "uuid"},
+          "status": {"$ref": "#/components/schemas/ScanStatus"},
+          "artifact": {"type": "string", "description": "Artifact name (POST /artifacts/{id}/scan)."},
+          "artifact_id": {"type": "string", "format": "uuid", "description": "(POST /scanning/artifacts/{id}/scan)."},
+          "started_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "ScanInProgress": {
+        "type": "object",
+        "required": ["scan_id"],
+        "properties": {
+          "message": {"type": "string"},
+          "scan_id": {"type": "string", "format": "uuid"},
+          "status": {"$ref": "#/components/schemas/ScanStatus"},
+          "started_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "ScanList": {
+        "type": "object",
+        "required": ["scans", "total_count"],
+        "properties": {
+          "scans": {"type": "array", "items": {"$ref": "#/components/schemas/SecurityScan"}},
+          "total_count": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "offset": {"type": "integer"}
+        }
+      }
+    }
+  }
+}

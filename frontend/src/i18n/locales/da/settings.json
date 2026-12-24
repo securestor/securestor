@@ -23,7 +23,9 @@
     "sessions": "Sessioner",
     "activeSessions": "Aktive sessioner",
     "terminateSession": "Afslut session",
-    "accessControl": "Adgangskontrol"
+    "accessControl": "Adgangskontrol",
+    "sso": "Single Sign-On (SSO)",
+    "ssoConfiguration": "SSO Konfiguration"
   },
   "notifications": {
     "title": "Notifikationsindstillinger",
@@ -64,5 +66,156 @@
     "settingsFailed": "Kunne ikke gemme indstillinger",
     "passwordChanged": "Adgangskode ændret succesfuldt",
     "passwordFailed": "Kunne ikke ændre adgangskode"
+  },
+  "policies": {
+    "versionLine": "Version {{version}} · sidst ændret {{date}}",
+    "tabs": {
+      "policies": "Politikker",
+      "email": "E-mail (SMTP)",
+      "history": "Historik",
+      "data": "Data og livscyklus"
+    },
+    "groups": {
+      "authentication": {
+        "title": "Login og adgangskoder",
+        "description": "Hvordan medlemmer af organisationen logger ind."
+      },
+      "network": {
+        "title": "Netværksadgang",
+        "description": "Hvorfra organisationens data kan tilgås."
+      },
+      "api_keys": {
+        "title": "API-nøgler",
+        "description": "Nøgler til CI-pipelines, byggeværktøjer og pakkeklienter."
+      }
+    },
+    "fields": {
+      "password_min_length": {
+        "label": "Mindste længde på adgangskode",
+        "help": "Adgangskoder skal også blande store og små bogstaver, tal og symboler."
+      },
+      "session_max_hours": {
+        "label": "Et login varer højst",
+        "help": "Derefter skal medlemmer logge ind igen. Kortere er sikrere på delte maskiner."
+      },
+      "network_allowed_ip_ranges": {
+        "label": "Tilladte IP-intervaller",
+        "help": "Når de er angivet, virker login, API, registre og pakkeklienter kun fra disse adresser. Platformadministratorer er ikke begrænset."
+      },
+      "api_keys_enabled": {
+        "label": "Tillad API-nøgler",
+        "help": "Når slået fra, kan der ikke oprettes nye nøgler, og eksisterende nøgler holder op med at virke, indtil det slås til igen."
+      },
+      "api_keys_max_lifetime_days": {
+        "label": "Maksimal levetid for API-nøgler",
+        "help": "Nye nøgler skal udløbe inden for dette antal dage; en nøgle uden udløb får maksimum. 0 betyder ingen grænse."
+      }
+    },
+    "appliesTo": {
+      "new_passwords": "Gælder for adgangskoder, der angives fremover",
+      "new_sign_ins": "Gælder for logins fremover",
+      "new_api_keys": "Gælder for nøgler, der oprettes fremover",
+      "immediately": "Gælder senest 30 sekunder efter gem"
+    },
+    "units": {
+      "characters_one": "{{count}} tegn",
+      "characters_other": "{{count}} tegn",
+      "hours_one": "{{count}} time",
+      "hours_other": "{{count}} timer",
+      "days_one": "{{count}} dag",
+      "days_other": "{{count}} dage"
+    },
+    "unitNames": {
+      "characters": "tegn",
+      "hours": "timer",
+      "days": "dage"
+    },
+    "values": {
+      "on": "Til",
+      "off": "Fra",
+      "anyAddress": "enhver adresse",
+      "noLimit": "ingen grænse"
+    },
+    "defaultIs": "Standard: {{value}}",
+    "resetToDefault": "Nulstil til standard",
+    "unsaved": "Ikke gemt ændring",
+    "network": {
+      "anyAddress": "Ingen intervaller angivet: enhver adresse kan bruges.",
+      "placeholder": "IP-adresse eller CIDR-interval, fx 203.0.113.0/24",
+      "add": "Tilføj",
+      "addMine": "Tilføj min adresse ({{ip}})",
+      "remove": "Fjern {{range}}",
+      "lockoutWarning": "Din nuværende adresse ({{ip}}) er ikke i disse intervaller. Du ville låse dig selv ude, så det vil blive afvist."
+    },
+    "mfa": {
+      "label": "Totrinsbekræftelse",
+      "help": "Hvem der skal bruge en godkendelsesapp ved login. Gemmes, så snart du anvender det.",
+      "options": {
+        "off": "Valgfrit for alle",
+        "admins": "Påkrævet for administratorer",
+        "all": "Påkrævet for alle"
+      },
+      "apply": "Anvend",
+      "saved": "Politik for totrinsbekræftelse gemt",
+      "inForce": "Gældende: {{policy}}",
+      "minimum": "platformen kræver mindst: {{policy}}"
+    },
+    "reasonPlaceholder": "Begrundelse for ændringen (gemmes i historikken)",
+    "discard": "Kassér",
+    "save_one": "Gem {{count}} ændring",
+    "save_other": "Gem {{count}} ændringer",
+    "saving": "Gemmer…",
+    "messages": {
+      "saved": "Indstillinger gemt (version {{version}})",
+      "restored": "Indstillinger gendannet som version {{version}}",
+      "conflict": "En anden har ændret indstillingerne. De er genindlæst; foretag din ændring igen.",
+      "locked": "Organisationen er låst og kan ikke ændres."
+    },
+    "errors": {
+      "adminOnly": "Kun organisationens administratorer kan administrere indstillinger.",
+      "invalid": "Nogle værdier er ugyldige:"
+    },
+    "history": {
+      "when": "Hvornår",
+      "who": "Ændret af",
+      "changes": "Ændringer",
+      "reason": "Begrundelse",
+      "restore": "Gendan",
+      "more": "Vis ældre ændringer",
+      "empty": "Ingen ændringer registreret endnu.",
+      "confirmRestore": "Gendan indstillingerne, som de var efter ændringen den {{date}}?",
+      "legacySection": "Tidligere indstillingsformat: {{section}}",
+      "types": {
+        "update": "Ændret",
+        "restore": "Gendannet"
+      }
+    },
+    "lifecycle": {
+      "pendingBanner": "Organisationen er planlagt til sletning den {{date}}. Den er skrivebeskyttet, indtil en platformadministrator annullerer sletningen. Eksportér dine data under fanen Data og livscyklus.",
+      "suspendedBanner": "Organisationen er suspenderet. {{reason}}"
+    },
+    "data": {
+      "statusTitle": "Status",
+      "currentState": "Nuværende tilstand: {{state}}",
+      "states": {
+        "active": "aktiv",
+        "suspended": "suspenderet",
+        "pending_deletion": "afventer sletning",
+        "unknown": "ukendt"
+      },
+      "statusHelp": "Suspension og sletning udføres af platformoperatøren. En slettet organisation bevares i en frist, før dens data fjernes endeligt.",
+      "exportTitle": "Eksportér dine data",
+      "exportHelp": "Download organisationens oplysninger, indstillinger, brugere, repositorier, artefaktmetadata og indstillingshistorik som JSON.",
+      "export": "Download eksport",
+      "preparing": "Forbereder…",
+      "exported": "Eksport downloadet"
+    },
+    "platform": {
+      "title": "Indstillinger · {{name}}",
+      "readOnly": "Version {{version}} · skrivebeskyttet",
+      "note": "Lejeradministratorer ændrer disse under Administration → Lejerindstillinger. Plan og kvoter ændres med Rediger; suspension og sletning med livscyklusknappen.",
+      "default": "standard",
+      "close": "Luk"
+    }
   }
 }

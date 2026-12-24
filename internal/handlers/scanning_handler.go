@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"log"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -37,7 +39,6 @@ type ScanningHandler struct {
 	repositoryService *service.RepositoryService
 	policyEvaluator   PolicyEvaluator
 	db                *sql.DB
-	logger            *log.Logger
 }
 
 // NewScanningHandler creates a new ScanningHandler
@@ -47,7 +48,6 @@ func NewScanningHandler(
 	repositoryService *service.RepositoryService,
 	policyEvaluator PolicyEvaluator,
 	db *sql.DB,
-	logger *log.Logger,
 ) *ScanningHandler {
 	return &ScanningHandler{
 		scanService:       scanService,
@@ -55,7 +55,6 @@ func NewScanningHandler(
 		repositoryService: repositoryService,
 		policyEvaluator:   policyEvaluator,
 		db:                db,
-		logger:            logger,
 	}
 }
 
@@ -124,7 +123,7 @@ func (h *ScanningHandler) GetAllScans(c *gin.Context) {
 
 	scans, total, err := h.scanService.GetAllScansByTenant(tenantID, status, scanType, priority, limit, offset)
 	if err != nil {
-		h.logger.Printf("ERROR: Failed to retrieve scans for tenant %s: %v", tenantID, err)
+		slog.ErrorContext(c.Request.Context(), "scan list failed", "tenant_id", tenantID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve scans"})
 		return
 	}
@@ -181,6 +180,8 @@ func (h *ScanningHandler) CreateScan(c *gin.Context) {
 	// Check if scan is already in progress
 	if existingScan, err := h.scanService.GetActiveScan(request.ArtifactID); err == nil && existingScan != nil {
 		c.JSON(http.StatusConflict, gin.H{
+			"error":      scanInProgressMessage(existingScan),
+			"code":       "scan_in_progress",
 			"message":    "Scan already in progress",
 			"scan_id":    existingScan.ID,
 			"status":     existingScan.Status,
@@ -197,6 +198,34 @@ func (h *ScanningHandler) CreateScan(c *gin.Context) {
 		request.Priority = "normal"
 	}
 
+	// Extract user context for audit trail
+	var initiatedByPtr *uuid.UUID
+	if userIDVal, exists := c.Get("user_id"); exists {
+		switch v := userIDVal.(type) {
+		case uuid.UUID:
+			// UUID type from modern auth middleware
+			initiatedByPtr = &v
+			slog.InfoContext(c.Request.Context(), "scan initiated", "component", "scan", "user_id", v, "tenant_id", tenantID)
+		case string:
+			// String UUID from legacy auth or API keys
+			if parsedUUID, err := uuid.Parse(v); err == nil {
+				initiatedByPtr = &parsedUUID
+				slog.InfoContext(c.Request.Context(), "scan initiated", "component", "scan", "user_id", parsedUUID, "tenant_id", tenantID)
+			} else {
+				slog.WarnContext(c.Request.Context(), "invalid user_id format in context", "component", "scan")
+			}
+		case *uuid.UUID:
+			// Pointer UUID type
+			initiatedByPtr = v
+			slog.InfoContext(c.Request.Context(), "scan initiated", "component", "scan", "user_id", v, "tenant_id", tenantID)
+		default:
+			slog.WarnContext(c.Request.Context(), "unknown user_id type in context", "component", "scan", "type", fmt.Sprintf("%T", userIDVal))
+		}
+	} else {
+		// System-initiated or anonymous scan
+		slog.InfoContext(c.Request.Context(), "scan initiated without user context", "component", "scan", "tenant_id", tenantID)
+	}
+
 	// Create scan record
 	scan := &models.SecurityScan{
 		TenantID:          tenantID,
@@ -208,7 +237,7 @@ func (h *ScanningHandler) CreateScan(c *gin.Context) {
 		MalwareScan:       request.MalwareScan,
 		LicenseScan:       request.LicenseScan,
 		DependencyScan:    request.DependencyScan,
-		InitiatedBy:       nil, // TODO: Get from auth context
+		InitiatedBy:       initiatedByPtr,
 		StartedAt:         time.Now(),
 	}
 
@@ -217,20 +246,11 @@ func (h *ScanningHandler) CreateScan(c *gin.Context) {
 		return
 	}
 
-	// Start scan asynchronously
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-
-		if err := h.scanService.ScanArtifact(ctx, artifact, scan); err != nil {
-			h.logger.Printf("Scan failed: %v", err)
-			scan.Status = "failed"
-			scan.ErrorMessage = stringPtr(err.Error())
-			now := time.Now()
-			scan.CompletedAt = &now
-			h.scanService.UpdateScan(scan)
-		}
-	}()
+	// Queue the scan for the worker pool
+	if err := h.scanService.Submit(c.Request.Context(), artifact, scan); err != nil {
+		respondScanSubmitError(c, err)
+		return
+	}
 
 	c.JSON(http.StatusCreated, scan)
 }
@@ -293,6 +313,21 @@ func (h *ScanningHandler) BulkScan(c *gin.Context) {
 			continue
 		}
 
+		// Extract user context for audit trail (done once outside loop for efficiency)
+		var initiatedByPtr *uuid.UUID
+		if userIDVal, exists := c.Get("user_id"); exists {
+			switch v := userIDVal.(type) {
+			case uuid.UUID:
+				initiatedByPtr = &v
+			case string:
+				if parsedUUID, err := uuid.Parse(v); err == nil {
+					initiatedByPtr = &parsedUUID
+				}
+			case *uuid.UUID:
+				initiatedByPtr = v
+			}
+		}
+
 		// Create scan record
 		scan := &models.SecurityScan{
 			TenantID:          tenantID,
@@ -304,7 +339,7 @@ func (h *ScanningHandler) BulkScan(c *gin.Context) {
 			MalwareScan:       request.Config.MalwareScan,
 			LicenseScan:       request.Config.LicenseScan,
 			DependencyScan:    request.Config.DependencyScan,
-			InitiatedBy:       nil, // TODO: Get from auth context
+			InitiatedBy:       initiatedByPtr,
 			StartedAt:         time.Now(),
 		}
 
@@ -317,20 +352,21 @@ func (h *ScanningHandler) BulkScan(c *gin.Context) {
 			continue
 		}
 
-		// Start scan asynchronously
-		go func(art *models.Artifact, sc *models.SecurityScan) {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-			defer cancel()
-
-			if err := h.scanService.ScanArtifact(ctx, art, sc); err != nil {
-				h.logger.Printf("Bulk scan failed: %v", err)
-				sc.Status = "failed"
-				sc.ErrorMessage = stringPtr(err.Error())
-				now := time.Now()
-				sc.CompletedAt = &now
-				h.scanService.UpdateScan(sc)
+		// Queue the scan for the worker pool
+		if err := h.scanService.Submit(c.Request.Context(), artifact, scan); err != nil {
+			reason := "Scan not scheduled"
+			if errors.Is(err, service.ErrScanQueueFull) {
+				reason = service.ErrScanQueueFull.Error()
+			} else {
+				slog.ErrorContext(c.Request.Context(), "bulk scan not scheduled", "component", "scan", "artifact_id", artifactID, "error", err)
 			}
-		}(artifact, scan)
+			results = append(results, map[string]interface{}{
+				"artifact_id": artifactID,
+				"status":      "failed",
+				"error":       reason,
+			})
+			continue
+		}
 
 		results = append(results, map[string]interface{}{
 			"artifact_id": artifactID,
@@ -366,7 +402,7 @@ func (h *ScanningHandler) GetScanByID(c *gin.Context) {
 	}
 
 	scan, err := h.scanService.GetScanByUUID(scanID)
-	if err != nil {
+	if err != nil || !scanInCallerTenant(c, scan) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Scan not found"})
 		return
 	}
@@ -387,6 +423,11 @@ func (h *ScanningHandler) CancelScan(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scan ID"})
 			return
 		}
+		c.JSON(http.StatusNotFound, gin.H{"error": "Scan not found"})
+		return
+	}
+
+	if scan, err := h.scanService.GetScanByUUID(scanID); err != nil || !scanInCallerTenant(c, scan) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Scan not found"})
 		return
 	}
@@ -447,12 +488,38 @@ func (h *ScanningHandler) ScanArtifact(c *gin.Context) {
 	// Check if scan is already in progress
 	if existingScan, err := h.scanService.GetActiveScan(id); err == nil && existingScan != nil {
 		c.JSON(http.StatusConflict, gin.H{
+			"error":      scanInProgressMessage(existingScan),
+			"code":       "scan_in_progress",
 			"message":    "Scan already in progress",
 			"scan_id":    existingScan.ID,
 			"status":     existingScan.Status,
 			"started_at": existingScan.StartedAt,
 		})
 		return
+	}
+
+	// Extract user context for audit trail
+	var initiatedByPtr *uuid.UUID
+	if userIDVal, exists := c.Get("user_id"); exists {
+		switch v := userIDVal.(type) {
+		case uuid.UUID:
+			initiatedByPtr = &v
+			slog.InfoContext(c.Request.Context(), "artifact scan initiated", "component", "scan", "user_id", v, "artifact_id", id, "tenant_id", tenantID)
+		case string:
+			if parsedUUID, err := uuid.Parse(v); err == nil {
+				initiatedByPtr = &parsedUUID
+				slog.InfoContext(c.Request.Context(), "artifact scan initiated", "component", "scan", "user_id", parsedUUID, "artifact_id", id, "tenant_id", tenantID)
+			} else {
+				slog.WarnContext(c.Request.Context(), "invalid user_id format in context", "component", "scan")
+			}
+		case *uuid.UUID:
+			initiatedByPtr = v
+			slog.InfoContext(c.Request.Context(), "artifact scan initiated", "component", "scan", "user_id", v, "artifact_id", id, "tenant_id", tenantID)
+		default:
+			slog.WarnContext(c.Request.Context(), "unknown user_id type in context", "component", "scan", "type", fmt.Sprintf("%T", userIDVal))
+		}
+	} else {
+		slog.InfoContext(c.Request.Context(), "artifact scan initiated without user context", "component", "scan", "artifact_id", id, "tenant_id", tenantID)
 	}
 
 	// Create scan record
@@ -466,7 +533,7 @@ func (h *ScanningHandler) ScanArtifact(c *gin.Context) {
 		MalwareScan:       scanConfig.MalwareScan,
 		LicenseScan:       scanConfig.LicenseScan,
 		DependencyScan:    scanConfig.DependencyScan,
-		InitiatedBy:       nil, // TODO: Get from auth context
+		InitiatedBy:       initiatedByPtr,
 		StartedAt:         time.Now(),
 	}
 
@@ -475,20 +542,11 @@ func (h *ScanningHandler) ScanArtifact(c *gin.Context) {
 		return
 	}
 
-	// Start scan asynchronously
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-
-		if err := h.scanService.ScanArtifact(ctx, artifact, scan); err != nil {
-			h.logger.Printf("Scan failed: %v", err)
-			scan.Status = "failed"
-			scan.ErrorMessage = stringPtr(err.Error())
-			now := time.Now()
-			scan.CompletedAt = &now
-			h.scanService.UpdateScan(scan)
-		}
-	}()
+	// Queue the scan for the worker pool
+	if err := h.scanService.Submit(c.Request.Context(), artifact, scan); err != nil {
+		respondScanSubmitError(c, err)
+		return
+	}
 
 	c.JSON(http.StatusAccepted, gin.H{
 		"message":     "Scan initiated successfully",
@@ -571,13 +629,36 @@ func (h *ScanningHandler) GetScanResult(c *gin.Context) {
 					"last_scanned":      result.CompletedAt.Format(time.RFC3339),
 				}
 
-				// Evaluate OPA policy with updated scan data
-				userID := "admin" // TODO: Get from auth context
+				// Extract user ID from authentication context for policy evaluation
+				userID := "system" // Default for system operations
+				if userIDVal, exists := c.Get("user_id"); exists {
+					switch v := userIDVal.(type) {
+					case uuid.UUID:
+						userID = v.String()
+						slog.DebugContext(c.Request.Context(), "evaluating artifact policy", "component", "policy", "user_id", userID, "artifact_id", id)
+					case string:
+						if _, err := uuid.Parse(v); err == nil {
+							userID = v
+							slog.DebugContext(c.Request.Context(), "evaluating artifact policy", "component", "policy", "user_id", userID, "artifact_id", id)
+						} else {
+							slog.WarnContext(c.Request.Context(), "invalid user_id for policy evaluation, using system", "component", "policy")
+						}
+					case *uuid.UUID:
+						if v != nil {
+							userID = v.String()
+							slog.DebugContext(c.Request.Context(), "evaluating artifact policy", "component", "policy", "user_id", userID, "artifact_id", id)
+						}
+					default:
+						slog.WarnContext(c.Request.Context(), "unknown user_id type for policy evaluation, using system", "component", "policy", "type", fmt.Sprintf("%T", userIDVal))
+					}
+				} else {
+					slog.DebugContext(c.Request.Context(), "no user context for policy evaluation, using system", "component", "policy", "artifact_id", id)
+				}
 
 				ctx := context.Background()
 				policyDecision, err := h.policyEvaluator.EvaluateArtifactPolicyFromMap(ctx, artifact, repo, userID)
 				if err != nil {
-					h.logger.Printf("Policy evaluation failed for scan result %s: %v", id, err)
+					slog.ErrorContext(c.Request.Context(), "policy evaluation failed", "component", "policy", "artifact_id", id, "error", err)
 				} else {
 					// Add policy decision to scan result
 					result.Results.PolicyDecision = &models.PolicyDecision{
@@ -589,8 +670,8 @@ func (h *ScanningHandler) GetScanResult(c *gin.Context) {
 						Timestamp: policyDecision.Timestamp,
 					}
 
-					h.logger.Printf("Policy evaluation for scan %s: Allow=%t, Action=%s, RiskScore=%d",
-						id, policyDecision.Allow, policyDecision.Action, policyDecision.RiskScore)
+					slog.InfoContext(c.Request.Context(), "policy evaluated", "component", "policy", "artifact_id", id,
+						"allow", policyDecision.Allow, "action", policyDecision.Action, "risk_score", policyDecision.RiskScore)
 				}
 			}
 		}
@@ -694,9 +775,13 @@ func (h *ScanningHandler) ScannerHealth(c *gin.Context) {
 
 // GetSecurityDashboard returns security dashboard statistics
 func (h *ScanningHandler) GetSecurityDashboard(c *gin.Context) {
-	stats, err := h.scanService.GetSecurityDashboard()
+	tenantID, ok := scanCallerTenant(c)
+	if !ok {
+		return
+	}
+	stats, err := h.scanService.GetSecurityDashboard(tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -708,9 +793,13 @@ func (h *ScanningHandler) ListVulnerableArtifacts(c *gin.Context) {
 	severity := c.Query("severity")
 	minCVSS := c.Query("min_cvss")
 
-	artifacts, err := h.scanService.ListVulnerableArtifacts(severity, minCVSS)
+	tenantID, ok := scanCallerTenant(c)
+	if !ok {
+		return
+	}
+	artifacts, err := h.scanService.ListVulnerableArtifacts(tenantID, severity, minCVSS)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -727,9 +816,17 @@ func (h *ScanningHandler) ExportSecurityReport(c *gin.Context) {
 		format = "json"
 	}
 
-	report, err := h.scanService.GenerateSecurityReport(format)
+	tenantID, ok := scanCallerTenant(c)
+	if !ok {
+		return
+	}
+	if format != "json" && format != "csv" && format != "pdf" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "format must be json, csv or pdf"})
+		return
+	}
+	report, err := h.scanService.GenerateSecurityReport(tenantID, format)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -745,7 +842,29 @@ func (h *ScanningHandler) ExportSecurityReport(c *gin.Context) {
 	c.Data(http.StatusOK, contentTypes[format], report)
 }
 
-// Helper function to create a string pointer
-func stringPtr(s string) *string {
-	return &s
+// scanCallerTenant returns the caller's tenant, answering 401 without one.
+func scanCallerTenant(c *gin.Context) (uuid.UUID, bool) {
+	v, _ := c.Get("tenant_id")
+	tenantID, ok := v.(uuid.UUID)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No tenant context found"})
+	}
+	return tenantID, ok
+}
+
+// scanInCallerTenant reports whether a scan belongs to the caller's tenant.
+func scanInCallerTenant(c *gin.Context, scan *models.SecurityScan) bool {
+	v, _ := c.Get("tenant_id")
+	tenantID, ok := v.(uuid.UUID)
+	return ok && scan != nil && scan.TenantID == tenantID
+}
+
+// scanInProgressMessage tells the user why a new scan was not started.
+func scanInProgressMessage(scan *models.SecurityScan) string {
+	state := "waiting for a scan worker"
+	if scan.Status == "running" {
+		state = "running"
+	}
+	return fmt.Sprintf("A security scan of this artifact is already %s (started %s); its results will appear when it finishes.",
+		state, scan.StartedAt.UTC().Format("2006-01-02 15:04 UTC"))
 }

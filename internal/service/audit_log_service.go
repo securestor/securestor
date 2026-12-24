@@ -5,17 +5,27 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/securestor/securestor/internal/database"
 )
 
 // AuditLogService handles all audit logging functionality
 type AuditLogService struct {
-	db     *sql.DB
-	logger *log.Logger
+	db *sql.DB
+	// forward copies each stored event to an external collector (SIEM)
+	forward func(entry *AuditLogEntry)
+}
+
+// SetForwarder copies every recorded event to fn (for example a syslog
+// forwarder), after it is stored in the tamper-evident chain.
+func (s *AuditLogService) SetForwarder(fn func(entry *AuditLogEntry)) {
+	s.forward = fn
 }
 
 // AuditLogEntry represents an audit log entry
@@ -85,12 +95,27 @@ type TimelineEntry struct {
 }
 
 // NewAuditLogService creates a new audit log service
-func NewAuditLogService(db *sql.DB, logger *log.Logger) *AuditLogService {
-	logger.Printf("DEBUG: NewAuditLogService called - creating service instance")
+func NewAuditLogService(db *sql.DB) *AuditLogService {
 	return &AuditLogService{
-		db:     db,
-		logger: logger,
+		db: db,
 	}
+}
+
+// storedMetadata is what an entry keeps of its metadata. An entry that names
+// its user by ID does not repeat their name: entries can never be edited, so
+// the name would outlive an erasure of that person's data. Readers get the
+// name from the account. The SIEM copy still carries it.
+func storedMetadata(meta map[string]interface{}, hasUser bool) map[string]interface{} {
+	if _, named := meta["username"]; !named || !hasUser {
+		return meta
+	}
+	kept := make(map[string]interface{}, len(meta))
+	for k, v := range meta {
+		if k != "username" {
+			kept[k] = v
+		}
+	}
+	return kept
 }
 
 // LogEvent logs an audit event
@@ -99,22 +124,45 @@ func (s *AuditLogService) LogEvent(ctx context.Context, entry *AuditLogEntry) er
 		entry.Timestamp = time.Now()
 	}
 
-	metadataJSON, err := json.Marshal(entry.Metadata)
-	if err != nil {
-		metadataJSON = []byte("{}")
-	}
-
 	// Handle user_id: convert to NULL if empty or "anonymous"
 	var userID interface{} = nil
 	if entry.UserID != nil && *entry.UserID != "" && *entry.UserID != "anonymous" {
-		userID = *entry.UserID
+		if _, perr := uuid.Parse(*entry.UserID); perr == nil {
+			userID = *entry.UserID
+		} else {
+			// Non-UUID identifiers (e.g. an unknown username on failed login) go to metadata
+			if entry.Metadata == nil {
+				entry.Metadata = map[string]interface{}{}
+			}
+			if _, ok := entry.Metadata["username"]; !ok {
+				entry.Metadata["username"] = *entry.UserID
+			}
+		}
 	}
 
 	// If tenant_id not set on entry, this is an error - audit logs require tenant_id
 	tenantID := entry.TenantID
 	if tenantID == "" {
-		s.logger.Printf("Warning: audit log entry missing tenant_id - skipping audit log")
-		return nil // Skip logging if no tenant context
+		// The chain is per tenant; an event without one cannot be chained.
+		// Make the gap visible instead of losing it silently.
+		slog.ErrorContext(ctx, "audit event has no tenant and was not recorded", "event_type", entry.EventType, "action", entry.Action)
+		return fmt.Errorf("audit event %s has no tenant", entry.EventType)
+	}
+
+	// ip_address is INET: store only a valid address
+	var ipAddress interface{}
+	if ip := net.ParseIP(strings.TrimSpace(entry.IPAddress)); ip != nil {
+		ipAddress = ip.String()
+	} else if entry.IPAddress != "" {
+		if entry.Metadata == nil {
+			entry.Metadata = map[string]interface{}{}
+		}
+		entry.Metadata["client"] = entry.IPAddress
+	}
+
+	metadataJSON, err := json.Marshal(storedMetadata(entry.Metadata, userID != nil))
+	if err != nil {
+		metadataJSON = []byte("{}")
 	}
 
 	query := `
@@ -127,17 +175,21 @@ func (s *AuditLogService) LogEvent(ctx context.Context, entry *AuditLogEntry) er
 
 	err = s.db.QueryRowContext(ctx, query,
 		tenantID, entry.EventType, entry.ResourceID, entry.ResourceType, userID, entry.Action,
-		entry.OldValue, entry.NewValue, entry.IPAddress, entry.UserAgent,
+		entry.OldValue, entry.NewValue, ipAddress, entry.UserAgent,
 		entry.Success, entry.ErrorMessage, string(metadataJSON), entry.Timestamp,
 	).Scan(&entry.ID, &entry.Timestamp)
 
 	if err != nil {
-		s.logger.Printf("Failed to log audit event: %v", err)
+		slog.ErrorContext(ctx, "audit event write failed", "event_type", entry.EventType, "action", entry.Action, "error", err)
 		return fmt.Errorf("failed to log audit event: %w", err)
 	}
 
 	// Set CreatedAt to be the same as Timestamp
 	entry.CreatedAt = entry.Timestamp
+
+	if s.forward != nil {
+		s.forward(entry)
+	}
 
 	return nil
 }
@@ -256,7 +308,6 @@ func (s *AuditLogService) LogAPIAccess(ctx context.Context, userID, tenantID, en
 
 // GetAuditLogs retrieves audit logs with filtering
 func (s *AuditLogService) GetAuditLogs(ctx context.Context, filters *AuditLogFilters) ([]*AuditLogEntry, int64, error) {
-	log.Printf("CRITICAL DEBUG: GetAuditLogs called in service layer - THIS SHOULD APPEAR IN LOGS")
 	// Set default limit
 	if filters.Limit <= 0 {
 		filters.Limit = 50
@@ -290,7 +341,7 @@ func (s *AuditLogService) GetAuditLogs(ctx context.Context, filters *AuditLogFil
 	}
 
 	if filters.UserID != "" {
-		whereClause += fmt.Sprintf(" AND user_id = $%d", argIndex)
+		whereClause += fmt.Sprintf(" AND al.user_id = $%d", argIndex)
 		args = append(args, filters.UserID)
 		argIndex++
 	}
@@ -337,15 +388,13 @@ func (s *AuditLogService) GetAuditLogs(ctx context.Context, filters *AuditLogFil
 			   COALESCE(al.user_agent, '') as user_agent,
 			   COALESCE(al.success, true) as success,
 			   COALESCE(al.error_msg, '') as error_msg,
-			   COALESCE(al.metadata::text, '{}') as metadata, 
+			   COALESCE((` + database.VisibleAuditMetadata + `)::text, '{}') as metadata, 
 			   al.timestamp
 		FROM audit_logs al
 		LEFT JOIN users u ON al.user_id = u.user_id
 		%s
 		ORDER BY al.timestamp DESC
 		LIMIT $%d OFFSET $%d`, whereClause, argIndex, argIndex+1)
-
-	s.logger.Printf("DEBUG: Query = %s", query)
 
 	args = append(args, filters.Limit, filters.Offset)
 
@@ -359,8 +408,6 @@ func (s *AuditLogService) GetAuditLogs(ctx context.Context, filters *AuditLogFil
 	for rows.Next() {
 		var entry AuditLogEntry
 		var metadataJSON string
-
-		s.logger.Printf("DEBUG: About to scan row")
 
 		err := rows.Scan(
 			&entry.ID, &entry.TenantID, &entry.EventType, &entry.ResourceType,
@@ -393,7 +440,8 @@ func (s *AuditLogService) GetActiveUsersToday(ctx context.Context) (int64, error
 		FROM audit_logs 
 		WHERE timestamp >= CURRENT_DATE
 		AND timestamp < CURRENT_DATE + INTERVAL '1 day'
-		AND user_id IS NOT NULL`
+		AND user_id IS NOT NULL
+		AND NOT (action = 'login' AND success IS FALSE)`
 
 	var count int64
 	err := s.db.QueryRowContext(ctx, query).Scan(&count)
@@ -425,7 +473,7 @@ func (s *AuditLogService) GetUserActivity(ctx context.Context, userID string, da
 			COUNT(*) as total_actions,
 			COUNT(DISTINCT DATE(timestamp)) as active_days,
 			COUNT(CASE WHEN action = 'download' THEN 1 END) as downloads,
-			COUNT(CASE WHEN action = 'login' THEN 1 END) as logins,
+			COUNT(CASE WHEN action = 'login' AND success IS NOT FALSE THEN 1 END) as logins,
 			COUNT(CASE WHEN event_type = 'page_view' THEN 1 END) as page_views
 		FROM audit_logs 
 		WHERE user_id = $1 
@@ -489,9 +537,9 @@ func (s *AuditLogService) GetAuditLogByID(ctx context.Context, id uuid.UUID) (*A
 			   COALESCE(user_agent, '') as user_agent,
 			   COALESCE(success, true) as success,
 			   COALESCE(error_msg, '') as error_msg,
-			   COALESCE(metadata::text, '{}') as metadata, 
+			   COALESCE((` + database.VisibleAuditMetadata + `)::text, '{}') as metadata, 
 			   timestamp
-		FROM audit_logs 
+		FROM audit_logs al
 		WHERE log_id = $1`
 
 	var entry AuditLogEntry

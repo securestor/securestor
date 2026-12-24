@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { NotificationPreferences } from './notifications/NotificationPreferences';
 import {
   User,
   Mail,
@@ -51,13 +52,8 @@ const UserProfile = () => {
     confirm_password: ''
   });
 
-  // Notification preferences state
-  const [notificationPreferences, setNotificationPreferences] = useState({
-    email_notifications: true,
-    security_alerts: true,
-    workflow_updates: false,
-    digest_frequency: 'weekly'
-  });
+  // The notification settings dialog (the same one the Notifications panel opens)
+  const [showNotificationSettings, setShowNotificationSettings] = useState(false);
 
   // Load user profile data
   const loadProfile = async () => {
@@ -142,7 +138,8 @@ const UserProfile = () => {
 
     try {
       setLoading(true);
-      const response = await fetch(`${API_BASE_URL}/api/v1/change-password`, {
+      // The endpoint lives under /api/auth (there is no /api/v1/change-password)
+      const response = await fetch(`${API_BASE_URL}/api/auth/change-password`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -155,36 +152,12 @@ const UserProfile = () => {
       });
       
       if (response.ok) {
-        setSuccess('Password changed successfully!');
+        // Other sessions were signed out; the server renewed this one's cookie
+        setSuccess('Password changed successfully! Your other sessions were signed out.');
         setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
       } else {
         const errorData = await response.json();
         throw new Error(errorData.message || 'Failed to change password');
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Update notification preferences
-  const handleUpdateNotifications = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch(`${API_BASE_URL}/api/v1/preferences`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders()
-        },
-        body: JSON.stringify(notificationPreferences)
-      });
-      
-      if (response.ok) {
-        setSuccess('Notification preferences updated!');
-      } else {
-        throw new Error('Failed to update preferences');
       }
     } catch (err) {
       setError(err.message);
@@ -254,7 +227,7 @@ const UserProfile = () => {
             <div className="mt-4 p-4 bg-red-50 dark:bg-red-900 border border-red-200 dark:border-red-700 rounded-md">
               <div className="flex">
                 <XCircle className="w-5 h-5 text-red-400" />
-                <p className="ml-3 text-sm text-red-700 dark:text-red-200">{error}</p>
+                <p className="ml-3 text-sm text-red-700 dark:text-red-200">{typeof error === 'string' ? error : (error?.message || String(error))}</p>
               </div>
             </div>
           )}
@@ -467,99 +440,18 @@ const UserProfile = () => {
               {/* Notifications Tab */}
               {activeTab === 'notifications' && (
                 <div className="p-6">
-                  <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-6">Notification Preferences</h2>
-                  
-                  <div className="space-y-6">
-                    <div>
-                      <label className="flex items-center">
-                        <input
-                          type="checkbox"
-                          checked={notificationPreferences.email_notifications}
-                          onChange={(e) => setNotificationPreferences({ 
-                            ...notificationPreferences, 
-                            email_notifications: e.target.checked 
-                          })}
-                          className="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                        />
-                        <span className="ml-3 text-sm font-medium text-gray-700 dark:text-gray-300">
-                          Email Notifications
-                        </span>
-                      </label>
-                      <p className="ml-7 text-sm text-gray-500 dark:text-gray-400">
-                        Receive general notifications via email
-                      </p>
-                    </div>
-
-                    <div>
-                      <label className="flex items-center">
-                        <input
-                          type="checkbox"
-                          checked={notificationPreferences.security_alerts}
-                          onChange={(e) => setNotificationPreferences({ 
-                            ...notificationPreferences, 
-                            security_alerts: e.target.checked 
-                          })}
-                          className="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                        />
-                        <span className="ml-3 text-sm font-medium text-gray-700 dark:text-gray-300">
-                          Security Alerts
-                        </span>
-                      </label>
-                      <p className="ml-7 text-sm text-gray-500 dark:text-gray-400">
-                        Receive security-related notifications and alerts
-                      </p>
-                    </div>
-
-                    <div>
-                      <label className="flex items-center">
-                        <input
-                          type="checkbox"
-                          checked={notificationPreferences.workflow_updates}
-                          onChange={(e) => setNotificationPreferences({ 
-                            ...notificationPreferences, 
-                            workflow_updates: e.target.checked 
-                          })}
-                          className="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                        />
-                        <span className="ml-3 text-sm font-medium text-gray-700 dark:text-gray-300">
-                          Workflow Updates
-                        </span>
-                      </label>
-                      <p className="ml-7 text-sm text-gray-500 dark:text-gray-400">
-                        Receive updates about workflow executions and status changes
-                      </p>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                        Email Digest Frequency
-                      </label>
-                      <select
-                        value={notificationPreferences.digest_frequency}
-                        onChange={(e) => setNotificationPreferences({ 
-                          ...notificationPreferences, 
-                          digest_frequency: e.target.value 
-                        })}
-                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-white"
-                      >
-                        <option value="never">Never</option>
-                        <option value="daily">Daily</option>
-                        <option value="weekly">Weekly</option>
-                        <option value="monthly">Monthly</option>
-                      </select>
-                    </div>
-
-                    <div className="pt-4">
-                      <button
-                        onClick={handleUpdateNotifications}
-                        disabled={loading}
-                        className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
-                      >
-                        <Save className="w-4 h-4 mr-2" />
-                        Save Preferences
-                      </button>
-                    </div>
-                  </div>
+                  <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">Notification Preferences</h2>
+                  <p className="mb-4 text-sm text-gray-600 dark:text-gray-400">
+                    Choose which events reach you in the app and by e-mail, and from which severity.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowNotificationSettings(true)}
+                    className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                  >
+                    Open notification settings
+                  </button>
+                  <NotificationPreferences isOpen={showNotificationSettings} onClose={() => setShowNotificationSettings(false)} />
                 </div>
               )}
             </div>

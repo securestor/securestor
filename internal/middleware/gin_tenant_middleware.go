@@ -1,6 +1,11 @@
 package middleware
 
 import (
+	"database/sql"
+	"log/slog"
+	"net"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/tenant"
@@ -9,113 +14,141 @@ import (
 // GinTenantMiddleware is a Gin middleware adapter for tenant resolution
 type GinTenantMiddleware struct {
 	tenantMiddleware *tenant.Middleware
+	db               *sql.DB
+	baseDomains      []string // domains whose direct subdomains name a tenant
 }
 
 // NewGinTenantMiddleware creates a new Gin tenant middleware
-func NewGinTenantMiddleware(tenantMiddleware *tenant.Middleware) *GinTenantMiddleware {
+func NewGinTenantMiddleware(tenantMiddleware *tenant.Middleware, db *sql.DB, baseDomains []string) *GinTenantMiddleware {
 	return &GinTenantMiddleware{
 		tenantMiddleware: tenantMiddleware,
+		db:               db,
+		baseDomains:      append([]string{"localhost"}, baseDomains...),
 	}
 }
 
 // Handler is Gin middleware that resolves and injects tenant context
 func (m *GinTenantMiddleware) Handler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Run the chain first to let JWT auth set tenant_id if present
-		c.Next()
+		// SECURITY: Extract requested tenant from subdomain/header
+		requestedSlug := c.GetHeader("X-Tenant-Slug")
+		if requestedSlug == "" {
+			host := c.Request.Host
+			requestedSlug = extractTenantSlug(host, m.baseDomains)
+		}
 
-		// After JWT runs, check if tenant_id was set by JWT auth
-		if _, exists := c.Get("tenant_id"); exists {
-			// Tenant already set by JWT, nothing to do
+		// Store requested tenant for later validation
+		if requestedSlug != "" {
+			c.Set("requested_tenant_slug", requestedSlug)
+		}
+
+		c.Next()
+	}
+}
+
+// ValidateTenantAccess is a middleware that validates tenant access AFTER JWT auth
+// This MUST be called after JWT middleware in the handler chain
+func (m *GinTenantMiddleware) ValidateTenantAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		requestedSlug, _ := c.Get("requested_tenant_slug")
+		jwtTenantID, jwtExists := c.Get("tenant_id")
+
+		// If no JWT or no requested tenant, allow (handled by auth middleware)
+		if !jwtExists || requestedSlug == nil || requestedSlug == "" {
+			c.Next()
 			return
 		}
 
-		// JWT didn't set tenant (unauthenticated request), so resolve from header/domain
-		// Try to resolve tenant from header or subdomain
-		slug := c.GetHeader("X-Tenant-Slug")
-		if slug == "" {
-			// Try to extract from subdomain
-			host := c.Request.Host
-			slug = extractTenantSlug(host)
+		// Get JWT tenant slug from database
+		jwtTenantSlug := m.resolveTenantSlugFromID(jwtTenantID.(uuid.UUID))
+		c.Set("tenant_slug", jwtTenantSlug)
+
+		// SECURITY: Verify JWT tenant matches requested tenant
+		if jwtTenantSlug != requestedSlug.(string) {
+			// Cross-tenant access attempt - SECURITY VIOLATION
+			slog.WarnContext(c.Request.Context(), "blocked cross-tenant access",
+				"jwt_tenant", jwtTenantSlug, "jwt_tenant_id", jwtTenantID, "requested_tenant", requestedSlug)
+			c.AbortWithStatusJSON(403, gin.H{
+				"error":            "Access denied: JWT token is for different tenant",
+				"jwt_tenant":       jwtTenantSlug,
+				"requested_tenant": requestedSlug,
+			})
+			return
 		}
 
-		// If still no slug, use default
-		if slug == "" {
-			slug = "default"
-		}
-
-		// Resolve tenant ID from slug
-		// For now, we'll use a simple lookup - in production this should query the database
-		// This is a simplified version - the full implementation would use the tenant service
-		tenantID := resolveTenantIDFromSlug(slug)
-
-		c.Set("tenant_id", tenantID)
-		c.Set("tenant_slug", slug)
+		// Tenant validation passed
+		c.Next()
 	}
 }
 
-// extractTenantSlug extracts tenant slug from subdomain
-func extractTenantSlug(host string) string {
-	// Simple subdomain extraction
-	// Format: tenant.domain.com -> tenant
-	// Skip for localhost
-	if host == "localhost" || host == "localhost:8080" {
-		return ""
+// extractTenantSlug returns the tenant a host name asks for: alpha.example.com is tenant
+// alpha when example.com is a base domain. Every other host (an IP address, a server's own
+// name, the base domain itself) names no tenant, and the signed-in account decides.
+func extractTenantSlug(host string, baseDomains []string) string {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
 	}
-
-	parts := splitHost(host)
-	if len(parts) > 2 {
-		return parts[0]
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, base := range baseDomains {
+		base = strings.ToLower(strings.Trim(strings.TrimSpace(base), "."))
+		if base == "" {
+			continue
+		}
+		if label, ok := strings.CutSuffix(host, "."+base); ok && label != "" && !strings.Contains(label, ".") {
+			return label
+		}
 	}
-
 	return ""
 }
 
-// splitHost splits host into parts
-func splitHost(host string) []string {
-	// Remove port if present
-	if idx := findChar(host, ':'); idx != -1 {
-		host = host[:idx]
+// resolveTenantIDFromSlug resolves tenant ID from slug by querying database
+func (m *GinTenantMiddleware) resolveTenantIDFromSlug(slug string) uuid.UUID {
+	if m.db == nil {
+		slog.Warn("database not configured for tenant resolution", "tenant_slug", slug)
+		return uuid.Nil
 	}
 
-	// Split by dots
-	var parts []string
-	start := 0
-	for i := 0; i < len(host); i++ {
-		if host[i] == '.' {
-			parts = append(parts, host[start:i])
-			start = i + 1
+	var tenantID uuid.UUID
+	err := m.db.QueryRow(
+		"SELECT tenant_id FROM tenants WHERE slug = $1 AND is_active = true",
+		slug,
+	).Scan(&tenantID)
+
+	if err != nil {
+		if err == sql.ErrNoRows {
+			slog.Warn("tenant not found for slug", "tenant_slug", slug)
+		} else {
+			slog.Error("failed to query tenant by slug", "tenant_slug", slug, "error", err)
 		}
-	}
-	if start < len(host) {
-		parts = append(parts, host[start:])
+		return uuid.Nil
 	}
 
-	return parts
+	slog.Debug("resolved tenant slug", "tenant_slug", slug, "tenant_id", tenantID)
+	return tenantID
 }
 
-// findChar finds the index of a character in a string
-func findChar(s string, c rune) int {
-	for i, ch := range s {
-		if ch == c {
-			return i
+// resolveTenantSlugFromID resolves tenant slug from ID by querying database
+func (m *GinTenantMiddleware) resolveTenantSlugFromID(tenantID uuid.UUID) string {
+	if m.db == nil {
+		slog.Warn("database not configured for tenant resolution", "tenant_id", tenantID)
+		return ""
+	}
+
+	var slug string
+	err := m.db.QueryRow(
+		"SELECT slug FROM tenants WHERE tenant_id = $1 AND is_active = true",
+		tenantID,
+	).Scan(&slug)
+
+	if err != nil {
+		if err == sql.ErrNoRows {
+			slog.Warn("tenant not found for ID", "tenant_id", tenantID)
+		} else {
+			slog.Error("failed to query tenant by ID", "tenant_id", tenantID, "error", err)
 		}
-	}
-	return -1
-}
-
-// resolveTenantIDFromSlug resolves tenant ID from slug
-// This is a simplified version - should query database in production
-func resolveTenantIDFromSlug(slug string) uuid.UUID {
-	// Default tenant ID for "default" slug
-	// In production, this should query the tenants table
-	if slug == "default" {
-		// Return the default tenant ID from your database
-		defaultID, _ := uuid.Parse("bfbde431-c627-49fe-9295-9e51643dc190")
-		return defaultID
+		return ""
 	}
 
-	// For other slugs, generate a zero UUID as fallback
-	// In production, query the database
-	return uuid.UUID{}
+	slog.Debug("resolved tenant ID", "tenant_id", tenantID, "tenant_slug", slug)
+	return slug
 }

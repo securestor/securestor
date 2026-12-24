@@ -7,12 +7,10 @@ class AuditAPI {
     this.baseURL = baseOrigin + '/api/v1';
   }
 
-  // Get authentication headers
+  // Get request headers
   getAuthHeaders() {
-    const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
     return {
-      'Content-Type': 'application/json',
-      ...(token && { Authorization: `Bearer ${token}` })
+      'Content-Type': 'application/json'
     };
   }
 

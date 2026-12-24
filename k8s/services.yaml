@@ -95,7 +95,10 @@ spec:
         - containerPort: 8080
         env:
         - name: KEYCLOAK_ADMIN
-          value: admin
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: keycloak-admin-username
         - name: KEYCLOAK_ADMIN_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -103,19 +106,11 @@ spec:
               key: keycloak-admin-password
         - name: KC_DB
           value: postgres
-        - name: KC_DB_URL_HOST
-          value: keycloak-db-0.keycloak-db.securestor.svc.cluster.local
-        - name: KC_DB_URL_DATABASE
-          value: keycloak
-        - name: KC_DB_URL_PORT
-          value: "5432"
-        - name: KC_DB_USERNAME
-          value: keycloak
-        - name: KC_DB_PASSWORD
+        - name: KC_DB_URL
           valueFrom:
             secretKeyRef:
               name: securestor-secrets
-              key: keycloak-db-password
+              key: keycloak-database-url
         - name: KC_HOSTNAME_STRICT
           value: "false"
         - name: KC_HOSTNAME_STRICT_HTTPS
@@ -126,6 +121,10 @@ spec:
           value: "true"
         - name: KC_METRICS_ENABLED
           value: "true"
+        volumeMounts:
+        - name: postgres-ca
+          mountPath: /etc/ssl/postgres
+          readOnly: true
         args:
           - start-dev
           - --db=postgres
@@ -147,78 +146,13 @@ spec:
           limits:
             memory: "2Gi"
             cpu: "1000m"
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: keycloak-db
-  namespace: securestor
-spec:
-  selector:
-    app: keycloak-db
-  ports:
-    - port: 5432
-      targetPort: 5432
-  clusterIP: None
----
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: keycloak-db
-  namespace: securestor
-spec:
-  serviceName: keycloak-db
-  replicas: 1
-  selector:
-    matchLabels:
-      app: keycloak-db
-  template:
-    metadata:
-      labels:
-        app: keycloak-db
-    spec:
-      containers:
-      - name: postgres
-        image: postgres:15-alpine
-        ports:
-        - containerPort: 5432
-        env:
-        - name: POSTGRES_DB
-          value: keycloak
-        - name: POSTGRES_USER
-          value: keycloak
-        - name: POSTGRES_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: securestor-secrets
-              key: keycloak-db-password
-        volumeMounts:
-        - name: postgres-data
-          mountPath: /var/lib/postgresql/data
-        livenessProbe:
-          exec:
-            command:
-            - /bin/sh
-            - -c
-            - pg_isready -U keycloak
-          initialDelaySeconds: 30
-          periodSeconds: 10
-        readinessProbe:
-          exec:
-            command:
-            - /bin/sh
-            - -c
-            - pg_isready -U keycloak
-          initialDelaySeconds: 5
-          periodSeconds: 10
-  volumeClaimTemplates:
-  - metadata:
-      name: postgres-data
-    spec:
-      accessModes: [ "ReadWriteOnce" ]
-      resources:
-        requests:
-          storage: 5Gi
+      volumes:
+      - name: postgres-ca
+        secret:
+          secretName: securestor-secrets
+          items:
+          - key: postgres-ca.crt
+            path: ca.crt
 ---
 apiVersion: v1
 kind: Service
@@ -258,7 +192,7 @@ spec:
         - name: NODE_ENV
           value: production
         - name: REACT_APP_API_URL
-          value: http://api-service.securestor.svc.cluster.local:8080
+          value: http://api-service.securestor-production.svc.cluster.local:8080
         - name: REACT_APP_BACKEND_PORT
           value: "8080"
         - name: REACT_APP_DEFAULT_TENANT

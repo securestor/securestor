@@ -1,0 +1,44 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log/slog"
+
+	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/handlers"
+	"github.com/securestor/securestor/internal/notify"
+	"github.com/securestor/securestor/internal/promotion"
+)
+
+// newPromotionEngine builds the promotion engine; the stages' approvers are
+// told when a promotion waits for them.
+func newPromotionEngine(db *sql.DB, pipelineHandler *handlers.PipelineHandler, sc *scanningStage) *promotion.Engine {
+	// Build promotion: lifecycles, stages and their gates (the policy check
+	// of every artifact of a build, with the stage's requirements)
+	engine := promotion.NewEngine(promotion.NewStore(db), pipelineHandler.EvaluateWith)
+	engine.OnPending = func(ctx context.Context, tenantID uuid.UUID, p *promotion.Promotion) {
+		recipients, err := engine.Approvers(ctx, tenantID, p)
+		if err != nil {
+			slog.Warn("approvers of a promotion not found", "component", "promotion", "promotion_id", p.ID, "error", err)
+			return
+		}
+		ev := notify.Event{
+			TenantID: tenantID, Category: notify.CategoryPromotions, Severity: notify.SeverityMedium,
+			Title:   fmt.Sprintf("%s #%s waits for your approval to enter %s", p.Build.Name, p.Build.Number, p.Stage),
+			Message: fmt.Sprintf("Lifecycle %s needs %d approval(s) before the build enters %s.", p.Lifecycle, p.ApprovalsNeeded, p.Stage),
+			Link:    "tab:lifecycles", ResourceType: "promotion", ResourceID: p.ID.String(), DedupeKey: "promotion:" + p.ID.String(),
+		}
+		if recipients == nil { // no approver group: the release managers
+			sc.notifications.Publish(ev)
+			return
+		}
+		for _, u := range recipients {
+			u := u
+			ev.UserID = &u
+			sc.notifications.Publish(ev)
+		}
+	}
+	return engine
+}

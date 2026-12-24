@@ -1,0 +1,52 @@
+# Edge proxy: HTTPS for the UI, the API and the native registries.
+#
+# SECURESTOR_TLS (in .env) chooses the certificate:
+#   internal                         Caddy's own CA (trust certs/… on clients; tests and closed networks)
+#   admin@example.com                Let's Encrypt (the domain must be publicly reachable on port 80/443)
+#   /certs/cert.pem /certs/key.pem   your own certificate, placed in certs/tls/
+{
+	admin off
+}
+
+(securestor) {
+	tls {$SECURESTOR_TLS:internal}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# API, Docker (/v2), npm, PyPI, Maven, NuGet and Helm registries, security.txt.
+	# Bodies stream through unbuffered and without a size limit (the API enforces its own).
+	@api path /api/* /v2 /v2/* /npm/* /pypi/* /maven/* /nuget/* /helm/* /.well-known/security.txt
+	handle @api {
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		header X-Frame-Options "SAMEORIGIN"
+		reverse_proxy frontend:3000
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+{$SECURESTOR_DOMAIN} {
+	import securestor
+}
+
+# Tenant subdomains (alpha.<domain>): uncomment, and add a wildcard DNS record.
+# Needs a wildcard certificate: SECURESTOR_TLS=internal, your own wildcard
+# certificate, or a Caddy build with a DNS provider for Let's Encrypt.
+#
+# *.{$SECURESTOR_DOMAIN} {
+# 	import securestor
+# }

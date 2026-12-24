@@ -97,5 +97,445 @@
     "erasureRequestRejected": "Data erasure request rejected",
     "confirmDeletePolicy": "Are you sure you want to delete this policy?",
     "confirmReleaseLegalHold": "Are you sure you want to release this legal hold?"
+  },
+  "craReporting": {
+    "title": "CRA Reporting",
+    "subtitle": "Track actively exploited vulnerabilities and severe incidents against EU Cyber Resilience Act reporting deadlines",
+    "notice": "SecureStor records what you reported; it does not submit anything to the CSIRT or ENISA single reporting platform. Submit there first, then record the reference here.",
+    "refresh": "Refresh",
+    "newReport": "New report",
+    "loading": "Loading reports...",
+    "loadFailed": "Failed to load CRA reports",
+    "view": "View",
+    "summary": {
+      "open": "Open reports",
+      "overdue": "Overdue",
+      "dueSoon": "Due within 24 hours",
+      "awaitingMeasure": "Awaiting corrective measure",
+      "closed": "Closed"
+    },
+    "filters": {
+      "status": "Status",
+      "all": "All"
+    },
+    "status": {
+      "open": "Open",
+      "closed": "Closed",
+      "withdrawn": "Withdrawn"
+    },
+    "kind": {
+      "exploited_vulnerability": "Actively exploited vulnerability",
+      "severe_incident": "Severe incident"
+    },
+    "severity": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "critical": "Critical"
+    },
+    "stage": {
+      "early_warning": "Early warning (24 h)",
+      "notification": "Notification (72 h)",
+      "final_report": "Final report"
+    },
+    "deadline": {
+      "submitted": "Submitted",
+      "pending": "Pending",
+      "overdue": "Overdue",
+      "waiting": "Not started",
+      "dueIn": "Due in {{time}}",
+      "overdueBy": "Overdue by {{time}}",
+      "waitingForMeasure": "Due 14 days after a corrective measure is available",
+      "waitingForNotification": "Due one month after the notification",
+      "none": "None"
+    },
+    "columns": {
+      "title": "Report",
+      "kind": "Type",
+      "severity": "Severity",
+      "aware": "Aware since",
+      "nextDeadline": "Next deadline",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "empty": {
+      "title": "No CRA reports",
+      "hint": "Create a report as soon as you become aware of an actively exploited vulnerability or a severe incident."
+    },
+    "form": {
+      "heading": "New CRA report",
+      "kind": "Report type",
+      "title": "Title",
+      "description": "Description",
+      "severity": "Severity",
+      "cveId": "CVE identifier",
+      "cveHint": "Required for an actively exploited vulnerability",
+      "awareAt": "Aware since",
+      "awareHint": "When you became aware. The 24 h and 72 h deadlines start here.",
+      "cancel": "Cancel",
+      "create": "Create report",
+      "creating": "Creating...",
+      "created": "CRA report created",
+      "createFailed": "Failed to create the report"
+    },
+    "detail": {
+      "close": "Close",
+      "awareAt": "Aware since",
+      "deadlines": "Reporting deadlines",
+      "dueAt": "Due",
+      "submittedAt": "Submitted",
+      "reference": "Platform reference",
+      "submissions": "Recorded submissions",
+      "noSubmissions": "Nothing has been reported yet.",
+      "recordHeading": "Record a submission",
+      "platformReference": "Platform reference",
+      "summary": "Summary of what was reported",
+      "submitStage": "Record {{stage}}",
+      "submitting": "Saving...",
+      "submitted": "Submission recorded",
+      "submitFailed": "Failed to record the submission",
+      "allSubmitted": "All stages have been reported.",
+      "measureHeading": "Corrective measure",
+      "measureHint": "When a fix or mitigation became available. This starts the 14-day final report clock.",
+      "measureAt": "Available since",
+      "saveMeasure": "Save",
+      "measureSaved": "Corrective measure recorded",
+      "measureFailed": "Failed to record the corrective measure",
+      "closeReport": "Close report",
+      "closed": "Report closed",
+      "closeFailed": "Failed to close the report",
+      "withdrawHeading": "Withdraw report",
+      "withdrawHint": "Use only if this turned out not to be reportable. Not possible after a submission.",
+      "withdrawReason": "Reason",
+      "withdrawReport": "Withdraw",
+      "withdrawn": "Report withdrawn",
+      "withdrawFailed": "Failed to withdraw the report"
+    },
+    "monitoring": {
+      "title": "Exploited vulnerability alerts",
+      "subtitle": "Artifacts whose latest scan contains a vulnerability from the CISA Known Exploited Vulnerabilities catalog. If your product is affected, an early warning is due within 24 hours.",
+      "statuses": {
+        "open": "Needs decision",
+        "reported": "Reported",
+        "dismissed": "Dismissed",
+        "resolved": "No longer present",
+        "all": "All"
+      },
+      "disabled": "Monitoring is switched off (MONITORING_ENABLED=false): new exploited vulnerabilities are not detected.",
+      "catalog": "KEV catalog: {{count}} entries, updated {{date}}",
+      "lastChecked": "Last checked {{date}}",
+      "jobFailed": "Last run failed: {{error}}",
+      "loading": "Checking for exploited vulnerabilities…",
+      "unavailable": "Monitoring status is not available.",
+      "empty": {
+        "open": "No artifact contains a known exploited vulnerability.",
+        "reported": "None reported yet.",
+        "dismissed": "None dismissed.",
+        "resolved": "None resolved.",
+        "all": "Nothing found yet."
+      },
+      "ransomware": "Used in ransomware",
+      "inArtifact": "In {{artifact}} ({{repository}})",
+      "requiredAction": "CISA required action: {{action}}",
+      "detected": "Detected {{date}}",
+      "resolved": "gone from the latest scan {{date}}",
+      "dismissReasonShown": "dismissed: {{reason}}",
+      "earlyWarningDue": "Early warning due {{date}}",
+      "earlyWarningOverdue": "Early warning overdue since {{date}}",
+      "openReport": "Open CRA report",
+      "dismiss": "Dismiss",
+      "dismissTitle": "Dismiss {{cve}}",
+      "dismissBody": "Dismiss only if this product is not affected, for example because the vulnerable code is never loaded. The reason is kept with the audit record.",
+      "dismissReason": "Why no report is needed",
+      "cancel": "Cancel",
+      "confirmDismiss": "Dismiss",
+      "reportOpened": "CRA report opened for {{cve}}",
+      "dismissed": "{{cve}} dismissed",
+      "actionFailed": "The action failed",
+      "filter": "Show"
+    }
+  },
+  "products": {
+    "title": "Products",
+    "subtitle": "What you place on the market under the Cyber Resilience Act: each product's category, support period and releases, and the artifacts each release is built from. VEX documents, CSAF advisories and the technical file are built from here.",
+    "create": "New product",
+    "refresh": "Refresh",
+    "edit": "Edit",
+    "delete": "Delete",
+    "back": "All products",
+    "backToProduct": "Back to the product",
+    "backTo": "Back to {{name}}",
+    "loading": "Loading…",
+    "loadFailed": "This could not be loaded. Try again.",
+    "empty": "No products yet. Add one to track its releases and support period.",
+    "releaseCount_one": "{{count}} of {{total}} supported",
+    "releaseCount_other": "{{count}} of {{total}} supported",
+    "months_one": "{{count}} month",
+    "months_other": "{{count}} months",
+    "missingContact": "Not set",
+    "endOfSupport": "End of support",
+    "deleteConfirm": "Delete {{name}} with all its releases? Artifacts are not deleted.",
+    "deleted": "{{name}} deleted",
+    "counts": "{{critical}} critical · {{high}} high · {{medium}} medium · {{low}} low",
+    "columns": {
+      "name": "Product",
+      "category": "Category",
+      "latest": "Latest release",
+      "supported": "Releases",
+      "supportPeriod": "Support period",
+      "artifact": "Artifact",
+      "repository": "Repository",
+      "policy": "Security policy",
+      "findings": "Findings"
+    },
+    "fields": {
+      "name": "Name",
+      "description": "Description",
+      "intendedPurpose": "Intended purpose",
+      "category": "CRA category",
+      "manufacturer": "Manufacturer",
+      "manufacturerAddress": "Manufacturer address",
+      "securityContact": "Vulnerability reporting contact",
+      "supportPeriod": "Support period (months)",
+      "supportJustification": "Why is the support period shorter than five years?",
+      "conformityRoute": "Conformity assessment"
+    },
+    "category": {
+      "default": "Default",
+      "important_class_i": "Important, class I",
+      "important_class_ii": "Important, class II",
+      "critical": "Critical"
+    },
+    "route": {
+      "default": "Internal control (module A): the manufacturer assesses conformity itself.",
+      "important_class_i": "Internal control (module A) if harmonised standards are applied in full; otherwise EU-type examination (modules B and C) or full quality assurance (module H).",
+      "important_class_ii": "EU-type examination (modules B and C) or full quality assurance (module H), with a notified body.",
+      "critical": "European cybersecurity certification (EUCC), or the class II routes."
+    },
+    "tabs": {
+      "releases": "Releases",
+      "vulnerabilities": "Vulnerabilities"
+    },
+    "dialog": {
+      "createTitle": "New product",
+      "editTitle": "Edit product",
+      "body": "These details go into the technical file and the draft EU declaration of conformity.",
+      "supportHelp": "The CRA expects at least five years (60 months) unless the product is used for less time.",
+      "supportShort": "A support period under five years needs a reason, such as the product's expected time in use.",
+      "cancel": "Cancel",
+      "save": "Save",
+      "saving": "Saving…"
+    },
+    "releaseStatus": {
+      "planned": "Planned",
+      "released": "Released",
+      "withdrawn": "Withdrawn"
+    },
+    "release": {
+      "create": "New release",
+      "createTitle": "New release of {{product}}",
+      "editTitle": "Edit release {{version}}",
+      "body_one": "Support ends {{count}} month after the release date unless you set another date.",
+      "body_other": "Support ends {{count}} months after the release date unless you set another date.",
+      "version": "Version",
+      "status": "Status",
+      "releasedAt": "Release date",
+      "supportUntil": "Supported until",
+      "supportHelp": "Leave empty to use the product's support period.",
+      "notes": "Notes",
+      "artifacts": "Artifacts",
+      "artifactsHelp": "The stored artifacts this release is built from. Their scans, SBOMs and provenance are its evidence.",
+      "selected": "Selected artifacts",
+      "searchArtifacts": "Search artifacts by name",
+      "noArtifacts": "No artifacts found.",
+      "add": "Add",
+      "added": "Added",
+      "addArtifact": "Add {{artifact}}",
+      "removeArtifact": "Remove {{artifact}}",
+      "empty": "No releases yet.",
+      "noArtifactsYet": "No artifacts in this release yet. Edit the release to add them.",
+      "releasedOn": "released {{date}}",
+      "supportedUntil": "supported until {{date}}",
+      "vex": "OpenVEX",
+      "technicalFile": "Technical file",
+      "preparing": "Preparing…",
+      "deleteConfirm": "Delete release {{version}}? Its artifacts are not deleted.",
+      "deleted": "Release {{version}} deleted"
+    },
+    "decision": {
+      "pass": "Passes policy",
+      "warn": "Passes with warnings",
+      "pending": "Scan pending",
+      "fail": "Fails policy"
+    },
+    "vulnStatus": {
+      "not_affected": "not affected",
+      "fixed": "fixed",
+      "affected": "affected",
+      "under_investigation": "to assess"
+    },
+    "vulns": {
+      "help": "Each vulnerability found in a release, and its status in every release. 'To assess' means nobody has decided yet: waive it with a VEX justification if the product is not affected.",
+      "vulnerability": "Vulnerability",
+      "severity": "Severity",
+      "releases": "Status per release",
+      "actions": "Actions",
+      "csaf": "CSAF advisory",
+      "empty": "No vulnerabilities found in this product's scanned releases."
+    },
+    "checklist": {
+      "title": "Technical documentation (Annex VII)",
+      "help": "What the technical file contains for this release, and what only you can add.",
+      "status": {
+        "included": "Included",
+        "partial": "Partial",
+        "missing": "Missing",
+        "manufacturer": "Add yourself"
+      }
+    },
+    "errors": {
+      "forbidden": "Only security administrators can change products and releases.",
+      "duplicate": "That name or version is already used.",
+      "invalid": "Check the form.",
+      "notFound": "This product or release no longer exists.",
+      "generic": "Something went wrong. Try again.",
+      "download": "The download failed. Try again.",
+      "downloadForbidden": "Your plan or role does not include CRA documents (technical file and CSAF advisories)."
+    }
+  },
+  "dashboard": {
+    "title": "Compliance Dashboard",
+    "subtitle": "Measured controls for the Cyber Resilience Act, GDPR and records management, computed from this organization's data",
+    "loading": "Measuring controls…",
+    "refresh": "Refresh",
+    "retry": "Try again",
+    "updated": "Measured at {{time}}",
+    "forbidden": "The compliance overview is available to auditors, security administrators and administrators.",
+    "loadFailed": "The compliance overview could not be loaded.",
+    "refreshFailed": "Refreshing failed; showing the last measurement.",
+    "overallLabel": "Overall compliance status",
+    "overall": {
+      "pass": "All controls pass",
+      "warn": "Needs attention",
+      "fail": "Action required",
+      "unknown": "Some controls could not be measured",
+      "not_applicable": "Nothing to measure yet"
+    },
+    "passingOf": "{{passing}} of {{applicable}} applicable controls pass",
+    "status": {
+      "pass": "Pass",
+      "warn": "Warning",
+      "fail": "Failing",
+      "unknown": "Unknown",
+      "not_applicable": "Not applicable"
+    },
+    "scopeReleased": "Coverage is measured over the {{n}} artifacts in released product versions.",
+    "scopeAll": "Coverage is measured over all {{n}} artifacts. Link artifacts to product releases to measure only what you ship.",
+    "issuesOnly": "Show only controls that need attention",
+    "noIssues": "No control needs attention.",
+    "advisory": "(recommended)",
+    "open": "Open",
+    "metricUnknown": "This control's data could not be read. Refresh, or check the server log.",
+    "areas": {
+      "vulnerabilities": "Vulnerability handling",
+      "reporting": "Incident reporting (CRA Art. 14)",
+      "supply_chain": "Supply chain transparency",
+      "lifecycle": "Product lifecycle",
+      "data_governance": "Data governance",
+      "audit": "Audit trail"
+    },
+    "controls": {
+      "vulnerabilities": {
+        "open": {
+          "title": "No open critical vulnerabilities",
+          "description": "Critical and high findings from each artifact's latest scan that have not been waived. CRA Annex I requires products without known exploitable vulnerabilities.",
+          "metric": "{{critical}} critical and {{high}} high open ({{total}} open in all, {{fixable}} with a fix, {{waived}} waived)"
+        },
+        "exploited": {
+          "title": "Known exploited vulnerabilities handled",
+          "description": "Artifacts with a CVE from the CISA KEV catalogue that has been neither reported nor dismissed.",
+          "metric": "{{value}} exposures awaiting a decision"
+        },
+        "scan_coverage": {
+          "title": "Artifacts scanned",
+          "description": "Artifacts whose latest scan completed. Fails below 80%.",
+          "metric": "{{value}} of {{total}} artifacts ({{pct}}%)"
+        }
+      },
+      "reporting": {
+        "deadlines": {
+          "title": "Reporting deadlines met",
+          "description": "Early warning within 24 hours, notification within 72 hours and final report on time for every open CRA report.",
+          "metric": "{{overdue}} overdue, {{due_within_24h}} due within 24 hours, {{awaiting_corrective_measure}} awaiting a corrective measure ({{open}} open reports)"
+        }
+      },
+      "supply_chain": {
+        "sbom_coverage": {
+          "title": "Software bill of materials",
+          "description": "Artifacts with an SBOM (CRA Annex I, Part II). Fails below 80%.",
+          "metric": "{{value}} of {{total}} artifacts ({{pct}}%)"
+        },
+        "provenance": {
+          "title": "Verified build provenance",
+          "description": "Artifacts with a provenance attestation whose signature was verified.",
+          "metric": "{{value}} of {{total}} artifacts ({{pct}}%)"
+        }
+      },
+      "lifecycle": {
+        "security_contact": {
+          "title": "Security contact published",
+          "description": "Every product names a point of contact for vulnerability reports (CRA Annex II).",
+          "metric": "{{value}} of {{products}} products have no security contact"
+        },
+        "support_window": {
+          "title": "Support periods",
+          "description": "Released versions whose support period ends within {{ending_within_days}} days.",
+          "metric": "{{value}} versions leave support soon; {{ended}} already out of support"
+        }
+      },
+      "data_governance": {
+        "policies": {
+          "title": "Compliance policies active",
+          "description": "At least one compliance policy is active.",
+          "metric": "{{value}} active of {{total}}"
+        },
+        "retention": {
+          "title": "Retention enforced",
+          "description": "Artifacts past their retention grace period that were not deleted (a legal hold may be the reason).",
+          "metric": "{{value}} artifacts past retention"
+        },
+        "legal_holds": {
+          "title": "Legal holds reviewed",
+          "description": "Holds waiting more than 7 days for approval, or still active after their end date.",
+          "metric": "{{value}} active; {{pending_over_7_days}} awaiting approval for over 7 days; {{past_end_date}} past their end date"
+        },
+        "erasure": {
+          "title": "Erasure requests answered on time",
+          "description": "GDPR Art. 12(3): act on a request within one month.",
+          "metric": "{{value}} open; {{overdue}} older than one month; {{due_within_7_days}} due within 7 days"
+        }
+      },
+      "audit": {
+        "chain": {
+          "title": "Audit trail sealed",
+          "description": "Audit entries are covered by a recent signed checkpoint. Verify the full chain on the Audit Logs page.",
+          "metric": "{{value}} entries; {{entries_after_checkpoint}} after the last checkpoint ({{last_checkpoint_at}})"
+        }
+      }
+    },
+    "history": {
+      "title": "History",
+      "description": "Controls by status, one bar per day (recorded when the overview is measured and at least daily).",
+      "empty": "No history yet. A point is recorded each day.",
+      "unavailable": "History could not be loaded.",
+      "passing": "Pass",
+      "warning": "Warning",
+      "failing": "Failing",
+      "unknown": "Unknown",
+      "day": "Day",
+      "showTable": "Show as table",
+      "showChart": "Show as chart",
+      "aria": "Compliance controls by status over {{n}} days"
+    }
   }
 }

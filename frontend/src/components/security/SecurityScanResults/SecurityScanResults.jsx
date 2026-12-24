@@ -4,7 +4,7 @@ import scanAPI from '../../../services/api/scanAPI';
 import { useToast } from '../../../context/ToastContext';
 
 export const SecurityScanResults = ({ artifactId, onScanStart }) => {
-  const { showSuccess, showError } = useToast();
+  const { showSuccess, showError, showInfo } = useToast();
   const [scanResults, setScanResults] = useState(null);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -60,6 +60,10 @@ export const SecurityScanResults = ({ artifactId, onScanStart }) => {
       pollScanProgress(response.scan_id);
     } catch (error) {
       setScanning(false);
+      if (error.status === 409) {
+        showInfo(error.message); // a scan is already running
+        return;
+      }
       showError(`Failed to start scan: ${error.message}`);
     }
   };

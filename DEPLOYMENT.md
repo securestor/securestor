@@ -1,5 +1,12 @@
 # SecureStore Deployment Guide
 
+> **Installing at a customer site?** Use one of the production packages, not the
+> `docker-compose.yml` below (which is for development):
+>
+> - **Kubernetes (recommended for enterprises):** the Helm chart in `charts/securestor`.
+> - **Single server:** the production Compose bundle in `deploy/compose`
+>   (`deploy/compose/package.sh <version>` builds the tarball; see its README).
+
 This guide explains how to deploy SecureStore in different configurations using the unified `docker-compose.yml` file.
 
 ## Deployment Modes
@@ -18,7 +25,7 @@ Multiple instances with replication, load balancing, and failover - suitable for
 
 ### Start Services
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
 This starts:
@@ -37,12 +44,12 @@ This starts:
 
 ### Stop Services
 ```bash
-docker-compose down
+docker compose down
 ```
 
 ### Remove Volumes (Clean Reset)
 ```bash
-docker-compose down -v
+docker compose down -v
 ```
 
 ---
@@ -51,7 +58,7 @@ docker-compose down -v
 
 ### Start Services
 ```bash
-docker-compose --profile ha up -d
+docker compose --profile ha up -d
 ```
 
 This starts:
@@ -112,12 +119,12 @@ This starts:
 
 ### Stop Services
 ```bash
-docker-compose --profile ha down
+docker compose --profile ha down
 ```
 
 ### Remove Volumes (Clean Reset)
 ```bash
-docker-compose --profile ha down -v
+docker compose --profile ha down -v
 ```
 
 ---
@@ -218,9 +225,14 @@ docker-compose up -d
 Both modes support the same environment variables. Create a `.env` file:
 
 ```env
-# Keycloak (required)
-KEYCLOAK_ADMIN_PASSWORD=change_me_strong_admin_password
-KEYCLOAK_DB_PASSWORD=change_me_strong_db_password
+# Database
+DATABASE_URL=postgresql://securestor:securestor123@postgres:5432/securestor?sslmode=disable
+
+# Redis
+REDIS_URL=redis://:redis123@redis:6379/0
+
+# Security
+JWT_SECRET=your-secret-key-change-in-production
 
 # Storage
 STORAGE_PATH=/app/storage
@@ -234,25 +246,6 @@ SCANNER_TIMEOUT=600
 OPA_URL=http://opa:8181
 OPA_ENABLED=true
 ```
-
-### Docker Secrets (Recommended)
-
-Generate local secret files before starting services:
-
-```bash
-./scripts/bootstrap_secrets.sh
-```
-
-This creates:
-
-- `secrets/postgres_password`
-- `secrets/postgres_replication_password`
-- `secrets/redis_password`
-- `secrets/jwt_secret`
-- `secrets/keycloak_db_password`
-
-Compose mounts these as Docker secrets at runtime under `/run/secrets/*`.
-The API resolves `JWT_SECRET_FILE`, and database/redis URLs are assembled at container startup from mounted secrets.
 
 ---
 
@@ -358,6 +351,13 @@ For production HA deployment:
 
 ---
 
+## Legacy docker-compose.ha.yml
+
+The separate `docker-compose.ha.yml` file has been merged into the main `docker-compose.yml`. 
+
+You can now delete `docker-compose.ha.yml` as it's no longer needed.
+
+---
 
 ## Support
 

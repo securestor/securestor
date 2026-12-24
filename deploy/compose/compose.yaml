@@ -1,0 +1,258 @@
+# SecureStor production deployment for a single server.
+#
+#   ./init.sh            # once: secrets, database TLS certificates, .env
+#   vi .env              # domain, TLS, KMS, image version
+#   docker compose up -d
+#
+# See README.md. For several servers or high availability, use the Helm chart
+# (charts/securestor) instead.
+
+name: securestor
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  # TLS termination and routing. The only service with published ports.
+  proxy:
+    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      SECURESTOR_DOMAIN: ${SECURESTOR_DOMAIN:?set SECURESTOR_DOMAIN in .env}
+      SECURESTOR_TLS: ${SECURESTOR_TLS:-internal}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs/tls:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    networks: [edge]
+    logging: *logging
+
+  frontend:
+    image: ${SECURESTOR_REGISTRY:?set SECURESTOR_REGISTRY in .env}/securestor-frontend:${SECURESTOR_VERSION:?set SECURESTOR_VERSION in .env}
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://api:8080
+      SECURESTOR_BASE_DOMAIN: ${SECURESTOR_DOMAIN}
+      SECURESTOR_DEFAULT_TENANT: ${BOOTSTRAP_TENANT_SLUG:-admin}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [edge]
+    logging: *logging
+
+  api:
+    image: ${SECURESTOR_REGISTRY}/securestor-api:${SECURESTOR_VERSION}
+    restart: unless-stopped
+    # Optional settings (KMS, SMTP, download policy, …) come from .env.
+    env_file: .env
+    environment:
+      ENVIRONMENT: production
+      PORT: "8080"
+      TZ: UTC
+      # Production requires verified TLS to PostgreSQL (see init.sh).
+      # Migrations run as the schema owner; requests are served as
+      # securestor_runtime, a least-privilege user created at start-up.
+      DATABASE_MIGRATION_URL: postgres://securestor:${POSTGRES_PASSWORD:?run ./init.sh}@postgres:5432/securestor?sslmode=verify-full&sslrootcert=/run/securestor/postgres-ca.crt
+      DATABASE_URL: postgres://securestor_runtime:${APP_DB_PASSWORD:?run ./init.sh}@postgres:5432/securestor?sslmode=verify-full&sslrootcert=/run/securestor/postgres-ca.crt
+      REDIS_URL: redis://:${REDIS_PASSWORD:?run ./init.sh}@redis:6379/0
+      # In package links, SSO callbacks and e-mails. The server drops ":443".
+      PUBLIC_URL: ${PUBLIC_URL:-https://${SECURESTOR_DOMAIN}:${HTTPS_PORT:-443}}
+      CORS_ALLOWED_ORIGINS: https://${SECURESTOR_DOMAIN},https://${SECURESTOR_DOMAIN}:${HTTPS_PORT:-443}
+      CORS_ALLOWED_BASE_DOMAINS: ${SECURESTOR_DOMAIN}
+      STORAGE_PATH: /app/storage
+      OPA_URL: http://opa:8181
+      OPA_ENABLED: "true"
+      YARA_RULES_PATH: /app/yara_rules
+      CLAMAV_DATABASE_PATH: /var/lib/clamav
+      PYTHONPATH: /opt/python-tools
+      # Production refuses to create the first admin from defaults
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:?set BOOTSTRAP_ADMIN_USERNAME in .env}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:?set BOOTSTRAP_ADMIN_EMAIL in .env}
+      BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE: /run/secrets/super_admin_password
+    secrets:
+      - admin_password
+      - super_admin_password
+    volumes:
+      # Artifacts, erasure-coded stripes and the audit checkpoint signing key
+      - storage:/app/storage
+      - clamav:/var/lib/clamav
+      # Grype's vulnerability database, kept across restarts
+      - grype_db:/app/cache/grype
+      # dep-scan's, about 5 GB and twice that while updating (DEPSCAN_DB in .env)
+      - depscan_db:/app/cache/depscan
+      - ./yara_rules:/app/yara_rules:ro
+      - ./certs/postgres/ca.crt:/run/securestor/postgres-ca.crt:ro
+      # Air-gapped bundle keys (see BUNDLE_* in .env)
+      - ./secrets/bundle:/run/securestor/bundle-keys:ro
+      # Master key for ENCRYPTION_MODE=local (see init.sh)
+      - ./secrets/kms:/run/securestor/kms:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/api/v1/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # First start runs migrations and may download scanner databases
+      start_period: 180s
+    stop_grace_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      opa:
+        condition: service_started
+    # edge: reachable by the proxy and frontend, with outbound internet for
+    # scanner updates, KMS and remote repositories. backend: datastores.
+    # scanners: scan workers reach the API's port 8092, and nothing else.
+    networks: [edge, backend, scanners]
+    logging: *logging
+
+  # Runs the scanner programs in a sandbox, away from the API's keys, database
+  # and storage. Optional: see "Scan workers" in README.md.
+  scan-worker:
+    image: ${SECURESTOR_REGISTRY}/securestor-api:${SECURESTOR_VERSION}
+    profiles: ["scan-workers"]
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/app/scan-worker"]
+    command: []
+    environment:
+      # Only these: the worker must not get the settings in .env
+      SCAN_WORKER_SERVER: http://api:8092
+      SCAN_WORKER_TOKEN: ${SCAN_WORKER_TOKEN:-}
+      SCAN_WORKER_SLOTS: ${SCAN_WORKER_SLOTS:-}
+      SCAN_WORKER_UPDATE: ${SCAN_WORKER_UPDATE:-true}
+      SCAN_WORKER_DEPSCAN_DB: ${SCAN_WORKER_DEPSCAN_DB:-app}
+      CLAMAV_USE_CLAMD: ${CLAMAV_USE_CLAMD:-auto}
+      SCAN_VERIFY_SECRETS: ${SCAN_VERIFY_SECRETS:-false}
+      PYTHONPATH: /opt/python-tools
+      TZ: UTC
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 4096
+    mem_limit: ${SCAN_WORKER_MEMORY:-8g}
+    volumes:
+      # Vulnerability databases (about 15 GB)
+      - scan_worker_data:/data
+      # Artifacts while they are scanned; each worker has its own
+      - /work
+    tmpfs:
+      - /tmp
+    # Running scans finish or go back to the queue
+    stop_grace_period: 60s
+    networks: [scanners]
+    logging: *logging
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: securestor
+      POSTGRES_USER: securestor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: UTC
+    # PostgreSQL refuses a private key that is not owned by it with mode 0600,
+    # which a bind mount cannot guarantee: copy the certificate first.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /var/lib/postgresql/tls
+        cp /tls-src/server.crt /tls-src/server.key /var/lib/postgresql/tls/
+        chown -R postgres:postgres /var/lib/postgresql/tls
+        chmod 600 /var/lib/postgresql/tls/server.key
+        exec docker-entrypoint.sh "$$@"
+      - sh
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/var/lib/postgresql/tls/server.crt
+      - -c
+      - ssl_key_file=/var/lib/postgresql/tls/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - max_connections=200
+    shm_size: 256m
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./certs/postgres:/tls-src:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U securestor -d securestor"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [backend]
+    logging: *logging
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru']
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backend]
+    logging: *logging
+
+  opa:
+    image: ${OPA_IMAGE:-openpolicyagent/opa:1.4.2}
+    restart: unless-stopped
+    command: ["run", "--server", "--addr", "0.0.0.0:8181", "--log-level=info", "--log-format=json", "/policies"]
+    volumes:
+      - ./policies:/policies:ro
+    networks: [backend]
+    logging: *logging
+
+secrets:
+  admin_password:
+    file: ./secrets/admin_password
+  super_admin_password:
+    file: ./secrets/super_admin_password
+
+volumes:
+  storage:
+  pgdata:
+  redis_data:
+  clamav:
+  grype_db:
+  depscan_db:
+  scan_worker_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  edge:
+  # Outbound internet for the scan workers' vulnerability databases
+  scanners:
+  # No outbound internet access for the datastores
+  backend:
+    internal: true

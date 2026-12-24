@@ -37,13 +37,13 @@ quality_score := (
 # Metadata completeness assessment
 metadata_completeness := score if {
     required_fields := [
-        input.package.name,
-        input.package.version,
-        input.package.summary,
-        input.package.description,
-        input.package.author,
-        input.package.license,
-        input.package.home_page
+        input["package"].name,
+        input["package"].version,
+        input["package"].summary,
+        input["package"].description,
+        input["package"].author,
+        input["package"].license,
+        input["package"].home_page
     ]
     present_fields := count([field | field := required_fields[_]; field != ""])
     score := (present_fields / count(required_fields)) * 100
@@ -52,10 +52,10 @@ metadata_completeness := score if {
 # Documentation quality assessment
 documentation_score := score if {
     # Check for README
-    has_readme := "README" in [upper(file.name) | file := input.package.files[_]]
-    desc_adequate := count(input.package.description) > 100
-    has_project_urls := count(input.package.project_urls) > 0
-    has_classifiers := count(input.package.classifiers) >= 3
+    has_readme := "README" in [upper(file.name) | file := input["package"].files[_]]
+    desc_adequate := count(input["package"].description) > 100
+    has_project_urls := count(input["package"].project_urls) > 0
+    has_classifiers := count(input["package"].classifiers) >= 3
     points := (bool_to_num(has_readme) * 40) + (bool_to_num(desc_adequate) * 30) + (bool_to_num(has_project_urls) * 20) + (bool_to_num(has_classifiers) * 10)
     score := points
 }
@@ -64,13 +64,13 @@ documentation_score := score if {
 test_coverage_score := score if {
     # Check if package has test files
     test_files := [file | 
-        file := input.package.files[_]
+        file := input["package"].files[_]
         contains(lower(file.name), "test")
     ]
     has_tests := count(test_files) > 0
     config_files := ["pytest.ini", "tox.ini", ".coveragerc", "pyproject.toml"]
     has_test_config := count([file |
-        file := input.package.files[_]
+        file := input["package"].files[_]
         file.name in config_files
     ]) > 0
     coverage_pct := input.scan_results.test_coverage.percentage
@@ -122,9 +122,9 @@ max(a, b) := b if a < b
 # Community engagement score
 community_engagement := score if {
     # GitHub stars, forks, issues (if available)
-    github_score := input.package.github_metrics.stars / 100  # Scale stars
-    download_score := min(input.package.download_stats.monthly / 1000, 20)  # Max 20 points
-    recent_updates := input.package.last_updated_days <= 90
+    github_score := input["package"].github_metrics.stars / 100  # Scale stars
+    download_score := min(input["package"].download_stats.monthly / 1000, 20)  # Max 20 points
+    recent_updates := input["package"].last_updated_days <= 90
     maintenance_score := bool_to_num(recent_updates) * 30
     score := github_score + download_score + maintenance_score
 }
@@ -147,7 +147,7 @@ security_requirements_met if {
 
 license_compatible if {
     # Check license compatibility matrix
-    input.package.license in compatible_licenses
+    input["package"].license in compatible_licenses
 }
 
 license_compatible if {
@@ -165,10 +165,10 @@ compatible_licenses := {
 # Documentation adequacy check
 documentation_adequate if {
     # Must have meaningful description
-    count(input.package.description) >= 100
+    count(input["package"].description) >= 100
     
     # Should have project homepage
-    input.package.home_page
+    input["package"].home_page
     
     # Should have proper README
     has_readme_file
@@ -176,7 +176,7 @@ documentation_adequate if {
 
 has_readme_file if {
     readme_files := [file |
-        file := input.package.files[_]
+        file := input["package"].files[_]
         startswith(upper(file.name), "README")
     ]
     count(readme_files) > 0
@@ -194,7 +194,7 @@ test_coverage_sufficient if {
 has_test_files if {
     test_patterns := ["test_", "_test.py", "tests/", "test/"]
     test_files := [file |
-        file := input.package.files[_]
+        file := input["package"].files[_]
         pattern := test_patterns[_]
         contains(lower(file.name), pattern)
     ]
@@ -279,8 +279,8 @@ potential_typosquat if {
     # Simple character-based similarity check
     similar_name := [name |
         name := popular_packages[_]
-        name != input.package.name
-        similarity(input.package.name, name) >= similarity_threshold
+        name != input["package"].name
+        similarity(input["package"].name, name) >= similarity_threshold
     ]
     count(similar_name) > 0
 }
@@ -317,7 +317,7 @@ suspicious_metadata if {
         "sample package", "example", "demo"
     ]
     
-    lower_desc := lower(input.package.description)
+    lower_desc := lower(input["package"].description)
     matches := count([desc | 
         desc := generic_descriptions[_]
         contains(lower_desc, desc)
@@ -327,12 +327,12 @@ suspicious_metadata if {
 
 suspicious_metadata if {
     # Missing or invalid contact information
-    not input.package.author_email
+    not input["package"].author_email
 }
 
 suspicious_metadata if {
     # Excessive keywords (keyword stuffing)
-    count(input.package.keywords) > 15
+    count(input["package"].keywords) > 15
 }
 
 # Automated remediation suggestions
@@ -448,9 +448,9 @@ lifecycle_action := action if {
 
 # Compliance report generation
 compliance_report := {
-    "package_id": input.package.id,
-    "package_name": input.package.name,
-    "version": input.package.version,
+    "package_id": input["package"].id,
+    "package_name": input["package"].name,
+    "version": input["package"].version,
     "assessment_timestamp": time.now_ns(),
     "overall_score": quality_score,
     "component_scores": {

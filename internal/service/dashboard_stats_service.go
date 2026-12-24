@@ -274,7 +274,8 @@ func (s *DashboardStatsService) getActiveUsersToday() (int64, error) {
 	query := `
 		SELECT COUNT(DISTINCT user_id) FROM audit_logs 
 		WHERE timestamp >= CURRENT_DATE
-		AND timestamp < CURRENT_DATE + INTERVAL '1 day'`
+		AND timestamp < CURRENT_DATE + INTERVAL '1 day'
+		AND NOT (action = 'login' AND success IS FALSE)`
 	err := s.db.QueryRow(query).Scan(&count)
 	return count, err
 }
@@ -549,7 +550,7 @@ func (s *DashboardStatsService) getUserStats() (*UserStats, error) {
 	}
 
 	// Get total users
-	query := `SELECT COUNT(DISTINCT user_id) FROM audit_logs`
+	query := `SELECT COUNT(DISTINCT user_id) FROM audit_logs WHERE NOT (action = 'login' AND success IS FALSE)`
 	err := s.db.QueryRow(query).Scan(&stats.Total)
 	if err != nil {
 		stats.Total = 0
@@ -562,7 +563,8 @@ func (s *DashboardStatsService) getUserStats() (*UserStats, error) {
 	// Get active users this week
 	query = `
 		SELECT COUNT(DISTINCT user_id) FROM audit_logs 
-		WHERE timestamp >= CURRENT_DATE - INTERVAL '7 days'`
+		WHERE timestamp >= CURRENT_DATE - INTERVAL '7 days'
+		AND NOT (action = 'login' AND success IS FALSE)`
 	err = s.db.QueryRow(query).Scan(&stats.ActiveWeek)
 	if err != nil {
 		stats.ActiveWeek = 0

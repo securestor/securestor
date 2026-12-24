@@ -1,0 +1,295 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: tenant-initialization
+  namespace: securestor-production
+  labels:
+    app: securestor
+    component: tenant-init
+    environment: production
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300  # 5 minutes timeout
+  template:
+    metadata:
+      labels:
+        app: securestor
+        component: tenant-init
+    spec:
+      serviceAccountName: securestor-api
+      restartPolicy: Never
+      
+      initContainers:
+      # Wait for database to be ready
+      - name: wait-for-db
+        image: postgres:15-alpine
+        command:
+          - 'sh'
+          - '-c'
+          - |
+            case "$DB_HOST" in ''|/*|@*|*,*) echo "DB_HOST must be a single TCP host" >&2; exit 1 ;; esac
+            case "$DB_NAME" in ''|*=*|*://*) echo "DB_NAME must be a database name, not a connection string" >&2; exit 1 ;; esac
+            until psql -X -w -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -c 'SELECT 1' > /dev/null; do
+              echo "Waiting for database..."
+              sleep 2
+            done
+            echo "Database is ready!"
+        env:
+          - name: DB_HOST
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-host
+          - name: DB_PORT
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-port
+          - name: DB_NAME
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-name
+          - name: DB_USER
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-user
+          - name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-password
+          - name: PGSSLMODE
+            value: verify-full
+          - name: PGSSLROOTCERT
+            value: /etc/ssl/postgres/ca.crt
+          - name: PGCONNECT_TIMEOUT
+            value: "5"
+        volumeMounts:
+          - name: postgres-ca
+            mountPath: /etc/ssl/postgres
+            readOnly: true
+      
+      containers:
+      - name: tenant-init
+        image: postgres:15-alpine
+        imagePullPolicy: IfNotPresent
+        
+        command:
+          - 'sh'
+          - '-c'
+          - |
+            set -e
+            case "$DB_HOST" in ''|/*|@*|*,*) echo "DB_HOST must be a single TCP host" >&2; exit 1 ;; esac
+            case "$DB_NAME" in ''|*=*|*://*) echo "DB_NAME must be a database name, not a connection string" >&2; exit 1 ;; esac
+            echo "============================================"
+            echo "SecureStore Tenant & Admin Initialization"
+            echo "Environment: ${ENVIRONMENT}"
+            echo "Domain: ${DOMAIN}"
+            echo "Admin Email: ${ADMIN_EMAIL}"
+            echo "============================================"
+            
+            # Step 1: Run tenant creation migration
+            echo "Step 1/2: Creating tenants..."
+            PGOPTIONS="${PGOPTIONS}" \
+            psql -X -w -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+              -f /migrations/032_seed_default_tenants.sql
+            
+            if [ $? -ne 0 ]; then
+              echo "❌ Tenant creation failed"
+              exit 1
+            fi
+            
+            # Step 2: Run admin user creation migration
+            echo ""
+            echo "Step 2/2: Creating admin user..."
+            PGOPTIONS="${PGOPTIONS} -c app.admin_username=${ADMIN_USERNAME} -c app.admin_email=${ADMIN_EMAIL} -c app.admin_password_hash=${ADMIN_PASSWORD_HASH} -c app.admin_first_name=${ADMIN_FIRST_NAME} -c app.admin_last_name=${ADMIN_LAST_NAME}" \
+            psql -X -w -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+              -f /migrations/033_create_admin_user.sql
+            
+            EXIT_CODE=$?
+            
+            if [ $EXIT_CODE -eq 0 ]; then
+              echo "✅ Tenant and admin user initialization completed successfully"
+              
+              # Verify tenants exist
+              echo ""
+              echo "Verifying tenant creation..."
+              TENANT_COUNT=$(psql -X -w -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+                -t -c "SELECT COUNT(*) FROM tenants WHERE slug IN ('default', 'admin');")
+              
+              echo "Tenants found: ${TENANT_COUNT}"
+              
+              # Verify admin user exists
+              echo "Verifying admin user..."
+              ADMIN_USER_COUNT=$(psql -X -w -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+                -t -c "SELECT COUNT(*) FROM users WHERE username = '${ADMIN_USERNAME}' AND is_active = true;")
+              
+              echo "Admin users found: ${ADMIN_USER_COUNT}"
+              
+              if [ "${TENANT_COUNT}" -ge 2 ] && [ "${ADMIN_USER_COUNT}" -ge 1 ]; then
+                echo ""
+                echo "✅ Verification successful"
+                echo "   - Tenants: ${TENANT_COUNT}"
+                echo "   - Admin user: ${ADMIN_USER_COUNT}"
+                exit 0
+              else
+                echo "❌ Verification failed:"
+                echo "   - Expected 2 tenants, found ${TENANT_COUNT}"
+                echo "   - Expected 1 admin user, found ${ADMIN_USER_COUNT}"
+                exit 1
+              fi
+            else
+              echo "❌ Initialization failed with code ${EXIT_CODE}"
+              exit $EXIT_CODE
+            fi
+        
+        env:
+          # Database connection
+          - name: DB_HOST
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-host
+          - name: DB_PORT
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-port
+          - name: DB_NAME
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-name
+          - name: DB_USER
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-user
+          - name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: db-password
+          - name: PGSSLMODE
+            value: verify-full
+          - name: PGSSLROOTCERT
+            value: /etc/ssl/postgres/ca.crt
+          - name: PGCONNECT_TIMEOUT
+            value: "5"
+          
+          # PostgreSQL options for migration
+          - name: PGOPTIONS
+            valueFrom:
+              configMapKeyRef:
+                name: tenant-config
+                key: PGOPTIONS
+          
+          # Environment variables for migration
+          - name: ENVIRONMENT
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: environment
+          - name: DOMAIN
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: domain
+          - name: DATA_RESIDENCY
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: data-residency
+          - name: ADMIN_EMAIL
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: admin-email
+          - name: ADMIN_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: admin-username
+          - name: ADMIN_PASSWORD_HASH
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: admin-password-hash
+          - name: ADMIN_FIRST_NAME
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: admin-first-name
+          - name: ADMIN_LAST_NAME
+            valueFrom:
+              secretKeyRef:
+                name: tenant-secrets
+                key: admin-last-name
+        
+        volumeMounts:
+          - name: migrations
+            mountPath: /migrations
+            readOnly: true
+          - name: postgres-ca
+            mountPath: /etc/ssl/postgres
+            readOnly: true
+        
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 999
+          capabilities:
+            drop:
+              - ALL
+          readOnlyRootFilesystem: true
+      
+      volumes:
+        - name: postgres-ca
+          secret:
+            secretName: securestor-secrets
+            items:
+              - key: postgres-ca.crt
+                path: ca.crt
+        - name: migrations
+          configMap:
+            name: tenant-migrations
+            items:
+              - key: 032_seed_default_tenants.sql
+                path: 032_seed_default_tenants.sql
+              - key: 033_create_admin_user.sql
+                path: 033_create_admin_user.sql
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-migrations
+  namespace: securestor-production
+  labels:
+    app: securestor
+    component: migrations
+data:
+  032_seed_default_tenants.sql: |
+    -- This will be populated by CI/CD from k8s/tenant-init/032_seed_default_tenants.sql
+    -- Or use kubectl create configmap from file:
+    -- kubectl create configmap tenant-migrations \
+    --   --from-file=032_seed_default_tenants.sql=k8s/tenant-init/032_seed_default_tenants.sql \
+    --   --from-file=033_create_admin_user.sql=k8s/tenant-init/033_create_admin_user.sql \
+    --   -n securestor-production
+  
+  033_create_admin_user.sql: |
+    -- This will be populated by CI/CD from k8s/tenant-init/033_create_admin_user.sql

@@ -1,0 +1,120 @@
+# GlitchTip - Open Source Error Tracking (Sentry Alternative)
+# Self-hosted, free alternative to Sentry with API compatibility
+#
+# Usage:
+#   docker-compose -f docker-compose.glitchtip.yml up -d
+#
+# Access GlitchTip UI: http://localhost:8000
+# Default admin: admin@example.com / changeme
+
+version: "3.8"
+
+services:
+  # PostgreSQL database for GlitchTip
+  glitchtip-postgres:
+    image: postgres:15
+    container_name: glitchtip-postgres
+    environment:
+      POSTGRES_DB: glitchtip
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: glitchtip_password
+    volumes:
+      - glitchtip-postgres-data:/var/lib/postgresql/data
+    networks:
+      - glitchtip-network
+    restart: unless-stopped
+
+  # Redis for caching and Celery
+  glitchtip-redis:
+    image: redis:7
+    container_name: glitchtip-redis
+    networks:
+      - glitchtip-network
+    restart: unless-stopped
+
+  # GlitchTip web application
+  glitchtip-web:
+    image: glitchtip/glitchtip:latest
+    container_name: glitchtip-web
+    depends_on:
+      - glitchtip-postgres
+      - glitchtip-redis
+    ports:
+      - "8000:8000"
+    environment:
+      # Database configuration
+      DATABASE_URL: postgresql://glitchtip:glitchtip_password@glitchtip-postgres:5432/glitchtip
+      
+      # Redis configuration
+      REDIS_URL: redis://glitchtip-redis:6379/0
+      
+      # Email configuration (optional - for notifications)
+      # EMAIL_URL: smtp://user:password@smtp.example.com:587
+      EMAIL_BACKEND: console  # Logs emails to console for testing
+      
+      # Security
+      SECRET_KEY: change-this-to-a-random-secret-key-in-production
+      
+      # Application settings
+      GLITCHTIP_DOMAIN: http://localhost:8000
+      DEFAULT_FROM_EMAIL: glitchtip@example.com
+      
+      # Enable/disable features
+      ENABLE_ORGANIZATION_CREATION: "True"
+      ENABLE_USER_REGISTRATION: "True"  # Set to False in production
+      
+      # Celery settings
+      CELERY_WORKER_AUTOSCALE: "1,3"
+      CELERY_WORKER_MAX_TASKS_PER_CHILD: "10000"
+      
+      # Performance
+      WEB_CONCURRENCY: "2"
+    networks:
+      - glitchtip-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/_health/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # GlitchTip Celery worker for background tasks
+  glitchtip-worker:
+    image: glitchtip/glitchtip:latest
+    container_name: glitchtip-worker
+    command: ./bin/run-celery-with-beat.sh
+    depends_on:
+      - glitchtip-postgres
+      - glitchtip-redis
+    environment:
+      DATABASE_URL: postgresql://glitchtip:glitchtip_password@glitchtip-postgres:5432/glitchtip
+      REDIS_URL: redis://glitchtip-redis:6379/0
+      SECRET_KEY: change-this-to-a-random-secret-key-in-production
+      EMAIL_BACKEND: console
+      CELERY_WORKER_AUTOSCALE: "1,3"
+      CELERY_WORKER_MAX_TASKS_PER_CHILD: "10000"
+    networks:
+      - glitchtip-network
+    restart: unless-stopped
+
+  # GlitchTip migration runner (run once on first start)
+  glitchtip-migrate:
+    image: glitchtip/glitchtip:latest
+    container_name: glitchtip-migrate
+    command: ./manage.py migrate
+    depends_on:
+      - glitchtip-postgres
+    environment:
+      DATABASE_URL: postgresql://glitchtip:glitchtip_password@glitchtip-postgres:5432/glitchtip
+      SECRET_KEY: change-this-to-a-random-secret-key-in-production
+    networks:
+      - glitchtip-network
+    restart: "no"
+
+volumes:
+  glitchtip-postgres-data:
+    driver: local
+
+networks:
+  glitchtip-network:
+    driver: bridge

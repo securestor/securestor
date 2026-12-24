@@ -44,11 +44,25 @@ const InviteAcceptance = () => {
       return;
     }
     
-    // Note: In a real implementation, you might want to validate the token
-    // by calling an API endpoint to get invite details
-    setInviteDetails({
-      email: 'Loading...' // This would come from a token validation API
-    });
+    // Check the invitation first, so an invalid or cancelled link says so
+    // before the invitee fills in the form. The token goes in the body, not the URL.
+    let cancelled = false;
+    fetch(`${API_BASE_URL}/api/auth/invites/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) {
+          setError(data.error || 'This invitation is invalid or has expired');
+          return;
+        }
+        setInviteDetails(data);
+      })
+      .catch(() => !cancelled && setError('Could not check the invitation. Try again later.'));
+    return () => { cancelled = true; };
   }, [token]);
 
   const handleSubmit = async (e) => {
@@ -59,25 +73,24 @@ const InviteAcceptance = () => {
     setError('');
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/users/invites/${token}/accept`, {
+      const response = await fetch(`${API_BASE_URL}/api/auth/invites/accept`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
+          token,
           username: formData.username,
           password: formData.password,
-          firstName: formData.firstName,
-          lastName: formData.lastName
+          first_name: formData.firstName,
+          last_name: formData.lastName
         })
       });
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(errorText || 'Failed to accept invitation');
+        throw new Error(data.error || 'Failed to accept invitation');
       }
-
-      const userData = await response.json();
       setSuccess(true);
       
       // Redirect to login after 3 seconds
@@ -146,7 +159,9 @@ const InviteAcceptance = () => {
             Join SecureStore
           </h2>
           <p className="mt-2 text-center text-sm text-gray-600">
-            Complete your account setup to get started
+            {inviteDetails
+              ? `You were invited to ${inviteDetails.tenant_name || 'SecureStor'} as ${inviteDetails.email}`
+              : 'Complete your account setup to get started'}
           </p>
         </div>
 
@@ -288,7 +303,7 @@ const InviteAcceptance = () => {
                     Error accepting invitation
                   </h3>
                   <div className="mt-2 text-sm text-red-700">
-                    <p>{error}</p>
+                    <p>{typeof error === 'string' ? error : (error?.message || String(error))}</p>
                   </div>
                 </div>
               </div>

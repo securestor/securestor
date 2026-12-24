@@ -1,0 +1,292 @@
+# Default values for SecureStor.
+
+image:
+  api:
+    repository: securestor/api
+    tag: ""            # defaults to .Chart.AppVersion
+  frontend:
+    repository: securestor/frontend
+    tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# production enables strict startup checks (random JWT secret, real KMS,
+# Postgres TLS with sslmode=verify-full). Use "development" to evaluate with the
+# bundled database.
+environment: production
+
+# First admin, created on the first start in the organisation (tenant) below.
+# Required in production, which refuses to create it from defaults. The
+# password comes from the key admin-password in the secret; without it a
+# one-time password is printed in the api log at first start and must be
+# changed at first sign-in. The tenant is also the UI's default tenant.
+bootstrap:
+  adminUsername: ""
+  adminEmail: ""
+  tenantName: My Organization
+  tenantSlug: admin
+
+# Postgres CA for sslmode=verify-full: a Secret holding the CA certificate,
+# mounted at /etc/ssl/postgres/ca.crt (reference it as sslrootcert in the URL).
+database:
+  caSecret: ""
+  caKey: ca.crt
+
+# Public origin of SecureStor (UI + API). Used for SSO callbacks, post-login
+# redirects and npm tarball URLs. Must match ingress.host.
+publicUrl: https://securestor.example.com
+
+api:
+  replicas: 2
+  resources:
+    # ClamAV's signatures stay in memory: about 1 GB. With scanWorkers.enabled,
+    # or CLAMAV_USE_CLAMD "false" in extraEnv, 512Mi is enough.
+    requests: { cpu: 250m, memory: 1536Mi }
+    # Native registry uploads are held in memory while erasure-coded: keep the
+    # limit well above registry.maxBlobMB.
+    limits: { cpu: "2", memory: 4Gi }
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  # Extra environment variables, e.g. DOWNLOAD_GATE_*, ALERT_*, AWS_REGION
+  extraEnv: []
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+frontend:
+  enabled: true
+  replicas: 2
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+storage:
+  # Object storage as the primary blob store (recommended for more than one
+  # API replica): s3 (AWS or S3-compatible: MinIO, Ceph RGW, R2), gcs or
+  # azure. Every replica shares the bucket, so no ReadWriteMany volume is
+  # needed; the pod keeps only temporary files (emptyDir). Credentials come
+  # from the platform: IRSA / EKS Pod Identity, GKE Workload Identity or Azure
+  # Workload Identity on the service account. Erasure coding and shard
+  # volumes below apply only to local storage (backend "").
+  # Moving existing blobs: run /app/blobcopy (see docs/production-hardening.md).
+  objectStore:
+    backend: ""            # "" (local volume) | s3 | gcs | azure
+    bucket: ""             # bucket, or Azure container
+    prefix: ""             # optional key prefix
+    s3:
+      region: ""
+      endpoint: ""         # S3-compatible endpoint; empty for AWS
+      forcePathStyle: false
+      sse: aws:kms         # "" | AES256 | aws:kms
+      kmsKeyId: ""
+    azure:
+      accountUrl: ""       # https://<account>.blob.core.windows.net
+    tempSize: 50Gi         # emptyDir for uploads being received and scans
+  # Reed-Solomon layout, e.g. 6+3, 8+4 or 16+8 (data + parity <= 256)
+  erasureDataShards: 6
+  erasureParityShards: 3
+  # Spread each artifact's shards over this many separate volumes so a lost
+  # disk loses only its shards. 0 keeps all shards on the main volume, which
+  # protects against corrupt shards but not disk loss. Use a storage class
+  # whose volumes land on different disks/zones. With round-robin placement
+  # a k+m layout over n volumes survives floor(m / ceil((k+m)/n)) lost volumes,
+  # e.g. 8+4 over 4 volumes: 1, 16+8 over 6 volumes: 2.
+  shardVolumes:
+    count: 0
+    size: 50Gi
+    storageClass: ""
+  persistence:
+    size: 100Gi
+    storageClass: ""
+    # With more than one API replica the volume must be shared (ReadWriteMany),
+    # e.g. NFS, EFS or CephFS.
+    accessMode: ReadWriteMany
+    existingClaim: ""
+
+encryption:
+  enabled: true
+  enforced: false
+  mode: aws                # aws (AWS KMS) | local (master key from a Secret) | mock (evaluation only; refused in production)
+  # mode=local: an existing Secret holding the 32-byte master key (hex) under
+  # key "master.key", e.g. kubectl create secret generic securestor-kms \
+  #   --from-literal=master.key=$(openssl rand -hex 32)
+  # Back the Secret up outside the cluster's data backups.
+  localKeySecret: ""
+  awsRegion: us-east-1
+  awsKmsKeyId: ""          # or provide aws-kms-key-id in the secret
+
+registry:
+  maxBlobMB: 1024
+
+# Scanner databases kept across pod restarts.
+scanners:
+  # Grype's vulnerability database (1-2 GB unpacked) at /app/cache/grype.
+  # Without a volume every new pod downloads it again before its first
+  # vulnerability scan can match anything.
+  grypeDB:
+    persistence:
+      # auto: a volume when artifact storage is a local volume (it is already
+      # ReadWriteMany with more than one replica) or with a single replica;
+      # otherwise a per-pod emptyDir. true: always a volume; false: emptyDir.
+      enabled: auto
+      size: 5Gi
+      storageClass: ""        # defaults to storage.persistence.storageClass
+      # Shared by every API replica, so ReadWriteMany with more than one;
+      # replicas take turns updating it (a lock file in the volume).
+      accessMode: ReadWriteMany
+      existingClaim: ""
+  # dep-scan's vulnerability database at /app/cache/depscan. Not used with
+  # scanWorkers.enabled, which has scanWorkers.depscanDB.
+  depscanDB:
+    scope: app             # app (5 GB) | full (over 40 GB) | off, e.g. without internet
+    persistence:           # as for grypeDB; twice the database's size
+      enabled: auto
+      size: 15Gi
+      storageClass: ""
+      accessMode: ReadWriteMany
+      existingClaim: ""
+
+# Separate scan workers: scanner programs run in pods of their own, sandboxed,
+# without the API's keys, database or storage. See docs/SCAN_WORKERS.md.
+# With secrets.existingSecret, add the key scan-worker-token (openssl rand -hex 32).
+scanWorkers:
+  enabled: false           # false: scanners run in the API pods
+  replicas: 2
+  slots: 2                 # jobs one worker runs at once
+  depscanDB: app           # app | full (over 40 GB) | off
+  verifySecrets: false     # try found secrets at the service they belong to
+  # Requires Landlock on the nodes (Linux 5.13 or later). optional: run without
+  # it when it is missing; scanners can then read each other's files.
+  sandbox: required
+  runtimeClassName: ""     # e.g. gvisor, for a second wall around the pod
+  # About 1 GB of it keeps ClamAV's signatures in memory (twice that while they
+  # update). CLAMAV_USE_CLAMD "false" in extraEnv loads them for every scan.
+  resources:
+    requests: { cpu: 500m, memory: 3Gi }
+    limits: { cpu: "4", memory: 8Gi }
+  # Vulnerability databases, one volume per worker. Without it every new pod
+  # downloads them again.
+  data:
+    persistence: true
+    size: 30Gi
+    storageClass: ""       # defaults to storage.persistence.storageClass
+  workSize: 50Gi           # emptyDir for the artifacts being scanned
+  # Traffic between API and workers is plain HTTP inside the cluster unless a
+  # Secret with tls.crt, tls.key and ca.crt is named here. The certificate must
+  # be valid for <release>-api-workers.
+  tlsSecret: ""
+  # Lets workers reach only the API's worker port, DNS and the internet, and
+  # only workers reach that port. Needs a network plugin that enforces it.
+  networkPolicy:
+    enabled: true
+    extraEgress: []        # e.g. a vulnerability database mirror on a private address
+  extraEnv: []             # e.g. HTTPS_PROXY, GRYPE_DB_UPDATE_URL
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Remote proxy cache (npm, Maven, PyPI, Helm, Docker pull-through). Each API
+# replica serves downloads from its own disk cache, on the storage volume.
+proxyCache:
+  maxGB: 0                 # per-replica disk cache cap; 0: unbounded
+  # Shared tier: one copy of each proxied artifact in the object store, behind
+  # every replica's disk cache. Upstream registries are contacted once per
+  # artifact for the whole cluster, new or restarted replicas fill from the
+  # bucket, and a flush or removal reaches every replica. See
+  # docs/PROXY_SHARED_CACHE.md.
+  shared:
+    mode: auto             # auto (on with storage.objectStore) | on | off
+    bucket: ""             # own bucket on the same backend (for a lifecycle rule); empty: the blob bucket
+    prefix: proxy-cache
+    maxGB: 0               # 0: no cap here (use a bucket lifecycle rule)
+    syncInterval: 30s      # how fast purges and removals reach other replicas
+    gcInterval: 6h         # janitor (runs on one elected replica)
+    uploadWorkers: 4
+    # Signed refs: add the key proxy-cache-hmac-key to the Secret (same value on
+    # every replica). Recommended when the bucket is writable by anything else.
+
+downloadGate:
+  mode: block              # off | warn | block
+  maxCritical: 0
+  maxHigh: -1
+  blockUnscanned: false
+  blockFailed: true
+
+# Post-release monitoring (CRA): CISA Known Exploited Vulnerabilities matching
+# and re-scans of artifacts whose last scan is old
+monitoring:
+  enabled: true
+  kevFeedURL: ""           # empty: CISA's feed; set a file:// path or internal URL when air-gapped
+  scanRefreshAfter: 168h   # 0 disables re-scans
+
+# SecureStor's own vulnerability database: a copy of OSV in Postgres, compared
+# with the scanners after each scan. It changes no scan result.
+vulnerabilityDatabase:
+  enabled: true
+  sourceURL: ""            # empty: OSV's public export; set an internal URL when air-gapped
+
+# Credentials. Either reference an existing Secret with the keys
+# database-url, redis-url, jwt-secret and audit-chain-signing-key (optionally
+# aws-kms-key-id and database-migration-url), or let the chart create one from
+# the values below (convenient for evaluation only).
+secrets:
+  existingSecret: ""
+  # The application's own least-privilege user (created by SecureStor when
+  # databaseMigrationUrl is set): postgres://securestor_runtime:pass@host:5432/securestor?sslmode=require
+  databaseUrl: ""
+  # The schema owner, used only for migrations at start-up. Strongly
+  # recommended: without it the API serves requests as the owner, and refuses
+  # to start in production unless DATABASE_ALLOW_PRIVILEGED_ROLE=true.
+  databaseMigrationUrl: ""
+  allowPrivilegedDatabaseRole: false
+  redisUrl: ""             # redis://:pass@host:6379/0
+  jwtSecret: ""            # generated randomly when empty (changes on reinstall!)
+  # Audit checkpoint signing key: a base64 32-byte Ed25519 seed. Required in
+  # production, which refuses a key on the storage volume. Generated when empty
+  # and kept across upgrades. Upgrading from a release that kept the key on the
+  # volume: set this to the contents of /app/storage/keys/audit-chain-ed25519.key
+  # to keep it, or add its public key to AUDIT_CHAIN_TRUSTED_KEYS (extraEnv) so
+  # older checkpoints still verify. See docs/AUDIT_LOG_INTEGRITY.md.
+  auditChainSigningKey: ""
+
+# Optional single-instance PostgreSQL and Redis for evaluation. For production
+# use managed or HA services and set secrets.databaseUrl / secrets.redisUrl.
+postgresql:
+  enabled: false
+  image: postgres:16-alpine
+  password: ""             # required when enabled (with secrets.existingSecret, add key postgres-password)
+  storage: 20Gi
+redis:
+  enabled: false
+  image: redis:7-alpine
+  # Use Sentinel instead of a single Redis: "host1:26379,host2:26379"
+  sentinelAddrs: ""
+  sentinelMaster: mymaster
+
+ingress:
+  enabled: true
+  className: nginx
+  host: securestor.example.com
+  tls:
+    enabled: true
+    secretName: securestor-tls
+  annotations:
+    # Docker layers and packages can be large; let them through the ingress.
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+
+serviceAccount:
+  create: true
+  name: ""
+  # e.g. eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/securestor-kms
+  # (IAM Roles for Service Accounts: AWS KMS access without static keys)
+  annotations: {}
+
+podSecurityContext:
+  fsGroup: 1000

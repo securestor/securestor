@@ -1,1061 +1,490 @@
-import React, { useState } from "react";
-import { Modal } from "./Modal";
-import { Database, Info } from "lucide-react";
-import RepositoryAPI from "../../services/api/repositoryAPI";
-import { useToast } from "../../context/ToastContext";
-import { useTranslation } from "../../hooks/useTranslation";
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Check, Database, Search, ShieldCheck } from 'lucide-react';
+import { Modal } from './Modal';
+import RepositoryAPI from '../../services/api/repositoryAPI';
+import { api } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
+import { useTranslation } from '../../hooks/useTranslation';
+import { repositoryPath } from '../../routing/dashboardRoutes';
+import {
+  FALLBACK_FORMATS,
+  CLOUD_PROVIDERS,
+  STEPS,
+  groupFormats,
+  storageKindsFor,
+  suggestedRemoteURL,
+  validateStep,
+} from '../../features/repositories/utils/createRepository';
 
+const INITIAL_FORM = {
+  type: '',
+  name: '',
+  description: '',
+  repositoryType: 'local',
+  remoteUrl: '',
+  username: '',
+  password: '',
+  cloudProvider: 's3',
+  region: '',
+  bucketName: '',
+  accessKeyId: '',
+  secretAccessKey: '',
+  endpoint: '',
+  githubToken: '',
+  githubOrg: '',
+  githubRepo: '',
+  publicAccess: false,
+  enableIndexing: true,
+  enableEncryption: false,
+  encryptionKey: '',
+};
+
+// Fields shown for each cloud provider, in order; required ones come from
+// CLOUD_PROVIDERS.
+const CLOUD_FIELDS = {
+  s3: ['accessKeyId', 'secretAccessKey', 'bucketName', 'region'],
+  's3-compatible': ['accessKeyId', 'secretAccessKey', 'bucketName', 'endpoint', 'region'],
+  'aws-ecr': ['accessKeyId', 'secretAccessKey', 'region'],
+  github: ['githubToken', 'githubOrg', 'githubRepo'],
+};
+const SECRET_FIELDS = ['secretAccessKey', 'githubToken', 'password'];
+const FIELD_LABELS = {
+  accessKeyId: 'create.cloudConfig.accessKeyIdLabel',
+  secretAccessKey: 'create.cloudConfig.secretAccessKeyLabel',
+  bucketName: 'create.cloudConfig.bucketNameLabel',
+  region: 'create.cloudConfig.regionLabel',
+  endpoint: 'create.cloudConfig.endpointLabel',
+  githubToken: 'create.cloudConfig.githubTokenLabel',
+  githubOrg: 'create.cloudConfig.githubOrgLabel',
+  githubRepo: 'create.cloudConfig.githubRepoLabel',
+};
+const FIELD_PLACEHOLDERS = {
+  bucketName: 'create.cloudConfig.bucketNamePlaceholder',
+  region: 'create.cloudConfig.regionPlaceholder',
+  endpoint: 'create.cloudConfig.endpointPlaceholder',
+  githubToken: 'create.cloudConfig.githubTokenPlaceholder',
+  githubOrg: 'create.cloudConfig.githubOrgPlaceholder',
+  githubRepo: 'create.cloudConfig.githubRepoPlaceholder',
+};
+const PROVIDER_LABELS = {
+  s3: 'create.cloudProviders.s3',
+  's3-compatible': 'create.cloudProviders.s3Compatible',
+  'aws-ecr': 'create.cloudProviders.awsEcr',
+  github: 'create.cloudProviders.github',
+};
+
+const inputClass = (hasError) =>
+  `w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+    hasError ? 'border-red-400' : 'border-gray-300'
+  }`;
+
+// CreateRepositoryModal is a three-step wizard: pick a format the server
+// supports, name the repository and choose where it stores artifacts, then
+// review what it will do. On success it opens the new repository on its
+// "Set me up" tab.
 export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
   const { t } = useTranslation('repositories');
-  const { showError, showWarning } = useToast();
-  const [formData, setFormData] = useState({
-    name: "",
-    type: "docker",
-    repositoryType: "local",
-    description: "",
-    publicAccess: false,
-    enableIndexing: true,
-    remoteUrl: "",
-    username: "",
-    password: "",
-    enableEncryption: false,
-    encryptionKey: "",
-    // Cloud storage specific fields
-    cloudProvider: "s3",
-    region: "",
-    bucketName: "",
-    accessKeyId: "",
-    secretAccessKey: "",
-    endpoint: "",
-    githubToken: "",
-    githubOrg: "",
-    githubRepo: "",
-  });
-
+  const { showError } = useToast();
+  const navigate = useNavigate();
+  const [form, setForm] = useState(INITIAL_FORM);
+  const [step, setStep] = useState('format');
   const [errors, setErrors] = useState({});
-  const [loading, setLoading] = useState(false);
+  const [formats, setFormats] = useState(FALLBACK_FORMATS);
+  const [query, setQuery] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  // Organized repository types by category for better scalability
-  const repositoryCategories = [
-    {
-      name: t('create.categories.popular'),
-      icon: "⭐",
-      types: [
-        { value: "docker", label: "Docker / OCI", icon: "🐳", description: "Container images" },
-        { value: "npm", label: "npm", icon: "📦", description: "Node.js packages" },
-        { value: "maven", label: "Maven", icon: "☕", description: "Java artifacts" },
-        { value: "pypi", label: "PyPI", icon: "🐍", description: "Python packages" },
-        { value: "generic", label: "Generic", icon: "📁", description: "Universal storage" },
-      ]
-    },
-    {
-      name: t('create.categories.container'),
-      icon: "☸️",
-      types: [
-        { value: "docker", label: "Docker / OCI", icon: "🐳", description: "Container images" },
-        { value: "helm", label: "Helm", icon: "⎈", description: "Kubernetes packages" },
-      ]
-    },
-    {
-      name: t('create.categories.languages'),
-      icon: "💻",
-      types: [
-        { value: "npm", label: "npm", icon: "📦", description: "Node.js packages" },
-        { value: "maven", label: "Maven", icon: "☕", description: "Java artifacts" },
-        { value: "pypi", label: "PyPI", icon: "🐍", description: "Python packages" },
-        { value: "go", label: "Go Modules", icon: "🐹", description: "Go packages" },
-        { value: "cargo", label: "Cargo", icon: "🦀", description: "Rust crates" },
-        { value: "nuget", label: "NuGet", icon: "🎯", description: ".NET packages" },
-        { value: "rubygems", label: "RubyGems", icon: "💎", description: "Ruby gems" },
-        { value: "composer", label: "Composer", icon: "�", description: "PHP packages" },
-      ]
-    },
-    {
-      name: t('create.categories.aiMl'),
-      icon: "🤖",
-      types: [
-        { value: "model", label: "AI Model", icon: "🧠", description: "ML models & weights" },
-        { value: "dataset", label: "Dataset", icon: "📊", description: "Training data" },
-        { value: "notebook", label: "Notebook", icon: "📓", description: "Jupyter notebooks" },
-      ]
-    },
-    {
-      name: t('create.categories.infrastructure'),
-      icon: "🛠️",
-      types: [
-        { value: "terraform", label: "Terraform", icon: "🌍", description: "IaC modules" },
-        { value: "helm", label: "Helm", icon: "⎈", description: "K8s charts" },
-        { value: "generic", label: "Generic", icon: "📁", description: "Any artifacts" },
-      ]
-    },
-    {
-      name: t('create.categories.embedded'),
-      icon: "🔌",
-      types: [
-        { value: "firmware", label: "Firmware", icon: "�", description: "Device firmware" },
-        { value: "sdk", label: "SDK", icon: "🧰", description: "Development kits" },
-        { value: "fpga", label: "FPGA", icon: "⚙️", description: "FPGA bitstreams" },
-        { value: "ota", label: "OTA Updates", icon: "�", description: "Over-the-air packages" },
-      ]
-    },
-    {
-      name: t('create.categories.specialized'),
-      icon: "🎯",
-      types: [
-        { value: "marine-data", label: "Marine Data", icon: "🌊", description: "Oceanographic data" },
-        { value: "simulation", label: "Simulation", icon: "💨", description: "Simulation outputs" },
-        { value: "media", label: "Media", icon: "🎥", description: "Media repository" },
-        { value: "video", label: "Video", icon: "📺", description: "Video files" },
-        { value: "audio", label: "Audio", icon: "🎧", description: "Audio files" },
-      ]
-    },
-  ];
-
-  // Flatten all types for searching
-  const allRepositoryTypes = repositoryCategories.flatMap(cat => cat.types);
-  
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState(t('create.categories.popular'));
-
-  const repoTypes = [
-    { value: "local", label: t('types.local'), description: t('create.repositoryTypes.localDescription') },
-    {
-      value: "remote",
-      label: t('types.remote'),
-      description: t('create.repositoryTypes.remoteDescription'),
-    },
-    {
-      value: "cloud",
-      label: t('types.cloud'),
-      description: t('create.repositoryTypes.cloudDescription'),
-    },
-  ];
-
-  const cloudProviders = [
-    {
-      value: "s3",
-      label: t('create.cloudProviders.s3'),
-      icon: "☁️",
-      description: t('create.cloudProviders.s3Description'),
-    },
-    {
-      value: "s3-compatible",
-      label: t('create.cloudProviders.s3Compatible'),
-      icon: "🔄",
-      description: t('create.cloudProviders.s3CompatibleDescription'),
-    },
-    {
-      value: "github",
-      label: t('create.cloudProviders.github'),
-      icon: "🐙",
-      description: t('create.cloudProviders.githubDescription'),
-    },
-    {
-      value: "aws-ecr",
-      label: t('create.cloudProviders.awsEcr'),
-      icon: "🏗️",
-      description: t('create.cloudProviders.awsEcrDescription'),
-    },
-    {
-      value: "azure",
-      label: t('create.cloudProviders.azure'),
-      icon: "🔵",
-      description: t('create.cloudProviders.azureDescription'),
-    },
-    {
-      value: "gcp",
-      label: t('create.cloudProviders.gcp'),
-      icon: "🌐",
-      description: t('create.cloudProviders.gcpDescription'),
-    },
-  ];
-
-  const validateForm = () => {
-    const newErrors = {};
-
-    // Validate name
-    if (!formData.name) {
-      newErrors.name = t('validation.repositoryNameRequired');
-    } else if (formData.name.length < 3) {
-      newErrors.name = t('validation.repositoryNameTooShort');
-    } else if (!/^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(formData.name)) {
-      newErrors.name = t('validation.repositoryNameInvalid');
-    }
-
-    // Validate remote URL for remote repos
-    if (formData.repositoryType === "remote" && !formData.remoteUrl) {
-      newErrors.remoteUrl = t('validation.remoteUrlRequired');
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleChange = (e) => {
-    const { name, value, type, checked } = e.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]: type === "checkbox" ? checked : value,
-    }));
-
-    // Clear error for this field
-    if (errors[name]) {
-      setErrors((prev) => ({ ...prev, [name]: null }));
-    }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    // Run form validation
-    if (!validateForm()) {
-      return;
-    }
-
-    // Cloud storage validation
-    if (formData.repositoryType === "cloud") {
-      if (
-        formData.cloudProvider === "s3" ||
-        formData.cloudProvider === "s3-compatible"
-      ) {
-        if (
-          !formData.accessKeyId ||
-          !formData.secretAccessKey ||
-          !formData.bucketName
-        ) {
-          showWarning(t('validation.fillS3Fields'));
-          return;
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    api.get('/repository-types')
+      .then(response => {
+        if (!cancelled && Array.isArray(response?.types) && response.types.length > 0) {
+          setFormats(response.types);
         }
-        if (formData.cloudProvider === "s3" && !formData.region) {
-          showWarning(t('validation.awsRegionRequired'));
-          return;
-        }
-        if (formData.cloudProvider === "s3-compatible" && !formData.endpoint) {
-          showWarning(t('validation.customEndpointRequired'));
-          return;
-        }
-      } else if (formData.cloudProvider === "github") {
-        if (!formData.githubToken || !formData.githubOrg) {
-          showWarning(t('validation.fillGithubFields'));
-          return;
-        }
-      } else if (formData.cloudProvider === "aws-ecr") {
-        if (
-          !formData.accessKeyId ||
-          !formData.secretAccessKey ||
-          !formData.region
-        ) {
-          showWarning(t('validation.fillEcrFields'));
-          return;
-        }
-      }
-    }
+      })
+      .catch(() => { /* keep the built-in list */ });
+    return () => { cancelled = true; };
+  }, [isOpen]);
 
-    setLoading(true);
-    try {
-      // Call the API to create repository
-      const response = await RepositoryAPI.createRepository(formData);
+  const groups = useMemo(() => groupFormats(formats, query), [formats, query]);
+  const selectedFormat = formats.find(f => f.value === form.type);
+  const stepIndex = STEPS.indexOf(step);
 
-      // Call the parent's onSubmit callback and wait for it to complete
-      // The parent will handle showing the success message
-      if (onSubmit) {
-        await onSubmit(response);
-      }
-
-      // Close modal and reset form
-      onClose();
-      resetForm();
-    } catch (error) {
-      console.error('Failed to create repository:', error);
-      showError(t('errors.failedToCreate', { message: error.message }));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const resetForm = () => {
-    setFormData({
-      name: "",
-      type: "docker",
-      repositoryType: "local",
-      description: "",
-      publicAccess: false,
-      enableIndexing: true,
-      remoteUrl: "",
-      username: "",
-      password: "",
-      enableEncryption: false,
-      encryptionKey: "",
-      cloudProvider: "s3",
-      region: "",
-      bucketName: "",
-      accessKeyId: "",
-      secretAccessKey: "",
-      endpoint: "",
-      githubToken: "",
-      githubOrg: "",
-      githubRepo: "",
-    });
+  const reset = () => {
+    setForm(INITIAL_FORM);
+    setStep('format');
     setErrors({});
-    setLoading(false);
+    setQuery('');
+    setSaving(false);
   };
+
+  const close = () => {
+    reset();
+    onClose();
+  };
+
+  const update = (field, value) => {
+    setForm(prev => {
+      const next = { ...prev, [field]: value };
+      // A format change can remove remote storage; fall back to local.
+      if (field === 'type' && !storageKindsFor(value).includes(next.repositoryType)) {
+        next.repositoryType = 'local';
+      }
+      // A remote repository reads from its format's public registry: fill
+      // that in, unless the user typed something else.
+      const untouched = !prev.remoteUrl || prev.remoteUrl === suggestedRemoteURL(prev.type);
+      if (next.repositoryType === 'remote' && untouched && field !== 'remoteUrl') {
+        next.remoteUrl = suggestedRemoteURL(next.type);
+      }
+      return next;
+    });
+    if (errors[field]) setErrors(prev => ({ ...prev, [field]: undefined }));
+  };
+
+  const goNext = () => {
+    const stepErrors = validateStep(step, form);
+    setErrors(stepErrors);
+    if (Object.keys(stepErrors).length === 0) setStep(STEPS[stepIndex + 1]);
+  };
+
+  const goBack = () => setStep(STEPS[Math.max(0, stepIndex - 1)]);
+
+  const handleCreate = async () => {
+    for (const s of STEPS) {
+      const stepErrors = validateStep(s, form);
+      if (Object.keys(stepErrors).length) {
+        setErrors(stepErrors);
+        setStep(s);
+        return;
+      }
+    }
+    setSaving(true);
+    try {
+      const response = await RepositoryAPI.createRepository(form);
+      if (onSubmit) await onSubmit(response);
+      const name = response?.repository?.name || form.name;
+      close();
+      navigate(`${repositoryPath(name)}?view=setup`);
+    } catch (error) {
+      showError(t('errors.failedToCreate', { message: error.message }));
+      setSaving(false);
+    }
+  };
+
+  const fieldError = (field) => errors[field] && (
+    <p className="mt-1 text-xs text-red-600" role="alert">{t(`validation.${errors[field]}`)}</p>
+  );
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title={t('create.title')}
-      size="lg"
-    >
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Repository Name */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            {t('create.nameLabel')} *
-          </label>
-          <input
-            type="text"
-            name="name"
-            required
-            value={formData.name}
-            onChange={handleChange}
-            placeholder={t('create.namePlaceholder')}
-            className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${errors.name ? 'border-red-500' : 'border-gray-300'
-              }`}
-          />
-          {errors.name ? (
-            <p className="mt-1 text-xs text-red-600">{errors.name}</p>
-          ) : (
-            <p className="mt-1 text-xs text-gray-500">
-              {t('create.nameHelperText')}
-            </p>
-          )}
-        </div>
-
-        {/* Package Type */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            {t('create.typeLabel')} *
-          </label>
-          
-          {/* Search Box */}
-          <div className="mb-3">
-            <input
-              type="text"
-              placeholder={t('create.searchPlaceholder')}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-            />
-          </div>
-
-          {/* Category Tabs - Wrapped grid, no scrollbar */}
-          {!searchQuery && (
-            <div className="mb-4">
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-                {repositoryCategories.map((category) => (
-                  <button
-                    key={category.name}
-                    type="button"
-                    onClick={() => setSelectedCategory(category.name)}
-                    className={`flex items-center justify-center space-x-1.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-                      selectedCategory === category.name
-                        ? "bg-blue-500 text-white shadow-md ring-2 ring-blue-300"
-                        : "bg-white text-gray-700 border border-gray-300 hover:border-blue-400 hover:bg-blue-50"
-                    }`}
-                  >
-                    <span className="text-lg">{category.icon}</span>
-                    <span className="truncate">{category.name}</span>
-                    <span className={`text-xs ${
-                      selectedCategory === category.name
-                        ? "text-blue-100"
-                        : "text-gray-500"
-                    }`}>
-                      ({category.types.length})
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Package Type Grid - Improved without scroll */}
-          <div className="border border-gray-200 rounded-lg p-4 bg-gray-50">
-            {searchQuery ? (
-              // Search Results
-              <>
-                <div className="mb-3 text-sm text-gray-600">
-                  {t('create.searchResults')} "{searchQuery}"
-                </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {allRepositoryTypes
-                    .filter((type) =>
-                      type.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      type.description?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      type.value.toLowerCase().includes(searchQuery.toLowerCase())
-                    )
-                    .map((type) => (
-                      <label
-                        key={type.value}
-                        className={`group relative flex items-center space-x-2.5 p-2.5 border rounded-lg cursor-pointer transition-all ${
-                          formData.type === type.value
-                            ? "border-blue-500 bg-blue-50 shadow-sm ring-2 ring-blue-200"
-                            : "border-gray-300 bg-white hover:border-blue-300 hover:shadow-sm"
-                        }`}
-                        title={type.description}
-                      >
-                        <input
-                          type="radio"
-                          name="type"
-                          value={type.value}
-                          checked={formData.type === type.value}
-                          onChange={handleChange}
-                          className="text-blue-600 focus:ring-blue-500"
-                        />
-                        <span className="text-xl flex-shrink-0">{type.icon}</span>
-                        <span className="text-sm font-medium text-gray-900 truncate">
-                          {type.label}
-                        </span>
-                        {/* Tooltip on hover */}
-                        {type.description && (
-                          <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-3 py-1.5 bg-gray-900 text-white text-xs rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10 shadow-lg">
-                            {type.description}
-                            <div className="absolute top-full left-1/2 transform -translate-x-1/2 -mt-1">
-                              <div className="border-4 border-transparent border-t-gray-900"></div>
-                            </div>
-                          </div>
-                        )}
-                      </label>
-                    ))}
-                </div>
-                {allRepositoryTypes.filter((type) =>
-                  type.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                  type.description?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                  type.value.toLowerCase().includes(searchQuery.toLowerCase())
-                ).length === 0 && (
-                  <div className="text-center py-8 text-gray-500">
-                    <p className="text-sm">{t('create.noResults')} "{searchQuery}"</p>
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="mt-2 text-sm text-blue-600 hover:text-blue-700 hover:underline"
-                    >
-                      {t('create.clearSearch')}
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : (
-              // Category View - Compact grid layout
-              <>
-                {repositoryCategories
-                  .filter((category) => category.name === selectedCategory)
-                  .map((category) => (
-                    <div key={category.name}>
-                      <div className="flex items-center space-x-2 mb-3 pb-2 border-b border-gray-300">
-                        <span className="text-xl">{category.icon}</span>
-                        <h3 className="text-sm font-semibold text-gray-700">
-                          {category.name}
-                        </h3>
-                        <span className="text-xs text-gray-500">
-                          ({category.types.length} types)
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2.5">
-                        {category.types.map((type) => (
-                          <label
-                            key={type.value}
-                            className={`group relative flex items-center space-x-2.5 p-2.5 border rounded-lg cursor-pointer transition-all ${
-                              formData.type === type.value
-                                ? "border-blue-500 bg-blue-50 shadow-sm ring-2 ring-blue-200"
-                                : "border-gray-300 bg-white hover:border-blue-300 hover:shadow-sm"
-                            }`}
-                            title={type.description}
-                          >
-                            <input
-                              type="radio"
-                              name="type"
-                              value={type.value}
-                              checked={formData.type === type.value}
-                              onChange={handleChange}
-                              className="text-blue-600 focus:ring-blue-500"
-                            />
-                            <span className="text-xl flex-shrink-0">{type.icon}</span>
-                            <span className="text-sm font-medium text-gray-900 truncate">
-                              {type.label}
-                            </span>
-                            {/* Tooltip on hover */}
-                            {type.description && (
-                              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-3 py-1.5 bg-gray-900 text-white text-xs rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10 shadow-lg">
-                                {type.description}
-                                <div className="absolute top-full left-1/2 transform -translate-x-1/2 -mt-1">
-                                  <div className="border-4 border-transparent border-t-gray-900"></div>
-                                </div>
-                              </div>
-                            )}
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-              </>
-            )}
-          </div>
-
-          {/* Selected Type Display */}
-          {formData.type && (
-            <div className="mt-2 flex items-center space-x-2 text-sm text-gray-600">
-              <span className="font-medium">{t('create.selectedType')}:</span>
-              <span className="inline-flex items-center space-x-1 px-2 py-1 bg-blue-100 text-blue-700 rounded-md">
-                <span>
-                  {allRepositoryTypes.find((t) => t.value === formData.type)?.icon}
-                </span>
-                <span className="font-medium">
-                  {allRepositoryTypes.find((t) => t.value === formData.type)?.label}
-                </span>
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Repository Type */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            {t('create.repositoryTypeLabel')} *
-          </label>
-          <div className="space-y-2">
-            {repoTypes.map((type) => (
-              <label
-                key={type.value}
-                className={`flex items-start space-x-3 p-4 border rounded-lg cursor-pointer transition ${formData.repositoryType === type.value
-                  ? "border-blue-500 bg-blue-50"
-                  : "border-gray-300 hover:border-gray-400"
-                  }`}
+    <Modal isOpen={isOpen} onClose={close} title={t('create.title')} size="lg">
+      <div className="space-y-6">
+        <ol className="flex items-center gap-2 text-sm" aria-label={t('create.wizard.progress')}>
+          {STEPS.map((s, index) => (
+            <li key={s} className="flex flex-1 items-center gap-2">
+              <span
+                className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                  index < stepIndex ? 'bg-blue-600 text-white'
+                    : index === stepIndex ? 'border-2 border-blue-600 text-blue-700'
+                      : 'border border-gray-300 text-gray-500'
+                }`}
+                aria-current={index === stepIndex ? 'step' : undefined}
               >
-                <input
-                  type="radio"
-                  name="repositoryType"
-                  value={type.value}
-                  checked={formData.repositoryType === type.value}
-                  onChange={handleChange}
-                  className="mt-1 text-blue-600 focus:ring-blue-500"
-                />
-                <div>
-                  <div className="font-medium text-gray-900">{type.label}</div>
-                  <div className="text-sm text-gray-500">
-                    {type.description}
+                {index < stepIndex ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : index + 1}
+              </span>
+              <span className={index === stepIndex ? 'font-medium text-gray-900' : 'text-gray-500'}>
+                {t(`create.wizard.steps.${s}`)}
+              </span>
+              {index < STEPS.length - 1 && <span className="h-px flex-1 bg-gray-200" aria-hidden="true" />}
+            </li>
+          ))}
+        </ol>
+
+        {step === 'format' && (
+          <section aria-labelledby="create-format-heading" className="space-y-4">
+            <h3 id="create-format-heading" className="text-base font-semibold text-gray-900">{t('create.wizard.formatHeading')}</h3>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('create.wizard.searchFormats')}
+                aria-label={t('create.wizard.searchFormats')}
+                className="w-full rounded-lg border border-gray-300 py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            {groups.length === 0 && (
+              <p className="text-sm text-gray-600">{t('create.wizard.noFormats', { query })}</p>
+            )}
+            <div role="radiogroup" aria-label={t('create.typeLabel')} className="space-y-4">
+              {groups.map(group => (
+                <div key={group.category}>
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    {t(`create.wizard.categories.${group.category}`, { defaultValue: group.category })}
+                  </h4>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {group.formats.map(format => {
+                      const selected = form.type === format.value;
+                      return (
+                        <button
+                          key={format.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => update('type', format.value)}
+                          className={`rounded-lg border p-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                            selected ? 'border-blue-600 bg-blue-50' : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
+                          }`}
+                        >
+                          <div className="text-sm font-medium text-gray-900">{format.label}</div>
+                          <div className="mt-0.5 text-xs text-gray-600">{format.description}</div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              </label>
-            ))}
-          </div>
-        </div>
-
-        {/* Remote URL (only for remote repositories) */}
-        {formData.repositoryType === "remote" && (
-          <div className="space-y-4 p-4 bg-gray-50 rounded-lg">
-            <h4 className="font-medium text-gray-900">
-              {t('create.remoteSettings')}
-            </h4>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                {t('create.remoteUrlLabel')} *
-              </label>
-              <input
-                type="url"
-                name="remoteUrl"
-                required={formData.repositoryType === "remote"}
-                value={formData.remoteUrl}
-                onChange={handleChange}
-                placeholder={t('create.remoteUrlPlaceholder')}
-                className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${errors.remoteUrl ? 'border-red-500' : 'border-gray-300'
-                  }`}
-              />
-              {errors.remoteUrl && (
-                <p className="mt-1 text-xs text-red-600">{errors.remoteUrl}</p>
-              )}
+              ))}
             </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  {t('create.usernameLabel')}
-                </label>
-                <input
-                  type="text"
-                  name="username"
-                  value={formData.username}
-                  onChange={handleChange}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  {t('create.passwordLabel')}
-                </label>
-                <input
-                  type="password"
-                  name="password"
-                  value={formData.password}
-                  onChange={handleChange}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
-            </div>
-          </div>
+            {fieldError('type')}
+          </section>
         )}
 
-        {/* Cloud Storage Settings (only for cloud repositories) */}
-        {formData.repositoryType === "cloud" && (
-          <div className="space-y-4 p-4 bg-sky-50 border border-sky-200 rounded-lg">
-            <div className="flex items-center space-x-2">
-              <h4 className="font-medium text-gray-900">
-                {t('create.cloudSettings')}
-              </h4>
-              <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-sky-100 text-sky-800">
-                ☁️ Cloud Provider
-              </span>
+        {step === 'storage' && (
+          <section aria-labelledby="create-storage-heading" className="space-y-5">
+            <h3 id="create-storage-heading" className="text-base font-semibold text-gray-900">{t('create.wizard.storageHeading')}</h3>
+            <div>
+              <label htmlFor="repo-name" className="mb-1 block text-sm font-medium text-gray-700">{t('create.nameLabel')}</label>
+              <input
+                id="repo-name"
+                type="text"
+                value={form.name}
+                onChange={(e) => update('name', e.target.value.toLowerCase())}
+                placeholder={t('create.wizard.namePlaceholder', { type: form.type || 'docker' })}
+                className={inputClass(errors.name)}
+                aria-invalid={Boolean(errors.name)}
+                autoFocus
+              />
+              <p className="mt-1 text-xs text-gray-500">{t('create.nameHelperText')}</p>
+              {fieldError('name')}
             </div>
 
-            {/* Cloud Provider Selection */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                {t('create.cloudProviderLabel')} *
+              <label htmlFor="repo-description" className="mb-1 block text-sm font-medium text-gray-700">
+                {t('create.descriptionLabel')} <span className="font-normal text-gray-500">{t('create.wizard.optional')}</span>
               </label>
-              <div className="grid grid-cols-2 gap-3">
-                {cloudProviders.map((provider) => (
+              <textarea
+                id="repo-description"
+                rows={2}
+                value={form.description}
+                onChange={(e) => update('description', e.target.value)}
+                className={inputClass(false)}
+              />
+            </div>
+
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium text-gray-700">{t('create.repositoryTypeLabel')}</legend>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {storageKindsFor(form.type).map(kind => (
                   <label
-                    key={provider.value}
-                    className={`flex items-center space-x-2 p-3 border rounded-lg cursor-pointer transition ${formData.cloudProvider === provider.value
-                      ? "border-sky-500 bg-sky-50"
-                      : "border-gray-300 hover:border-gray-400"
-                      }`}
+                    key={kind}
+                    className={`cursor-pointer rounded-lg border p-3 ${
+                      form.repositoryType === kind ? 'border-blue-600 bg-blue-50' : 'border-gray-200 hover:bg-gray-50'
+                    }`}
                   >
                     <input
                       type="radio"
-                      name="cloudProvider"
-                      value={provider.value}
-                      checked={formData.cloudProvider === provider.value}
-                      onChange={handleChange}
-                      className="text-sky-600 focus:ring-sky-500"
+                      name="repositoryType"
+                      value={kind}
+                      checked={form.repositoryType === kind}
+                      onChange={() => update('repositoryType', kind)}
+                      className="sr-only"
                     />
-                    <span className="text-lg">{provider.icon}</span>
-                    <div>
-                      <div className="text-sm font-medium text-gray-900">
-                        {provider.label}
-                      </div>
-                      <div className="text-xs text-gray-500">
-                        {provider.description}
-                      </div>
-                    </div>
+                    <div className="text-sm font-medium text-gray-900">{t(`types.${kind}`)}</div>
+                    <div className="mt-0.5 text-xs text-gray-600">{t(`create.repositoryTypes.${kind}Description`)}</div>
                   </label>
                 ))}
               </div>
-            </div>
+              {fieldError('repositoryType')}
+            </fieldset>
 
-            {/* S3 / S3-Compatible Configuration */}
-            {(formData.cloudProvider === "s3" ||
-              formData.cloudProvider === "s3-compatible") && (
-                <div className="space-y-4 p-4 bg-white border border-gray-200 rounded-lg">
-                  <h5 className="font-medium text-gray-900">
-                    {formData.cloudProvider === "s3"
-                      ? "Amazon S3"
-                      : "S3-Compatible Storage"}{" "}
-                    Configuration
-                  </h5>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        {t('create.cloudConfig.accessKeyIdLabel')} *
-                      </label>
-                      <input
-                        type="text"
-                        name="accessKeyId"
-                        required={
-                          formData.repositoryType === "cloud" &&
-                          (formData.cloudProvider === "s3" ||
-                            formData.cloudProvider === "s3-compatible")
-                        }
-                        value={formData.accessKeyId}
-                        onChange={handleChange}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        {t('create.cloudConfig.secretAccessKeyLabel')} *
-                      </label>
-                      <input
-                        type="password"
-                        name="secretAccessKey"
-                        required={
-                          formData.repositoryType === "cloud" &&
-                          (formData.cloudProvider === "s3" ||
-                            formData.cloudProvider === "s3-compatible")
-                        }
-                        value={formData.secretAccessKey}
-                        onChange={handleChange}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        {t('create.cloudConfig.bucketNameLabel')} *
-                      </label>
-                      <input
-                        type="text"
-                        name="bucketName"
-                        required={
-                          formData.repositoryType === "cloud" &&
-                          (formData.cloudProvider === "s3" ||
-                            formData.cloudProvider === "s3-compatible")
-                        }
-                        value={formData.bucketName}
-                        onChange={handleChange}
-                        placeholder={t('create.cloudConfig.bucketNamePlaceholder')}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        {t('create.cloudConfig.regionLabel')}
-                        {" "}
-                        {formData.cloudProvider === "s3" ? "*" : "(optional)"}
-                      </label>
-                      <input
-                        type="text"
-                        name="region"
-                        required={
-                          formData.repositoryType === "cloud" &&
-                          formData.cloudProvider === "s3"
-                        }
-                        value={formData.region}
-                        onChange={handleChange}
-                        placeholder={
-                          formData.cloudProvider === "s3"
-                            ? t('create.cloudConfig.regionPlaceholder')
-                            : t('create.cloudConfig.regionPlaceholder') + " (optional)"
-                        }
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                      />
-                    </div>
-                  </div>
-
-                  {formData.cloudProvider === "s3-compatible" && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        {t('create.cloudConfig.endpointLabel')} *
-                      </label>
-                      <input
-                        type="url"
-                        name="endpoint"
-                        required={
-                          formData.repositoryType === "cloud" &&
-                          formData.cloudProvider === "s3-compatible"
-                        }
-                        value={formData.endpoint}
-                        onChange={handleChange}
-                        placeholder={t('create.cloudConfig.endpointPlaceholder')}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-            {/* GitHub Packages Configuration */}
-            {formData.cloudProvider === "github" && (
-              <div className="space-y-4 p-4 bg-white border border-gray-200 rounded-lg">
-                <h5 className="font-medium text-gray-900">
-                  GitHub Packages Configuration
-                </h5>
-
+            {form.repositoryType === 'remote' && (
+              <div className="space-y-3 rounded-lg border border-gray-200 p-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    {t('create.cloudConfig.githubTokenLabel')} *
-                  </label>
+                  <label htmlFor="repo-remote-url" className="mb-1 block text-sm font-medium text-gray-700">{t('create.remoteUrlLabel')}</label>
                   <input
-                    type="password"
-                    name="githubToken"
-                    required={
-                      formData.repositoryType === "cloud" &&
-                      formData.cloudProvider === "github"
-                    }
-                    value={formData.githubToken}
-                    onChange={handleChange}
-                    placeholder={t('create.cloudConfig.githubTokenPlaceholder')}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
+                    id="repo-remote-url"
+                    type="url"
+                    value={form.remoteUrl}
+                    onChange={(e) => update('remoteUrl', e.target.value)}
+                    placeholder={suggestedRemoteURL(form.type) || t('create.remoteUrlPlaceholder')}
+                    aria-describedby="repo-remote-url-hint"
+                    className={inputClass(errors.remoteUrl)}
+                    aria-invalid={Boolean(errors.remoteUrl)}
                   />
-                  <p className="mt-1 text-xs text-gray-500">
-                    {t('create.cloudConfig.githubTokenHelp')}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      {t('create.cloudConfig.githubOrgLabel')} *
-                    </label>
-                    <input
-                      type="text"
-                      name="githubOrg"
-                      required={
-                        formData.repositoryType === "cloud" &&
-                        formData.cloudProvider === "github"
-                      }
-                      value={formData.githubOrg}
-                      onChange={handleChange}
-                      placeholder={t('create.cloudConfig.githubOrgPlaceholder')}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      {t('create.cloudConfig.githubRepoLabel')}
-                    </label>
-                    <input
-                      type="text"
-                      name="githubRepo"
-                      value={formData.githubRepo}
-                      onChange={handleChange}
-                      placeholder={t('create.cloudConfig.githubRepoPlaceholder')}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                    />
-                  </div>
+                  {fieldError('remoteUrl')}
+                  <p id="repo-remote-url-hint" className="mt-1 text-xs text-gray-500">{t('create.remoteUrlHint')}</p>
                 </div>
               </div>
             )}
 
-            {/* AWS ECR Configuration */}
-            {formData.cloudProvider === "aws-ecr" && (
-              <div className="space-y-4 p-4 bg-white border border-gray-200 rounded-lg">
-                <h5 className="font-medium text-gray-900">
-                  AWS ECR Configuration
-                </h5>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      {t('create.cloudConfig.accessKeyIdLabel')} *
-                    </label>
-                    <input
-                      type="text"
-                      name="accessKeyId"
-                      required={
-                        formData.repositoryType === "cloud" &&
-                        formData.cloudProvider === "aws-ecr"
-                      }
-                      value={formData.accessKeyId}
-                      onChange={handleChange}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      {t('create.cloudConfig.secretAccessKeyLabel')} *
-                    </label>
-                    <input
-                      type="password"
-                      name="secretAccessKey"
-                      required={
-                        formData.repositoryType === "cloud" &&
-                        formData.cloudProvider === "aws-ecr"
-                      }
-                      value={formData.secretAccessKey}
-                      onChange={handleChange}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                    />
-                  </div>
-                </div>
-
+            {form.repositoryType === 'cloud' && (
+              <div className="space-y-3 rounded-lg border border-gray-200 p-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    {t('create.cloudConfig.regionLabel')} *
-                  </label>
-                  <input
-                    type="text"
-                    name="region"
-                    required={
-                      formData.repositoryType === "cloud" &&
-                      formData.cloudProvider === "aws-ecr"
-                    }
-                    value={formData.region}
-                    onChange={handleChange}
-                    placeholder={t('create.cloudConfig.regionPlaceholder')}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-transparent"
-                  />
+                  <label htmlFor="repo-cloud-provider" className="mb-1 block text-sm font-medium text-gray-700">{t('create.cloudProviderLabel')}</label>
+                  <select
+                    id="repo-cloud-provider"
+                    value={form.cloudProvider}
+                    onChange={(e) => update('cloudProvider', e.target.value)}
+                    className={inputClass(errors.cloudProvider)}
+                  >
+                    {Object.keys(CLOUD_PROVIDERS).map(provider => (
+                      <option key={provider} value={provider}>{t(PROVIDER_LABELS[provider])}</option>
+                    ))}
+                  </select>
+                  {fieldError('cloudProvider')}
                 </div>
-              </div>
-            )}
-
-            {/* Other cloud providers can be added here with similar patterns */}
-            {(formData.cloudProvider === "azure" ||
-              formData.cloudProvider === "gcp") && (
-                <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-                  <p className="text-sm text-yellow-800">
-                    {t('create.cloudConfig.comingSoon', { 
-                      provider: cloudProviders.find(
-                        (p) => p.value === formData.cloudProvider
-                      )?.label 
-                    })}
-                  </p>
-                </div>
-              )}
-          </div>
-        )}
-
-        {/* Description */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            {t('create.descriptionLabel')}
-          </label>
-          <textarea
-            name="description"
-            value={formData.description}
-            onChange={handleChange}
-            rows={3}
-            placeholder={t('create.descriptionPlaceholder')}
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          />
-        </div>
-
-        {/* Encryption Settings - Enterprise Mode */}
-        {formData.repositoryType === "local" && (
-          <div className="space-y-3 p-4 bg-blue-50 border-l-4 border-blue-400 rounded-lg">
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0">
-                <svg className="w-5 h-5 text-blue-600 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between mb-2">
-                  <h4 className="font-semibold text-gray-900 text-sm">{t('create.encryption.title')}</h4>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">
-                    <svg className="w-3 h-3 mr-1" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    {t('create.encryption.enforced')}
-                  </span>
-                </div>
-                <p className="text-sm text-blue-900 mb-3">
-                  {t('create.encryption.description')}
-                </p>
-                <div className="bg-white bg-opacity-60 rounded-lg p-3 space-y-2">
-                  <div className="flex items-center text-xs">
-                    <svg className="w-4 h-4 text-green-600 mr-2 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    <span className="text-gray-700" dangerouslySetInnerHTML={{ __html: t('create.encryption.algorithm') }} />
-                  </div>
-                  <div className="flex items-center text-xs">
-                    <svg className="w-4 h-4 text-green-600 mr-2 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    <span className="text-gray-700" dangerouslySetInnerHTML={{ __html: t('create.encryption.keyManagement') }} />
-                  </div>
-                  <div className="flex items-center text-xs">
-                    <svg className="w-4 h-4 text-green-600 mr-2 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    <span className="text-gray-700" dangerouslySetInnerHTML={{ __html: t('create.encryption.protection') }} />
-                  </div>
-                  <div className="flex items-center text-xs">
-                    <svg className="w-4 h-4 text-green-600 mr-2 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    <span className="text-gray-700" dangerouslySetInnerHTML={{ __html: t('create.encryption.audit') }} />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Options */}
-        <div className="space-y-3">
-          <label className="flex items-center space-x-2">
-            <input
-              type="checkbox"
-              name="publicAccess"
-              checked={formData.publicAccess}
-              onChange={handleChange}
-              className="rounded text-blue-600 focus:ring-blue-500"
-            />
-            <span className="text-sm text-gray-700">
-              {t('create.publicAccessLabel')}
-            </span>
-          </label>
-
-          <label className="flex items-center space-x-2">
-            <input
-              type="checkbox"
-              name="enableIndexing"
-              checked={formData.enableIndexing}
-              onChange={handleChange}
-              className="rounded text-blue-600 focus:ring-blue-500"
-            />
-            <span className="text-sm text-gray-700">
-              {t('create.indexingLabel')}
-            </span>
-          </label>
-        </div>
-
-        {/* Info Box */}
-        <div className="flex items-start space-x-2 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-          <Info className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
-          <div className="text-sm text-blue-900">
-            <p className="font-medium mb-1">{t('create.infoBox.title')}</p>
-            <ul className="list-disc list-inside space-y-1 text-blue-800">
-              <li>{t('create.infoBox.defaultQuota')}</li>
-              <li>{t('create.infoBox.cleanupPolicies')}</li>
-              <li>{t('create.infoBox.retentionPeriod')}</li>
-              <li dangerouslySetInnerHTML={{ __html: t('create.infoBox.encryption') }} />
-              {formData.repositoryType === "cloud" && (
-                <li>
-                  {t('create.infoBox.cloudStorage', {
-                    provider: cloudProviders.find(
-                      (p) => p.value === formData.cloudProvider
-                    )?.label
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(CLOUD_FIELDS[form.cloudProvider] || []).map(field => {
+                    const required = CLOUD_PROVIDERS[form.cloudProvider]?.required.includes(field);
+                    return (
+                      <div key={field}>
+                        <label htmlFor={`repo-${field}`} className="mb-1 block text-sm font-medium text-gray-700">
+                          {t(FIELD_LABELS[field])}
+                          {!required && <span className="ml-1 font-normal text-gray-500">{t('create.wizard.optional')}</span>}
+                        </label>
+                        <input
+                          id={`repo-${field}`}
+                          type={SECRET_FIELDS.includes(field) ? 'password' : 'text'}
+                          autoComplete="off"
+                          value={form[field]}
+                          onChange={(e) => update(field, e.target.value)}
+                          placeholder={FIELD_PLACEHOLDERS[field] ? t(FIELD_PLACEHOLDERS[field]) : undefined}
+                          className={inputClass(errors[field])}
+                          aria-invalid={Boolean(errors[field])}
+                        />
+                        {field === 'githubToken' && <p className="mt-1 text-xs text-gray-500">{t('create.cloudConfig.githubTokenHelp')}</p>}
+                        {fieldError(field)}
+                      </div>
+                    );
                   })}
-                  {formData.bucketName && ` (${formData.bucketName})`}
-                  {formData.githubOrg && ` (${formData.githubOrg})`}
-                </li>
-              )}
-            </ul>
-          </div>
-        </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
-        {/* Actions */}
-        <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200">
+        {step === 'review' && (
+          <section aria-labelledby="create-review-heading" className="space-y-5">
+            <h3 id="create-review-heading" className="text-base font-semibold text-gray-900">{t('create.wizard.reviewHeading')}</h3>
+            <dl className="grid gap-x-6 gap-y-3 rounded-lg border border-gray-200 p-4 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-gray-500">{t('create.nameLabel')}</dt>
+                <dd className="font-medium text-gray-900">{form.name}</dd>
+              </div>
+              <div>
+                <dt className="text-gray-500">{t('create.typeLabel')}</dt>
+                <dd className="font-medium text-gray-900">{selectedFormat?.label || form.type}</dd>
+              </div>
+              <div>
+                <dt className="text-gray-500">{t('create.repositoryTypeLabel')}</dt>
+                <dd className="font-medium text-gray-900">
+                  {t(`types.${form.repositoryType}`)}
+                  {form.repositoryType === 'remote' && <span className="block break-all font-normal text-gray-600">{form.remoteUrl}</span>}
+                  {form.repositoryType === 'cloud' && <span className="block font-normal text-gray-600">{t(PROVIDER_LABELS[form.cloudProvider])}</span>}
+                </dd>
+              </div>
+              {form.description && (
+                <div>
+                  <dt className="text-gray-500">{t('create.descriptionLabel')}</dt>
+                  <dd className="text-gray-900">{form.description}</dd>
+                </div>
+              )}
+            </dl>
+
+            <div className="rounded-lg border border-green-200 bg-green-50 p-4">
+              <h4 className="flex items-center gap-2 text-sm font-semibold text-green-900">
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                {t('create.wizard.securityHeading')}
+              </h4>
+              <ul className="mt-2 list-disc space-y-1 pl-6 text-sm text-green-900">
+                <li>{t('create.wizard.securityScan')}</li>
+                <li>{t('create.wizard.securityGate')}</li>
+                <li>{t('create.wizard.securityAudit')}</li>
+              </ul>
+            </div>
+
+            <fieldset className="space-y-3">
+              <legend className="mb-1 text-sm font-medium text-gray-700">{t('create.wizard.options')}</legend>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={form.enableIndexing}
+                  onChange={(e) => update('enableIndexing', e.target.checked)}
+                  className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span className="text-sm text-gray-700">{t('create.indexingLabel')}</span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={form.publicAccess}
+                  onChange={(e) => update('publicAccess', e.target.checked)}
+                  className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span className="text-sm text-gray-700">
+                  {t('create.publicAccessLabel')}
+                  {form.publicAccess && (
+                    <span className="mt-1 block text-xs font-medium text-amber-700">{t('create.wizard.publicWarning')}</span>
+                  )}
+                </span>
+              </label>
+            </fieldset>
+          </section>
+        )}
+
+        <div className="flex items-center justify-between border-t border-gray-200 pt-4">
           <button
             type="button"
-            onClick={onClose}
-            disabled={loading}
-            className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition disabled:opacity-50 disabled:cursor-not-allowed"
+            onClick={close}
+            disabled={saving}
+            className="rounded-lg px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50"
           >
             {t('create.cancelButton')}
           </button>
-          <button
-            type="submit"
-            disabled={loading}
-            className="px-4 py-2 text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition flex items-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Database className="w-4 h-4" />
-            <span>{loading ? t('create.creating') : t('create.createButton')}</span>
-          </button>
+          <div className="flex gap-2">
+            {stepIndex > 0 && (
+              <button
+                type="button"
+                onClick={goBack}
+                disabled={saving}
+                className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                {t('create.wizard.back')}
+              </button>
+            )}
+            {step !== 'review' ? (
+              <button
+                type="button"
+                onClick={goNext}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+              >
+                {t('create.wizard.next')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCreate}
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Database className="h-4 w-4" aria-hidden="true" />
+                {saving ? t('create.creating') : t('create.createButton')}
+              </button>
+            )}
+          </div>
         </div>
-      </form>
+      </div>
     </Modal>
   );
 };

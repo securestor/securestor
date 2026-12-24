@@ -1,13 +1,19 @@
 package handlers
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repoaccess"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
+	"github.com/securestor/securestor/internal/validation"
 )
 
 // ArtifactHandler handles artifact-related endpoints using Gin framework
@@ -25,69 +31,6 @@ func NewArtifactHandler(
 		artifactService: artifactService,
 		scanService:     scanService,
 	}
-}
-
-// ListArtifacts handles GET /artifacts
-// @Summary List artifacts
-// @Tags Artifacts
-// @Produce json
-// @Param limit query int false "Limit"
-// @Param offset query int false "Offset"
-// @Param search query string false "Search term"
-// @Param type query string false "Artifact type"
-// @Param repository_id query string false "Repository ID"
-// @Success 200 {object} map[string]interface{}
-// @Failure 500 {object} map[string]string
-// @Router /gin/artifacts [get]
-func (h *ArtifactHandler) ListArtifacts(c *gin.Context) {
-	// Get tenant ID from context
-	tenantIDVal, exists := c.Get("tenant_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "No tenant context found"})
-		return
-	}
-	tenantID, ok := tenantIDVal.(uuid.UUID)
-	if !ok {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid tenant context"})
-		return
-	}
-
-	// Parse query parameters
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
-	search := c.Query("search")
-	artifactType := c.Query("type")
-	repositoryID := c.Query("repository_id")
-
-	filter := &models.ArtifactFilter{
-		Search: search,
-		Limit:  limit,
-		Offset: offset,
-	}
-
-	if artifactType != "" {
-		filter.Types = []string{artifactType}
-	}
-
-	if repositoryID != "" {
-		if repoUUID, err := uuid.Parse(repositoryID); err == nil {
-			filter.RepositoryID = &repoUUID
-		}
-	}
-
-	// List artifacts for the tenant
-	artifacts, total, err := h.artifactService.ListByTenant(tenantID, filter)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list artifacts: " + err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"artifacts": artifacts,
-		"total":     total,
-		"limit":     limit,
-		"offset":    offset,
-	})
 }
 
 // GetArtifact handles GET /artifacts/:id
@@ -173,6 +116,18 @@ func (h *ArtifactHandler) CreateArtifact(c *gin.Context) {
 		return
 	}
 
+	version := req.Version
+	if version == "" {
+		version = "-" // optional here
+	}
+	if err := validation.ArtifactFields(req.Name, version, "", req.Tags); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid artifact: " + err.Error()})
+		return
+	}
+	if !repoaccess.Require(c, req.RepositoryID, repoaccess.Write) {
+		return
+	}
+
 	// Create artifact
 	artifact := &models.Artifact{
 		Name:         req.Name,
@@ -183,8 +138,17 @@ func (h *ArtifactHandler) CreateArtifact(c *gin.Context) {
 		Tags:         req.Tags,
 	}
 
-	if err := h.artifactService.Create(artifact); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create artifact: " + err.Error()})
+	// Metadata only: it must never replace an artifact that has content
+	if err := h.artifactService.CreateNew(artifact); err != nil {
+		switch {
+		case errors.Is(err, repository.ErrArtifactExists):
+			c.JSON(http.StatusConflict, gin.H{"error": "An artifact with this name and version already exists"})
+			return
+		case errors.Is(err, repository.ErrRepositoryNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "Repository not found"})
+			return
+		}
+		respondInternal(c, err, "Failed to create artifact")
 		return
 	}
 
@@ -234,7 +198,11 @@ func (h *ArtifactHandler) DeleteArtifact(c *gin.Context) {
 
 	// Delete artifact
 	if err := h.artifactService.Delete(artifactID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete artifact: " + err.Error()})
+		if errors.Is(err, repository.ErrUnderLegalHold) {
+			c.JSON(http.StatusConflict, gin.H{"error": "Artifact is under an active legal hold"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete artifact"})
 		return
 	}
 
@@ -292,10 +260,14 @@ func (h *ArtifactHandler) SearchArtifacts(c *gin.Context) {
 		filter.Limit = 50
 	}
 
+	if !excludeHiddenRepositories(c, filter) {
+		return
+	}
+
 	// Search artifacts
 	artifacts, total, err := h.artifactService.ListByTenant(tenantID, filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to search artifacts: " + err.Error()})
+		respondInternal(c, err, "Failed to search artifacts")
 		return
 	}
 
@@ -362,6 +334,17 @@ func (h *ArtifactHandler) ScanArtifact(c *gin.Context) {
 		scanReq.Priority = "normal"
 	}
 
+	// Check if scan is already in progress
+	if existingScan, err := h.scanService.GetActiveScan(artifactID); err == nil && existingScan != nil {
+		c.JSON(http.StatusConflict, gin.H{
+			"message":    "Scan already in progress",
+			"scan_id":    existingScan.ID,
+			"status":     existingScan.Status,
+			"started_at": existingScan.StartedAt,
+		})
+		return
+	}
+
 	// Initiate scan using SecurityScan model
 	scan := &models.SecurityScan{
 		ArtifactID:        artifactID,
@@ -373,10 +356,19 @@ func (h *ArtifactHandler) ScanArtifact(c *gin.Context) {
 		MalwareScan:       scanReq.ScanType == "full" || scanReq.ScanType == "malware",
 		LicenseScan:       scanReq.ScanType == "full" || scanReq.ScanType == "license",
 		DependencyScan:    scanReq.ScanType == "full" || scanReq.ScanType == "dependency",
+		StartedAt:         time.Now(),
 	}
 
 	if err := h.scanService.CreateScan(scan); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to initiate scan: " + err.Error()})
+		respondInternal(c, err, "Failed to initiate scan")
+		return
+	}
+
+	slog.DebugContext(c.Request.Context(), "scan created", "scan_id", scan.ID)
+
+	// Queue the scan for the worker pool
+	if err := h.scanService.Submit(c.Request.Context(), artifact, scan); err != nil {
+		respondScanSubmitError(c, err)
 		return
 	}
 
@@ -432,7 +424,7 @@ func (h *ArtifactHandler) GetScanResults(c *gin.Context) {
 	// Get scan results
 	scans, _, err := h.scanService.GetScanHistory(artifactID, 1, 0)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get scan results: " + err.Error()})
+		respondInternal(c, err, "Failed to get scan results")
 		return
 	}
 
@@ -506,7 +498,7 @@ func (h *ArtifactHandler) GetScanHistory(c *gin.Context) {
 
 	scans, total, err := h.scanService.GetScanHistory(artifactID, limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get scan history: " + err.Error()})
+		respondInternal(c, err, "Failed to get scan history")
 		return
 	}
 
@@ -537,6 +529,8 @@ func (h *ArtifactHandler) GetAvailableScanners(c *gin.Context) {
 func (h *ArtifactHandler) RegisterRoutes(router *gin.RouterGroup) {
 	// List and create artifacts
 	router.GET("/artifacts", h.ListArtifacts)
+	router.GET("/artifacts/summary", h.ArtifactSummary)
+	router.GET("/artifacts/export", h.ExportArtifacts)
 	router.POST("/artifacts", h.CreateArtifact)
 
 	// Search artifacts
@@ -553,4 +547,18 @@ func (h *ArtifactHandler) RegisterRoutes(router *gin.RouterGroup) {
 	router.POST("/artifacts/:id/scan", h.ScanArtifact)
 	router.GET("/artifacts/:id/scan/results", h.GetScanResults)
 	router.GET("/artifacts/:id/scan/history", h.GetScanHistory)
+}
+
+// excludeHiddenRepositories leaves the repositories the caller may not see
+// out of an artifact listing; it answers the request on error.
+func excludeHiddenRepositories(c *gin.Context, filter *models.ArtifactFilter) bool {
+	hidden, err := repoaccess.HiddenFor(c)
+	if err != nil {
+		respondInternal(c, err, "")
+		return false
+	}
+	for id := range hidden {
+		filter.ExcludeRepositories = append(filter.ExcludeRepositories, id)
+	}
+	return true
 }

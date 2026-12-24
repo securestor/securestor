@@ -134,7 +134,7 @@ type SearchPropertiesRequest struct {
 	IsSensitive   *bool      `json:"is_sensitive,omitempty"`
 	IsSystem      *bool      `json:"is_system,omitempty"`
 	IsMultiValue  *bool      `json:"is_multi_value,omitempty"`
-	Tags          []string   `json:"tags,omitempty"`
+	Tags          []string   `json:"tags,omitempty"`      // Has all of these
 	FullText      *string    `json:"full_text,omitempty"` // Full-text search
 	RepositoryID  *string    `json:"repository_id,omitempty"`
 	ArtifactID    *string    `json:"artifact_id,omitempty"`

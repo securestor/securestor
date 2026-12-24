@@ -8,24 +8,27 @@ import (
 )
 
 type Artifact struct {
-	ID                  uuid.UUID              `json:"id"`
-	TenantID            uuid.UUID              `json:"tenant_id"`
-	Name                string                 `json:"name"`
-	Version             string                 `json:"version"`
-	Type                string                 `json:"type"`
-	RepositoryID        uuid.UUID              `json:"repository_id"`
-	Repository          string                 `json:"repository"`
-	Size                int64                  `json:"size"`
-	SizeFormatted       string                 `json:"size_formatted"`
-	Checksum            string                 `json:"checksum"`
-	UploadedBy          *string                `json:"uploaded_by,omitempty"`
-	UploadedAt          time.Time              `json:"uploaded_at"`
-	Downloads           int                    `json:"downloads"`
-	License             *string                `json:"license,omitempty"`
-	Metadata            map[string]interface{} `json:"metadata"`
-	Tags                []string               `json:"tags"`
-	Compliance          *ComplianceAudit       `json:"compliance,omitempty"`
-	Vulnerabilities     *Vulnerability         `json:"vulnerabilities,omitempty"`
+	ID              uuid.UUID              `json:"id"`
+	TenantID        uuid.UUID              `json:"tenant_id"`
+	Name            string                 `json:"name"`
+	Version         string                 `json:"version"`
+	Type            string                 `json:"type"`
+	RepositoryID    uuid.UUID              `json:"repository_id"`
+	Repository      string                 `json:"repository"`
+	Size            int64                  `json:"size"`
+	SizeFormatted   string                 `json:"size_formatted"`
+	Checksum        string                 `json:"checksum"`
+	UploadedBy      *string                `json:"uploaded_by,omitempty"`
+	UploadedAt      time.Time              `json:"uploaded_at"`
+	Downloads       int                    `json:"downloads"`
+	License         *string                `json:"license,omitempty"`
+	Metadata        map[string]interface{} `json:"metadata"`
+	Tags            []string               `json:"tags"`
+	Compliance      *ComplianceAudit       `json:"compliance,omitempty"`
+	Vulnerabilities *Vulnerability         `json:"vulnerabilities,omitempty"` // latest finished scan; nil when never scanned
+	// LegalHold is "active" or "pending" when an open legal hold covers the
+	// artifact (tenant-, repository- or artifact-scoped), empty otherwise.
+	LegalHold           string                 `json:"legal_hold,omitempty"`
 	Indexing            *ArtifactIndexing      `json:"indexing,omitempty"`
 	Encrypted           bool                   `json:"encrypted"`
 	EncryptionVersion   int                    `json:"encryption_version,omitempty"`
@@ -34,13 +37,10 @@ type Artifact struct {
 	EncryptionMetadata  map[string]interface{} `json:"encryption_metadata,omitempty"`
 
 	// Integrity and signing fields
-	SHA256Hash          string     `json:"sha256_hash,omitempty"`
-	SHA512Hash          string     `json:"sha512_hash,omitempty"`
-	HashAlgorithm       string     `json:"hash_algorithm,omitempty"`
-	SignatureRequired   bool       `json:"signature_required"`
-	SignatureVerified   bool       `json:"signature_verified"`
-	SignatureVerifiedAt *time.Time `json:"signature_verified_at,omitempty"`
-	SignatureCount      int        `json:"signature_count,omitempty"`
+	SHA256Hash     string `json:"sha256_hash,omitempty"`
+	SHA512Hash     string `json:"sha512_hash,omitempty"`
+	HashAlgorithm  string `json:"hash_algorithm,omitempty"`
+	SignatureCount int    `json:"signature_count,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -72,6 +72,9 @@ type Vulnerability struct {
 	Medium     int       `json:"medium"`
 	Low        int       `json:"low"`
 	Total      int       `json:"total"`
+	Malware    int       `json:"malware"`     // malware detections in the latest scan
+	ScanID     uuid.UUID `json:"scan_id"`     // the latest finished scan
+	ScanStatus string    `json:"scan_status"` // completed or failed; a failed scan's counts mean nothing
 	ScannedAt  time.Time `json:"scanned_at"`
 	LastScan   string    `json:"last_scan"`
 }
@@ -103,22 +106,29 @@ type Repository struct {
 }
 
 type ArtifactFilter struct {
-	Search           string     `json:"search"`
-	Types            []string   `json:"types"`
-	Repositories     []string   `json:"repositories"`
-	RepositoryID     *uuid.UUID `json:"repository_id"`
-	ComplianceStatus []string   `json:"compliance_status"`
-	Vulnerabilities  string     `json:"vulnerabilities"`
-	DateRange        string     `json:"date_range"`
-	Tags             []string   `json:"tags"`
-	SortBy           string     `json:"sort_by"`
-	SortOrder        string     `json:"sort_order"`
-	CreatedAfter     *time.Time `json:"created_after"`
-	CreatedBefore    *time.Time `json:"created_before"`
-	MinSize          *int64     `json:"min_size"`
-	MaxSize          *int64     `json:"max_size"`
-	Limit            int        `json:"limit"`
-	Offset           int        `json:"offset"`
+	Search       string     `json:"search"`
+	Types        []string   `json:"types"`
+	Repositories []string   `json:"repositories"`
+	RepositoryID *uuid.UUID `json:"repository_id"`
+	// ExcludeRepositories leaves out artifacts of these repositories (set by
+	// the server from per-repository permissions, never from the request).
+	ExcludeRepositories []uuid.UUID `json:"-"`
+	ComplianceStatus    []string    `json:"compliance_status"` // latest audit status; "pending" means never audited
+	// Vulnerabilities filters on the latest finished scan: critical, high
+	// (critical or high), any (also "has_vulnerabilities"), none (scanned,
+	// no findings), malware, failed (latest scan failed) or unscanned.
+	Vulnerabilities string     `json:"vulnerabilities"`
+	LegalHold       *bool      `json:"legal_hold"` // true: under an open hold; false: not
+	DateRange       string     `json:"date_range"`
+	Tags            []string   `json:"tags"`
+	SortBy          string     `json:"sort_by"`
+	SortOrder       string     `json:"sort_order"`
+	CreatedAfter    *time.Time `json:"created_after"`
+	CreatedBefore   *time.Time `json:"created_before"`
+	MinSize         *int64     `json:"min_size"`
+	MaxSize         *int64     `json:"max_size"`
+	Limit           int        `json:"limit"`
+	Offset          int        `json:"offset"`
 }
 
 type DeployArtifactRequest struct {

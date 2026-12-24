@@ -13,10 +13,13 @@ import realtimeService from '../services/realtimeService';
 export const useRealtime = (events, callback, options = {}) => {
   const { enabled = true, autoConnect = true } = options;
   const callbackRef = useRef(callback);
-  const [connectionStatus, setConnectionStatus] = useState({
-    isConnected: false,
-    type: 'none'
-  });
+  const [connectionStatus, setConnectionStatus] = useState(() => ({
+    isConnected: realtimeService.isConnected,
+    type: realtimeService.isConnected ? 'websocket' : 'none'
+  }));
+  // Callers pass a new array literal on every render; subscribe again only
+  // when the event names change, not on every render.
+  const eventKey = Array.isArray(events) ? events.join('|') : String(events);
 
   // Update callback ref when it changes
   useEffect(() => {
@@ -26,7 +29,7 @@ export const useRealtime = (events, callback, options = {}) => {
   useEffect(() => {
     if (!enabled) return;
 
-    const eventList = Array.isArray(events) ? events : [events];
+    const eventList = eventKey.split('|');
     const unsubscribeFns = [];
 
     // Subscribe to connection status
@@ -57,7 +60,7 @@ export const useRealtime = (events, callback, options = {}) => {
     return () => {
       unsubscribeFns.forEach(fn => fn());
     };
-  }, [events, enabled, autoConnect]);
+  }, [eventKey, enabled, autoConnect]);
 
   return connectionStatus;
 };
@@ -125,14 +128,12 @@ export const useUserUpdates = (callback, options = {}) => {
 };
 
 /**
- * Hook for notification updates
+ * Hook for notification updates: the server sends a "notification" message
+ * when the inboxes of the tenant change; it carries no content, so the
+ * callback should fetch the user's own count.
  */
 export const useNotificationUpdates = (callback, options = {}) => {
-  return useRealtime([
-    'notification.new',
-    'notification.read',
-    'notification.deleted'
-  ], callback, options);
+  return useRealtime(['notification'], callback, options);
 };
 
 /**

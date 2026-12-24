@@ -30,14 +30,15 @@ export const useTenant = () => {
  * Caches tenant data in memory for performance
  */
 export const TenantProvider = ({ children }) => {
-  const { user, token } = useAuth();
+  const { user } = useAuth();
+  const signedIn = !!user;
   
   // Tenant state
   const [tenant, setTenant] = useState(null);
   const [tenantSlug, setTenantSlug] = useState(null);
   const [tenantId, setTenantId] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState('');
   
   // Tenant info from subdomain
   const [tenantInfo, setTenantInfo] = useState(getTenantInfo());
@@ -47,16 +48,12 @@ export const TenantProvider = ({ children }) => {
    * Caches result in state to avoid repeated API calls
    */
   const fetchTenantData = useCallback(async (slug) => {
-    if (!slug || !token) return null;
+    if (!slug || !signedIn) return null;
 
     try {
       
       // Call backend API to validate/resolve tenant by slug
-      const response = await api.get(`/tenants/validate/${slug}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
-      });
+      const response = await api.get(`/tenants/validate/${slug}`);
 
       // The validate endpoint returns: { exists, slug, tenant_id, tenant_name }
       // Transform it to match expected format
@@ -74,7 +71,7 @@ export const TenantProvider = ({ children }) => {
       console.error('[Tenant] Failed to fetch tenant data:', err);
       throw err;
     }
-  }, [token]);
+  }, [signedIn]);
 
   /**
    * Initialize tenant from subdomain
@@ -84,7 +81,7 @@ export const TenantProvider = ({ children }) => {
     const initializeTenant = async () => {
       try {
         setLoading(true);
-        setError(null);
+        setError('');
 
         // Get current tenant slug from subdomain
         const currentSlug = getCurrentTenant();
@@ -100,7 +97,7 @@ export const TenantProvider = ({ children }) => {
         }
 
         // If user is authenticated, fetch full tenant data
-        if (token) {
+        if (signedIn) {
           try {
             const tenantData = await fetchTenantData(currentSlug);
             
@@ -126,7 +123,7 @@ export const TenantProvider = ({ children }) => {
     };
 
     initializeTenant();
-  }, [token, fetchTenantData]);
+  }, [signedIn, fetchTenantData]);
 
   /**
    * Update API client with tenant slug whenever it changes
@@ -171,8 +168,8 @@ export const TenantProvider = ({ children }) => {
    * Useful after settings updates
    */
   const refetchTenant = useCallback(async () => {
-    if (!tenantSlug || !token) {
-      console.warn('[Tenant] Cannot refetch: missing slug or token');
+    if (!tenantSlug || !signedIn) {
+      console.warn('[Tenant] Cannot refetch: missing slug or session');
       return;
     }
 
@@ -190,7 +187,7 @@ export const TenantProvider = ({ children }) => {
     } finally {
       setLoading(false);
     }
-  }, [tenantSlug, token, fetchTenantData]);
+  }, [tenantSlug, signedIn, fetchTenantData]);
 
   /**
    * Check if tenant data is ready for use

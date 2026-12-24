@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useArtifacts } from '../../../artifacts/hooks/useArtifacts';
 import { useTranslation } from '../../../../hooks/useTranslation';
+import { shortName, shortVersion } from '../../../../utils/shorten';
 
 export const ScanModal = ({ onClose, onSubmit }) => {
   const { t } = useTranslation('security');
@@ -11,7 +12,7 @@ export const ScanModal = ({ onClose, onSubmit }) => {
     priority: 'normal',
     vulnerability_scan: true,
     malware_scan: true,
-    license_scan: false,
+    license_scan: true,
     dependency_scan: true
   });
 
@@ -38,9 +39,9 @@ export const ScanModal = ({ onClose, onSubmit }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
-        <div className="flex items-center justify-between p-6 border-b">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-2 sm:p-4">
+      <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between p-4 sm:p-6 border-b">
           <h2 className="text-xl font-semibold text-gray-900">{t('modal.createTitle')}</h2>
           <button
             onClick={onClose}
@@ -64,7 +65,7 @@ export const ScanModal = ({ onClose, onSubmit }) => {
               <option value="">{t('modal.artifactPlaceholder')}</option>
               {artifacts.map(artifact => (
                 <option key={artifact.id} value={artifact.id}>
-                  {artifact.name} (v{artifact.version})
+                  {shortName(artifact.name)} (v{shortVersion(artifact.version)})
                 </option>
               ))}
             </select>
@@ -110,13 +111,17 @@ export const ScanModal = ({ onClose, onSubmit }) => {
             </label>
             <div className="space-y-2">
               <label className="flex items-center">
+                {/* Always runs: the download gate decides on its findings. */}
                 <input
                   type="checkbox"
-                  checked={formData.vulnerability_scan}
-                  onChange={(e) => handleChange('vulnerability_scan', e.target.checked)}
+                  checked
+                  disabled
                   className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                 />
-                <span className="ml-2 text-sm text-gray-700">{t('modal.vulnerabilityScan')}</span>
+                <span className="ml-2 text-sm text-gray-700">
+                  {t('modal.vulnerabilityScan')}
+                  <span className="text-xs text-gray-500"> ({t('modal.alwaysRuns')})</span>
+                </span>
               </label>
               <label className="flex items-center">
                 <input

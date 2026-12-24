@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  # Vulnerable base image test
+  vulnerable-ubuntu:
+    build:
+      context: .
+      dockerfile: vulnerable-dockerfile
+    image: securestor/vulnerable-test:ubuntu-18.04
+    container_name: vulnerable-test-ubuntu
+    environment:
+      - TEST_MODE=true
+      - VULNERABILITY_TEST=enterprise-grade
+    networks:
+      - test-network
+
+  # Alpine Linux with old packages
+  vulnerable-alpine:
+    image: alpine:3.12.0
+    container_name: vulnerable-test-alpine
+    command: /bin/sh -c "while true; do sleep 3600; done"
+    networks:
+      - test-network
+
+  # Nginx with known CVEs
+  vulnerable-nginx:
+    image: nginx:1.19.0
+    container_name: vulnerable-test-nginx
+    ports:
+      - "9080:80"
+    networks:
+      - test-network
+
+  # Redis with old version
+  vulnerable-redis:
+    image: redis:5.0.7
+    container_name: vulnerable-test-redis
+    networks:
+      - test-network
+
+  # PostgreSQL with vulnerabilities
+  vulnerable-postgres:
+    image: postgres:11.7
+    container_name: vulnerable-test-postgres
+    environment:
+      POSTGRES_PASSWORD: insecure_password_123
+      POSTGRES_USER: admin
+    networks:
+      - test-network
+
+  # Node.js app with vulnerable packages
+  vulnerable-node:
+    image: node:12.16.0
+    container_name: vulnerable-test-node
+    working_dir: /app
+    volumes:
+      - ./critical-npm-package.json:/app/package.json
+    command: sh -c "npm install && node -e 'console.log(\"Vulnerable app running\")' && sleep infinity"
+    networks:
+      - test-network
+
+networks:
+  test-network:
+    driver: bridge

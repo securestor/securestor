@@ -1,0 +1,471 @@
+package monitoring
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/lib/pq"
+)
+
+// Errors returned by Store.
+var (
+	ErrNotFound = errors.New("not found")
+	ErrInvalid  = errors.New("invalid request")
+	ErrConflict = errors.New("exposure was already handled")
+)
+
+// Exposure statuses. An exposure is "open" while its status is new and the
+// artifact's latest scan still contains the CVE.
+const (
+	ExposureNew       = "new"
+	ExposureReported  = "reported"
+	ExposureDismissed = "dismissed"
+)
+
+// MinDismissReason is the shortest justification for dismissing an exposure.
+const MinDismissReason = 10
+
+// Exposure is an artifact whose latest scan contains a known exploited vulnerability.
+type Exposure struct {
+	ID              uuid.UUID  `json:"exposure_id"`
+	TenantID        uuid.UUID  `json:"tenant_id"`
+	ArtifactID      uuid.UUID  `json:"artifact_id"`
+	ArtifactName    string     `json:"artifact_name"`
+	ArtifactVersion string     `json:"artifact_version"`
+	ArtifactType    string     `json:"artifact_type,omitempty"`
+	RepositoryName  string     `json:"repository_name,omitempty"`
+	CVEID           string     `json:"cve_id"`
+	Components      string     `json:"components,omitempty"`
+	Severity        string     `json:"severity"`
+	Status          string     `json:"status"`
+	DetectedAt      time.Time  `json:"detected_at"`
+	LastSeenAt      time.Time  `json:"last_seen_at"`
+	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
+	CRAReportID     *uuid.UUID `json:"cra_report_id,omitempty"`
+	DismissedReason string     `json:"dismissed_reason,omitempty"`
+	DismissedBy     string     `json:"dismissed_by,omitempty"`
+	DismissedAt     *time.Time `json:"dismissed_at,omitempty"`
+
+	// From the KEV catalog
+	VulnerabilityName string     `json:"vulnerability_name,omitempty"`
+	ShortDescription  string     `json:"short_description,omitempty"`
+	RequiredAction    string     `json:"required_action,omitempty"`
+	KEVDateAdded      *time.Time `json:"kev_date_added,omitempty"`
+	KnownRansomware   bool       `json:"known_ransomware"`
+}
+
+// Store is the database side of monitoring.
+type Store struct {
+	db *sql.DB
+}
+
+// NewStore creates a Store.
+func NewStore(db *sql.DB) *Store { return &Store{db: db} }
+
+// ReplaceKEV upserts the catalog in one transaction.
+func (s *Store) ReplaceKEV(ctx context.Context, entries []KEVEntry) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO kev_catalog (cve_id, vendor_project, product, vulnerability_name, short_description,
+			required_action, date_added, due_date, known_ransomware, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+		ON CONFLICT (cve_id) DO UPDATE SET
+			vendor_project = EXCLUDED.vendor_project, product = EXCLUDED.product,
+			vulnerability_name = EXCLUDED.vulnerability_name, short_description = EXCLUDED.short_description,
+			required_action = EXCLUDED.required_action, date_added = EXCLUDED.date_added,
+			due_date = EXCLUDED.due_date, known_ransomware = EXCLUDED.known_ransomware, updated_at = NOW()`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+	for _, e := range entries {
+		if _, err := stmt.ExecContext(ctx, e.CVEID, e.VendorProject, e.Product, e.VulnerabilityName,
+			e.ShortDescription, e.RequiredAction, e.DateAdded, e.DueDate, e.KnownRansomware); err != nil {
+			return 0, fmt.Errorf("store %s: %w", e.CVEID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(entries), nil
+}
+
+// matchQuery records every KEV CVE in the findings of each artifact's latest
+// finished scan (the scan the download gate and findings view use). It
+// returns each match and whether it is new.
+const matchQuery = `
+	WITH latest AS (
+		SELECT DISTINCT ON (ss.artifact_id) ss.artifact_id, ss.scan_id, ss.status
+		FROM security_scans ss
+		WHERE ss.artifact_id IS NOT NULL AND ss.status IN ('completed', 'failed')
+		ORDER BY ss.artifact_id, COALESCE(ss.completed_at, ss.created_at) DESC
+	),
+	hits AS (
+		SELECT a.tenant_id, a.artifact_id, k.cve_id,
+		       left(string_agg(DISTINCT NULLIF(v->>'component', ''), ', '), 1000) AS components,
+		       (ARRAY['unknown', 'low', 'medium', 'high', 'critical'])[1 + max(
+		           CASE lower(COALESCE(v->>'severity', ''))
+		               WHEN 'critical' THEN 4 WHEN 'high' THEN 3
+		               WHEN 'medium' THEN 2 WHEN 'moderate' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)] AS severity
+		FROM latest l
+		JOIN artifacts a ON a.artifact_id = l.artifact_id
+		JOIN scan_results sr ON sr.scan_id = l.scan_id
+		CROSS JOIN LATERAL jsonb_array_elements(
+			CASE WHEN jsonb_typeof(sr.vulnerability_results->'vulnerabilities') = 'array'
+			     THEN sr.vulnerability_results->'vulnerabilities' ELSE '[]'::jsonb END) AS v
+		JOIN kev_catalog k ON k.cve_id IN (upper(COALESCE(v->>'cve', '')), upper(COALESCE(v->>'id', '')))
+		WHERE l.status = 'completed'
+		  AND COALESCE(lower(v->>'status'), '') NOT IN ('fixed', 'false_positive')
+		GROUP BY a.tenant_id, a.artifact_id, k.cve_id
+	)
+	INSERT INTO exploited_exposures AS e (tenant_id, artifact_id, cve_id, components, severity, detected_at, last_seen_at)
+	SELECT tenant_id, artifact_id, cve_id, components, severity, $1, $1 FROM hits
+	ON CONFLICT (tenant_id, artifact_id, cve_id) DO UPDATE
+		SET last_seen_at = EXCLUDED.last_seen_at, components = EXCLUDED.components,
+		    severity = EXCLUDED.severity, resolved_at = NULL
+	RETURNING e.exposure_id, (xmax = 0) AS inserted`
+
+// MatchResult summarizes one matching run.
+type MatchResult struct {
+	Matched  int         `json:"matched"`
+	New      []uuid.UUID `json:"-"`
+	Resolved int64       `json:"resolved"`
+}
+
+// Match records KEV matches and marks exposures whose CVE is gone from the
+// artifact's latest scan as resolved.
+func (s *Store) Match(ctx context.Context, runAt time.Time) (MatchResult, error) {
+	var res MatchResult
+	rows, err := s.db.QueryContext(ctx, matchQuery, runAt)
+	if err != nil {
+		return res, fmt.Errorf("match KEV: %w", err)
+	}
+	for rows.Next() {
+		var id uuid.UUID
+		var inserted bool
+		if err := rows.Scan(&id, &inserted); err != nil {
+			rows.Close()
+			return res, err
+		}
+		res.Matched++
+		if inserted {
+			res.New = append(res.New, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return res, err
+	}
+	r, err := s.db.ExecContext(ctx, `
+		UPDATE exploited_exposures SET resolved_at = $1
+		WHERE resolved_at IS NULL AND last_seen_at < $1`, runAt)
+	if err != nil {
+		return res, fmt.Errorf("resolve exposures: %w", err)
+	}
+	res.Resolved, _ = r.RowsAffected()
+	return res, nil
+}
+
+// StaleArtifacts lists artifacts whose last finished scan is older than
+// before and that are not being scanned, oldest first.
+func (s *Store) StaleArtifacts(ctx context.Context, before time.Time, limit int) ([]uuid.UUID, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT a.artifact_id
+		FROM artifacts a
+		JOIN LATERAL (
+			SELECT max(COALESCE(ss.completed_at, ss.created_at)) AS last_scan
+			FROM security_scans ss
+			WHERE ss.artifact_id = a.artifact_id AND ss.status IN ('completed', 'failed')
+		) s ON s.last_scan IS NOT NULL
+		WHERE s.last_scan < $1
+		  AND NOT EXISTS (SELECT 1 FROM security_scans r
+		                  WHERE r.artifact_id = a.artifact_id AND r.status IN ('initiated', 'pending', 'running'))
+		ORDER BY s.last_scan ASC
+		LIMIT $2`, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("find stale scans: %w", err)
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+const exposureSelect = `
+	SELECT e.exposure_id, e.tenant_id, e.artifact_id, COALESCE(a.name, ''), COALESCE(a.version, ''),
+	       COALESCE(a.type, ''), COALESCE(r.name, ''), e.cve_id, COALESCE(e.components, ''),
+	       COALESCE(e.severity, 'unknown'), e.status, e.detected_at, e.last_seen_at, e.resolved_at,
+	       e.cra_report_id, COALESCE(e.dismissed_reason, ''), COALESCE(e.dismissed_by, ''), e.dismissed_at,
+	       COALESCE(k.vulnerability_name, ''), COALESCE(k.short_description, ''),
+	       COALESCE(k.required_action, ''), k.date_added, COALESCE(k.known_ransomware, false)
+	FROM exploited_exposures e
+	LEFT JOIN artifacts a ON a.artifact_id = e.artifact_id
+	LEFT JOIN repositories r ON r.repository_id = a.repository_id
+	LEFT JOIN kev_catalog k ON k.cve_id = e.cve_id`
+
+func scanExposure(sc interface{ Scan(...interface{}) error }) (Exposure, error) {
+	var e Exposure
+	var resolved, dismissedAt sql.NullTime
+	var report uuid.NullUUID
+	var added sql.NullTime
+	err := sc.Scan(&e.ID, &e.TenantID, &e.ArtifactID, &e.ArtifactName, &e.ArtifactVersion,
+		&e.ArtifactType, &e.RepositoryName, &e.CVEID, &e.Components,
+		&e.Severity, &e.Status, &e.DetectedAt, &e.LastSeenAt, &resolved,
+		&report, &e.DismissedReason, &e.DismissedBy, &dismissedAt,
+		&e.VulnerabilityName, &e.ShortDescription, &e.RequiredAction, &added, &e.KnownRansomware)
+	if err != nil {
+		return e, err
+	}
+	if resolved.Valid {
+		e.ResolvedAt = &resolved.Time
+	}
+	if dismissedAt.Valid {
+		e.DismissedAt = &dismissedAt.Time
+	}
+	if added.Valid {
+		e.KEVDateAdded = &added.Time
+	}
+	if report.Valid {
+		id := report.UUID
+		e.CRAReportID = &id
+	}
+	return e, nil
+}
+
+// ExposuresByID loads exposures across tenants, for alerting.
+func (s *Store) ExposuresByID(ctx context.Context, ids []uuid.UUID) ([]Exposure, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	strs := make([]string, len(ids))
+	for i, id := range ids {
+		strs[i] = id.String()
+	}
+	rows, err := s.db.QueryContext(ctx, exposureSelect+` WHERE e.exposure_id = ANY($1::uuid[])`, pq.Array(strs))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Exposure
+	for rows.Next() {
+		e, err := scanExposure(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ListExposures returns a tenant's exposures, newest first. status is
+// open (default), reported, dismissed, resolved or all.
+func (s *Store) ListExposures(ctx context.Context, tenantID uuid.UUID, status string, limit int) ([]Exposure, error) {
+	cond := ` WHERE e.tenant_id = $1`
+	switch status {
+	case "", "open":
+		cond += ` AND e.status = 'new' AND e.resolved_at IS NULL`
+	case ExposureReported, ExposureDismissed:
+		cond += ` AND e.status = '` + status + `'`
+	case "resolved":
+		cond += ` AND e.resolved_at IS NOT NULL`
+	case "all":
+	default:
+		return nil, fmt.Errorf("%w: status must be open, reported, dismissed, resolved or all", ErrInvalid)
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, exposureSelect+cond+` ORDER BY e.detected_at DESC LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Exposure{}
+	for rows.Next() {
+		e, err := scanExposure(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// GetExposure returns one of a tenant's exposures.
+func (s *Store) GetExposure(ctx context.Context, tenantID, id uuid.UUID) (*Exposure, error) {
+	e, err := scanExposure(s.db.QueryRowContext(ctx, exposureSelect+` WHERE e.tenant_id = $1 AND e.exposure_id = $2`, tenantID, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+// MarkReported links an exposure to the CRA report opened for it.
+func (s *Store) MarkReported(ctx context.Context, tenantID, id, reportID uuid.UUID) error {
+	r, err := s.db.ExecContext(ctx, `
+		UPDATE exploited_exposures SET status = 'reported', cra_report_id = $3
+		WHERE tenant_id = $1 AND exposure_id = $2 AND status = 'new'`, tenantID, id, reportID)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// Dismiss records that an exposure needs no CRA report, and why: for
+// example the vulnerable code is not reachable in this product.
+func (s *Store) Dismiss(ctx context.Context, tenantID, id uuid.UUID, reason, by string) error {
+	reason = strings.TrimSpace(reason)
+	if len(reason) < MinDismissReason || len(reason) > 4000 {
+		return fmt.Errorf("%w: reason must be %d to 4000 characters", ErrInvalid, MinDismissReason)
+	}
+	r, err := s.db.ExecContext(ctx, `
+		UPDATE exploited_exposures
+		SET status = 'dismissed', dismissed_reason = $3, dismissed_by = NULLIF($4, ''), dismissed_at = NOW()
+		WHERE tenant_id = $1 AND exposure_id = $2 AND status = 'new'`, tenantID, id, reason, clip(by, 255))
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		if _, err := s.GetExposure(ctx, tenantID, id); err != nil {
+			return err
+		}
+		return ErrConflict
+	}
+	return nil
+}
+
+// JobState is the last outcome of a background job.
+type JobState struct {
+	Job           string                 `json:"job"`
+	LastRunAt     *time.Time             `json:"last_run_at,omitempty"`
+	LastSuccessAt *time.Time             `json:"last_success_at,omitempty"`
+	LastError     string                 `json:"last_error,omitempty"`
+	Detail        map[string]interface{} `json:"detail,omitempty"`
+}
+
+// RecordRun stores a job's outcome; err nil means success.
+func (s *Store) RecordRun(ctx context.Context, job string, at time.Time, detail map[string]interface{}, runErr error) error {
+	d, _ := json.Marshal(detail)
+	errText := ""
+	if runErr != nil {
+		errText = clip(runErr.Error(), 2000)
+	}
+	// Every parameter is cast: $2 appears both as a column value and inside a
+	// CASE with no other branch, where Postgres would otherwise deduce text
+	// for it and refuse the statement ("inconsistent types deduced").
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO monitoring_state (job, last_run_at, last_success_at, last_error, detail)
+		VALUES ($1::varchar, $2::timestamptz, CASE WHEN $3::text = '' THEN $2::timestamptz END, NULLIF($3::text, ''), $4::jsonb)
+		ON CONFLICT (job) DO UPDATE SET
+			last_run_at = EXCLUDED.last_run_at,
+			last_success_at = COALESCE(EXCLUDED.last_success_at, monitoring_state.last_success_at),
+			last_error = EXCLUDED.last_error,
+			detail = CASE WHEN $3::text = '' THEN EXCLUDED.detail ELSE monitoring_state.detail END`,
+		job, at, errText, string(d))
+	return err
+}
+
+// Status is what the UI shows about monitoring.
+type Status struct {
+	Enabled       bool                `json:"enabled"`
+	KEVEntries    int                 `json:"kev_entries"`
+	KEVUpdatedAt  *time.Time          `json:"kev_updated_at,omitempty"`
+	OpenExposures int                 `json:"open_exposures"`
+	Jobs          map[string]JobState `json:"jobs"`
+}
+
+// Status reports catalog freshness, job outcomes and the tenant's open exposures.
+func (s *Store) Status(ctx context.Context, tenantID uuid.UUID) (*Status, error) {
+	st := &Status{Jobs: map[string]JobState{}}
+	var updated sql.NullTime
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(updated_at) FROM kev_catalog`).Scan(&st.KEVEntries, &updated); err != nil {
+		return nil, err
+	}
+	if updated.Valid {
+		st.KEVUpdatedAt = &updated.Time
+	}
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM exploited_exposures
+		WHERE tenant_id = $1 AND status = 'new' AND resolved_at IS NULL`, tenantID).Scan(&st.OpenExposures); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT job, last_run_at, last_success_at, COALESCE(last_error, ''), COALESCE(detail, '{}') FROM monitoring_state`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var j JobState
+		var run, ok sql.NullTime
+		var detail []byte
+		if err := rows.Scan(&j.Job, &run, &ok, &j.LastError, &detail); err != nil {
+			return nil, err
+		}
+		if run.Valid {
+			j.LastRunAt = &run.Time
+		}
+		if ok.Valid {
+			j.LastSuccessAt = &ok.Time
+		}
+		_ = json.Unmarshal(detail, &j.Detail)
+		st.Jobs[j.Job] = j
+	}
+	return st, rows.Err()
+}
+
+// LastSuccess returns when a job last succeeded.
+func (s *Store) LastSuccess(ctx context.Context, job string) (time.Time, error) {
+	var t sql.NullTime
+	err := s.db.QueryRowContext(ctx, `SELECT last_success_at FROM monitoring_state WHERE job = $1`, job).Scan(&t)
+	if errors.Is(err, sql.ErrNoRows) || !t.Valid {
+		return time.Time{}, nil
+	}
+	return t.Time, err
+}
+
+// TenantSecurityContacts lists the e-mail addresses of a tenant's active
+// administrators and security administrators.
+func (s *Store) TenantSecurityContacts(ctx context.Context, tenantID uuid.UUID) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT u.email
+		FROM users u
+		JOIN user_roles ur ON ur.user_id = u.user_id AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+		JOIN roles r ON r.role_id = ur.role_id
+		WHERE u.tenant_id = $1 AND COALESCE(u.is_active, false)
+		  AND r.name IN ('admin', 'security_admin') AND COALESCE(u.email, '') <> ''`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var e string
+		if err := rows.Scan(&e); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

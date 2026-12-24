@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: securestor
+  name: securestor-production
   labels:
-    name: securestor
+    name: securestor-production
     environment: production

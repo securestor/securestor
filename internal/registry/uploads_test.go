@@ -1,0 +1,73 @@
+package registry
+
+import (
+	"bytes"
+	"net/http"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/securestor/securestor/internal/storage"
+)
+
+// A chunked push whose requests land on different replicas completes when
+// uploads are staged in the shared object store.
+func TestDockerChunkedUploadAcrossReplicas(t *testing.T) {
+	f := newFixture(t)
+	shared := ObjectUploads{Store: storage.NewMemoryStore()}
+	f.svc.Uploads = shared
+
+	// A second replica: same backend and object store, its own empty disk.
+	other := *f.svc
+	other.UploadDir = t.TempDir()
+	r2 := gin.New()
+	other.RegisterDocker(r2)
+	on := func(r *gin.Engine, method, path string, body []byte, headers ...string) int {
+		f.router = r
+		return f.do(method, path, "key-a:rw", bytes.NewReader(body), headers...).Code
+	}
+	r1 := f.router
+
+	layer := bytes.Repeat([]byte("0123456789"), 5000)
+	digest := sha256Digest(layer)
+	f.router = r1
+	loc := f.expect(f.do("POST", "/v2/containers/team/app/blobs/uploads/", "key-a:rw", nil), http.StatusAccepted).Header().Get("Location")
+
+	if code := on(r2, "PATCH", loc, layer[:20000], "Content-Range", "0-19999"); code != http.StatusAccepted {
+		t.Fatalf("first chunk on replica 2: %d", code)
+	}
+	if code := on(r1, "PATCH", loc, layer[20000:]); code != http.StatusAccepted {
+		t.Fatalf("second chunk on replica 1: %d", code)
+	}
+	// Upload status from either replica reports every byte so far.
+	f.router = r2
+	w := f.expect(f.do("GET", loc, "key-a:rw", nil), http.StatusNoContent)
+	if got := w.Header().Get("Range"); got != "0-49999" {
+		t.Fatalf("Range = %q", got)
+	}
+	if code := on(r2, "PUT", loc+"?digest="+digest, nil); code != http.StatusCreated {
+		t.Fatalf("completing on replica 2: %d", code)
+	}
+	f.router = r1
+	got := f.expect(f.do("GET", "/v2/containers/team/app/blobs/"+digest, "key-a:ro", nil), http.StatusOK)
+	if !bytes.Equal(got.Body.Bytes(), layer) {
+		t.Fatal("stored layer differs from what was pushed")
+	}
+	// The staged parts are gone once the upload completes.
+	var left int
+	_ = shared.Store.List(t.Context(), "uploads/", func(string, int64) error { left++; return nil })
+	if left != 0 {
+		t.Fatalf("%d staged objects left after the upload completed", left)
+	}
+	// The finished session is unknown everywhere.
+	f.expect(f.do("GET", loc, "key-a:rw", nil), http.StatusNotFound)
+}
+
+func TestObjectUploadsRejectOutOfOrderAndOversizeChunks(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Uploads = ObjectUploads{Store: storage.NewMemoryStore()}
+	loc := f.expect(f.do("POST", "/v2/containers/app/blobs/uploads/", "key-a:rw", nil), http.StatusAccepted).Header().Get("Location")
+	f.expect(f.do("PATCH", loc, "key-a:rw", bytes.NewReader([]byte("abc")), "Content-Range", "5-7"), http.StatusRequestedRangeNotSatisfiable)
+	f.expect(f.do("PATCH", loc, "key-a:rw", bytes.NewReader(make([]byte, 2<<20))), http.StatusRequestEntityTooLarge)
+	f.expect(f.do("GET", loc, "key-a:rw", nil), http.StatusNotFound)
+}

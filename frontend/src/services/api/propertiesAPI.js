@@ -3,6 +3,12 @@ import { getAPIBaseURL, getTenantAwareHeaders } from '../../constants/apiConfig'
 
 const API_BASE_URL = process.env.SECURESTOR_APP_API_URL || getAPIBaseURL() + "/api/v1";
 
+// The server says why it refused a request; axios only says "status code 400".
+const reasonOf = (error) => {
+  const reason = error.response?.data?.error;
+  return typeof reason === 'string' && reason ? new Error(reason) : error;
+};
+
 /**
  * Properties API Service
  * Handles all artifact property operations
@@ -13,18 +19,10 @@ class PropertiesAPI {
    * @returns {Object} Headers object
    */
   getHeaders() {
-    const token = localStorage.getItem('auth_token') || 
-                  sessionStorage.getItem('auth_token') || 
-                  localStorage.getItem('jwt_token') || '';
-    
     const headers = {
       'Content-Type': 'application/json',
       ...getTenantAwareHeaders()
     };
-    
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
     
     return headers;
   }
@@ -46,8 +44,7 @@ class PropertiesAPI {
       );
       return response.data.properties || [];
     } catch (error) {
-      console.error('Error fetching properties:', error);
-      throw error;
+      throw reasonOf(error);
     }
   }
 
@@ -67,8 +64,7 @@ class PropertiesAPI {
       );
       return response.data;
     } catch (error) {
-      console.error('Error fetching statistics:', error);
-      throw error;
+      throw reasonOf(error);
     }
   }
 
@@ -97,8 +93,7 @@ class PropertiesAPI {
       );
       return response.data.property;
     } catch (error) {
-      console.error('Error creating property:', error);
-      throw error;
+      throw reasonOf(error);
     }
   }
 
@@ -117,10 +112,9 @@ class PropertiesAPI {
           headers: this.getHeaders()
         }
       );
-      return response.data.property;
+      return response.data;
     } catch (error) {
-      console.error('Error updating property:', error);
-      throw error;
+      throw reasonOf(error);
     }
   }
 
@@ -138,8 +132,7 @@ class PropertiesAPI {
         }
       );
     } catch (error) {
-      console.error('Error deleting property:', error);
-      throw error;
+      throw reasonOf(error);
     }
   }
 
@@ -159,54 +152,7 @@ class PropertiesAPI {
       );
       return response.data.properties || [];
     } catch (error) {
-      console.error('Error searching properties:', error);
-      throw error;
-    }
-  }
-
-  /**
-   * Batch create properties
-   * @param {string} repositoryId - The repository ID
-   * @param {Array} properties - Array of property creation requests
-   * @returns {Promise<object>} - Batch operation result
-   */
-  async batchCreateProperties(repositoryId, properties) {
-    try {
-      const response = await axios.post(
-        `${API_BASE_URL}/properties/batch`,
-        {
-          repository_id: repositoryId,
-          properties: properties
-        },
-        {
-          headers: this.getHeaders()
-        }
-      );
-      return response.data;
-    } catch (error) {
-      console.error('Error batch creating properties:', error);
-      throw error;
-    }
-  }
-
-  /**
-   * Batch delete properties
-   * @param {Array} propertyIds - Array of property IDs to delete
-   * @returns {Promise<object>} - Batch operation result
-   */
-  async batchDeleteProperties(propertyIds) {
-    try {
-      const response = await axios.delete(
-        `${API_BASE_URL}/properties/batch/delete`,
-        {
-          data: { property_ids: propertyIds },
-          headers: this.getHeaders()
-        }
-      );
-      return response.data;
-    } catch (error) {
-      console.error('Error batch deleting properties:', error);
-      throw error;
+      throw reasonOf(error);
     }
   }
 }

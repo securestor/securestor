@@ -1,158 +1,205 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from '../../hooks/useTranslation';
+import { useCurrentUser } from '../../hooks/useCurrentUser';
 import { api } from '../../services/api';
-import { 
-  Download, 
-  Trash2, 
-  Shield, 
-  RefreshCw, 
+import {
+  Download,
+  Trash2,
+  Shield,
+  RefreshCw,
   AlertTriangle,
   CheckCircle,
   Clock,
+  Cloud,
   Database,
   HardDrive,
-  Cloud,
+  MinusCircle,
   Package
 } from 'lucide-react';
 import { formatBytes, formatRelativeTime } from '../../utils/formatters';
 
+const PAGE_SIZE = 50;
+// While a scan runs, the list is refreshed this often so its result shows up.
+const SCAN_POLL_MS = 5000;
+const IN_PROGRESS = new Set(['queued', 'scanning']);
+
+const TYPE_COLORS = {
+  maven: 'bg-orange-100 text-orange-800',
+  npm: 'bg-red-100 text-red-800',
+  pypi: 'bg-blue-100 text-blue-800',
+  nuget: 'bg-indigo-100 text-indigo-800',
+  helm: 'bg-purple-100 text-purple-800',
+  docker: 'bg-cyan-100 text-cyan-800'
+};
+
+const STATUS_STYLES = {
+  pending: { color: 'bg-gray-100 text-gray-800', icon: Clock },
+  queued: { color: 'bg-gray-100 text-gray-800', icon: Clock },
+  scanning: { color: 'bg-blue-100 text-blue-800', icon: RefreshCw },
+  completed: { color: 'bg-green-100 text-green-800', icon: CheckCircle },
+  quarantined: { color: 'bg-red-100 text-red-800', icon: AlertTriangle },
+  failed: { color: 'bg-red-100 text-red-800', icon: AlertTriangle },
+  // Indexes, metadata and image layers: no scanner reads them.
+  not_applicable: { color: 'bg-gray-50 text-gray-500', icon: MinusCircle }
+};
+
+// What an item is; packages are what users count as artifacts.
+const KINDS = ['package', 'metadata', 'layer'];
+
+const StatCard = ({ title, value, subtitle, icon: Icon }) => (
+  <div className="bg-white rounded-lg shadow p-6">
+    <div className="flex items-center justify-between mb-2">
+      <h3 className="text-sm font-medium text-gray-600">{title}</h3>
+      {Icon && <Icon className="w-5 h-5 text-gray-400" />}
+    </div>
+    <div className="text-2xl font-bold text-gray-900">{value}</div>
+    {subtitle && <div className="mt-2 text-sm text-gray-500">{subtitle}</div>}
+  </div>
+);
+
+// Cache management over the remote proxy's on-disk cache. The list is this
+// tenant's record of what it pulled through the proxy; "in cache" says whether
+// the shared store still holds the bytes. Flushing and deleting act on the
+// shared store, so only platform admins get those controls.
 const CacheManagement = () => {
   const { t } = useTranslation('cache');
+  const { isSuperAdmin } = useCurrentUser();
   const [cacheItems, setCacheItems] = useState([]);
   const [stats, setStats] = useState(null);
   const [selectedType, setSelectedType] = useState('all');
-  const [selectedLevel, setSelectedLevel] = useState('all');
+  const [selectedKind, setSelectedKind] = useState('all');
   const [sortBy, setSortBy] = useState('last_accessed');
   const [sortOrder, setSortOrder] = useState('desc');
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
   const [loading, setLoading] = useState(false);
   const [scanningItems, setScanningItems] = useState(new Set());
-  const pageSize = 50;
 
-  useEffect(() => {
-    fetchCacheItems();
-    fetchCacheStats();
-    
-    // Auto-refresh every 30 seconds
-    const interval = setInterval(() => {
-      fetchCacheStats();
-    }, 30000);
-    
-    return () => clearInterval(interval);
-  }, [page, selectedType, selectedLevel, sortBy, sortOrder]);
-
-  const fetchCacheItems = async () => {
-    setLoading(true);
+  // quiet: refresh in place (polling), without the loading state.
+  const fetchCacheItems = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setLoading(true);
     try {
-      // Use artifacts endpoint to show cached items
       const params = new URLSearchParams({
         page: page.toString(),
-        limit: pageSize.toString()
+        limit: PAGE_SIZE.toString(),
+        sort: sortBy,
+        order: sortOrder
       });
-      
       if (selectedType !== 'all') {
         params.append('type', selectedType);
       }
-      if (selectedLevel !== 'all') {
-        params.append('level', selectedLevel);
+      if (selectedKind !== 'all') {
+        params.append('kind', selectedKind);
       }
-      if (sortBy) {
-        params.append('sort', sortBy);
-        params.append('order', sortOrder || 'desc');
-      }
-      
       const data = await api.get(`/cache/items?${params}`);
-      
       setCacheItems(data.items || []);
       setTotalPages(data.total_pages || 0);
     } catch (error) {
       console.error('Failed to fetch cache items:', error);
-      setCacheItems([]);
+      if (!quiet) {
+        setCacheItems([]);
+        setTotalPages(0);
+      }
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
-  };
+  }, [page, selectedType, selectedKind, sortBy, sortOrder]);
 
-  const fetchCacheStats = async () => {
+  const fetchCacheStats = useCallback(async () => {
     try {
-      const data = await api.get('/cache/stats');
-      setStats(data);
+      setStats(await api.get('/cache/stats'));
     } catch (error) {
       console.error('Failed to fetch cache stats:', error);
       setStats(null);
     }
-  };
+  }, []);
 
-  const handleScanItem = async (itemId, itemPath) => {
-    setScanningItems(prev => new Set(prev).add(itemId));
-    
+  const refresh = useCallback(() => {
+    fetchCacheItems();
+    fetchCacheStats();
+  }, [fetchCacheItems, fetchCacheStats]);
+
+  useEffect(() => {
+    fetchCacheItems();
+  }, [fetchCacheItems]);
+
+  useEffect(() => {
+    fetchCacheStats();
+    const interval = setInterval(fetchCacheStats, 30000);
+    return () => clearInterval(interval);
+  }, [fetchCacheStats]);
+
+  // A scan finishes in the background: poll until no listed item is in progress.
+  const scanInProgress = cacheItems.some(item => IN_PROGRESS.has(item.scan_status));
+  useEffect(() => {
+    if (!scanInProgress) return undefined;
+    const interval = setInterval(() => {
+      fetchCacheItems({ quiet: true });
+      fetchCacheStats();
+    }, SCAN_POLL_MS);
+    return () => clearInterval(interval);
+  }, [scanInProgress, fetchCacheItems, fetchCacheStats]);
+
+  const handleScanItem = async (item) => {
+    setScanningItems(prev => new Set(prev).add(item.id));
     try {
-      // Trigger scan for cached item
-      await api.post(`/cache/items/${itemId}/scan`);
-      
-      // Show success notification
-      await fetchCacheItems(); // Refresh to show updated status
+      await api.post(`/cache/items/${item.id}/scan`);
+      await fetchCacheItems({ quiet: true });
+      fetchCacheStats();
     } catch (error) {
       console.error('Failed to trigger scan:', error);
-      alert(`${t('messages.scanFailed')} ${itemPath}`);
+      alert(`${t('messages.scanFailed')} ${item.artifact_path}`);
     } finally {
       setScanningItems(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(itemId);
-        return newSet;
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
       });
     }
   };
 
-  const handleDeleteItem = async (itemId, itemPath) => {
-    if (!window.confirm(`${t('messages.confirmDelete')} "${itemPath}"?`)) {
+  const handleDeleteItem = async (item) => {
+    if (!window.confirm(`${t('messages.confirmDelete')} "${item.artifact_path}"?`)) {
       return;
     }
-    
     try {
-      await api.delete(`/cache/items/${itemId}`);
-      await fetchCacheItems();
-      await fetchCacheStats();
+      const response = await api.delete(`/cache/items/${item.id}`);
+      if (response && response.record_deleted === false) {
+        alert(t('messages.quarantineKept'));
+      }
+      refresh();
     } catch (error) {
       console.error('Failed to delete cached item:', error);
-      alert(`${t('messages.deleteFailed')} ${itemPath}`);
+      alert(`${t('messages.deleteFailed')} ${item.artifact_path}`);
     }
   };
 
-  const handleDownloadItem = async (itemId, itemPath) => {
+  const handleDownloadItem = async (item) => {
     try {
-      // Use fetch for blob download but include tenant headers
-      const headers = {
-        'X-Tenant-Slug': api.getCurrentTenantSlug(),
-      };
-      
+      const headers = { 'X-Tenant-Slug': api.getCurrentTenantSlug() };
       const tenantId = api.getCurrentTenantId();
       if (tenantId) {
         headers['X-Tenant-ID'] = tenantId;
       }
-      
-      // Download cached item file
-      const response = await fetch(`${api.baseURL}/cache/items/${itemId}/download`, {
-        headers
+      const response = await fetch(`${api.baseURL}/cache/items/${item.id}/download`, {
+        headers,
+        credentials: 'same-origin'
       });
-      
-      if (response.ok) {
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = itemPath.split('/').pop() || 'artifact';
-        document.body.appendChild(a);
-        a.click();
-        window.URL.revokeObjectURL(url);
-        document.body.removeChild(a);
-      } else {
-        throw new Error('Download failed');
+      if (!response.ok) {
+        throw new Error(`Download failed with status ${response.status}`);
       }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = item.artifact_path.split('/').pop() || 'artifact';
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
     } catch (error) {
       console.error('Failed to download:', error);
-      alert(`${t('messages.downloadFailed')} ${itemPath}`);
+      alert(`${t('messages.downloadFailed')} ${item.artifact_path}`);
     }
   };
 
@@ -160,111 +207,40 @@ const CacheManagement = () => {
     if (!window.confirm(t('messages.confirmFlush'))) {
       return;
     }
-    
     try {
-      await api.post('/cache/flush?level=all');
-      await fetchCacheItems();
-      await fetchCacheStats();
+      await api.post('/cache/flush');
+      refresh();
     } catch (error) {
       console.error('Failed to flush cache:', error);
       alert(t('messages.flushFailed'));
     }
   };
 
-  const handleEvictUnused = async () => {
-    const days = prompt(t('messages.evictPrompt'), '30');
-    if (!days) return;
-    
-    try {
-      const response = await api.post(`/cache/evict?days=${days}&min_hits=0`);
-      alert(t('messages.evictSuccess', { count: response.items_removed }));
-      await fetchCacheItems();
-      await fetchCacheStats();
-    } catch (error) {
-      console.error('Failed to evict cache:', error);
-      alert(t('messages.evictFailed'));
-    }
-  };
-
-  const handleCleanupExpired = async () => {
-    if (!window.confirm(t('messages.confirmCleanup'))) {
-      return;
-    }
-    
-    try {
-      const response = await api.post('/cache/cleanup');
-      alert(t('messages.cleanupSuccess', { count: response.items_removed }));
-      await fetchCacheItems();
-      await fetchCacheStats();
-    } catch (error) {
-      console.error('Failed to cleanup cache:', error);
-      alert(t('messages.cleanupFailed'));
-    }
-  };
-
-  const getTypeColor = (type) => {
-    const colors = {
-      maven: 'bg-orange-100 text-orange-800',
-      npm: 'bg-red-100 text-red-800',
-      pypi: 'bg-blue-100 text-blue-800',
-      helm: 'bg-purple-100 text-purple-800',
-      docker: 'bg-cyan-100 text-cyan-800'
-    };
-    return colors[type] || 'bg-gray-100 text-gray-800';
-  };
-
-  const getCacheLevelColor = (level) => {
-    const colors = {
-      L1: 'bg-green-100 text-green-800',
-      L2: 'bg-yellow-100 text-yellow-800',
-      L3: 'bg-blue-100 text-blue-800'
-    };
-    return colors[level] || 'bg-gray-100 text-gray-800';
-  };
-
-  const getCacheLevelIcon = (level) => {
-    const icons = {
-      L1: Database,
-      L2: HardDrive,
-      L3: Cloud
-    };
-    const Icon = icons[level] || Database;
-    return <Icon className="w-4 h-4 inline mr-1" />;
-  };
-
   const ScanStatusBadge = ({ status }) => {
-    const statusConfig = {
-      pending: { color: 'bg-gray-100 text-gray-800', icon: Clock, label: 'Pending' },
-      scanning: { color: 'bg-blue-100 text-blue-800', icon: RefreshCw, label: 'Scanning' },
-      completed: { color: 'bg-green-100 text-green-800', icon: CheckCircle, label: 'Completed' },
-      failed: { color: 'bg-red-100 text-red-800', icon: AlertTriangle, label: 'Failed' }
-    };
-    
-    const config = statusConfig[status] || statusConfig.pending;
-    const Icon = config.icon;
-    
+    const key = STATUS_STYLES[status] ? status : 'pending';
+    const style = STATUS_STYLES[key];
+    const Icon = style.icon;
     return (
-      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${config.color}`}>
-        <Icon className="w-3 h-3 mr-1" />
-        {config.label}
+      <span
+        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${style.color}`}
+        title={t(`statusHints.${key}`)}
+      >
+        <Icon className={`w-3 h-3 mr-1 ${key === 'scanning' ? 'animate-spin' : ''}`} />
+        {t(`status.${key}`)}
       </span>
     );
   };
 
-  const StatCard = ({ title, value, subtitle, color, icon: Icon }) => (
-    <div className="bg-white rounded-lg shadow p-6">
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="text-sm font-medium text-gray-600">{title}</h3>
-        {Icon && <Icon className="w-5 h-5 text-gray-400" />}
-      </div>
-      <div className="text-2xl font-bold text-gray-900">{value || 0}</div>
-      {subtitle && (
-        <div className="mt-2 text-sm text-gray-500">
-          {subtitle}
-        </div>
-      )}
-    </div>
-  );
+  const scanDisabledReason = (item) => {
+    if (item.scan_status === 'not_applicable') return t('actions.scanNotApplicable');
+    if (!item.in_cache) return t('actions.scanNotCached');
+    if (IN_PROGRESS.has(item.scan_status) || scanningItems.has(item.id)) return t('actions.scanInProgress');
+    return null;
+  };
+
+  const store = stats?.proxy_store;
+  const shared = store?.shared;
+  const statColumns = 4 + (store ? 1 : 0) + (shared ? 1 : 0);
 
   return (
     <div className="cache-management p-6">
@@ -273,140 +249,123 @@ const CacheManagement = () => {
         <p className="text-gray-600 mt-2">{t('page.description')}</p>
       </div>
 
-      {/* Cache Statistics Dashboard */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatCard 
-          title={t('stats.l1Cache')} 
-          value={stats?.l1_cache?.redis?.l1_items || 0}
-          subtitle={formatBytes(stats?.l1_cache?.redis?.l1_size_bytes || 0)}
-          color="green"
-          icon={Database}
-        />
-        <StatCard 
-          title={t('stats.l2Cache')} 
-          value={stats?.l1_cache?.redis?.l2_items || 0}
-          subtitle={formatBytes(stats?.l1_cache?.redis?.l2_size_bytes || 0)}
-          color="yellow"
-          icon={HardDrive}
-        />
-        <StatCard 
-          title={t('stats.l3Cache')} 
-          value={stats?.l1_cache?.redis?.l3_items || 0}
-          subtitle={stats?.l1_cache?.redis?.l3_enabled ? t('stats.enabled') : t('stats.disabled')}
-          color="blue"
-          icon={Cloud}
-        />
-        <StatCard 
-          title={t('stats.databaseTracking')} 
-          value={stats?.database_tracking?.total_items || 0}
-          subtitle={formatBytes(stats?.database_tracking?.total_size_bytes || 0)}
-          color="purple"
+      <div className={`grid grid-cols-1 md:grid-cols-2 ${{ 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5', 6: 'lg:grid-cols-6' }[statColumns]} gap-4 mb-6`}>
+        <StatCard
+          title={t('stats.cachedItems')}
+          value={stats?.total_items || 0}
+          subtitle={t('stats.cachedItemsDetail', {
+            packages: stats?.package_items || 0,
+            size: formatBytes(stats?.total_size_bytes || 0)
+          })}
           icon={Package}
         />
+        <StatCard
+          title={t('stats.pendingScans')}
+          value={stats?.pending_scans || 0}
+          subtitle={t('stats.scanBreakdown', {
+            scanned: stats?.scanned_items || 0,
+            failed: stats?.failed_scans || 0,
+            notScannable: stats?.not_scannable || 0
+          })}
+          icon={Clock}
+        />
+        <StatCard title={t('stats.quarantinedItems')} value={stats?.quarantined_items || 0} icon={AlertTriangle} />
+        <StatCard title={t('stats.avgHitCount')} value={(stats?.avg_hit_count || 0).toFixed(1)} icon={CheckCircle} />
+        {store && (
+          <StatCard
+            title={t('stats.proxyStore')}
+            value={formatBytes(store.size_bytes || 0)}
+            subtitle={store.max_bytes > 0
+              ? t('stats.proxyStoreLimit', { entries: store.entries || 0, limit: formatBytes(store.max_bytes) })
+              : t('stats.proxyStoreUnbounded', { entries: store.entries || 0 })}
+            icon={HardDrive}
+          />
+        )}
+        {shared && (
+          <StatCard
+            title={t('stats.sharedStore')}
+            value={formatBytes(shared.size_bytes || 0)}
+            subtitle={shared.measured_at
+              ? t('stats.sharedStoreDetail', { entries: shared.entries || 0, store: shared.store })
+              : t('stats.sharedStoreNotMeasured', { store: shared.store })}
+            icon={Cloud}
+          />
+        )}
       </div>
 
-      {/* Additional Stats Row */}
-      {stats?.database_tracking && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-          <div className="bg-blue-50 rounded-lg shadow p-4 border border-blue-200">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-blue-600 font-medium">{t('stats.pendingScans')}</p>
-                <p className="text-2xl font-bold text-blue-900">{stats.database_tracking.pending_scans || 0}</p>
-              </div>
-              <Clock className="w-8 h-8 text-blue-400" />
-            </div>
-          </div>
-          <div className="bg-red-50 rounded-lg shadow p-4 border border-red-200">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-red-600 font-medium">{t('stats.quarantinedItems')}</p>
-                <p className="text-2xl font-bold text-red-900">{stats.database_tracking.quarantined_items || 0}</p>
-              </div>
-              <AlertTriangle className="w-8 h-8 text-red-400" />
-            </div>
-          </div>
-          <div className="bg-green-50 rounded-lg shadow p-4 border border-green-200">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-green-600 font-medium">{t('stats.avgHitCount')}</p>
-                <p className="text-2xl font-bold text-green-900">{stats.database_tracking.avg_hit_count?.toFixed(1) || 0}</p>
-              </div>
-              <CheckCircle className="w-8 h-8 text-green-400" />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Filters and Actions */}
       <div className="bg-white rounded-lg shadow p-4 mb-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex gap-4">
-            <select 
-              value={selectedType} 
+            <select
+              value={selectedType}
               onChange={(e) => {
                 setSelectedType(e.target.value);
                 setPage(1);
               }}
-              className="px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="border border-gray-300 rounded-md px-3 py-2 text-sm"
+              aria-label={t('table.type')}
             >
               <option value="all">{t('filters.allTypes')}</option>
               <option value="maven">{t('filters.maven')}</option>
               <option value="npm">{t('filters.npm')}</option>
               <option value="pypi">{t('filters.pypi')}</option>
+              <option value="nuget">{t('filters.nuget')}</option>
               <option value="helm">{t('filters.helm')}</option>
               <option value="docker">{t('filters.docker')}</option>
             </select>
-
-            <select 
-              value={selectedLevel} 
+            <select
+              value={selectedKind}
               onChange={(e) => {
-                setSelectedLevel(e.target.value);
+                setSelectedKind(e.target.value);
                 setPage(1);
               }}
-              className="px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="border border-gray-300 rounded-md px-3 py-2 text-sm"
+              aria-label={t('filters.kind')}
             >
-              <option value="all">{t('filters.allLevels')}</option>
-              <option value="L1">{t('filters.l1Redis')}</option>
-              <option value="L2">{t('filters.l2Disk')}</option>
-              <option value="L3">{t('filters.l3Cloud')}</option>
+              <option value="all">{t('filters.allKinds')}</option>
+              {KINDS.map(kind => (
+                <option key={kind} value={kind}>{t(`kind.${kind}`)}</option>
+              ))}
+            </select>
+            <select
+              value={`${sortBy}:${sortOrder}`}
+              onChange={(e) => {
+                const [by, order] = e.target.value.split(':');
+                setSortBy(by);
+                setSortOrder(order);
+                setPage(1);
+              }}
+              className="border border-gray-300 rounded-md px-3 py-2 text-sm"
+              aria-label={t('filters.sort')}
+            >
+              <option value="last_accessed:desc">{t('filters.sortRecent')}</option>
+              <option value="size_bytes:desc">{t('filters.sortLargest')}</option>
+              <option value="hit_count:desc">{t('filters.sortMostUsed')}</option>
+              <option value="artifact_name:asc">{t('filters.sortName')}</option>
             </select>
           </div>
 
           <div className="flex gap-2">
-            <button 
-              onClick={fetchCacheItems}
+            <button
+              onClick={refresh}
               className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <RefreshCw className="w-4 h-4 mr-2" />
               {t('buttons.refresh')}
             </button>
-            <button 
-              onClick={handleEvictUnused}
-              className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-yellow-500"
-            >
-              <Clock className="w-4 h-4 mr-2" />
-              {t('buttons.evictUnused')}
-            </button>
-            <button 
-              onClick={handleCleanupExpired}
-              className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-orange-500"
-            >
-              <AlertTriangle className="w-4 h-4 mr-2" />
-              {t('buttons.cleanupExpired')}
-            </button>
-            <button 
-              onClick={handleFlushCache}
-              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500"
-            >
-              <Trash2 className="w-4 h-4 mr-2" />
-              {t('buttons.clearAll')}
-            </button>
+            {isSuperAdmin && (
+              <button
+                onClick={handleFlushCache}
+                className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500"
+              >
+                <Trash2 className="w-4 h-4 mr-2" />
+                {t('buttons.flush')}
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Cached Items Table */}
       <div className="bg-white rounded-lg shadow overflow-hidden">
         {loading ? (
           <div className="text-center py-12">
@@ -423,27 +382,11 @@ const CacheManagement = () => {
             <table className="min-w-full divide-y divide-gray-200">
               <thead className="bg-gray-50">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    {t('table.artifactPath')}
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    {t('table.type')}
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    {t('table.cacheLevel')}
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    {t('table.size')}
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    {t('table.hits')}
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    {t('table.lastAccessed')}
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    {t('table.scanStatus')}
-                  </th>
+                  {['artifactPath', 'type', 'inCache', 'size', 'hits', 'lastAccessed', 'scanStatus'].map(key => (
+                    <th key={key} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      {t(`table.${key}`)}
+                    </th>
+                  ))}
                   <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
                     {t('table.actions')}
                   </th>
@@ -452,19 +395,23 @@ const CacheManagement = () => {
               <tbody className="bg-white divide-y divide-gray-200">
                 {cacheItems.map(item => (
                   <tr key={item.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 text-sm font-mono text-gray-900 max-w-md truncate" title={item.artifact_path}>
-                      {item.artifact_path}
+                    <td className="px-6 py-4 text-sm max-w-md" title={item.artifact_path}>
+                      <div className="font-mono text-gray-900 truncate">{item.artifact_path}</div>
+                      {item.content_kind && item.content_kind !== 'package' && (
+                        <span className="mt-1 inline-block text-xs text-gray-500" title={t(`kindHints.${item.content_kind}`)}>
+                          {t(`kind.${item.content_kind}`)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getTypeColor(item.artifact_type)}`}>
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${TYPE_COLORS[item.artifact_type] || 'bg-gray-100 text-gray-800'}`}>
                         {item.artifact_type}
                       </span>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getCacheLevelColor(item.cache_level)}`}>
-                        {getCacheLevelIcon(item.cache_level)}
-                        {item.cache_level}
-                      </span>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm">
+                      {item.in_cache
+                        ? <span className="text-green-700">{t('table.cached')}</span>
+                        : <span className="text-gray-500" title={t('messages.notCachedHint')}>{t('table.notCached')}</span>}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                       {formatBytes(item.size_bytes)}
@@ -480,28 +427,34 @@ const CacheManagement = () => {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                       <div className="flex justify-end gap-2">
-                        <button 
-                          onClick={() => handleScanItem(item.id, item.artifact_path)}
-                          disabled={item.scan_status === 'scanning' || scanningItems.has(item.id)}
+                        <button
+                          onClick={() => handleScanItem(item)}
+                          disabled={Boolean(scanDisabledReason(item))}
                           className="text-blue-600 hover:text-blue-900 disabled:text-gray-400 disabled:cursor-not-allowed"
-                          title={t('actions.scan')}
+                          title={scanDisabledReason(item) || t('actions.scan')}
+                          aria-label={t('actions.scan')}
                         >
                           <Shield className="w-4 h-4" />
                         </button>
-                        <button 
-                          onClick={() => handleDownloadItem(item.id, item.artifact_path)}
-                          className="text-green-600 hover:text-green-900"
+                        <button
+                          onClick={() => handleDownloadItem(item)}
+                          disabled={!item.in_cache}
+                          className="text-green-600 hover:text-green-900 disabled:text-gray-400 disabled:cursor-not-allowed"
                           title={t('actions.download')}
+                          aria-label={t('actions.download')}
                         >
                           <Download className="w-4 h-4" />
                         </button>
-                        <button 
-                          onClick={() => handleDeleteItem(item.id, item.artifact_path)}
-                          className="text-red-600 hover:text-red-900"
-                          title={t('actions.remove')}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isSuperAdmin && (
+                          <button
+                            onClick={() => handleDeleteItem(item)}
+                            className="text-red-600 hover:text-red-900"
+                            title={t('actions.remove')}
+                            aria-label={t('actions.remove')}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -509,50 +462,27 @@ const CacheManagement = () => {
               </tbody>
             </table>
 
-            {/* Pagination */}
             {totalPages > 1 && (
               <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200 sm:px-6">
-                <div className="flex-1 flex justify-between sm:hidden">
+                <p className="text-sm text-gray-700">
+                  {t('messages.page')} <span className="font-medium">{page}</span> {t('messages.of')} <span className="font-medium">{totalPages}</span>
+                </p>
+                <nav className="relative z-0 inline-flex rounded-md shadow-sm -space-x-px">
                   <button
                     onClick={() => setPage(p => Math.max(1, p - 1))}
                     disabled={page === 1}
-                    className="relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="relative inline-flex items-center px-3 py-2 rounded-l-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {t('buttons.previous')}
                   </button>
                   <button
                     onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                    disabled={page === totalPages}
-                    className="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                    disabled={page >= totalPages}
+                    className="relative inline-flex items-center px-3 py-2 rounded-r-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {t('buttons.next')}
                   </button>
-                </div>
-                <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-                  <div>
-                    <p className="text-sm text-gray-700">
-                      {t('messages.page')} <span className="font-medium">{page}</span> {t('messages.of')} <span className="font-medium">{totalPages}</span>
-                    </p>
-                  </div>
-                  <div>
-                    <nav className="relative z-0 inline-flex rounded-md shadow-sm -space-x-px">
-                      <button
-                        onClick={() => setPage(p => Math.max(1, p - 1))}
-                        disabled={page === 1}
-                        className="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        {t('buttons.previous')}
-                      </button>
-                      <button
-                        onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                        disabled={page === totalPages}
-                        className="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        {t('buttons.next')}
-                      </button>
-                    </nav>
-                  </div>
-                </div>
+                </nav>
               </div>
             )}
           </>

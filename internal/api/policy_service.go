@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"regexp"
 	"strconv"
@@ -17,20 +18,14 @@ import (
 type PolicyService struct {
 	opaClient *scanner.OPAClient
 	enabled   bool
-	logger    Logger
-}
-
-// Logger interface for logging
-type Logger interface {
-	Printf(format string, v ...interface{})
 }
 
 // NewPolicyService creates a new policy service
-func NewPolicyService(logger Logger) *PolicyService {
+func NewPolicyService() *PolicyService {
 	enabled := os.Getenv("OPA_ENABLED") == "true"
 	if !enabled {
-		logger.Printf("OPA policy evaluation is disabled")
-		return &PolicyService{enabled: false, logger: logger}
+		slog.Info("opa policy evaluation is disabled", "component", "policy")
+		return &PolicyService{enabled: false}
 	}
 
 	opaURL := os.Getenv("OPA_URL")
@@ -39,12 +34,11 @@ func NewPolicyService(logger Logger) *PolicyService {
 	}
 
 	opaClient := scanner.NewOPAClient(opaURL, "/v1/data/securestor/policy/result")
-	logger.Printf("OPA policy service initialized with URL: %s", opaURL)
+	slog.Info("opa policy service initialized", "component", "policy")
 
 	return &PolicyService{
 		opaClient: opaClient,
 		enabled:   true,
-		logger:    logger,
 	}
 }
 
@@ -131,14 +125,15 @@ func (ps *PolicyService) EvaluateArtifactPolicy(ctx context.Context, input Artif
 		"user":            input.User,
 	}
 
-	ps.logger.Printf("Evaluating OPA policy for artifact: %s:%s", input.Artifact.Name, input.Artifact.Version)
-	ps.logger.Printf("Vulnerability data: Critical=%d, High=%d, Medium=%d, Low=%d",
-		input.Vulnerabilities.Critical, input.Vulnerabilities.High, input.Vulnerabilities.Medium, input.Vulnerabilities.Low)
+	slog.DebugContext(ctx, "evaluating opa policy", "component", "policy",
+		"artifact", input.Artifact.Name, "version", input.Artifact.Version,
+		"critical", input.Vulnerabilities.Critical, "high", input.Vulnerabilities.High,
+		"medium", input.Vulnerabilities.Medium, "low", input.Vulnerabilities.Low)
 
 	// Call OPA
 	decision, err := ps.opaClient.Evaluate(ctx, inputMap)
 	if err != nil {
-		ps.logger.Printf("OPA policy evaluation failed: %v", err)
+		slog.ErrorContext(ctx, "opa policy evaluation failed", "component", "policy", "artifact", input.Artifact.Name, "version", input.Artifact.Version, "error", err)
 		return nil, fmt.Errorf("policy evaluation failed: %w", err)
 	}
 
@@ -155,9 +150,9 @@ func (ps *PolicyService) EvaluateArtifactPolicy(ctx context.Context, input Artif
 		policyDecision.Action = decision.Action
 	}
 
-	ps.logger.Printf("OPA policy decision for %s:%s - Allow: %t, Action: %s, Reason: %s",
-		input.Artifact.Name, input.Artifact.Version,
-		policyDecision.Allow, policyDecision.Action, policyDecision.Reason)
+	slog.InfoContext(ctx, "opa policy decision", "component", "policy",
+		"artifact", input.Artifact.Name, "version", input.Artifact.Version,
+		"allow", policyDecision.Allow, "action", policyDecision.Action, "reason", policyDecision.Reason)
 
 	return policyDecision, nil
 }
@@ -219,22 +214,22 @@ func (ps *PolicyService) ApplyPolicyDecision(decision *PolicyDecision, artifact 
 	case "block":
 		artifact.Metadata["status"] = "blocked"
 		artifact.Metadata["blocked_reason"] = decision.Reason
-		ps.logger.Printf("Artifact %s:%s blocked by policy: %s", artifact.Name, artifact.Version, decision.Reason)
+		slog.Warn("artifact blocked by policy", "component", "policy", "artifact_id", artifact.ID, "artifact", artifact.Name, "version", artifact.Version, "reason", decision.Reason)
 		return fmt.Errorf("artifact blocked by security policy: %s", decision.Reason)
 
 	case "quarantine":
 		artifact.Metadata["status"] = "quarantined"
 		artifact.Metadata["quarantine_reason"] = decision.Reason
-		ps.logger.Printf("Artifact %s:%s quarantined by policy: %s", artifact.Name, artifact.Version, decision.Reason)
+		slog.Warn("artifact quarantined by policy", "component", "policy", "artifact_id", artifact.ID, "artifact", artifact.Name, "version", artifact.Version, "reason", decision.Reason)
 
 	case "warn":
 		artifact.Metadata["status"] = "warning"
 		artifact.Metadata["warning_reason"] = decision.Reason
-		ps.logger.Printf("Artifact %s:%s flagged with warning: %s", artifact.Name, artifact.Version, decision.Reason)
+		slog.Warn("artifact flagged with policy warning", "component", "policy", "artifact_id", artifact.ID, "artifact", artifact.Name, "version", artifact.Version, "reason", decision.Reason)
 
 	case "allow":
 		artifact.Metadata["status"] = "approved"
-		ps.logger.Printf("Artifact %s:%s approved by policy", artifact.Name, artifact.Version)
+		slog.Info("artifact approved by policy", "component", "policy", "artifact_id", artifact.ID, "artifact", artifact.Name, "version", artifact.Version)
 
 	default:
 		artifact.Metadata["status"] = "unknown"

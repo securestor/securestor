@@ -1,14 +1,21 @@
-import React, { useEffect, Suspense } from 'react';
+import React, { useEffect, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { TenantProvider } from './context/TenantContext';
 import { DashboardProvider } from './context/DashboardContext';
 import { ToastProvider } from './context/ToastContext';
+import { LicenseProvider } from './context/LicenseContext';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import ProtectedRoute from './components/ProtectedRoute';
-import InviteAcceptance from './components/InviteAcceptance';
+import { CurrentUserProvider } from './hooks/useCurrentUser';
 import TenantGuard from './components/TenantGuard';
+import ErrorBoundary from './components/ErrorBoundary';
 import './i18n'; // Initialize i18n
+
+// Public pages load on their own; signed-in users never download them
+const InviteAcceptance = lazy(() => import('./components/InviteAcceptance'));
+const ForgotPassword = lazy(() => import('./components/PasswordReset').then((m) => ({ default: m.ForgotPassword })));
+const ResetPassword = lazy(() => import('./components/PasswordReset').then((m) => ({ default: m.ResetPassword })));
 
 // Loading component for Suspense
 const LoadingFallback = () => (
@@ -34,34 +41,43 @@ export default function App() {
   }, []);
 
   return (
-    <Suspense fallback={<LoadingFallback />}>
-      <Router>
-        <TenantGuard>
-          <AuthProvider>
-            <TenantProvider>
-              <ToastProvider>
-                <Routes>
-                  {/* Public route for invitation acceptance */}
-                  <Route path="/invite/accept" element={<InviteAcceptance />} />
-                  
-                  {/* Protected routes */}
-                  <Route 
-                    path="/*" 
-                    element={
-                      <DashboardProvider>
-                        <ProtectedRoute>
-                          <DashboardLayout />
-                        </ProtectedRoute>
-                      </DashboardProvider>
-                    } 
-                  />
-                </Routes>
-              </ToastProvider>
-            </TenantProvider>
-          </AuthProvider>
-        </TenantGuard>
-      </Router>
-    </Suspense>
+    <ErrorBoundary>
+      <Suspense fallback={<LoadingFallback />}>
+        <Router>
+          <TenantGuard>
+            <AuthProvider>
+              <TenantProvider>
+                <ToastProvider>
+                  <Routes>
+                    {/* Public route for invitation acceptance */}
+                    <Route path="/invite/accept" element={<InviteAcceptance />} />
+                    <Route path="/forgot-password" element={<ForgotPassword />} />
+                    <Route path="/reset-password" element={<ResetPassword />} />
+                    
+                    {/* Protected routes */}
+                    <Route 
+                      path="/*" 
+                      element={
+                        <DashboardProvider>
+                          <ProtectedRoute>
+                            <CurrentUserProvider>
+                              <LicenseProvider>
+                                <DashboardLayout />
+                              </LicenseProvider>
+                            </CurrentUserProvider>
+                          </ProtectedRoute>
+                        </DashboardProvider>
+                      } 
+                    />
+                  </Routes>
+           
+                </ToastProvider>
+              </TenantProvider>
+            </AuthProvider>
+          </TenantGuard>
+        </Router>
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

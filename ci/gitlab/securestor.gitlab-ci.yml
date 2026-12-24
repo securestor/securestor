@@ -1,0 +1,68 @@
+# SecureStor security gate for GitLab CI.
+#
+# include:
+#   - remote: https://raw.githubusercontent.com/securestor/securestor/main/ci/gitlab/securestor.gitlab-ci.yml
+#
+# securestor:gate:
+#   extends: .securestor-gate
+#   needs: [build]
+#   variables:
+#     SECURESTOR_FILE: dist/app.tar.gz
+#     SECURESTOR_REPOSITORY: releases
+#     SECURESTOR_NAME: app
+#     SECURESTOR_VERSION: $CI_COMMIT_TAG
+#     SECURESTOR_SBOM: sbom.cdx.json
+#     SECURESTOR_REQUIRE: sbom
+#
+# Set SECURESTOR_URL and SECURESTOR_API_KEY (masked) as CI/CD variables.
+# Or, with no stored key, sign in with the job's identity token: set
+# SECURESTOR_TENANT, add a CI trust policy in SecureStor (Access > CI Sign-in)
+# and give the job
+#   id_tokens:
+#     SECURESTOR_ID_TOKEN:
+#       aud: securestor
+# The job exits 0 on pass or warn, 1 when the policy fails, 2 when the scan
+# did not finish within SECURESTOR_WAIT, 3 on errors.
+
+.securestor-gate:
+  stage: test
+  image: golang:1.27
+  variables:
+    SECURESTOR_CLI_VERSION: latest
+    SECURESTOR_FILE: ""
+    SECURESTOR_REPOSITORY: ""
+    SECURESTOR_NAME: ""
+    SECURESTOR_VERSION: ""
+    SECURESTOR_TYPE: ""
+    SECURESTOR_ARTIFACT_ID: ""
+    SECURESTOR_SBOM: ""
+    SECURESTOR_PROVENANCE: ""
+    SECURESTOR_SIGNATURE_BUNDLE: ""
+    SECURESTOR_REQUIRE: ""
+    SECURESTOR_WAIT: 15m
+  script:
+    - set -euo pipefail
+    - GOBIN=/usr/local/bin go install "github.com/securestor/securestor/cmd/cli@${SECURESTOR_CLI_VERSION}" && mv /usr/local/bin/cli /usr/local/bin/securestor-cli
+    - |
+      id="$SECURESTOR_ARTIFACT_ID"
+      if [ -n "$SECURESTOR_FILE" ]; then
+        args=(upload "$SECURESTOR_FILE" --repository "$SECURESTOR_REPOSITORY" --name "$SECURESTOR_NAME" --version "$SECURESTOR_VERSION")
+        if [ -n "$SECURESTOR_TYPE" ]; then args+=(--type "$SECURESTOR_TYPE"); fi
+        id="$(securestor-cli "${args[@]}")"
+        echo "Uploaded artifact $id"
+      fi
+      if [ -n "$id" ]; then
+        if [ -n "$SECURESTOR_SBOM" ]; then securestor-cli sbom --artifact-id "$id" "$SECURESTOR_SBOM"; fi
+        if [ -n "$SECURESTOR_PROVENANCE" ]; then securestor-cli attest --artifact-id "$id" "$SECURESTOR_PROVENANCE"; fi
+        if [ -n "$SECURESTOR_SIGNATURE_BUNDLE" ]; then securestor-cli sign --artifact-id "$id" --bundle "$SECURESTOR_SIGNATURE_BUNDLE"; fi
+        ref=(--artifact-id "$id")
+      else
+        ref=(--repository "$SECURESTOR_REPOSITORY" --name "$SECURESTOR_NAME" --version "$SECURESTOR_VERSION")
+      fi
+      echo "SECURESTOR_ARTIFACT_ID=$id" > securestor.env
+      securestor-cli check "${ref[@]}" --require "$SECURESTOR_REQUIRE" --wait "$SECURESTOR_WAIT" --json | tee securestor-check.json
+  artifacts:
+    when: always
+    paths: [securestor-check.json]
+    reports:
+      dotenv: securestor.env

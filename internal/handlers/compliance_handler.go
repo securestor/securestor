@@ -2,815 +2,630 @@ package handlers
 
 import (
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/securestor/securestor/internal/auditchain"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repository"
+	"github.com/securestor/securestor/internal/scheduler"
 	"github.com/securestor/securestor/internal/service"
 )
 
-// ComplianceReportInfo represents a compliance report metadata
-type ComplianceReportInfo struct {
-	ID           int64     `json:"id"`
-	ReportFormat string    `json:"report_format"`
-	ReportType   string    `json:"report_type"`
-	GeneratedAt  time.Time `json:"generated_at"`
-}
-
 // ComplianceHandler handles compliance dashboard and reporting using Gin
 type ComplianceHandler struct {
-	auditSvc      *service.AuditService
 	complianceSvc *service.CompliancePolicyService
-	db            *sql.DB
+	erasures      *repository.ErasureRepository
+	legalHolds    *repository.LegalHoldRepository
+	notifier      *service.Notifier
+
+	auditLog        *service.AuditLogService
+	erasureSvc      *service.ErasureService
+	retentionRules  *repository.RetentionRuleRepository
+	retention       *service.RetentionEngine
+	complianceAudit *repository.ComplianceAuditRepository
+	chain           *auditchain.Service
+	scheduler       *scheduler.ComplianceScheduler
+}
+
+// ComplianceDeps are the services behind retention rules, erasure requests
+// and the compliance audit trail.
+type ComplianceDeps struct {
+	AuditLog *service.AuditLogService
+	Erasure  *service.ErasureService
+	Rules    *repository.RetentionRuleRepository
+	Engine   *service.RetentionEngine
+	Trail    *repository.ComplianceAuditRepository
+	Chain    *auditchain.Service
+	// Scheduler runs retention rules and scheduled erasures.
+	Scheduler *scheduler.ComplianceScheduler
+}
+
+// SetComplianceDeps wires the services the compliance routes need.
+func (h *ComplianceHandler) SetComplianceDeps(d ComplianceDeps) {
+	h.auditLog, h.erasureSvc, h.retentionRules, h.retention, h.complianceAudit, h.chain, h.scheduler =
+		d.AuditLog, d.Erasure, d.Rules, d.Engine, d.Trail, d.Chain, d.Scheduler
 }
 
 // NewComplianceHandler creates a new compliance handler for Gin
-func NewComplianceHandler(auditSvc *service.AuditService, complianceSvc *service.CompliancePolicyService, db *sql.DB) *ComplianceHandler {
+func NewComplianceHandler(complianceSvc *service.CompliancePolicyService, db *sql.DB) *ComplianceHandler {
 	return &ComplianceHandler{
-		auditSvc:      auditSvc,
 		complianceSvc: complianceSvc,
-		db:            db,
+		erasures:      repository.NewErasureRepository(db),
+		legalHolds:    repository.NewLegalHoldRepository(db),
 	}
 }
 
+// SetNotifier sends legal hold notices to the people involved.
+func (h *ComplianceHandler) SetNotifier(n *service.Notifier) { h.notifier = n }
+
 // RegisterRoutes registers compliance routes
 func (h *ComplianceHandler) RegisterRoutes(rg *gin.RouterGroup) {
-	// Dashboard and Reports
-	rg.GET("/compliance/dashboard", h.GetDashboardData)
-	rg.POST("/compliance/generate-report", h.GenerateReport)
-	rg.GET("/compliance/reports", h.GetReports)
-	rg.GET("/compliance/reports/:id/download", h.DownloadReport)
-
-	// Policy Management
+	// Reading policies is free; changing them is a paid feature
+	// (ee/internal/policies). The dashboard is ComplianceOverviewHandler.
 	rg.GET("/compliance/policies", h.GetCompliancePolicies)
-	rg.POST("/compliance/policies", h.CreateCompliancePolicy)
-	rg.GET("/compliance/policies/artifact-type/:type", h.GetPoliciesByArtifactType)
 	rg.POST("/compliance/retention/apply", h.ApplyRetentionPolicies)
 
-	// Stats
-	rg.GET("/compliance/stats", h.GetComplianceStats)
+	// Retention rules and runs
+	rg.GET("/compliance/retention/rules", h.ListRetentionRules)
+	rg.POST("/compliance/retention/rules", h.CreateRetentionRule)
+	rg.POST("/compliance/retention/rules/preview", h.PreviewRetentionRule)
+	rg.GET("/compliance/retention/rules/:id", h.GetRetentionRule)
+	rg.PUT("/compliance/retention/rules/:id", h.UpdateRetentionRule)
+	rg.DELETE("/compliance/retention/rules/:id", h.DeleteRetentionRule)
+	rg.POST("/compliance/retention/rules/:id/preview", h.PreviewSavedRetentionRule)
+	rg.POST("/compliance/retention/rules/:id/run", h.RunRetentionRule)
+	rg.GET("/compliance/retention/runs", h.ListRetentionRuns)
+	rg.GET("/compliance/retention/runs/:id", h.GetRetentionRun)
 
 	// Audit Logs
 	rg.GET("/compliance/audit-logs", h.GetComplianceAuditLogs)
+	rg.GET("/compliance/audit-logs/summary", h.GetComplianceAuditSummary)
+	rg.GET("/compliance/audit-logs/export", h.ExportComplianceAuditLogs)
+	rg.GET("/compliance/audit-logs/integrity", h.VerifyComplianceAuditTrail)
 
 	// Data Erasure Requests
 	rg.POST("/compliance/erase-request", h.CreateDataErasureRequest)
 	rg.GET("/compliance/erasure-requests", h.GetDataErasureRequests)
+	rg.GET("/compliance/erasure-requests/:id", h.GetDataErasureRequest)
 	rg.POST("/compliance/erasure-requests/:id/approve", h.ApproveDataErasureRequest)
 	rg.POST("/compliance/erasure-requests/:id/reject", h.RejectDataErasureRequest)
+	rg.POST("/compliance/erasure-requests/:id/execute", h.ExecuteDataErasureRequest)
+	rg.POST("/compliance/erasure-requests/:id/cancel", h.CancelDataErasureRequest)
+	rg.POST("/compliance/erasure-requests/:id/extend", h.ExtendErasureDeadline)
+	rg.GET("/compliance/erasure-certificates/:id", h.GetErasureCertificate)
+	rg.GET("/compliance/erasure-certificates/:id/download", h.DownloadErasureCertificate)
 
 	// Legal Holds
 	rg.GET("/compliance/legal-holds", h.GetLegalHolds)
 	rg.POST("/compliance/legal-holds", h.CreateLegalHold)
 	rg.PUT("/compliance/legal-holds/:id", h.UpdateLegalHold)
 	rg.DELETE("/compliance/legal-holds/:id", h.DeleteLegalHold)
+	rg.GET("/compliance/legal-holds/:id", h.GetLegalHold)
+	rg.POST("/compliance/legal-holds/:id/approve", h.ApproveLegalHold)
+	rg.POST("/compliance/legal-holds/:id/release", h.ReleaseLegalHold)
+	rg.POST("/compliance/legal-holds/:id/release/confirm", h.ConfirmLegalHoldRelease)
+	rg.POST("/compliance/legal-holds/:id/release/cancel", h.CancelLegalHoldRelease)
+	rg.GET("/compliance/legal-holds/check-artifact/:id", h.CheckArtifactLegalHold)
 
 	// Scheduler Management
 	rg.GET("/compliance/scheduler/status", h.GetSchedulerStatus)
 	rg.POST("/compliance/scheduler/trigger", h.TriggerSchedulerJob)
 }
 
-// GetDashboardData handles GET /compliance/dashboard
-func (h *ComplianceHandler) GetDashboardData(c *gin.Context) {
-	// Parse time range parameter
-	timeRange := c.DefaultQuery("timeRange", "7d")
-
-	// Calculate start and end dates
-	endDate := time.Now()
-	var startDate time.Time
-
-	switch timeRange {
-	case "1d":
-		startDate = endDate.Add(-24 * time.Hour)
-	case "7d":
-		startDate = endDate.Add(-7 * 24 * time.Hour)
-	case "30d":
-		startDate = endDate.Add(-30 * 24 * time.Hour)
-	case "90d":
-		startDate = endDate.Add(-90 * 24 * time.Hour)
-	default:
-		startDate = endDate.Add(-7 * 24 * time.Hour)
-	}
-
-	// Get policy decision statistics
-	policyStats, err := h.getPolicyDecisionStats(startDate, endDate)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get policy statistics"})
-		return
-	}
-
-	// Get security violation statistics
-	violationStats, err := h.getViolationStats(startDate, endDate)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get violation statistics"})
-		return
-	}
-
-	// Calculate compliance score
-	complianceScore := h.calculateComplianceScore(policyStats, violationStats)
-
-	// Get compliance metrics
-	complianceMetrics, err := h.getComplianceMetrics(startDate, endDate)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get compliance metrics"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"compliance_score":    complianceScore,
-		"policy_decisions":    policyStats,
-		"security_violations": violationStats,
-		"compliance_metrics":  complianceMetrics,
-		"time_range":          timeRange,
-		"start_date":          startDate,
-		"end_date":            endDate,
-		"last_updated":        time.Now(),
-	})
-}
-
-// GenerateReport handles POST /compliance/generate-report
-func (h *ComplianceHandler) GenerateReport(c *gin.Context) {
-	var request struct {
-		StartDate   time.Time `json:"start_date"`
-		EndDate     time.Time `json:"end_date"`
-		GeneratedBy int64     `json:"generated_by"`
-	}
-
-	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
-		return
-	}
-
-	// Generate compliance report
-	report, err := h.auditSvc.GenerateComplianceReport(c.Request.Context(), request.StartDate, request.EndDate, request.GeneratedBy)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate compliance report"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"status": "success",
-		"report": gin.H{
-			"id":            report.ID,
-			"report_type":   report.ReportType,
-			"report_format": report.ReportFormat,
-			"generated_at":  report.GeneratedAt,
-			"generated_by":  report.GeneratedBy,
-			"parameters":    report.Parameters,
-		},
-	})
-}
-
-// GetReports handles GET /compliance/reports
-func (h *ComplianceHandler) GetReports(c *gin.Context) {
-	// Get pagination parameters
-	page := 1
-	limit := 20
-
-	if pageStr := c.Query("page"); pageStr != "" {
-		if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
-			page = p
-		}
-	}
-
-	if limitStr := c.Query("limit"); limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 100 {
-			limit = l
-		}
-	}
-
-	offset := (page - 1) * limit
-
-	// Fetch reports from database
-	reports, err := h.getComplianceReports(offset, limit)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch reports"})
-		return
-	}
-
-	// Get total count
-	totalCount, err := h.getReportCount()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get report count"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"reports": reports,
-		"pagination": gin.H{
-			"page":        page,
-			"limit":       limit,
-			"total":       totalCount,
-			"total_pages": (totalCount + limit - 1) / limit,
-		},
-	})
-}
-
-// DownloadReport handles GET /compliance/reports/:id/download
-func (h *ComplianceHandler) DownloadReport(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid report ID"})
-		return
-	}
-
-	// Get report info
-	report, err := h.getComplianceReportByID(id)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Report not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get report"})
-		return
-	}
-
-	// Set headers for file download
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="compliance-report-%d.%s"`, id, report.ReportFormat))
-	c.Header("Content-Type", getContentType(report.ReportFormat))
-
-	// Return the report data - would need actual file content from DB
-	c.String(http.StatusOK, "Report data would be here")
-}
-
 // GetCompliancePolicies handles GET /compliance/policies
 func (h *ComplianceHandler) GetCompliancePolicies(c *gin.Context) {
-	// Parse query parameters for filtering
-	policyType := c.Query("type")
-
-	policies, err := h.complianceSvc.GetPolicies(c.Request.Context(), policyType)
+	tenantID, ok := complianceTenant(c)
+	if !ok {
+		return
+	}
+	policies, err := h.complianceSvc.GetPolicies(c.Request.Context(), tenantID, c.Query("type"))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get policies: %v", err)})
+		respondInternal(c, err, "Failed to get policies")
 		return
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"policies": policies,
-		"total":    len(policies),
-	})
-}
-
-// CreateCompliancePolicy handles POST /compliance/policies
-func (h *ComplianceHandler) CreateCompliancePolicy(c *gin.Context) {
-	var req struct {
-		Name        string `json:"name"`
-		Type        string `json:"type"`
-		Status      string `json:"status"`
-		Rules       string `json:"rules"`
-		Region      string `json:"region"`
-		Description string `json:"description"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
-		return
-	}
-
-	// Validate required fields
-	if req.Name == "" || req.Type == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Name and type are required"})
-		return
-	}
-
-	// Set defaults
-	if req.Status == "" {
-		req.Status = "draft"
-	}
-	if req.Region == "" {
-		req.Region = "GLOBAL"
-	}
-
-	policy := &models.CompliancePolicy{
-		Name:        req.Name,
-		Type:        req.Type,
-		Status:      req.Status,
-		Rules:       req.Rules,
-		Region:      req.Region,
-		Description: req.Description,
-	}
-
-	// Get user ID from context
-	userIDVal, exists := c.Get("user_id")
-	var userID string
-	if exists {
-		if uid, ok := userIDVal.(uuid.UUID); ok {
-			userID = uid.String()
-		}
-	}
-
-	err := h.complianceSvc.CreatePolicy(c.Request.Context(), policy, userID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to create policy: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusCreated, policy)
-}
-
-// GetPoliciesByArtifactType handles GET /compliance/policies/artifact-type/:type
-func (h *ComplianceHandler) GetPoliciesByArtifactType(c *gin.Context) {
-	artifactType := c.Param("type")
-	if artifactType == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Artifact type is required"})
-		return
-	}
-
-	// Mock response - replace with actual database query
-	policies := []map[string]interface{}{
-		{
-			"id":               1,
-			"name":             fmt.Sprintf("Retention Policy for %s", artifactType),
-			"type":             "retention",
-			"artifact_type":    artifactType,
-			"retention_period": "90d",
-			"status":           "active",
-		},
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"policies":      policies,
-		"artifact_type": artifactType,
-		"total":         len(policies),
-	})
+	c.JSON(http.StatusOK, gin.H{"policies": policies, "total": len(policies)})
 }
 
 // ApplyRetentionPolicies handles POST /compliance/retention/apply
 func (h *ComplianceHandler) ApplyRetentionPolicies(c *gin.Context) {
-	err := h.complianceSvc.EnforceDataRetention(c.Request.Context())
+	tenantID, userID, ok := complianceActor(c)
+	if !ok {
+		return
+	}
+	var body struct {
+		Confirm bool `json:"confirm"`
+	}
+	if c.Request.ContentLength != 0 {
+		_ = c.ShouldBindJSON(&body)
+	}
+	rules, err := h.retentionRules.ListRules(c.Request.Context(), tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to apply retention policies: %v", err)})
+		respondInternal(c, err, "Failed to list retention rules")
 		return
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message":   "Data retention policies applied successfully",
-		"processed": 0, // Would need proper tracking
-	})
-}
-
-// GetComplianceStats handles GET /compliance/stats
-func (h *ComplianceHandler) GetComplianceStats(c *gin.Context) {
-	// Mock stats - replace with actual database queries
-	stats := gin.H{
-		"total_policies":       7,
-		"active_policies":      5,
-		"total_violations":     3,
-		"pending_erasures":     2,
-		"active_legal_holds":   1,
-		"compliance_score":     87.5,
-		"last_audit":           time.Now().Add(-2 * time.Hour),
-		"next_scheduled_audit": time.Now().Add(22 * time.Hour),
-	}
-
-	c.JSON(http.StatusOK, stats)
-}
-
-// GetComplianceAuditLogs handles GET /compliance/audit-logs
-func (h *ComplianceHandler) GetComplianceAuditLogs(c *gin.Context) {
-	limit := 100
-	if l := c.Query("limit"); l != "" {
-		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 && parsed <= 1000 {
-			limit = parsed
+	runs := []interface{}{}
+	for _, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		if r.Mode == "delete" && !body.Confirm {
+			c.JSON(http.StatusPreconditionRequired, gin.H{"error": "Some rules delete artifacts. Confirm the run.", "code": "confirm_required"})
+			return
 		}
 	}
-
-	// Mock logs - replace with actual audit log queries
-	logs := []map[string]interface{}{}
-
-	c.JSON(http.StatusOK, gin.H{
-		"logs":  logs,
-		"total": len(logs),
-		"limit": limit,
-	})
+	deleted := 0
+	for _, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		run, err := h.retention.Run(c.Request.Context(), tenantID, r.ID, "manual", &userID)
+		if err != nil {
+			respondInternal(c, err, "Failed to run the retention rules")
+			return
+		}
+		deleted += run.Deleted
+		runs = append(runs, run)
+	}
+	c.JSON(http.StatusOK, gin.H{"runs": runs, "processed": deleted})
 }
 
-// CreateDataErasureRequest handles POST /compliance/erase-request
-func (h *ComplianceHandler) CreateDataErasureRequest(c *gin.Context) {
-	var req struct {
-		DataSubject   string  `json:"data_subject"`
-		ContactEmail  string  `json:"contact_email"`
-		ArtifactIDs   []int64 `json:"artifact_ids"`
-		Reason        string  `json:"reason"`
-		RequestSource string  `json:"request_source"`
+// complianceActor reads the tenant and user the request acts as. It answers
+// 401 and returns false when either is missing.
+func complianceActor(c *gin.Context) (tenantID, userID uuid.UUID, ok bool) {
+	tv, _ := c.Get("tenant_id")
+	tenantID, ok = tv.(uuid.UUID)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid tenant context"})
+		return uuid.Nil, uuid.Nil, false
 	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
-		return
+	uv, _ := c.Get("user_id")
+	userID, ok = uv.(uuid.UUID)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid user context"})
+		return uuid.Nil, uuid.Nil, false
 	}
+	return tenantID, userID, true
+}
 
-	if req.DataSubject == "" || len(req.ArtifactIDs) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Data subject and artifact IDs are required"})
-		return
+// complianceTenant reads the tenant the request acts as, answering 401 when
+// it is missing.
+func complianceTenant(c *gin.Context) (uuid.UUID, bool) {
+	tv, _ := c.Get("tenant_id")
+	tenantID, ok := tv.(uuid.UUID)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid tenant context"})
 	}
+	return tenantID, ok
+}
 
-	// Get user ID from context
-	userIDVal, exists := c.Get("user_id")
-	var userID string
-	if exists {
-		if uid, ok := userIDVal.(uuid.UUID); ok {
-			userID = uid.String()
-		}
-	}
-
-	err := h.complianceSvc.RequestDataErasure(c.Request.Context(), userID, req.ArtifactIDs)
+// compliancePathID parses a UUID path parameter, answering 400 with message when it
+// is not one.
+func compliancePathID(c *gin.Context, name, message string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(c.Param(name))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to create erasure request: %v", err)})
-		return
+		c.JSON(http.StatusBadRequest, gin.H{"error": message})
+		return uuid.Nil, false
 	}
-
-	request := gin.H{
-		"id":           1,
-		"data_subject": req.DataSubject,
-		"artifact_ids": req.ArtifactIDs,
-		"status":       "pending",
-		"created_at":   time.Now(),
-	}
-
-	c.JSON(http.StatusCreated, request)
+	return id, true
 }
 
-// GetDataErasureRequests handles GET /compliance/erasure-requests
-func (h *ComplianceHandler) GetDataErasureRequests(c *gin.Context) {
-	status := c.Query("status")
-	limit := 10
-	if l := c.Query("limit"); l != "" {
-		if parsed, err := strconv.Atoi(l); err == nil {
-			limit = parsed
-		}
-	}
+// Legal holds preserve content under legal investigation.
+//
+// A hold takes effect the moment it is placed: from then on nothing in its
+// scope (the whole organization, a repository, or named artifacts) can be
+// deleted or have its content replaced, by any path; the database enforces
+// it too. A hold ends only through a two-person release: one administrator
+// asks, giving a reason, and a different one confirms. Its review date is a
+// reminder, never an end. Every step is in the hold's audit trail.
 
-	offset := 0
-	if o := c.Query("offset"); o != "" {
-		if parsed, err := strconv.Atoi(o); err == nil {
-			offset = parsed
-		}
+// legalHoldError answers the workflow errors with their own message.
+func legalHoldError(c *gin.Context, err error, notFound string) bool {
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": notFound})
+	case errors.Is(err, repository.ErrHoldCaseExists):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, repository.ErrHoldScopeNotFound):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, repository.ErrHoldReleasePending), errors.Is(err, repository.ErrHoldNoReleaseAsked),
+		errors.Is(err, repository.ErrHoldNotActive):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, repository.ErrHoldSameReleaser):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+	default:
+		return false
 	}
-
-	// Mock data - replace with actual database queries
-	allRequests := []map[string]interface{}{
-		{
-			"id":           1,
-			"request_type": "gdpr_erasure",
-			"subject_id":   "user123",
-			"reason":       "User requested account deletion",
-			"status":       "pending",
-			"created_at":   "2024-10-15T10:00:00Z",
-			"artifacts":    []string{"artifact-456", "artifact-789"},
-		},
-		{
-			"id":           2,
-			"request_type": "retention_expired",
-			"subject_id":   "auto-system",
-			"reason":       "Automatic cleanup - retention period expired",
-			"status":       "approved",
-			"created_at":   "2024-10-10T08:00:00Z",
-			"processed_at": "2024-10-12T09:15:00Z",
-			"artifacts":    []string{"artifact-123"},
-		},
-	}
-
-	// Filter by status
-	var filteredRequests []map[string]interface{}
-	for _, req := range allRequests {
-		if status == "" || req["status"] == status {
-			filteredRequests = append(filteredRequests, req)
-		}
-	}
-
-	// Apply pagination
-	total := len(filteredRequests)
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-
-	var paginatedRequests []map[string]interface{}
-	if offset < total {
-		paginatedRequests = filteredRequests[offset:end]
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"erasure_requests": paginatedRequests,
-		"total":            total,
-		"limit":            limit,
-		"offset":           offset,
-	})
+	return true
 }
 
-// ApproveDataErasureRequest handles POST /compliance/erasure-requests/:id/approve
-func (h *ComplianceHandler) ApproveDataErasureRequest(c *gin.Context) {
-	requestID := c.Param("id")
-
-	// Get user ID from context
-	userIDVal, _ := c.Get("user_id")
-	userID := fmt.Sprintf("%v", userIDVal)
-
-	// Mock approval - replace with actual logic
-	c.JSON(http.StatusOK, gin.H{
-		"message":     "Data erasure request approved successfully",
-		"request_id":  requestID,
-		"status":      "approved",
-		"approved_at": time.Now().Format(time.RFC3339),
-		"approved_by": userID,
-	})
-}
-
-// RejectDataErasureRequest handles POST /compliance/erasure-requests/:id/reject
-func (h *ComplianceHandler) RejectDataErasureRequest(c *gin.Context) {
-	requestID := c.Param("id")
-
-	var rejectionData struct {
-		Reason string `json:"reason" binding:"required"`
-	}
-
-	if err := c.ShouldBindJSON(&rejectionData); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Rejection reason is required"})
-		return
-	}
-
-	// Get user ID from context
-	userIDVal, _ := c.Get("user_id")
-	userID := fmt.Sprintf("%v", userIDVal)
-
-	// Mock rejection - replace with actual logic
-	c.JSON(http.StatusOK, gin.H{
-		"message":     "Data erasure request rejected successfully",
-		"request_id":  requestID,
-		"status":      "rejected",
-		"rejected_at": time.Now().Format(time.RFC3339),
-		"rejected_by": userID,
-		"reason":      rejectionData.Reason,
-	})
-}
-
-// GetLegalHolds handles GET /compliance/legal-holds
-func (h *ComplianceHandler) GetLegalHolds(c *gin.Context) {
-	status := c.Query("status")
-	limit := 10
-	if l := c.Query("limit"); l != "" {
-		if parsed, err := strconv.Atoi(l); err == nil {
-			limit = parsed
-		}
-	}
-
-	offset := 0
-	if o := c.Query("offset"); o != "" {
-		if parsed, err := strconv.Atoi(o); err == nil {
-			offset = parsed
-		}
-	}
-
-	// Mock data - replace with actual database queries
-	allHolds := []map[string]interface{}{
-		{
-			"id":          "hold-001",
-			"case_number": "CASE-2024-001",
-			"description": "SEC Investigation",
-			"status":      "active",
-			"created_at":  "2024-09-01T00:00:00Z",
-			"artifacts":   []string{"artifact-123", "artifact-456"},
-		},
-		{
-			"id":          "hold-002",
-			"case_number": "CASE-2024-002",
-			"description": "Litigation Hold",
-			"status":      "released",
-			"created_at":  "2024-08-15T00:00:00Z",
-			"released_at": "2024-10-01T00:00:00Z",
-			"artifacts":   []string{"artifact-789"},
-		},
-	}
-
-	// Filter by status
-	var filteredHolds []map[string]interface{}
-	for _, hold := range allHolds {
-		if status == "" || hold["status"] == status {
-			filteredHolds = append(filteredHolds, hold)
-		}
-	}
-
-	// Apply pagination
-	total := len(filteredHolds)
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-
-	var paginatedHolds []map[string]interface{}
-	if offset < total {
-		paginatedHolds = filteredHolds[offset:end]
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"legal_holds": paginatedHolds,
-		"total":       total,
-		"limit":       limit,
-		"offset":      offset,
-	})
-}
-
-// CreateLegalHold handles POST /compliance/legal-holds
+// CreateLegalHold handles POST /compliance/legal-holds: it places a hold,
+// which protects its scope at once.
 func (h *ComplianceHandler) CreateLegalHold(c *gin.Context) {
 	var req struct {
-		CaseNumber  string   `json:"case_number" binding:"required"`
-		Description string   `json:"description"`
-		ArtifactIDs []string `json:"artifact_ids"`
+		CaseNumber     string     `json:"case_number"`
+		CaseName       string     `json:"case_name"`
+		LegalAuthority string     `json:"legal_authority"`
+		Reason         string     `json:"reason"`
+		ScopeType      string     `json:"scope_type"`
+		RepositoryID   string     `json:"repository_id"`
+		ArtifactIDs    []string   `json:"artifact_ids"`
+		ReviewDate     *time.Time `json:"review_date"`
+		Comments       string     `json:"comments"`
 	}
-
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
-
-	// Mock creation - replace with actual logic
-	hold := gin.H{
-		"id":          fmt.Sprintf("hold-%d", time.Now().Unix()),
-		"case_number": req.CaseNumber,
-		"description": req.Description,
-		"status":      "active",
-		"created_at":  time.Now(),
-		"artifacts":   req.ArtifactIDs,
-	}
-
-	c.JSON(http.StatusCreated, hold)
-}
-
-// UpdateLegalHold handles PUT /compliance/legal-holds/:id
-func (h *ComplianceHandler) UpdateLegalHold(c *gin.Context) {
-	holdID := c.Param("id")
-
-	var req struct {
-		Description string   `json:"description"`
-		Status      string   `json:"status"`
-		ArtifactIDs []string `json:"artifact_ids"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+	req.CaseNumber, req.CaseName, req.Reason = strings.TrimSpace(req.CaseNumber), strings.TrimSpace(req.CaseName), strings.TrimSpace(req.Reason)
+	switch {
+	case req.CaseNumber == "" || len(req.CaseNumber) > 100:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Give a case number of at most 100 characters"})
+		return
+	case req.CaseName == "" || len(req.CaseName) > 500:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Give a case name of at most 500 characters"})
+		return
+	case req.Reason == "":
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Say why the content must be preserved"})
+		return
+	case req.ReviewDate != nil && !req.ReviewDate.After(time.Now()):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The review date must be in the future"})
 		return
 	}
 
-	// Mock update - replace with actual logic
-	hold := gin.H{
-		"id":          holdID,
-		"description": req.Description,
-		"status":      req.Status,
-		"updated_at":  time.Now(),
-		"artifacts":   req.ArtifactIDs,
+	in := repository.NewLegalHold{
+		CaseNumber: req.CaseNumber, CaseName: req.CaseName, LegalAuthority: strings.TrimSpace(req.LegalAuthority),
+		Reason: req.Reason, ScopeType: req.ScopeType, ReviewDate: req.ReviewDate, CreatorComments: strings.TrimSpace(req.Comments),
 	}
-
-	c.JSON(http.StatusOK, hold)
-}
-
-// DeleteLegalHold handles DELETE /compliance/legal-holds/:id
-func (h *ComplianceHandler) DeleteLegalHold(c *gin.Context) {
-	holdID := c.Param("id")
-
-	// Mock deletion - replace with actual logic
-	c.JSON(http.StatusOK, gin.H{
-		"message": "Legal hold deleted successfully",
-		"id":      holdID,
-	})
-}
-
-// GetSchedulerStatus handles GET /compliance/scheduler/status
-func (h *ComplianceHandler) GetSchedulerStatus(c *gin.Context) {
-	// Mock status - would need actual scheduler reference
-	status := gin.H{
-		"scheduler_available": true,
-		"is_running":          true,
-		"jobs": gin.H{
-			"retention_enforcement": gin.H{
-				"enabled":  true,
-				"last_run": time.Now().Add(-2 * time.Hour),
-				"next_run": time.Now().Add(22 * time.Hour),
-				"interval": "24h",
-			},
-			"erasure_processing": gin.H{
-				"enabled":  true,
-				"last_run": time.Now().Add(-30 * time.Minute),
-				"next_run": time.Now().Add(5*time.Hour + 30*time.Minute),
-				"interval": "6h",
-			},
-		},
-	}
-
-	c.JSON(http.StatusOK, status)
-}
-
-// TriggerSchedulerJob handles POST /compliance/scheduler/trigger
-func (h *ComplianceHandler) TriggerSchedulerJob(c *gin.Context) {
-	var request struct {
-		JobType string `json:"job_type" binding:"required"`
-	}
-
-	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "job_type is required"})
-		return
-	}
-
-	// Mock trigger - would need actual scheduler reference
-	c.JSON(http.StatusOK, gin.H{
-		"message":  "Job triggered successfully",
-		"job_type": request.JobType,
-		"status":   "triggered",
-	})
-}
-
-// Helper methods (internal)
-
-func (h *ComplianceHandler) getPolicyDecisionStats(startDate, endDate time.Time) (map[string]interface{}, error) {
-	// Mock stats - replace with actual database queries
-	return map[string]interface{}{
-		"total":   100,
-		"allowed": 85,
-		"blocked": 15,
-		"by_type": map[string]int{
-			"retention": 50,
-			"access":    30,
-			"erasure":   20,
-		},
-	}, nil
-}
-
-func (h *ComplianceHandler) getViolationStats(startDate, endDate time.Time) (map[string]interface{}, error) {
-	// Mock stats
-	return map[string]interface{}{
-		"total":    5,
-		"critical": 1,
-		"high":     2,
-		"medium":   2,
-		"low":      0,
-		"by_category": map[string]int{
-			"data_retention": 2,
-			"access_control": 2,
-			"encryption":     1,
-		},
-	}, nil
-}
-
-func (h *ComplianceHandler) calculateComplianceScore(policyStats, violationStats map[string]interface{}) float64 {
-	// Simple mock calculation
-	return 87.5
-}
-
-func (h *ComplianceHandler) getComplianceMetrics(startDate, endDate time.Time) (map[string]interface{}, error) {
-	// Mock metrics
-	return map[string]interface{}{
-		"total_artifacts":     1000,
-		"compliant_artifacts": 875,
-		"pending_review":      100,
-		"violations":          25,
-	}, nil
-}
-
-func (h *ComplianceHandler) getComplianceReports(offset, limit int) ([]map[string]interface{}, error) {
-	// Mock reports
-	return []map[string]interface{}{
-		{
-			"id":            1,
-			"report_type":   "compliance_summary",
-			"report_format": "pdf",
-			"generated_at":  time.Now().Add(-24 * time.Hour),
-			"status":        "completed",
-		},
-	}, nil
-}
-
-func (h *ComplianceHandler) getReportCount() (int, error) {
-	return 1, nil
-}
-
-func (h *ComplianceHandler) getComplianceReportByID(id int64) (*ComplianceReportInfo, error) {
-	// Mock report - use the existing ComplianceReportInfo from compliance_handler.go
-	if id == 1 {
-		return &ComplianceReportInfo{
-			ID:           1,
-			ReportFormat: "pdf",
-			ReportType:   "compliance_summary",
-			GeneratedAt:  time.Now(),
-		}, nil
-	}
-	return nil, sql.ErrNoRows
-}
-
-func getContentType(format string) string {
-	switch strings.ToLower(format) {
-	case "pdf":
-		return "application/pdf"
-	case "csv":
-		return "text/csv"
-	case "json":
-		return "application/json"
+	switch req.ScopeType {
+	case "tenant":
+	case "repository":
+		id, err := uuid.Parse(req.RepositoryID)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Choose the repository to hold"})
+			return
+		}
+		in.RepositoryID = &id
+	case "artifact":
+		if len(req.ArtifactIDs) == 0 || len(req.ArtifactIDs) > 1000 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Choose between 1 and 1000 artifacts to hold"})
+			return
+		}
+		for _, s := range req.ArtifactIDs {
+			id, err := uuid.Parse(s)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "An artifact ID is not valid"})
+				return
+			}
+			in.ArtifactIDs = append(in.ArtifactIDs, id)
+		}
 	default:
-		return "application/octet-stream"
+		c.JSON(http.StatusBadRequest, gin.H{"error": "scope_type must be tenant, repository or artifact"})
+		return
+	}
+
+	tenantID, userID, ok := complianceActor(c)
+	if !ok {
+		return
+	}
+	in.TenantID, in.CreatorID = tenantID, userID
+	holdID, err := h.legalHolds.Create(c.Request.Context(), in)
+	if legalHoldError(c, err, "") {
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to place the legal hold")
+		return
+	}
+
+	h.auditLegalHold(c, holdID, "created", userID, map[string]interface{}{
+		"case_number": req.CaseNumber, "scope_type": req.ScopeType,
+		"repository_id": req.RepositoryID, "artifact_ids": req.ArtifactIDs,
+	})
+	h.auditLegalHold(c, holdID, "activated", userID, nil)
+	h.notifyLegalHold(c, userID, "Legal hold placed",
+		fmt.Sprintf("Legal hold %s (%s) is in force. Nothing in its scope can be deleted or replaced until it is released.", req.CaseNumber, req.CaseName))
+	h.respondHold(c, http.StatusCreated, tenantID, holdID)
+}
+
+// respondHold answers with the hold as GET /compliance/legal-holds/:id shows it.
+func (h *ComplianceHandler) respondHold(c *gin.Context, status int, tenantID, holdID uuid.UUID) {
+	hold, err := h.legalHolds.Get(c.Request.Context(), tenantID, holdID)
+	if err != nil {
+		respondInternal(c, err, "Failed to read the legal hold")
+		return
+	}
+	c.JSON(status, gin.H{"legal_hold": hold})
+}
+
+// GetLegalHold handles GET /compliance/legal-holds/:id: the hold, the
+// artifacts it names and its audit trail.
+func (h *ComplianceHandler) GetLegalHold(c *gin.Context) {
+	holdID, ok := compliancePathID(c, "id", "Invalid hold ID")
+	if !ok {
+		return
+	}
+	tenantID, ok := complianceTenant(c)
+	if !ok {
+		return
+	}
+	hold, err := h.legalHolds.Get(c.Request.Context(), tenantID, holdID)
+	if legalHoldError(c, err, "Legal hold not found") {
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to read the legal hold")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"legal_hold": hold})
+}
+
+// ApproveLegalHold answers the approval endpoint of the old workflow: holds
+// no longer wait for approvals.
+func (h *ComplianceHandler) ApproveLegalHold(c *gin.Context) {
+	c.JSON(http.StatusGone, gin.H{"error": "Legal holds take effect when they are placed and need no approval. A release needs two people: see /release and /release/confirm."})
+}
+
+// ReleaseLegalHold handles POST /compliance/legal-holds/:id/release: it asks
+// for the hold to be released. The hold stays in force until someone else
+// confirms.
+func (h *ComplianceHandler) ReleaseLegalHold(c *gin.Context) {
+	holdID, ok := compliancePathID(c, "id", "Invalid hold ID")
+	if !ok {
+		return
+	}
+	var req struct {
+		ReleaseReason string `json:"release_reason"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.ReleaseReason) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Say why the hold can be released"})
+		return
+	}
+	tenantID, userID, ok := complianceActor(c)
+	if !ok {
+		return
+	}
+	reason := strings.TrimSpace(req.ReleaseReason)
+	err := h.legalHolds.RequestRelease(c.Request.Context(), tenantID, holdID, userID, reason)
+	if legalHoldError(c, err, "Legal hold not found") {
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to ask for the release")
+		return
+	}
+	h.auditLegalHold(c, holdID, "release_requested", userID, map[string]interface{}{"release_reason": reason})
+	if hold, err := h.legalHolds.Get(c.Request.Context(), tenantID, holdID); err == nil && hold.CreatedBy != nil && hold.CreatedBy.ID != userID {
+		h.notifyLegalHold(c, hold.CreatedBy.ID, "Release of a legal hold requested",
+			fmt.Sprintf("%s asked to release legal hold %s: %s. Another administrator must confirm before the hold ends.", hold.ReleaseRequest.By.Name, hold.CaseNumber, reason))
+	}
+	h.respondHold(c, http.StatusAccepted, tenantID, holdID)
+}
+
+// ConfirmLegalHoldRelease handles POST /compliance/legal-holds/:id/release/confirm.
+func (h *ComplianceHandler) ConfirmLegalHoldRelease(c *gin.Context) {
+	holdID, ok := compliancePathID(c, "id", "Invalid hold ID")
+	if !ok {
+		return
+	}
+	tenantID, userID, ok := complianceActor(c)
+	if !ok {
+		return
+	}
+	before, err := h.legalHolds.Get(c.Request.Context(), tenantID, holdID)
+	if legalHoldError(c, err, "Legal hold not found") {
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to read the legal hold")
+		return
+	}
+	err = h.legalHolds.ConfirmRelease(c.Request.Context(), tenantID, holdID, userID)
+	if legalHoldError(c, err, "Legal hold not found") {
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to release the legal hold")
+		return
+	}
+	details := map[string]interface{}{}
+	if before.ReleaseRequest != nil {
+		details["requested_by"] = before.ReleaseRequest.By.Name
+		details["release_reason"] = before.ReleaseRequest.Reason
+	}
+	h.auditLegalHold(c, holdID, "released", userID, details)
+	body := fmt.Sprintf("Legal hold %s (%s) was released. Its content can be deleted again under the usual rules.", before.CaseNumber, before.CaseName)
+	if before.CreatedBy != nil {
+		h.notifyLegalHold(c, before.CreatedBy.ID, "Legal hold released", body)
+	}
+	if before.ReleaseRequest != nil && (before.CreatedBy == nil || before.ReleaseRequest.By.ID != before.CreatedBy.ID) {
+		h.notifyLegalHold(c, before.ReleaseRequest.By.ID, "Legal hold released", body)
+	}
+	h.respondHold(c, http.StatusOK, tenantID, holdID)
+}
+
+// CancelLegalHoldRelease handles POST /compliance/legal-holds/:id/release/cancel.
+func (h *ComplianceHandler) CancelLegalHoldRelease(c *gin.Context) {
+	holdID, ok := compliancePathID(c, "id", "Invalid hold ID")
+	if !ok {
+		return
+	}
+	tenantID, userID, ok := complianceActor(c)
+	if !ok {
+		return
+	}
+	err := h.legalHolds.CancelRelease(c.Request.Context(), tenantID, holdID)
+	if legalHoldError(c, err, "Legal hold not found") {
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to withdraw the release request")
+		return
+	}
+	h.auditLegalHold(c, holdID, "release_cancelled", userID, nil)
+	h.respondHold(c, http.StatusOK, tenantID, holdID)
+}
+
+// UpdateLegalHold handles PUT /compliance/legal-holds/:id: the review date
+// and the reason of an active hold. Its scope and status do not change here.
+func (h *ComplianceHandler) UpdateLegalHold(c *gin.Context) {
+	holdID, ok := compliancePathID(c, "id", "Invalid hold ID")
+	if !ok {
+		return
+	}
+	var req struct {
+		ReviewDate      *time.Time `json:"review_date"`
+		ClearReviewDate bool       `json:"clear_review_date"`
+		Reason          string     `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+	if req.ReviewDate != nil && !req.ReviewDate.After(time.Now()) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The review date must be in the future"})
+		return
+	}
+	changes := repository.LegalHoldChanges{ReviewDate: req.ReviewDate, ClearReviewDate: req.ClearReviewDate, Reason: strings.TrimSpace(req.Reason)}
+	if changes.Empty() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "No fields to update"})
+		return
+	}
+	tenantID, userID, ok := complianceActor(c)
+	if !ok {
+		return
+	}
+	err := h.legalHolds.Update(c.Request.Context(), tenantID, holdID, changes)
+	if legalHoldError(c, err, "No active legal hold with this ID") {
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to update the legal hold")
+		return
+	}
+	h.auditLegalHold(c, holdID, "modified", userID, map[string]interface{}{
+		"review_date": req.ReviewDate, "clear_review_date": req.ClearReviewDate, "reason": changes.Reason,
+	})
+	h.respondHold(c, http.StatusOK, tenantID, holdID)
+}
+
+// DeleteLegalHold handles DELETE /compliance/legal-holds/:id. Holds are
+// records: only one rejected under the old approval workflow can go.
+func (h *ComplianceHandler) DeleteLegalHold(c *gin.Context) {
+	holdID, ok := compliancePathID(c, "id", "Invalid hold ID")
+	if !ok {
+		return
+	}
+	tenantID, ok := complianceTenant(c)
+	if !ok {
+		return
+	}
+	err := h.legalHolds.DeleteRejected(c.Request.Context(), tenantID, holdID)
+	if errors.Is(err, repository.ErrNotFound) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Legal holds are kept as records. Release a hold instead of deleting it."})
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to delete the legal hold")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// GetLegalHolds handles GET /compliance/legal-holds, filtered by ?status=
+// and ?scope_type=.
+func (h *ComplianceHandler) GetLegalHolds(c *gin.Context) {
+	tenantID, ok := complianceTenant(c)
+	if !ok {
+		return
+	}
+	holds, err := h.legalHolds.List(c.Request.Context(), tenantID, c.Query("status"), c.Query("scope_type"))
+	if err != nil {
+		respondInternal(c, err, "Failed to retrieve legal holds")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"legal_holds": holds, "total": len(holds)})
+}
+
+// CheckArtifactLegalHold handles GET /compliance/legal-holds/check-artifact/:id.
+func (h *ComplianceHandler) CheckArtifactLegalHold(c *gin.Context) {
+	artifactUUID, ok := compliancePathID(c, "id", "Invalid artifact ID")
+	if !ok {
+		return
+	}
+	tenantID, ok := complianceTenant(c)
+	if !ok {
+		return
+	}
+	holds, err := h.legalHolds.OpenForArtifact(c.Request.Context(), tenantID, artifactUUID)
+	if legalHoldError(c, err, "Artifact not found") {
+		return
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to check legal holds")
+		return
+	}
+	if holds == nil {
+		holds = []models.LegalHoldSummary{}
+	}
+	response := gin.H{"has_active_hold": len(holds) > 0, "active_holds": holds}
+	if len(holds) > 0 {
+		response["message"] = "The artifact is under a legal hold. It cannot be deleted or replaced."
+	}
+	c.JSON(http.StatusOK, response)
+}
+
+// auditLegalHold appends to a hold's audit trail. A failed write is logged;
+// the action it records has already happened.
+func (h *ComplianceHandler) auditLegalHold(c *gin.Context, holdID uuid.UUID, action string, actorID uuid.UUID, details map[string]interface{}) {
+	detailsJSON, _ := json.Marshal(details)
+	if err := h.legalHolds.Audit(c.Request.Context(), holdID, action, actorID, c.ClientIP(), c.Request.UserAgent(), detailsJSON); err != nil {
+		slog.ErrorContext(c.Request.Context(), "legal hold audit failed", "action", action, "hold_id", holdID, "error", err)
+	}
+	// Also in the tenant's chained audit log, where the compliance trail
+	// reads it (and where it outlives the hold's own record).
+	if h.auditLog == nil {
+		return
+	}
+	tenantID, ok := c.Get("tenant_id")
+	tid, isUUID := tenantID.(uuid.UUID)
+	if !ok || !isUUID {
+		return
+	}
+	summary, ok := legalHoldSummaries[action]
+	if !ok {
+		summary = "Legal hold " + strings.ReplaceAll(action, "_", " ") + "."
+	}
+	if cn, ok := details["case_number"].(string); ok && cn != "" {
+		summary = strings.TrimSuffix(summary, ".") + " (case " + cn + ")."
+	}
+	if r, ok := details["release_reason"].(string); ok && r != "" {
+		summary = strings.TrimSuffix(summary, ".") + ": " + r
+	}
+	h.recordCompliance(c, tid, actorID, "legal_hold", "legal_hold."+action, "legal_hold", holdID.String(), summary, details)
+}
+
+var legalHoldSummaries = map[string]string{
+	"created":           "Legal hold placed.",
+	"activated":         "Legal hold in force.",
+	"modified":          "Legal hold edited.",
+	"release_requested": "Release of a legal hold requested.",
+	"release_cancelled": "Release request withdrawn; the hold stays in force.",
+	"released":          "Legal hold released.",
+}
+
+// notifyLegalHold sends a notice to one user (in-app and email), if the
+// server has a notifier.
+func (h *ComplianceHandler) notifyLegalHold(c *gin.Context, userID uuid.UUID, subject, body string) {
+	if h.notifier != nil {
+		h.notifier.LegalHold(c.Request.Context(), userID, subject, body)
 	}
 }

@@ -1,0 +1,76 @@
+# Vulnerable Dockerfile Test
+# Contains multiple security issues for scanning validation
+
+# CVE-prone base image with known vulnerabilities
+FROM ubuntu:18.04
+
+LABEL maintainer="test@securestor.example" \
+      description="Intentionally vulnerable Docker image for security testing" \
+      version="1.0"
+
+# Running as root (security issue)
+USER root
+
+# Hardcoded secrets (should be detected by scanners)
+ENV AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLEKEY \
+    AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY \
+    DATABASE_PASSWORD=SuperSecretPassword123! \
+    API_KEY=hardcoded-example-key-0123456789
+
+# Installing vulnerable packages with known CVEs
+RUN apt-get update && apt-get install -y \
+    wget \
+    curl \
+    openssl=1.1.1-1ubuntu2.1~18.04.20 \
+    libssl1.1=1.1.1-1ubuntu2.1~18.04.20 \
+    libcurl4=7.58.0-2ubuntu3.16 \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Installing old Python with vulnerabilities
+RUN apt-get update && apt-get install -y \
+    python3.6 \
+    python3-pip \
+    && pip3 install --no-cache-dir \
+        Django==2.2.0 \
+        requests==2.20.0 \
+        urllib3==1.24.1 \
+        PyYAML==5.1
+
+# Downloading files over HTTP (insecure)
+RUN wget http://example.com/vulnerable-app.tar.gz && \
+    tar -xzf vulnerable-app.tar.gz && \
+    rm vulnerable-app.tar.gz
+
+# Copying sensitive files (bad practice)
+COPY secrets.env /app/.env
+COPY id_rsa /root/.ssh/id_rsa
+RUN chmod 600 /root/.ssh/id_rsa
+
+# Wide open permissions (security issue)
+RUN chmod 777 /tmp && \
+    chmod 777 /var/log && \
+    chmod 777 /app
+
+# Exposing unnecessary ports
+EXPOSE 22 3306 5432 6379 27017 9200
+
+# Installing old Node.js and npm with vulnerabilities
+RUN curl -sL https://deb.nodesource.com/setup_12.x | bash - && \
+    apt-get install -y nodejs
+
+# Installing vulnerable npm packages
+WORKDIR /app
+COPY package.json .
+RUN npm install
+
+# Maven dependencies with Log4Shell
+COPY pom.xml .
+RUN apt-get update && apt-get install -y maven && \
+    mvn dependency:resolve
+
+# No health check defined
+# HEALTHCHECK NONE
+
+# Running application as root (security issue)
+CMD ["python3", "app.py"]

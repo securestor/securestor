@@ -1,0 +1,179 @@
+name: SecureStor security gate
+description: >-
+  Publish a build artifact to SecureStor with its SBOM, provenance and signature,
+  then fail the job unless the artifact meets the security policy.
+inputs:
+  server-url:
+    description: SecureStor URL, e.g. https://securestor.example.com
+    required: true
+  api-key:
+    description: >-
+      SecureStor API key (store it as a secret). Leave empty to sign in with the
+      job's identity token instead: needs `permissions: id-token: write`, tenant,
+      and a CI trust policy in SecureStor (Access > CI Sign-in).
+    required: false
+    default: ""
+  tenant:
+    description: Tenant slug or ID. Required when signing in without an API key.
+    required: false
+    default: ""
+  build:
+    description: >-
+      Link the uploaded artifact to this build: a build ID, or "current" for the
+      build `securestor-cli build start` started earlier in the job.
+    required: false
+    default: ""
+  file:
+    description: Artifact file to upload. Leave empty to check an artifact that is already stored.
+    required: false
+    default: ""
+  repository:
+    description: Repository name
+    required: false
+    default: ""
+  name:
+    description: Artifact name
+    required: false
+    default: ""
+  version:
+    description: Artifact version
+    required: false
+    default: ""
+  type:
+    description: Artifact type (defaults to the repository's type)
+    required: false
+    default: ""
+  artifact-id:
+    description: ID of an artifact already stored (instead of file, or repository/name/version)
+    required: false
+    default: ""
+  sbom:
+    description: CycloneDX or SPDX JSON SBOM file to attach
+    required: false
+    default: ""
+  provenance:
+    description: in-toto / SLSA provenance file (DSSE envelope, statement, or .intoto.jsonl)
+    required: false
+    default: ""
+  signature-bundle:
+    description: cosign bundle file (cosign sign-blob --bundle) to attach
+    required: false
+    default: ""
+  require:
+    description: Extra requirements for this pipeline, comma-separated (signature,sbom,provenance,ci)
+    required: false
+    default: ""
+  wait:
+    description: How long to wait for the security scan to finish
+    required: false
+    default: 15m
+  fail-on-pending:
+    description: Fail the job when the scan has not finished within wait
+    required: false
+    default: "true"
+  cli-version:
+    description: Go module version of the CLI to build (defaults to the version of this action)
+    required: false
+    default: ""
+outputs:
+  artifact-id:
+    description: The artifact's ID
+    value: ${{ steps.publish.outputs.artifact-id }}
+  decision:
+    description: pass, warn, pending or fail
+    value: ${{ steps.check.outputs.decision }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version: "1.27"
+        cache: false
+    - name: Build securestor-cli
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        CLI_VERSION: ${{ inputs.cli-version }}
+      run: |
+        set -euo pipefail
+        if [ -n "$CLI_VERSION" ]; then
+          GOBIN="$RUNNER_TEMP" go install "github.com/securestor/securestor/cmd/cli@$CLI_VERSION"
+          mv "$RUNNER_TEMP/cli" "$RUNNER_TEMP/securestor-cli"
+        else
+          (cd "$ACTION_PATH/../../.." && go build -o "$RUNNER_TEMP/securestor-cli" ./cmd/cli)
+        fi
+        echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+    - name: Publish
+      id: publish
+      shell: bash
+      env:
+        SECURESTOR_URL: ${{ inputs.server-url }}
+        SECURESTOR_API_KEY: ${{ inputs.api-key }}
+        SECURESTOR_TENANT: ${{ inputs.tenant }}
+        IN_FILE: ${{ inputs.file }}
+        IN_REPOSITORY: ${{ inputs.repository }}
+        IN_NAME: ${{ inputs.name }}
+        IN_VERSION: ${{ inputs.version }}
+        IN_TYPE: ${{ inputs.type }}
+        IN_ARTIFACT_ID: ${{ inputs.artifact-id }}
+        IN_SBOM: ${{ inputs.sbom }}
+        IN_PROVENANCE: ${{ inputs.provenance }}
+        IN_BUNDLE: ${{ inputs.signature-bundle }}
+        IN_BUILD: ${{ inputs.build }}
+      run: |
+        set -euo pipefail
+        id="$IN_ARTIFACT_ID"
+        if [ -n "$IN_FILE" ]; then
+          args=(upload "$IN_FILE" --repository "$IN_REPOSITORY" --name "$IN_NAME" --version "$IN_VERSION")
+          if [ -n "$IN_TYPE" ]; then args+=(--type "$IN_TYPE"); fi
+          if [ -n "$IN_BUILD" ]; then args+=(--build "$IN_BUILD"); fi
+          id="$(securestor-cli "${args[@]}")"
+          echo "Uploaded artifact $id"
+        fi
+        if [ -n "$id" ]; then
+          if [ -n "$IN_SBOM" ]; then securestor-cli sbom --artifact-id "$id" "$IN_SBOM"; fi
+          if [ -n "$IN_PROVENANCE" ]; then securestor-cli attest --artifact-id "$id" "$IN_PROVENANCE"; fi
+          if [ -n "$IN_BUNDLE" ]; then securestor-cli sign --artifact-id "$id" --bundle "$IN_BUNDLE"; fi
+        elif [ -n "$IN_SBOM$IN_PROVENANCE$IN_BUNDLE" ]; then
+          echo "::error::sbom, provenance and signature-bundle need file or artifact-id"; exit 3
+        fi
+        echo "artifact-id=$id" >> "$GITHUB_OUTPUT"
+    - name: Security policy check
+      id: check
+      shell: bash
+      env:
+        SECURESTOR_URL: ${{ inputs.server-url }}
+        SECURESTOR_API_KEY: ${{ inputs.api-key }}
+        SECURESTOR_TENANT: ${{ inputs.tenant }}
+        ARTIFACT_ID: ${{ steps.publish.outputs.artifact-id }}
+        IN_REPOSITORY: ${{ inputs.repository }}
+        IN_NAME: ${{ inputs.name }}
+        IN_VERSION: ${{ inputs.version }}
+        IN_REQUIRE: ${{ inputs.require }}
+        IN_WAIT: ${{ inputs.wait }}
+        FAIL_ON_PENDING: ${{ inputs.fail-on-pending }}
+      run: |
+        set -uo pipefail
+        if [ -n "$ARTIFACT_ID" ]; then
+          ref=(--artifact-id "$ARTIFACT_ID")
+        else
+          ref=(--repository "$IN_REPOSITORY" --name "$IN_NAME" --version "$IN_VERSION")
+        fi
+        out="$RUNNER_TEMP/securestor-check.json"
+        securestor-cli check "${ref[@]}" --require "$IN_REQUIRE" --wait "$IN_WAIT" --json > "$out"
+        code=$?
+        decision="$(jq -r '.decision // "error"' "$out" 2>/dev/null || echo error)"
+        echo "decision=$decision" >> "$GITHUB_OUTPUT"
+        {
+          echo "### SecureStor: ${decision^^}"
+          echo
+          echo "| Check | Status | Detail |"
+          echo "|---|---|---|"
+          jq -r '.checks[]? | "| \(.name) | \(.status) | \(.detail) |"' "$out" 2>/dev/null
+        } >> "$GITHUB_STEP_SUMMARY"
+        jq -r '.checks[]? | "\(.name): \(.status) — \(.detail)"' "$out" 2>/dev/null
+        if [ "$code" -eq 2 ] && [ "$FAIL_ON_PENDING" != "true" ]; then
+          echo "::warning::The security scan did not finish in time"; exit 0
+        fi
+        if [ "$decision" = "warn" ]; then echo "::warning::Artifact passed with warnings"; fi
+        exit "$code"

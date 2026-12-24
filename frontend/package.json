@@ -5,25 +5,26 @@
   "dependencies": {
     "@emotion/react": "^11.13.3",
     "@emotion/styled": "^11.13.0",
+    "@monaco-editor/react": "^4.7.0",
     "@mui/material": "^6.1.7",
     "@testing-library/jest-dom": "^5.17.0",
     "@testing-library/react": "^13.4.0",
     "@testing-library/user-event": "^13.5.0",
+    "ajv": "^8.17.1",
     "axios": "^1.12.2",
     "chart.js": "^4.5.1",
     "frontend": "file:",
-    "i18next": "^25.6.3",
+    "i18next": "^26.7.2",
     "i18next-browser-languagedetector": "^8.2.0",
-    "i18next-http-backend": "^3.0.2",
     "lucide-react": "^0.263.1",
     "qrcode.react": "^3.1.0",
     "react": "^18.3.1",
     "react-chartjs-2": "^5.3.0",
     "react-dom": "^18.3.1",
-    "react-i18next": "^16.3.5",
-    "react-router-dom": "^6.0.0",
+    "react-i18next": "^17.1.13",
+    "react-router-dom": "^7.18.8",
     "react-scripts": "^5.0.1",
-    "recharts": "^2.8.0",
+    "recharts": "^2.15.4",
     "web-vitals": "^2.1.4"
   },
   "scripts": {
@@ -32,6 +33,11 @@
     "test": "react-scripts test",
     "eject": "react-scripts eject",
     "start-legacy": "set NODE_OPTIONS=--openssl-legacy-provider && react-scripts start"
+  },
+  "jest": {
+    "moduleNameMapper": {
+      "^react-router/dom$": "<rootDir>/node_modules/react-router/dist/development/dom-export.js"
+    }
   },
   "eslintConfig": {
     "extends": [
@@ -55,6 +61,10 @@
     "autoprefixer": "^10.4.18",
     "http-proxy-middleware": "^3.0.5",
     "postcss": "^8.4.35",
-    "tailwindcss": "^3.4.1"
+    "tailwindcss": "^3.4.1",
+    "typescript": "4.9.5"
+  },
+  "overrides": {
+    "typescript": "$typescript"
   }
 }

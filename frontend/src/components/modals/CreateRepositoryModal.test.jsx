@@ -1,0 +1,120 @@
+import React from 'react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import '@testing-library/jest-dom';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
+
+import { CreateRepositoryModal } from './CreateRepositoryModal';
+import RepositoryAPI from '../../services/api/repositoryAPI';
+import { api } from '../../services/api';
+
+jest.mock('../../hooks/useTranslation', () => ({
+  useTranslation: () => ({ t: (key) => key }),
+}));
+jest.mock('../../context/ToastContext', () => ({
+  useToast: () => ({ showError: jest.fn() }),
+}));
+jest.mock('../../services/api/repositoryAPI', () => ({ __esModule: true, default: { createRepository: jest.fn() } }));
+jest.mock('../../services/api', () => ({ api: { get: jest.fn() } }));
+
+let location;
+const LocationProbe = () => {
+  location = useLocation();
+  return null;
+};
+
+const renderWizard = (props = {}) => render(
+  <MemoryRouter initialEntries={['/repositories']}>
+    <Routes>
+      <Route path="*" element={<><CreateRepositoryModal isOpen onClose={jest.fn()} {...props} /><LocationProbe /></>} />
+    </Routes>
+  </MemoryRouter>
+);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  api.get.mockResolvedValue({
+    types: [
+      { value: 'docker', label: 'Docker', description: 'Container images', category: 'containers' },
+      { value: 'firmware', label: 'Firmware', description: 'Device firmware images', category: 'embedded' },
+    ],
+  });
+  RepositoryAPI.createRepository.mockResolvedValue({ repository: { id: 'r1', name: 'docker-prod' } });
+});
+
+describe('CreateRepositoryModal', () => {
+  it('offers only the formats the server supports', async () => {
+    renderWizard();
+    expect(await screen.findByRole('radio', { name: /Firmware/ })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/repository-types');
+    expect(screen.queryByRole('radio', { name: /Cargo/ })).not.toBeInTheDocument();
+  });
+
+  it('walks format → name and storage → review, then opens the repository on Set me up', async () => {
+    const onSubmit = jest.fn();
+    renderWizard({ onSubmit });
+
+    userEvent.click(screen.getByText('create.wizard.next'));
+    expect(screen.getByRole('alert')).toHaveTextContent('validation.formatRequired');
+
+    userEvent.click(await screen.findByRole('radio', { name: /Docker/ }));
+    userEvent.click(screen.getByText('create.wizard.next'));
+
+    userEvent.click(screen.getByText('create.wizard.next'));
+    expect(screen.getByRole('alert')).toHaveTextContent('validation.repositoryNameRequired');
+
+    userEvent.type(screen.getByLabelText('create.nameLabel'), 'Docker-Prod');
+    expect(screen.getByLabelText('create.nameLabel')).toHaveValue('docker-prod');
+    userEvent.click(screen.getByText('create.wizard.next'));
+
+    expect(screen.getByText('create.wizard.securityScan')).toBeInTheDocument();
+    userEvent.click(screen.getByText('create.createButton'));
+
+    await waitFor(() => expect(location.pathname).toBe('/repositories/docker-prod'));
+    expect(location.search).toBe('?view=setup');
+    expect(RepositoryAPI.createRepository).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'docker', name: 'docker-prod', repositoryType: 'local',
+    }));
+    expect(onSubmit).toHaveBeenCalledWith({ repository: { id: 'r1', name: 'docker-prod' } });
+  });
+
+  it('does not offer remote proxying for formats the proxy cannot serve', async () => {
+    renderWizard();
+    userEvent.click(await screen.findByRole('radio', { name: /Firmware/ }));
+    userEvent.click(screen.getByText('create.wizard.next'));
+    expect(screen.getByText('types.local')).toBeInTheDocument();
+    expect(screen.queryByText('types.cloud')).not.toBeInTheDocument();
+    expect(screen.queryByText('types.remote')).not.toBeInTheDocument();
+  });
+
+  it('fills in the public registry for a remote repository', async () => {
+    renderWizard();
+    userEvent.click(await screen.findByRole('radio', { name: /Docker/ }));
+    userEvent.click(screen.getByText('create.wizard.next'));
+    userEvent.type(screen.getByLabelText('create.nameLabel'), 'hub');
+    userEvent.click(screen.getByText('types.remote'));
+
+    const url = screen.getByLabelText('create.remoteUrlLabel');
+    expect(url).toHaveValue('https://registry-1.docker.io');
+    expect(screen.queryByLabelText('create.passwordLabel')).not.toBeInTheDocument();
+
+    userEvent.clear(url);
+    userEvent.type(url, 'https://ghcr.io');
+    userEvent.click(screen.getByText('create.wizard.next'));
+    expect(screen.getByRole('alert')).toHaveTextContent('validation.remoteUrlUnsupported');
+  });
+
+  it('does not offer cloud storage, which the server cannot create', async () => {
+    renderWizard();
+    userEvent.click(await screen.findByRole('radio', { name: /Docker/ }));
+    userEvent.click(screen.getByText('create.wizard.next'));
+    expect(screen.getByText('types.remote')).toBeInTheDocument();
+    expect(screen.queryByText('types.cloud')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the built-in formats if the server list fails', async () => {
+    api.get.mockRejectedValue(new Error('offline'));
+    renderWizard();
+    expect(await screen.findByRole('radio', { name: /PyPI/ })).toBeInTheDocument();
+  });
+});

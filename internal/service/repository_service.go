@@ -54,8 +54,9 @@ func (s *RepositoryService) CreateWithTenant(tenantID uuid.UUID, req *models.Cre
 	return s.repo.CreateWithTenant(tenantID, req)
 }
 
-func (s *RepositoryService) Delete(id uuid.UUID) error {
-	return s.repo.Delete(id)
+// Delete removes a repository of the given tenant.
+func (s *RepositoryService) Delete(tenantID, id uuid.UUID) error {
+	return s.repo.Delete(tenantID, id)
 }
 
 func (s *RepositoryService) GetRepositoryTenantID(id uuid.UUID) (uuid.UUID, error) {

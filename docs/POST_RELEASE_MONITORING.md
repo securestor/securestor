@@ -1,0 +1,67 @@
+# Post-release monitoring (EU Cyber Resilience Act)
+
+Since 11 September 2026, a manufacturer must send an early warning to its
+CSIRT and ENISA within 24 hours of becoming aware of an actively exploited
+vulnerability in a product it has placed on the EU market (CRA Art. 14). Its
+duty to handle vulnerabilities (Annex I, Part II) lasts for the whole support
+period, not only until release. SecureStor watches what it stores for both.
+
+## What runs
+
+Two background jobs run in the API server. With several replicas, a Postgres
+advisory lock makes sure only one replica runs each job at a time.
+
+| Job | Every | What it does |
+|---|---|---|
+| KEV sync and match | `MONITOR_MATCH_INTERVAL` (15m) | Refreshes the CISA Known Exploited Vulnerabilities catalog when it is older than `KEV_SYNC_INTERVAL` (12h). Then it matches the catalog against the findings of every artifact's latest completed scan (the same scan the download gate uses). |
+| Scan refresh | `SCAN_REFRESH_INTERVAL` (1h) | Re-scans up to `SCAN_REFRESH_BATCH` (20) artifacts whose last scan is older than `SCAN_REFRESH_AFTER` (7 days), oldest first, so findings follow the scanners' current vulnerability data. |
+
+A finding matches when its CVE, or its scanner ID, is in the catalog. Findings
+the scanner marks as fixed or false positive are ignored.
+
+## Exposures
+
+Each match is stored as an *exposure*: one per tenant, artifact and CVE.
+
+- **New** (the first time a match is seen): SecureStor raises the
+  `vulnerability.exploited` alert through the platform channels (`ALERT_SLACK_WEBHOOK_URL`,
+  `ALERT_WEBHOOK_URL`, `ALERT_EMAIL_TO`). It also emails every active `admin` and
+  `security_admin` of the tenant. Alerts about exploited vulnerabilities ignore
+  `ALERT_MIN_SEVERITY`.
+- **Open CRA report**: creates an Art. 14 report of kind *exploited
+  vulnerability*. The report is pre-filled from the catalog: the name, the
+  description, CISA's required action, and the affected components. Its 24-hour
+  and 72-hour clocks start at **detection time**, not at the moment someone opens
+  the report. Severity is at least *high*.
+- **Dismiss**: records a justification of at least 10 characters for why no
+  report is needed, for example "the vulnerable code is never loaded by this
+  image". The justification is kept in the audit log.
+- **Resolved**: once the CVE is no longer in the artifact's latest scan (it was
+  rebuilt or patched), the exposure is marked resolved. A report that was
+  already opened stays open until you close it.
+
+Exposures are listed under **Compliance > CRA Reporting**, above the reports.
+The list shows how old the catalog is, when the last check ran, and the last
+error if a job failed. The API is:
+
+```
+GET  /api/v1/cra/monitoring?status=open|reported|dismissed|resolved|all
+POST /api/v1/cra/exposures/:id/report
+POST /api/v1/cra/exposures/:id/dismiss     {"reason": "..."}
+```
+
+These need a tenant administrator, like the CRA reports themselves.
+
+## Limits
+
+- A KEV match means the vulnerability is exploited somewhere. It does not mean
+  it is exploited in your product. Deciding whether the product is affected,
+  and therefore whether Art. 14 applies, is a human decision. That is why an
+  exposure is not filed as a report automatically.
+- SecureStor records what you submitted to the ENISA Single Reporting Platform;
+  it does not submit anything itself.
+- Only artifacts that were scanned at least once are re-scanned. Unscanned
+  artifacts are covered by `DOWNLOAD_GATE_BLOCK_UNSCANNED`.
+- Air-gapped installations must mirror the KEV feed (`KEV_FEED_URL=file:///…`).
+  If the mirror goes stale, the catalog stays stale too. The age of the catalog
+  is shown on the CRA Reporting screen.

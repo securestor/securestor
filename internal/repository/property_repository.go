@@ -3,11 +3,13 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/securestor/securestor/internal/models"
 )
 
@@ -21,8 +23,48 @@ func NewPropertyRepository(db *sql.DB) *PropertyRepository {
 	return &PropertyRepository{db: db}
 }
 
-// Create creates a new property
+var (
+	ErrPropertyNotFound = errors.New("property not found")
+	ErrPropertyExists   = errors.New("the artifact already has a property with this key")
+	ErrPropertyConflict = errors.New("the property was changed meanwhile")
+	ErrPropertyArtifact = errors.New("artifact not found")
+)
+
+// Create adds a property to an artifact of the tenant and records the
+// artifact's repository on it. ErrPropertyArtifact when there is no such
+// artifact, ErrPropertyExists when a single-value property's key is taken.
 func (r *PropertyRepository) Create(ctx context.Context, property *models.ArtifactProperty) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// The lock keeps the artifact until the property is in, so a delete at
+	// the same moment takes the property along.
+	err = tx.QueryRowContext(ctx, `SELECT repository_id::text FROM artifacts WHERE tenant_id = $1 AND artifact_id = $2::uuid FOR KEY SHARE`,
+		property.TenantID, property.ArtifactID).Scan(&property.RepositoryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPropertyArtifact
+	}
+	if err != nil {
+		return fmt.Errorf("find artifact: %w", err)
+	}
+	if !property.IsMultiValue {
+		// Two requests with the same key must not both find it free
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('property:' || $1 || ':' || $2, 0))`,
+			property.ArtifactID, property.Key); err != nil {
+			return fmt.Errorf("lock property key: %w", err)
+		}
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM artifact_properties WHERE tenant_id = $1 AND artifact_id = $2 AND key = $3)`,
+			property.TenantID, property.ArtifactID, property.Key).Scan(&taken); err != nil {
+			return fmt.Errorf("check property key: %w", err)
+		}
+		if taken {
+			return ErrPropertyExists
+		}
+	}
+
 	query := `
 		INSERT INTO artifact_properties (
 			id, tenant_id, repository_id, artifact_id, key, value, value_type,
@@ -49,7 +91,7 @@ func (r *PropertyRepository) Create(ctx context.Context, property *models.Artifa
 		property.Version = 1
 	}
 
-	err := r.db.QueryRowContext(ctx, query,
+	err = tx.QueryRowContext(ctx, query,
 		property.ID, property.TenantID, property.RepositoryID, property.ArtifactID,
 		property.Key, property.Value, property.ValueType,
 		property.IsSensitive, property.IsSystem, property.IsMultiValue,
@@ -61,8 +103,40 @@ func (r *PropertyRepository) Create(ctx context.Context, property *models.Artifa
 	if err != nil {
 		return fmt.Errorf("failed to create property: %w", err)
 	}
+	return tx.Commit()
+}
 
-	return nil
+// PlaintextSensitive lists properties marked sensitive whose value is not
+// encrypted, in every tenant. Call it with a system-scoped context.
+func (r *PropertyRepository) PlaintextSensitive(ctx context.Context) ([]*models.ArtifactProperty, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id, tenant_id FROM artifact_properties
+		WHERE is_sensitive AND value <> '' LIMIT 10000`)
+	if err != nil {
+		return nil, fmt.Errorf("find unencrypted sensitive properties: %w", err)
+	}
+	type ref struct{ id, tenant uuid.UUID }
+	var refs []ref
+	for rows.Next() {
+		var x ref
+		if err := rows.Scan(&x.id, &x.tenant); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		refs = append(refs, x)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []*models.ArtifactProperty
+	for _, x := range refs {
+		p, err := r.Get(ctx, x.tenant, x.id)
+		if err != nil {
+			continue // deleted meanwhile
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // Get retrieves a property by ID
@@ -87,39 +161,7 @@ func (r *PropertyRepository) Get(ctx context.Context, tenantID, propertyID uuid.
 	)
 
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("property not found")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get property: %w", err)
-	}
-
-	return property, nil
-}
-
-// GetByKey retrieves a property by artifact ID and key
-func (r *PropertyRepository) GetByKey(ctx context.Context, tenantID uuid.UUID, artifactID, key string) (*models.ArtifactProperty, error) {
-	query := `
-		SELECT id, tenant_id, repository_id, artifact_id, key, value, value_type,
-			   is_sensitive, is_system, is_multi_value,
-			   encrypted_value, encryption_key_id, encryption_algorithm, nonce,
-			   created_by, created_at, updated_by, updated_at, version, tags, description
-		FROM artifact_properties
-		WHERE tenant_id = $1 AND artifact_id = $2 AND key = $3
-		LIMIT 1
-	`
-
-	property := &models.ArtifactProperty{}
-	err := r.db.QueryRowContext(ctx, query, tenantID, artifactID, key).Scan(
-		&property.ID, &property.TenantID, &property.RepositoryID, &property.ArtifactID,
-		&property.Key, &property.Value, &property.ValueType,
-		&property.IsSensitive, &property.IsSystem, &property.IsMultiValue,
-		&property.EncryptedValue, &property.EncryptionKeyID, &property.EncryptionAlgorithm, &property.Nonce,
-		&property.CreatedBy, &property.CreatedAt, &property.UpdatedBy, &property.UpdatedAt,
-		&property.Version, &property.Tags, &property.Description,
-	)
-
-	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("property not found")
+		return nil, ErrPropertyNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get property: %w", err)
@@ -129,15 +171,24 @@ func (r *PropertyRepository) GetByKey(ctx context.Context, tenantID uuid.UUID, a
 }
 
 // GetByArtifact retrieves all properties for an artifact
-func (r *PropertyRepository) GetByArtifact(ctx context.Context, tenantID uuid.UUID, artifactID string, limit, offset int) ([]*models.ArtifactProperty, int, error) {
+func (r *PropertyRepository) GetByArtifact(ctx context.Context, tenantID uuid.UUID, artifactID uuid.UUID, limit, offset int) ([]*models.ArtifactProperty, int, error) {
 	if limit <= 0 {
-		limit = 100
+		limit = models.DefaultLimit
+	}
+	if limit > models.MaxLimit {
+		limit = models.MaxLimit
+	}
+	if offset < 0 {
+		offset = 0
 	}
 
-	// Get total count
 	var total int
-	countQuery := `SELECT COUNT(*) FROM artifact_properties WHERE tenant_id = $1 AND artifact_id = $2`
-	err := r.db.QueryRowContext(ctx, countQuery, tenantID, artifactID).Scan(&total)
+	err := r.db.QueryRowContext(ctx, `
+		SELECT (SELECT COUNT(*) FROM artifact_properties p WHERE p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id::text)
+		FROM artifacts a WHERE a.tenant_id = $1 AND a.artifact_id = $2`, tenantID, artifactID).Scan(&total)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, ErrPropertyArtifact
+	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to count properties: %w", err)
 	}
@@ -150,11 +201,11 @@ func (r *PropertyRepository) GetByArtifact(ctx context.Context, tenantID uuid.UU
 			   created_by, created_at, updated_by, updated_at, version, tags, description
 		FROM artifact_properties
 		WHERE tenant_id = $1 AND artifact_id = $2
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id
 		LIMIT $3 OFFSET $4
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, tenantID, artifactID, limit, offset)
+	rows, err := r.db.QueryContext(ctx, query, tenantID, artifactID.String(), limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to query properties: %w", err)
 	}
@@ -204,7 +255,7 @@ func (r *PropertyRepository) Update(ctx context.Context, property *models.Artifa
 	).Scan(&property.Version, &property.UpdatedAt)
 
 	if err == sql.ErrNoRows {
-		return fmt.Errorf("property not found or version conflict (concurrent update)")
+		return ErrPropertyConflict
 	}
 	if err != nil {
 		return fmt.Errorf("failed to update property: %w", err)
@@ -227,39 +278,23 @@ func (r *PropertyRepository) Delete(ctx context.Context, tenantID, propertyID uu
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("property not found")
+		return ErrPropertyNotFound
 	}
 
 	return nil
 }
 
-// DeleteByKey deletes a property by artifact ID and key
-func (r *PropertyRepository) DeleteByKey(ctx context.Context, tenantID uuid.UUID, artifactID, key string) error {
-	query := `DELETE FROM artifact_properties WHERE tenant_id = $1 AND artifact_id = $2 AND key = $3`
-
-	result, err := r.db.ExecContext(ctx, query, tenantID, artifactID, key)
-	if err != nil {
-		return fmt.Errorf("failed to delete property: %w", err)
-	}
-
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("property not found")
-	}
-
-	return nil
-}
-
-// Search searches for properties based on criteria
-func (r *PropertyRepository) Search(ctx context.Context, tenantID uuid.UUID, req *models.SearchPropertiesRequest) ([]*models.PropertySearchResult, int, error) {
+// Search finds the tenant's properties by the request's criteria, outside the
+// hidden repositories.
+func (r *PropertyRepository) Search(ctx context.Context, tenantID uuid.UUID, req *models.SearchPropertiesRequest, hidden []string) ([]*models.PropertySearchResult, int, error) {
 	if req.Limit <= 0 {
 		req.Limit = models.DefaultLimit
 	}
 	if req.Limit > models.MaxLimit {
 		req.Limit = models.MaxLimit
+	}
+	if req.Offset < 0 {
+		req.Offset = 0
 	}
 
 	// Build query dynamically based on search criteria
@@ -353,6 +388,18 @@ func (r *PropertyRepository) Search(ctx context.Context, tenantID uuid.UUID, req
 		argIndex++
 	}
 
+	if len(req.Tags) > 0 {
+		conditions = append(conditions, fmt.Sprintf("tags @> $%d", argIndex))
+		args = append(args, pq.Array(req.Tags))
+		argIndex++
+	}
+
+	if len(hidden) > 0 {
+		conditions = append(conditions, fmt.Sprintf("repository_id <> ALL($%d)", argIndex))
+		args = append(args, pq.Array(hidden))
+		argIndex++
+	}
+
 	// Full-text search
 	if req.FullText != nil {
 		conditions = append(conditions, fmt.Sprintf("to_tsvector('english', key || ' ' || value) @@ plainto_tsquery('english', $%d)", argIndex))
@@ -376,7 +423,7 @@ func (r *PropertyRepository) Search(ctx context.Context, tenantID uuid.UUID, req
 			   is_sensitive, is_system, created_at, updated_at
 		FROM artifact_properties
 		WHERE %s
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id
 		LIMIT $%d OFFSET $%d
 	`, whereClause, argIndex, argIndex+1)
 
@@ -403,90 +450,6 @@ func (r *PropertyRepository) Search(ctx context.Context, tenantID uuid.UUID, req
 	}
 
 	return results, total, nil
-}
-
-// BatchCreate creates multiple properties in a transaction
-func (r *PropertyRepository) BatchCreate(ctx context.Context, properties []*models.ArtifactProperty) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO artifact_properties (
-			id, tenant_id, repository_id, artifact_id, key, value, value_type,
-			is_sensitive, is_system, is_multi_value,
-			encrypted_value, encryption_key_id, encryption_algorithm, nonce,
-			created_by, created_at, updated_by, updated_at, version, tags, description
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-			$15, $16, $17, $18, $19, $20, $21
-		)
-	`)
-	if err != nil {
-		return fmt.Errorf("failed to prepare statement: %w", err)
-	}
-	defer stmt.Close()
-
-	for _, property := range properties {
-		if property.ID == uuid.Nil {
-			property.ID = uuid.New()
-		}
-		if property.CreatedAt.IsZero() {
-			property.CreatedAt = time.Now()
-		}
-		if property.UpdatedAt.IsZero() {
-			property.UpdatedAt = time.Now()
-		}
-		if property.Version == 0 {
-			property.Version = 1
-		}
-
-		_, err := stmt.ExecContext(ctx,
-			property.ID, property.TenantID, property.RepositoryID, property.ArtifactID,
-			property.Key, property.Value, property.ValueType,
-			property.IsSensitive, property.IsSystem, property.IsMultiValue,
-			property.EncryptedValue, property.EncryptionKeyID, property.EncryptionAlgorithm, property.Nonce,
-			property.CreatedBy, property.CreatedAt, property.UpdatedBy, property.UpdatedAt,
-			property.Version, property.Tags, property.Description,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to insert property %s: %w", property.Key, err)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
-	return nil
-}
-
-// BatchDelete deletes multiple properties in a transaction
-func (r *PropertyRepository) BatchDelete(ctx context.Context, tenantID uuid.UUID, propertyIDs []uuid.UUID) error {
-	if len(propertyIDs) == 0 {
-		return nil
-	}
-
-	placeholders := make([]string, len(propertyIDs))
-	args := []interface{}{tenantID}
-	for i, id := range propertyIDs {
-		placeholders[i] = fmt.Sprintf("$%d", i+2)
-		args = append(args, id)
-	}
-
-	query := fmt.Sprintf(`
-		DELETE FROM artifact_properties
-		WHERE tenant_id = $1 AND id IN (%s)
-	`, strings.Join(placeholders, ","))
-
-	_, err := r.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("failed to batch delete properties: %w", err)
-	}
-
-	return nil
 }
 
 // GetStatistics returns property statistics for a tenant
@@ -527,13 +490,4 @@ func (r *PropertyRepository) GetStatistics(ctx context.Context, tenantID uuid.UU
 	}
 
 	return stats, nil
-}
-
-// RefreshSearchIndex refreshes the materialized view for property search
-func (r *PropertyRepository) RefreshSearchIndex(ctx context.Context) error {
-	_, err := r.db.ExecContext(ctx, "SELECT refresh_property_search_index()")
-	if err != nil {
-		return fmt.Errorf("failed to refresh search index: %w", err)
-	}
-	return nil
 }

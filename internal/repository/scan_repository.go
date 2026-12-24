@@ -91,78 +91,13 @@ func (r *ScanRepository) Update(scan *models.SecurityScan) error {
 	return err
 }
 
-// GetByID retrieves a scan by its ID
-func (r *ScanRepository) GetByID(scanID int64) (*models.SecurityScan, error) {
-	query := `
-		SELECT scan_id, artifact_id, status, scan_type, priority,
-			   vulnerability_scan, malware_scan, license_scan, dependency_scan,
-			   initiated_by, started_at, completed_at, duration, error_message,
-			   metadata, created_at, updated_at
-		FROM security_scans
-		WHERE scan_id = $1`
-
-	scan := &models.SecurityScan{}
-	var metadataJSON []byte
-	var completedAt sql.NullTime
-	var duration sql.NullInt64
-	var errorMessage sql.NullString
-
-	err := r.db.QueryRow(query, scanID).Scan(
-		&scan.ID,
-		&scan.ArtifactID,
-		&scan.Status,
-		&scan.ScanType,
-		&scan.Priority,
-		&scan.VulnerabilityScan,
-		&scan.MalwareScan,
-		&scan.LicenseScan,
-		&scan.DependencyScan,
-		&scan.InitiatedBy,
-		&scan.StartedAt,
-		&completedAt,
-		&duration,
-		&errorMessage,
-		&metadataJSON,
-		&scan.CreatedAt,
-		&scan.UpdatedAt,
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	if completedAt.Valid {
-		scan.CompletedAt = &completedAt.Time
-	}
-	if duration.Valid {
-		scan.Duration = &duration.Int64
-	}
-	if errorMessage.Valid {
-		scan.ErrorMessage = &errorMessage.String
-	}
-
-	if len(metadataJSON) > 0 {
-		json.Unmarshal(metadataJSON, &scan.Metadata)
-	}
-
-	// Load scan results if available
-	if scan.Status == "completed" || scan.Status == "completed_with_errors" {
-		results, err := r.GetResultsByScanID(scan.ID)
-		if err == nil {
-			scan.Results = results
-		}
-	}
-
-	return scan, nil
-}
-
 // GetByUUID retrieves a scan by its UUID
 func (r *ScanRepository) GetByUUID(scanID uuid.UUID) (*models.SecurityScan, error) {
 	query := `
 		SELECT scan_id, artifact_id, status, scan_type, priority,
 			   vulnerability_scan, malware_scan, license_scan, dependency_scan,
 			   initiated_by, started_at, completed_at, duration, error_message,
-			   metadata, created_at, updated_at
+			   metadata, created_at, updated_at, tenant_id
 		FROM security_scans
 		WHERE scan_id = $1`
 
@@ -190,6 +125,7 @@ func (r *ScanRepository) GetByUUID(scanID uuid.UUID) (*models.SecurityScan, erro
 		&metadataJSON,
 		&scan.CreatedAt,
 		&scan.UpdatedAt,
+		&scan.TenantID,
 	)
 
 	if err != nil {
@@ -280,71 +216,6 @@ func (r *ScanRepository) GetActiveScan(artifactID uuid.UUID) (*models.SecuritySc
 	return scan, nil
 }
 
-// GetLatestResult retrieves the latest scan result for an artifact
-func (r *ScanRepository) GetLatestResult(artifactID uuid.UUID) (*models.SecurityScan, error) {
-	query := `
-		SELECT scan_id, artifact_id, status, scan_type, priority,
-			   vulnerability_scan, malware_scan, license_scan, dependency_scan,
-			   initiated_by, started_at, completed_at, duration, error_message,
-			   metadata, created_at, updated_at
-		FROM security_scans
-		WHERE artifact_id = $1 AND status IN ('completed', 'completed_with_errors')
-		ORDER BY completed_at DESC
-		LIMIT 1`
-
-	scan := &models.SecurityScan{}
-	var metadataJSON []byte
-	var completedAt sql.NullTime
-	var duration sql.NullInt64
-	var errorMessage sql.NullString
-
-	err := r.db.QueryRow(query, artifactID).Scan(
-		&scan.ID,
-		&scan.ArtifactID,
-		&scan.Status,
-		&scan.ScanType,
-		&scan.Priority,
-		&scan.VulnerabilityScan,
-		&scan.MalwareScan,
-		&scan.LicenseScan,
-		&scan.DependencyScan,
-		&scan.InitiatedBy,
-		&scan.StartedAt,
-		&completedAt,
-		&duration,
-		&errorMessage,
-		&metadataJSON,
-		&scan.CreatedAt,
-		&scan.UpdatedAt,
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	if completedAt.Valid {
-		scan.CompletedAt = &completedAt.Time
-	}
-	if duration.Valid {
-		scan.Duration = &duration.Int64
-	}
-	if errorMessage.Valid {
-		scan.ErrorMessage = &errorMessage.String
-	}
-
-	if len(metadataJSON) > 0 {
-		json.Unmarshal(metadataJSON, &scan.Metadata)
-	}
-
-	// Load scan results
-	results, err := r.GetResultsByScanID(scan.ID)
-	if err == nil {
-		scan.Results = results
-	}
-
-	return scan, nil
-}
-
 // GetHistory retrieves scan history for an artifact
 func (r *ScanRepository) GetHistory(artifactID uuid.UUID, limit, offset int) ([]*models.SecurityScan, int, error) {
 	// Get total count
@@ -367,111 +238,6 @@ func (r *ScanRepository) GetHistory(artifactID uuid.UUID, limit, offset int) ([]
 		LIMIT $2 OFFSET $3`
 
 	rows, err := r.db.Query(query, artifactID, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	var scans []*models.SecurityScan
-	for rows.Next() {
-		scan := &models.SecurityScan{}
-		var metadataJSON []byte
-		var completedAt sql.NullTime
-		var duration sql.NullInt64
-		var errorMessage sql.NullString
-
-		err := rows.Scan(
-			&scan.ID,
-			&scan.ArtifactID,
-			&scan.Status,
-			&scan.ScanType,
-			&scan.Priority,
-			&scan.VulnerabilityScan,
-			&scan.MalwareScan,
-			&scan.LicenseScan,
-			&scan.DependencyScan,
-			&scan.InitiatedBy,
-			&scan.StartedAt,
-			&completedAt,
-			&duration,
-			&errorMessage,
-			&metadataJSON,
-			&scan.CreatedAt,
-			&scan.UpdatedAt,
-		)
-		if err != nil {
-			return nil, 0, err
-		}
-
-		if completedAt.Valid {
-			scan.CompletedAt = &completedAt.Time
-		}
-		if duration.Valid {
-			scan.Duration = &duration.Int64
-		}
-		if errorMessage.Valid {
-			scan.ErrorMessage = &errorMessage.String
-		}
-
-		if len(metadataJSON) > 0 {
-			json.Unmarshal(metadataJSON, &scan.Metadata)
-		}
-
-		scans = append(scans, scan)
-	}
-
-	return scans, total, nil
-}
-
-// GetAllWithFilters retrieves all scans with optional filtering
-func (r *ScanRepository) GetAllWithFilters(status, scanType, priority string, limit, offset int) ([]*models.SecurityScan, int, error) {
-	baseQuery := `
-		FROM security_scans 
-		WHERE 1=1`
-
-	var args []interface{}
-	argIndex := 1
-
-	// Add filters
-	if status != "" && status != "all" {
-		baseQuery += ` AND status = $` + fmt.Sprintf("%d", argIndex)
-		args = append(args, status)
-		argIndex++
-	}
-
-	if scanType != "" && scanType != "all" {
-		baseQuery += ` AND scan_type = $` + fmt.Sprintf("%d", argIndex)
-		args = append(args, scanType)
-		argIndex++
-	}
-
-	if priority != "" && priority != "all" {
-		baseQuery += ` AND priority = $` + fmt.Sprintf("%d", argIndex)
-		args = append(args, priority)
-		argIndex++
-	}
-
-	// Get total count
-	countQuery := "SELECT COUNT(*) " + baseQuery
-	var total int
-	err := r.db.QueryRow(countQuery, args...).Scan(&total)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	// Get paginated results
-	selectQuery := `
-		SELECT scan_id, artifact_id, status, scan_type, priority,
-			   vulnerability_scan, malware_scan, license_scan, dependency_scan,
-			   initiated_by, started_at, completed_at, duration, error_message,
-			   metadata, created_at, updated_at ` +
-		baseQuery +
-		` ORDER BY started_at DESC LIMIT $` + fmt.Sprintf("%d", argIndex) +
-		` OFFSET $` + fmt.Sprintf("%d", argIndex+1)
-
-	args = append(args, limit, offset)
-
-	rows, err := r.db.Query(selectQuery, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -630,92 +396,6 @@ func (r *ScanRepository) GetResultsByScanID(scanID uuid.UUID) (*models.ScanResul
 	}
 
 	return results, nil
-}
-
-// GetStatistics returns scan statistics
-func (r *ScanRepository) GetStatistics() (*models.ScanStatistics, error) {
-	stats := &models.ScanStatistics{
-		ScansByType:     make(map[string]int64),
-		ScansByPriority: make(map[string]int64),
-	}
-
-	// Get basic counts
-	basicQuery := `
-		SELECT 
-			COUNT(*) as total_scans,
-			COUNT(CASE WHEN status = 'completed' THEN 1 END) as completed_scans,
-			COUNT(CASE WHEN status = 'failed' THEN 1 END) as failed_scans,
-			COUNT(CASE WHEN status IN ('initiated', 'running') THEN 1 END) as active_scans,
-			AVG(CASE WHEN duration IS NOT NULL THEN duration / 60.0 END) as avg_time_minutes
-		FROM security_scans`
-
-	err := r.db.QueryRow(basicQuery).Scan(
-		&stats.TotalScans,
-		&stats.CompletedScans,
-		&stats.FailedScans,
-		&stats.ActiveScans,
-		&stats.AverageTime,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	// Get scans by type
-	typeQuery := `SELECT scan_type, COUNT(*) FROM security_scans GROUP BY scan_type`
-	rows, err := r.db.Query(typeQuery)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var scanType string
-		var count int64
-		if err := rows.Scan(&scanType, &count); err == nil {
-			stats.ScansByType[scanType] = count
-		}
-	}
-
-	// Get scans by priority
-	priorityQuery := `SELECT priority, COUNT(*) FROM security_scans GROUP BY priority`
-	rows, err = r.db.Query(priorityQuery)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var priority string
-		var count int64
-		if err := rows.Scan(&priority, &count); err == nil {
-			stats.ScansByPriority[priority] = count
-		}
-	}
-
-	// Get vulnerability and threat counts from latest scans
-	vulnQuery := `
-		SELECT 
-			COALESCE(SUM(
-				CAST(vulnerability_results->>'total_found' AS INTEGER)
-			), 0) as total_vulns,
-		COALESCE(SUM(
-			CAST(malware_results->>'threats_found' AS INTEGER)
-		), 0) as total_threats
-	FROM scan_results sr
-	JOIN security_scans ss ON sr.scan_id = ss.scan_id
-	WHERE ss.status = 'completed'`
-
-	err = r.db.QueryRow(vulnQuery).Scan(
-		&stats.VulnerabilitiesFound,
-		&stats.ThreatsDetected,
-	)
-	if err != nil {
-		// Don't fail on this error, just set to 0
-		stats.VulnerabilitiesFound = 0
-		stats.ThreatsDetected = 0
-	}
-
-	return stats, nil
 }
 
 // Tenant-aware methods for multi-tenant isolation

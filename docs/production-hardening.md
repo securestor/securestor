@@ -32,21 +32,26 @@ This guide covers security hardening and production best practices for SecureSto
 - [ ] Set up vulnerability scanning
 - [ ] Document security procedures
 
+With `ENVIRONMENT=production` the API refuses to start if `JWT_SECRET` is shorter than 32 characters or still a sample placeholder, or if `ENCRYPTION_MODE=mock`. Other environments are not restricted.
 ## Authentication & Authorization
 
 ### Multi-Factor Authentication (MFA)
 
-Enable MFA for all administrative accounts:
+Password sign-in supports a second step with an authenticator app
+(TOTP, RFC 6238), plus ten single-use recovery codes. Users set it up under
+**Two-step verification**; tenant administrators choose who must use it.
 
-```bash
-# In .env or environment configuration
-MFA_ENABLED=true
-MFA_ISSUER=SecureStor
-MFA_REQUIRED_FOR_ADMIN=true
+| Setting | Default | Meaning |
+|---|---|---|
+| `MFA_MINIMUM_POLICY` | `admins` when `ENVIRONMENT=production`, else `off` | Platform floor: `off`, `admins` or `all`. Tenants can be stricter, never laxer. |
+| `MFA_SECRET_KEY` | derived from `JWT_SECRET` (logged as a warning) | At least 32 bytes. Encrypts authenticator secrets (AES-256-GCM) and signs the sign-in challenge. Set it, and keep it apart from `JWT_SECRET`. |
+| `MFA_ISSUER` | `SecureStor` | Name shown in authenticator apps. |
 
-# Supported MFA methods
-MFA_METHODS=totp,webauthn
-```
+- A required user who has not set it up is taken through setup at sign-in.
+- Wrong codes count toward the sign-in lockout. Codes cannot be replayed.
+- Turning it off or using a recovery code sends a security notification.
+- Users with MFA cannot use their password for registry clients (Docker, npm, pip, Maven, Helm). They use API keys instead.
+- Single sign-on users get MFA from their identity provider.
 
 ### OAuth2/OIDC Integration
 
@@ -162,6 +167,8 @@ sudo firewall-cmd --reload
 ssl_protocols TLSv1.2 TLSv1.3;
 ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384';
 ssl_prefer_server_ciphers on;
+# Post-quantum hybrid key exchange; needs nginx built with OpenSSL 3.5+
+ssl_ecdh_curve X25519MLKEM768:X25519:secp384r1;
 ssl_session_cache shared:SSL:10m;
 ssl_session_timeout 10m;
 ssl_stapling on;
@@ -197,16 +204,26 @@ server {
 }
 ```
 
-**Application-level rate limiting:**
+**Application-level rate limiting** (on by default; shared through Redis
+across replicas, in memory when Redis is unavailable; never fails open):
 
-```bash
-# Environment configuration
-RATE_LIMIT_ENABLED=true
-RATE_LIMIT_REQUESTS_PER_MINUTE=100
-RATE_LIMIT_BURST=200
-RATE_LIMIT_LOGIN_ATTEMPTS=5
-RATE_LIMIT_LOGIN_WINDOW=300  # 5 minutes
-```
+| Setting | Default | Applies to |
+|---|---|---|
+| `RATE_LIMIT_ENABLED` | `true` | All limits below |
+| `RATE_LIMIT_AUTH_PER_MINUTE` | `20` per IP | Sign-in, password reset, invitations, MFA, SSO |
+| `RATE_LIMIT_IP_PER_MINUTE` | `3000` per IP | Every other request |
+| `RATE_LIMIT_REGISTRY_PER_MINUTE` | `12000` per IP | `/v2`, `/npm`, `/pypi`, `/maven`, `/helm` |
+| `RATE_LIMIT_USER_PER_MINUTE` | `1200` per user | Signed-in API calls |
+| `TRUSTED_PROXIES` | loopback and private networks | Peers whose `X-Forwarded-For` is believed. List your load balancers' CIDRs, or `none`. |
+
+Limited requests get `429` with `Retry-After` and `RateLimit` headers.
+
+**Sign-in lockout** works per source, as Microsoft Entra smart lockout does,
+so an attacker cannot lock a user out from elsewhere:
+
+- 5 failures for one user from one IP lock that pair for 15 minutes.
+- 30 failures from one IP block that IP for 15 minutes.
+- 20 failures for one user from unfamiliar IPs in an hour lock the account for 30 minutes, for unfamiliar IPs only. An IP becomes familiar for 30 days after a successful sign-in.
 
 ### Network Segmentation
 
@@ -375,6 +392,65 @@ aws s3 cp $BACKUP_DIR/db_${DATE}.sql.gz.enc \
   --server-side-encryption AES256
 ```
 
+### Running more than one API replica
+
+Several replicas behind a load balancer need shared state in four places.
+
+**Blob storage.** Set `BLOB_BACKEND` to `s3`, `gcs` or `azure` and `BLOB_BUCKET` (Helm: `storage.objectStore`). Every replica then reads and writes the same bucket, Docker chunked uploads are staged in it under `uploads/`, and the pod keeps only temporary files. Erasure coding is off in this mode, because the store keeps its own redundancy.
+
+| Setting | Meaning |
+|---|---|
+| `BLOB_BACKEND` | `s3`, `gcs` or `azure`; empty for local erasure-coded disks |
+| `BLOB_BUCKET`, `BLOB_PREFIX` | Bucket (Azure: container) and an optional key prefix |
+| `BLOB_S3_REGION`, `BLOB_S3_ENDPOINT`, `BLOB_S3_FORCE_PATH_STYLE` | Region; endpoint and path-style addressing for MinIO, Ceph RGW or R2 |
+| `BLOB_S3_SSE`, `BLOB_S3_KMS_KEY_ID` | Server-side encryption: `AES256` or `aws:kms` with a key |
+| `BLOB_AZURE_ACCOUNT_URL` | `https://<account>.blob.core.windows.net` (Workload Identity or managed identity) |
+| `BLOB_PART_SIZE_MB` | Upload part size, default 16 (minimum 5) |
+
+Credentials come from the platform: IRSA or EKS Pod Identity, GKE Workload Identity, or Azure Workload Identity. Give the role read, write, delete and list on the bucket only. On the bucket:
+- Turn on versioning, and replication to a second region for disaster recovery. Backups then cover the database only.
+- Add a lifecycle rule that deletes noncurrent versions after your retention period.
+- Add a rule that deletes objects under `uploads/` after one day, which clears pushes that clients abandoned.
+- Block public access.
+
+To move an existing installation, copy the blobs, then start the API with the `BLOB_*` settings:
+
+```bash
+/app/blobcopy -storage /app/storage -dry-run
+/app/blobcopy -storage /app/storage
+```
+
+`blobcopy` checks every copy's SHA-256 and skips blobs already copied. Run it once while the API is still serving, then again after writes are stopped.
+
+**Background jobs.** The compliance scheduler, tenant purge, audit-chain checkpoints and replication-node health checks each run on one replica at a time. Each job's leader holds a PostgreSQL session advisory lock, and another replica takes over within about 15 seconds of the leader's database session ending. The `securestor_leader{job}` metric shows which replica leads which job. Session-level locks need a direct or session-pooled database connection, not a transaction-mode PgBouncer.
+
+**Scans.** Requests queue scans in PostgreSQL (`scan_jobs`), and every replica runs a fixed number of scan workers that take jobs from the shared queue. If a replica dies mid-scan, the scan's lease runs out and another replica runs it again, up to three attempts. On shutdown, scans still running after `SCAN_DRAIN_SECONDS` go back to the queue instead of failing.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SCAN_WORKERS` | `SCAN_CONCURRENCY` (half the CPUs, at least 2) | Scan workers per replica |
+| `SCAN_TENANT_MAX_RUNNING` | `SCAN_WORKERS` | Most scans one tenant may run at once across the cluster |
+| `SCAN_QUEUE_MAX_PER_TENANT` | 5000 | Most scans one tenant may have waiting; more get HTTP 429 |
+| `SCAN_DRAIN_SECONDS` | 30 | Time running scans get to finish on shutdown |
+| `SCAN_POLL_SECONDS` | 2 | How often idle workers check the queue |
+
+Watch `securestor_scan_queue_depth`, `securestor_scan_workers_busy` and `securestor_scan_jobs_total{outcome}`.
+
+**Real-time updates.** With Redis configured, WebSocket events are published on the `securestor:realtime:v1` channel and delivered by every replica to its own clients. Delivery is at most once, and the UI reloads its data when it reconnects. Without Redis, each replica's clients see only that replica's events.
+
+Web-UI resumable uploads (`/api/v1/artifacts/upload/*`) still keep their session in the replica's memory, so enable session affinity on the ingress for that path.
+
+### Schema migrations
+
+The API server applies pending schema versions at start. In production, run them as a separate step with the schema-owner credentials and let the server only check:
+
+```bash
+/app/migrate -db "$DATABASE_MIGRATION_URL" status
+/app/migrate -db "$DATABASE_MIGRATION_URL" up
+```
+
+Then start the API with `MIGRATE_ON_START=false`: it refuses to start while any version is pending, so the runtime role never needs DDL rights. `migrate down -steps 1` rolls back the latest version; the baseline (version 1) cannot be rolled back. Take a backup before `up` or `down`.
+
 ## System Hardening
 
 ### Container Security
@@ -507,7 +583,155 @@ appendonly yes
 appendfsync everysec
 ```
 
+### Tenant Isolation (Row-Level Security)
+
+Every tenant-owned table has a `tenant_isolation` policy. For every
+authenticated request (web API, registry clients, Helm), the database
+connection is tagged with the caller's tenant (`app.tenant_id`) just before
+each statement. Postgres then returns and accepts only that tenant's rows,
+even when a query has no tenant condition. Platform-admin routes run with an
+explicit system scope.
+
+Requirements:
+
+1. **Connect as a non-owner role.** Superusers and `BYPASSRLS` roles ignore policies. Set `DATABASE_MIGRATION_URL` to the owner and `DATABASE_URL` to the application user. The server provisions it and refuses a privileged role in production.
+2. **Use session pooling.** The tenant tag is a session setting applied per statement. PgBouncer in *transaction* mode can move a client between server connections between statements, so use session mode or connect directly. If you cannot, set `TENANT_RLS_SCOPE=false` (isolation then relies on the application's queries).
+3. **Strict mode** (`TENANT_RLS_STRICT=true`) also denies statements that run with no scope, such as unmarked background jobs. Before you turn it on, check `GET /api/v1/admin/tenants/rls` on every replica: `unscoped_statements` must stay flat under normal load.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `TENANT_RLS_SCOPE` | `true` | Tag connections with the request's tenant |
+| `TENANT_RLS_STRICT` | `false` | Deny unscoped statements on tenant tables |
+
+### Deleting stored files
+
+Deleting an artifact, a repository or a tenant also deletes its stored files:
+on every shard volume or in the object store, and the copies on replication
+nodes. This includes nodes that are switched off. A file that another artifact
+in the repository still uses stays; for a Docker image these are the layers other
+images share. Deleting the tag of a multi-platform image does not delete the
+images of its platforms, which are artifacts of their own. Retention rules and erasure requests work
+the same way.
+
+The delete queues the files (table `content_deletions`), and a job on one
+replica removes them within seconds. If storage or a node cannot be reached, the
+job tries again after 1 minute, then less often, at least once an hour. Look for
+`stored content not removed yet` in the log. An erasure request shows how many
+files are still to be removed, and its certificate says `removal pending for
+some objects` until then; the end is added to the request's audit trail.
+
+SecureStor writes the file `.securestor-node` to each local node, to notice
+when its disk is not mounted. If you replace such a disk with an empty one, save
+the node again in the replication settings; otherwise removals keep waiting for
+the old disk.
+
+It does not remove:
+
+- **Backups.** They keep deleted content until they expire (backup retention).
+- **Files of artifacts and repositories deleted by earlier versions**, and
+  their copies.
+- **Copies on a node you removed from the settings** or gave another path.
+- **Copies of proxied packages** (`proxy/` on a node). They come from public
+  registries and may serve several tenants.
+- **The previous image of a Docker tag** that was pushed again. Its manifest and
+  layers go with the repository. The same holds for layers of a push that was
+  never finished.
+
+### Deleting a tenant
+
+When a tenant's deletion grace period ends, an hourly job deletes its database
+rows, its stored files and their copies on replication nodes, and its transfer
+bundles. If a file cannot be removed, the tenant stays and the job tries again
+(`tenant purge failed` in the log). A node that is gone for good must therefore
+be deleted from the tenant's replication settings first. Files that earlier
+versions left behind are removed too, for every tenant the audit log records as
+purged, but not their copies: remove those repository folders on the nodes
+yourself.
+
+### Backups and Restore
+
+Backups cover the database (`pg_dump`, custom format) and the blob store
+(`STORAGE_PATH` plus any `ERASURE_SHARD_PATHS`). Each part is streamed
+through AES-256-GCM in 64 KiB authenticated chunks, under a fresh data key
+wrapped by the KMS (`ENCRYPTION_MODE`). Nothing is written in clear text, and
+memory use does not grow with the backup's size. The database is dumped
+before the blobs, so every blob the rows point at is in the archive.
+
+One replica runs each scheduled backup. Replicas compete for a Postgres
+advisory lock, and each run is recorded in `backup_runs`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BACKUP_ENABLED` | `true`, except with `ENCRYPTION_MODE=mock` | Scheduled backups. The mock KMS loses its key on restart, so its backups could never be restored. |
+| `BACKUP_INTERVAL_HOURS` | `24` | How often |
+| `BACKUP_RETENTION_DAYS` | `30` | Older backups are deleted. The newest 3 are always kept. |
+| `BACKUP_DIR` | `<STORAGE_PATH>/backups` | Put it on another volume, or sync it to object storage with versioning or object lock. |
+| `BACKUP_DATABASE_URL` | `DATABASE_MIGRATION_URL`, then `DATABASE_URL` | Must read every row: the owner or a `BYPASSRLS` role. `pg_dump` refuses tables that RLS would filter. |
+| `BACKUP_KEK_ID` | `backup-kek-v1` | KMS key that wraps backup data keys. With AWS KMS, a key ARN or alias. |
+| `BACKUP_INCLUDE_BLOBS` | `true` | `false` when blobs live on storage with its own replication |
+
+The local KMS master key file (`LOCAL_KMS_KEY_FILE`) is never put in a
+backup. Keep it, or access to the AWS KMS key, separately: backups cannot be
+decrypted without it.
+
+```bash
+# Make, list and check backups
+./main backup create
+./main backup list
+./main backup verify --id <backup-id>   # decrypts everything, checks hashes, reads the dump's catalogue
+
+# Restore: stop the application first. The backup is verified in full before
+# anything is changed; the database is restored in one transaction.
+./main backup restore --id <backup-id> --yes
+./main backup restore --id <backup-id> --database-url postgres://owner@drill-db/securestor --no-blobs --yes
+```
+
+Restore is not available over the API: it replaces the live database. Run a
+restore drill into a separate database at least quarterly. The `verify`
+command checks a backup can be read, but only a drill proves you can recover
+from it.
+
+### Outbound Connections to Tenant-Supplied Hosts
+
+Tenant administrators enter SMTP servers and OIDC issuers. The server refuses
+to connect to loopback, private, link-local (including the cloud metadata
+service `169.254.169.254`) and other internal ranges. It checks the address
+actually dialled, so a hostname that resolves to an internal address, or
+changes after a check, is refused. SMTP uses ports 25, 465, 587 or 2525 only.
+
+If your identity provider or mail relay is internal, allow it explicitly:
+
+```bash
+OUTBOUND_ALLOW_PRIVATE=idp.corp.example,10.20.0.0/16   # host names or CIDRs; "all" turns the guard off
+```
+
+Issuers mapped with `SSO_OIDC_INTERNAL_URL_MAP` are trusted already.
+
+### Secrets Required in Production
+
+| Setting | Requirement |
+|---|---|
+| `JWT_SECRET` | 32+ random characters. Sample values are refused in every environment except development, dev, local and test. |
+| `SMTP_ENCRYPTION_KEY` | 32+ random characters (`openssl rand -base64 32`). Required when `ENVIRONMENT=production`; it encrypts tenant SMTP passwords. |
+| `ENCRYPTION_MODE` | `local` or `aws`; `mock` is refused in production and logged as a warning elsewhere. |
+| `AUDIT_CHAIN_SIGNING_KEY` | Base64 32-byte Ed25519 seed (`openssl rand -base64 32`) from your secret store, or `AUDIT_CHAIN_KEY_FILE` on a mounted secret outside `STORAGE_PATH`. Required when `ENVIRONMENT=production`: it signs the audit checkpoints, and a key on the storage volume sits next to the data it protects. Upgrading: inject the existing `<STORAGE_PATH>/keys/audit-chain-ed25519.key` (see [AUDIT_LOG_INTEGRITY.md](AUDIT_LOG_INTEGRITY.md)). |
+
+### Scanning Limits
+
+Every artifact is checked for decompression bombs (ratio above 100x, over
+10,000 files or 10 GB unpacked) by content before scanning, however it
+arrived. `SCAN_CONCURRENCY` (default: half the CPUs, at least 2) caps the
+scans running at once; the rest wait.
+
 ## Monitoring & Auditing
+
+### Health and readiness probes
+
+`/api/v1/health/live` and `/api/v1/health/ready` back the Kubernetes probes.
+Readiness requires the database. It requires two healthy replication nodes
+only when `REPLICATION_BUCKETS` is set; without it, readiness does not depend
+on node directories that nobody created. The health checker and the node
+monitor run from server start to shutdown and stop with it.
 
 ### Audit Logging
 
@@ -528,6 +752,19 @@ AUDIT_LOG_RESPONSES=false  # Don't log sensitive data
 AUDIT_LOG_AUTH=true
 AUDIT_LOG_FAILED_AUTH=true
 ```
+
+### Metrics
+
+`GET /metrics` serves Prometheus metrics: per-route request rate, errors and
+latency (route templates only, so labels stay bounded), and
+`securestor_security_events_total{event,reason}` for sign-in failures,
+lockouts, rate limiting and MFA failures. Set `METRICS_TOKEN` and scrape with
+`Authorization: Bearer <token>`; without it, only loopback and private-network
+peers may scrape. Every response carries `X-Request-ID`; a 500 response shows
+only that ID, and the detail is in the server log under it.
+
+Suggested alerts: `rate(securestor_security_events_total{event="lockout"}[5m]) > 0.2`,
+and a rise in `event="login_failed"` by an order of magnitude over the daily norm.
 
 ### Security Monitoring
 
@@ -697,7 +934,28 @@ incident_response:
 
 **Security is an ongoing process. Regularly review and update your security measures.**
 
-**Next Steps:**
-- [Monitoring & Observability](monitoring.md)
-- [Disaster Recovery](disaster-recovery.md)
-- [Security Auditing](security-auditing.md)
+### Post-quantum hybrid artifact signatures
+
+Repositories can accept `hybrid-pq` signatures: an ECDSA P-256 signature and an
+ML-DSA-65 (FIPS 204) signature over the same message. Verification succeeds only
+if **both** verify, so removing one half cannot downgrade a signature.
+
+- Enable per repository with `pq_signature_enabled` (default off), then upload with
+  `signature_type: "hybrid-pq"` (algorithm `ECDSA-P256-SHA256+ML-DSA-65`).
+- `signature_data` is JSON `{"ecdsa_signature": <ASN.1 DER, base64>, "ml_dsa_signature": <base64>}`;
+  `public_key` is JSON `{"ecdsa_public_key": <PKIX DER, base64>, "ml_dsa_public_key": <raw, base64>}`.
+- The signed message is the artifact checksum. ECDSA signs
+  `SHA-256("securestor-hybrid-v1" || 0x00 || message)`; ML-DSA signs the message with
+  context `securestor-hybrid-v1`.
+- A signer is reported as trusted when the key fingerprint (SHA-256 over both public keys,
+  see `HybridPublicKey.Fingerprint`) matches a trusted key's fingerprint.
+- Scope: verification only. SecureStor does not sign artifacts, and stock Cosign cannot yet
+  produce ML-DSA signatures, so clients need their own tooling. The existing Cosign
+  key-based verification path remains a simplified check; it is unchanged.
+- Build provenance can require the same kind of hybrid: a classical signature checked by
+  cosign plus an ML-DSA-65 co-signature in the DSSE envelope. `securestor-cli pq-keygen`
+  and `attest --pq-key` produce it; see [CI/CD integration](CI_CD_INTEGRATION.md#post-quantum-co-signatures-ml-dsa-65).
+- Air-gapped bundles can be signed with Ed25519 and ML-DSA-65 (context
+  `securestor-bundle-v1`). An importing site that pairs the exporter's Ed25519 key
+  with its ML-DSA-65 key requires both signatures; see `deploy/compose/README.md`.
+  Bundle contents are still not encrypted: protect the media in transit.

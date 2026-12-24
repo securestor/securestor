@@ -78,8 +78,28 @@ type PolicyDecision struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
+// Scan type coverage statuses: what happened to one scan type in one scan.
+const (
+	ScanTypeCompleted   = "completed"   // the check ran; its findings are complete
+	ScanTypeFailed      = "failed"      // the check was attempted and could not finish
+	ScanTypeUnavailable = "unavailable" // no engine for the check is installed or configured
+	ScanTypeSkipped     = "skipped"     // the scan request did not ask for this check
+)
+
+// ScanCoverage says whether a scan type really ran, with which engine, and
+// why not when it did not. Results of scans recorded before coverage existed
+// have an empty Status.
+type ScanCoverage struct {
+	Status        string   `json:"status,omitempty"`
+	Engines       []string `json:"engines,omitempty"`
+	EngineVersion string   `json:"engine_version,omitempty"`
+	Message       string   `json:"message,omitempty"`
+}
+
 // VulnerabilityResults contains vulnerability scan results
 type VulnerabilityResults struct {
+	ScanCoverage
+	FailedEngines   []string            `json:"failed_engines,omitempty"`
 	TotalFound      int                 `json:"total_found"`
 	Critical        int                 `json:"critical"`
 	High            int                 `json:"high"`
@@ -129,13 +149,16 @@ type VulnerabilityRecord struct {
 
 // MalwareResults contains malware scan results
 type MalwareResults struct {
-	TotalScanned    int                `json:"total_scanned"`
-	ThreatsFound    int                `json:"threats_found"`
-	CleanFiles      int                `json:"clean_files"`
-	SuspiciousFiles int                `json:"suspicious_files"`
-	InfectedFiles   int                `json:"infected_files"`
-	Threats         []MalwareThreat    `json:"threats"`
-	ScanEngines     []ScanEngineResult `json:"scan_engines"`
+	ScanCoverage
+	SignatureVersion string             `json:"signature_version,omitempty"`
+	SignatureDate    string             `json:"signature_date,omitempty"`
+	TotalScanned     int                `json:"total_scanned"`
+	ThreatsFound     int                `json:"threats_found"`
+	CleanFiles       int                `json:"clean_files"`
+	SuspiciousFiles  int                `json:"suspicious_files"`
+	InfectedFiles    int                `json:"infected_files"`
+	Threats          []MalwareThreat    `json:"threats"`
+	ScanEngines      []ScanEngineResult `json:"scan_engines"`
 }
 
 // MalwareThreat represents a detected malware threat
@@ -162,6 +185,11 @@ type ScanEngineResult struct {
 
 // LicenseResults contains license compliance scan results
 type LicenseResults struct {
+	ScanCoverage
+	TotalComponents      int               `json:"total_components"`
+	UnlicensedComponents int               `json:"unlicensed_components"`
+	Categories           map[string]int    `json:"categories,omitempty"` // license category -> components
+	DeniedLicenses       []string          `json:"denied_licenses,omitempty"`
 	TotalLicenses        int               `json:"total_licenses"`
 	CompliantLicenses    int               `json:"compliant_licenses"`
 	NonCompliantLicenses int               `json:"non_compliant_licenses"`
@@ -173,15 +201,16 @@ type LicenseResults struct {
 
 // LicenseItem represents a detected license
 type LicenseItem struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	SPDXID      string   `json:"spdx_id,omitempty"`
-	Type        string   `json:"type"` // permissive, copyleft, proprietary, etc.
-	RiskLevel   string   `json:"risk_level"`
-	Components  []string `json:"components"`
-	FilePaths   []string `json:"file_paths"`
-	Compliant   bool     `json:"compliant"`
-	Obligations []string `json:"obligations,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	SPDXID         string   `json:"spdx_id,omitempty"`
+	Type           string   `json:"type"` // permissive, weak_copyleft, strong_copyleft, network_copyleft, public_domain, proprietary, unknown
+	RiskLevel      string   `json:"risk_level"`
+	Components     []string `json:"components"`
+	ComponentCount int      `json:"component_count"` // Components may be truncated; this is not
+	FilePaths      []string `json:"file_paths"`
+	Compliant      bool     `json:"compliant"`
+	Obligations    []string `json:"obligations,omitempty"`
 }
 
 // PolicyViolation represents a license policy violation
@@ -197,6 +226,14 @@ type PolicyViolation struct {
 
 // DependencyResults contains dependency analysis results
 type DependencyResults struct {
+	ScanCoverage
+	SBOMFormat             string             `json:"sbom_format,omitempty"`
+	Ecosystems             map[string]int     `json:"ecosystems,omitempty"`
+	OutdatedChecked        bool               `json:"outdated_checked"`        // false: no registry lookup, IsOutdated means nothing
+	LatestKnown            int                `json:"latest_known"`            // components whose latest version was found
+	OutdatedNote           string             `json:"outdated_note,omitempty"` // why some or all were not checked
+	MissingVersion         int                `json:"missing_version"`
+	MissingPURL            int                `json:"missing_purl"`
 	TotalDependencies      int                `json:"total_dependencies"`
 	OutdatedDependencies   int                `json:"outdated_dependencies"`
 	VulnerableDependencies int                `json:"vulnerable_dependencies"`
@@ -209,13 +246,16 @@ type DependencyResults struct {
 type DependencyItem struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
+	PURL            string   `json:"purl,omitempty"`
 	CurrentVersion  string   `json:"current_version"`
+	MaxSeverity     string   `json:"max_severity,omitempty"`
 	LatestVersion   string   `json:"latest_version,omitempty"`
 	Type            string   `json:"type"`      // direct, transitive
 	Ecosystem       string   `json:"ecosystem"` // npm, maven, pypi, etc.
 	License         string   `json:"license,omitempty"`
 	Vulnerabilities int      `json:"vulnerabilities"`
 	IsOutdated      bool     `json:"is_outdated"`
+	UpdateType      string   `json:"update_type,omitempty"` // major, minor, patch or other, when outdated
 	RiskScore       int      `json:"risk_score"`
 	UsedBy          []string `json:"used_by,omitempty"`
 }

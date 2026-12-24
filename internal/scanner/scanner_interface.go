@@ -2,9 +2,7 @@ package scanner
 
 import (
 	"context"
-	"encoding/json"
 	"regexp"
-	"time"
 )
 
 // Scanner defines the interface for vulnerability scanners
@@ -26,6 +24,9 @@ type Scanner interface {
 }
 
 // ScanResult represents the output of a vulnerability scan
+// ScanErrorMetadataKey is set in ScanResult.Metadata when a scanner failed to run
+const ScanErrorMetadataKey = "scan_error"
+
 type ScanResult struct {
 	ScannerName     string                 `json:"scanner_name"`
 	ScannerVersion  string                 `json:"scanner_version"`
@@ -59,44 +60,11 @@ type VulnerabilitySummary struct {
 	Total    int `json:"total"`
 }
 
-// Orchestrator coordinates scanners for a job
-type Orchestrator interface {
-	Submit(ctx context.Context, job ScanJob) error
-}
-
-// PolicyClient queries OPA/Conftest to decide allow/quarantine/block
-type PolicyClient interface {
-	Evaluate(ctx context.Context, artifactMeta map[string]interface{}) (Decision, error)
-}
-
 // Decision is the OPA decision
 type Decision struct {
 	Allow  bool   `json:"allow"`
 	Action string `json:"action"` // allow, warn, quarantine, block
 	Reason string `json:"reason"`
-}
-
-// ScanJob represents a scan request
-type ScanJob struct {
-	JobID        string     `json:"job_id"`
-	TenantID     string     `json:"tenant_id"`
-	ArtifactID   string     `json:"artifact_id"`
-	ArtifactType string     `json:"artifact_type"`
-	ArtifactPath string     `json:"artifact_path"`
-	ScannerNames []string   `json:"scanner_names,omitempty"`
-	Priority     int        `json:"priority,omitempty"`
-	RequestedAt  time.Time  `json:"requested_at,omitempty"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	CompletedAt  *time.Time `json:"completed_at,omitempty"`
-	Status       string     `json:"status,omitempty"` // pending, running, completed, failed
-	Error        string     `json:"error,omitempty"`
-}
-
-// ScannerResult represents the result from a specific scanner
-type ScannerResult struct {
-	Tool      string                 `json:"tool"`
-	OutputRaw json.RawMessage        `json:"output_raw"`
-	Summary   map[string]interface{} `json:"summary"`
 }
 
 // ExtractCVE extracts CVE ID from vulnerability ID if it's a proper CVE

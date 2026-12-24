@@ -33,31 +33,3 @@ data:
             }
         }
     }
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: redis-sentinel-config
-  namespace: securestor
-data:
-  sentinel.conf: |
-    port 26379
-    sentinel monitor mymaster redis-master-0.redis-master.securestor.svc.cluster.local 6379 2
-    sentinel auth-pass mymaster redis123
-    sentinel down-after-milliseconds mymaster 5000
-    sentinel parallel-syncs mymaster 1
-    sentinel failover-timeout mymaster 10000
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: securestor-secrets
-  namespace: securestor
-type: Opaque
-stringData:
-  postgres-password: securestor123
-  redis-password: redis123
-  jwt-secret: your-secret-key-change-in-production
-  keycloak-admin-password: admin123
-  keycloak-db-password: keycloak123
-  replication-password: replication123

@@ -1,0 +1,62 @@
+# Critical Python Vulnerabilities Test Package
+# Enterprise-grade validation for PyPI scanning
+
+# CVE-2022-40897 - setuptools Command Injection - CVSS 9.8 CRITICAL
+setuptools==65.5.0
+
+# CVE-2023-5752 - pip MITM vulnerability - CVSS 8.8 HIGH
+pip==23.2.1
+
+# CVE-2022-40023 - Mako Template Injection - CVSS 9.8 CRITICAL
+Mako==1.2.2
+
+# CVE-2023-23969 - Django SQL Injection - CVSS 7.5 HIGH
+Django==3.2.16
+
+# CVE-2022-34749 - Mistune ReDos - CVSS 7.5 HIGH
+mistune==0.8.4
+
+# CVE-2022-40897 - wheel Path Traversal - CVSS 8.8 HIGH
+wheel==0.37.1
+
+# CVE-2021-33503 - urllib3 CRLF Injection - CVSS 6.5 MEDIUM
+urllib3==1.26.4
+
+# CVE-2022-42969 - py Path Traversal - CVSS 7.5 HIGH
+py==1.11.0
+
+# CVE-2022-24065 - Cookiecutter Command Injection - CVSS 8.0 HIGH
+cookiecutter==1.7.3
+
+# CVE-2019-11324 - urllib3 CRLF Injection - CVSS 6.1 MEDIUM
+urllib3==1.24.1
+
+# CVE-2022-23491 - Certifi Certificate Validation - CVSS 9.8 CRITICAL
+certifi==2022.9.14
+
+# CVE-2023-32681 - Requests SSRF - CVSS 6.1 MEDIUM
+requests==2.28.0
+
+# CVE-2022-40897 - Jinja2 XSS - CVSS 5.4 MEDIUM
+Jinja2==2.11.3
+
+# CVE-2021-25292 - Pillow Buffer Overflow - CVSS 9.8 CRITICAL
+Pillow==8.1.0
+
+# CVE-2022-42800 - lxml XXE - CVSS 7.1 HIGH
+lxml==4.9.0
+
+# CVE-2022-40023 - Pygments ReDos - CVSS 7.5 HIGH
+Pygments==2.7.4
+
+# CVE-2023-36632 - python-multipart DoS - CVSS 7.5 HIGH
+python-multipart==0.0.5
+
+# CVE-2021-33430 - NumPy Buffer Overflow - CVSS 9.8 CRITICAL
+numpy==1.21.0
+
+# CVE-2022-34749 - PyYAML Deserialization - CVSS 9.8 CRITICAL
+PyYAML==5.4
+
+# CVE-2021-29921 - ipaddress SSRF - CVSS 9.8 CRITICAL (Python <3.9.5)
+# This is built-in but affects Python versions

@@ -49,6 +49,12 @@ func (h *AuditLogHandler) GetAuditLogs(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
 	eventType := c.Query("event_type")
 	userID := c.Query("user_id")
+	if userID != "" {
+		if _, err := uuid.Parse(userID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "user_id is not a valid ID"})
+			return
+		}
+	}
 	action := c.Query("action")
 	resourceType := c.Query("resource_type")
 	startDateStr := c.Query("start_date")
@@ -94,7 +100,7 @@ func (h *AuditLogHandler) GetAuditLogs(c *gin.Context) {
 	// Get audit logs from service
 	logs, total, err := h.auditLogService.GetAuditLogs(c.Request.Context(), filters)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve audit logs: " + err.Error()})
+		respondInternal(c, err, "Failed to retrieve audit logs")
 		return
 	}
 
@@ -133,7 +139,7 @@ func (h *AuditLogHandler) GetAuditStats(c *gin.Context) {
 	// Get audit stats from service with tenant filtering
 	stats, err := h.auditLogService.GetAuditStats(c.Request.Context(), startTime, endTime, tenantID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve audit stats: " + err.Error()})
+		respondInternal(c, err, "Failed to retrieve audit stats")
 		return
 	}
 

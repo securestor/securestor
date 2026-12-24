@@ -71,12 +71,6 @@ class APIClient {
       ...options.headers,
     };
 
-    // Add authentication token
-    const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
     // Add tenant headers automatically
     const tenantHeaders = getTenantAwareHeaders();
     Object.assign(headers, tenantHeaders);
@@ -101,7 +95,9 @@ class APIClient {
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
+        const error = new Error(errorData.message || errorData.error || `HTTP error! status: ${response.status}`);
+        error.status = response.status;
+        throw error;
       }
 
       const contentType = response.headers.get('content-type');
@@ -118,6 +114,39 @@ class APIClient {
       });
       throw error;
     }
+  }
+
+  /**
+   * Fetch a file with the same session cookie and tenant headers as other
+   * requests, and save it in the browser. The server's Content-Disposition
+   * name wins over the fallback name.
+   */
+  async download(endpoint, fallbackName = 'download') {
+    const headers = { ...getTenantAwareHeaders() };
+    const currentTenantId = this.getCurrentTenantId();
+    if (currentTenantId) {
+      headers['X-Tenant-ID'] = currentTenantId;
+    }
+    const response = await fetch(`${this.baseURL}${endpoint}`, { headers });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      const error = new Error(errorData.message || errorData.error || `HTTP error! status: ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    const disposition = response.headers.get('content-disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match ? match[1] : fallbackName;
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+    return filename;
   }
 
   async get(endpoint, options = {}) {

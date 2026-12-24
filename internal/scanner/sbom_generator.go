@@ -5,19 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
-)
 
-// SBOMFormat represents the format of the generated SBOM
-type SBOMFormat string
-
-const (
-	CycloneDXFormat SBOMFormat = "cyclonedx"
-	SPDXFormat      SBOMFormat = "spdx"
+	"github.com/securestor/securestor/internal/toolenv"
 )
 
 // SBOMGenerator generates Software Bill of Materials (SBOM) for artifacts
@@ -34,6 +27,9 @@ func NewSBOMGenerator(tempDir string) *SBOMGenerator {
 
 // GenerateMavenSBOM generates an SBOM for a Maven project using cdxgen
 func (g *SBOMGenerator) GenerateMavenSBOM(ctx context.Context, pomFilePath string, artifactID uuid.UUID, scanID uuid.UUID) (string, error) {
+	if remote != nil {
+		return remoteMavenSBOM(ctx, pomFilePath, g.tempDir)
+	}
 	// Create a project directory for Maven to work with
 	projectDir := filepath.Join(g.tempDir, fmt.Sprintf("maven-project-%s-%s", artifactID.String(), scanID.String()))
 	if err := os.MkdirAll(projectDir, 0755); err != nil {
@@ -59,7 +55,7 @@ func (g *SBOMGenerator) GenerateMavenSBOM(ctx context.Context, pomFilePath strin
 	defer cancel()
 
 	// Run cdxgen to generate the SBOM
-	cmd := exec.CommandContext(cmdCtx, "cdxgen", "-t", "java", "-o", bomPath, projectDir)
+	cmd := toolenv.Command(cmdCtx, "cdxgen", "-t", "java", "-o", bomPath, projectDir)
 	cmd.Dir = projectDir
 
 	output, err := cmd.CombinedOutput()
@@ -87,50 +83,6 @@ func (g *SBOMGenerator) GenerateMavenSBOM(ctx context.Context, pomFilePath strin
 	components, ok := bomJSON["components"].([]interface{})
 	if !ok || len(components) == 0 {
 		return "", fmt.Errorf("SBOM contains no components - Maven may have failed to resolve dependencies")
-	}
-
-	return bomPath, nil
-}
-
-// GenerateNPMSBOM generates an SBOM for an NPM package using cdxgen
-func (g *SBOMGenerator) GenerateNPMSBOM(ctx context.Context, packagePath string, artifactID, scanID int64) (string, error) {
-	// Create a project directory for NPM to work with
-	projectDir := filepath.Join(g.tempDir, fmt.Sprintf("npm-project-%d-%d", artifactID, scanID))
-	if err := os.MkdirAll(projectDir, 0755); err != nil {
-		return "", fmt.Errorf("failed to create project directory: %w", err)
-	}
-
-	// Copy package contents to project directory
-	// For NPM, we expect a package.json or a tarball
-	bomPath := filepath.Join(projectDir, "bom.json")
-
-	// Set a timeout for SBOM generation
-	cmdCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-
-	// Run cdxgen to generate the SBOM
-	cmd := exec.CommandContext(cmdCtx, "cdxgen", "-t", "npm", "-o", bomPath, packagePath)
-	cmd.Dir = filepath.Dir(packagePath)
-
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("cdxgen failed: %w, output: %s", err, string(output))
-	}
-
-	// Verify SBOM was created
-	if _, err := os.Stat(bomPath); os.IsNotExist(err) {
-		return "", fmt.Errorf("cdxgen did not create SBOM file")
-	}
-
-	// Validate JSON
-	bomData, err := os.ReadFile(bomPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to read generated SBOM: %w", err)
-	}
-
-	var bomJSON map[string]interface{}
-	if err := json.Unmarshal(bomData, &bomJSON); err != nil {
-		return "", fmt.Errorf("generated SBOM is not valid JSON: %w", err)
 	}
 
 	return bomPath, nil
@@ -197,6 +149,6 @@ func (g *SBOMGenerator) GetSBOMMetadata(bomPath string) (map[string]interface{},
 
 // IsCDXGenAvailable checks if cdxgen is installed and available
 func IsCDXGenAvailable() bool {
-	cmd := exec.Command("cdxgen", "--version")
+	cmd := toolenv.Command(context.Background(), "cdxgen", "--version")
 	return cmd.Run() == nil
 }

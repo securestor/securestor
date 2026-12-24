@@ -6,48 +6,51 @@ services:
     profiles: ["", "default"]
     environment:
       POSTGRES_DB: securestor
-      POSTGRES_USER: securestor
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TZ: UTC
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - /etc/localtime:/etc/localtime:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U securestor"]
+      test: ["CMD-SHELL", "pg_isready"]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
-    secrets:
-      - postgres_password
 
   redis:
     image: redis:7-alpine
     profiles: ["", "default"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      TZ: UTC
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
-    command: >
-      sh -c 'REDIS_PASSWORD="$$(cat /run/secrets/redis_password)" &&
-      exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru'
+      - /etc/localtime:/etc/localtime:ro
+    command: redis-server --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required} --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 3
     restart: unless-stopped
-    secrets:
-      - redis_password
 
   opa:
     image: openpolicyagent/opa:latest
     platform: linux/amd64
     profiles: ["", "default", "ha"]
+    environment:
+      TZ: UTC
     ports:
-      - "8181:8181"
+      - "127.0.0.1:8181:8181"
     volumes:
       - ./policies:/policies
+      - /etc/localtime:/etc/localtime:ro
     command: 
       - "run"
       - "--server"
@@ -70,18 +73,20 @@ services:
     profiles: ["", "default"]
     env_file:
       - .env
+    secrets:
+      - admin_password
+      - super_admin_password
     environment:
       PORT: 8080
-      DATABASE_HOST: postgres
-      DATABASE_PORT: 5432
-      DATABASE_NAME: securestor
-      DATABASE_USER: securestor
-      DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
-      JWT_SECRET_FILE: /run/secrets/jwt_secret
-      ENVIRONMENT: development
+      TZ: UTC
+      # Reach Keycloak inside Docker while the issuer stays its browser-facing URL
+      SSO_OIDC_INTERNAL_URL_MAP: ${SSO_OIDC_INTERNAL_URL_MAP:-http://localhost:8090=http://keycloak:8080}
+      BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE: /run/secrets/super_admin_password
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      ENVIRONMENT: ${ENVIRONMENT:?ENVIRONMENT is required}
       STORAGE_PATH: /app/storage
       MAX_FILE_SIZE: 524288000
       # Erasure coding configuration for high availability
@@ -105,12 +110,11 @@ services:
       KEY_ROTATION_DAYS: 90
       AWS_KMS_KEY_ID: "alias/securestor-master-key"
       AWS_REGION: us-east-1
-    command: >
-      sh -c 'DB_PASSWORD="$$(cat /run/secrets/postgres_password)" &&
-      REDIS_PASSWORD="$$(cat /run/secrets/redis_password)" &&
-      export DATABASE_URL="postgresql://$${DATABASE_USER}:$${DB_PASSWORD}@$${DATABASE_HOST}:$${DATABASE_PORT}/$${DATABASE_NAME}?sslmode=disable" &&
-      export REDIS_URL="redis://:$${REDIS_PASSWORD}@$${REDIS_HOST}:$${REDIS_PORT}/0" &&
-      exec ./main'
+      # ClamAV Configuration
+      CLAMAV_ENABLED: "true"
+      CLAMAV_DATABASE_PATH: /var/lib/clamav
+      # YARA Configuration
+      YARA_RULES_PATH: /app/yara_rules
     ports:
       - "8080:8080"
     volumes:
@@ -120,6 +124,16 @@ services:
       - artifact_data:/app/storage/artifacts
       # Logs directory for easier debugging
       - ./logs:/app/logs
+      # YARA rules directory
+      - ./yara_rules:/app/yara_rules:ro
+      # ClamAV database
+      - clamav_data:/var/lib/clamav
+      # Grype vulnerability database (kept across restarts)
+      - grype_db:/app/cache/grype
+      # dep-scan vulnerability database (about 5 GB, twice that while updating)
+      - depscan_db:/app/cache/depscan
+      # Time synchronization (NTP)
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -130,10 +144,44 @@ services:
       keycloak:
         condition: service_started
     restart: unless-stopped
-    secrets:
-      - postgres_password
-      - redis_password
-      - jwt_secret
+
+  # Runs the scanner programs in a sandbox, away from the API's keys, database
+  # and storage. Optional: see "Scan workers" in docs/SCAN_WORKERS.md.
+  scan-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["scan-workers"]
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/app/scan-worker"]
+    command: []
+    environment:
+      # Only these: the worker must not get the settings in .env
+      SCAN_WORKER_SERVER: http://api:8092
+      SCAN_WORKER_TOKEN: ${SCAN_WORKER_TOKEN:-}
+      SCAN_WORKER_SLOTS: ${SCAN_WORKER_SLOTS:-}
+      SCAN_WORKER_UPDATE: ${SCAN_WORKER_UPDATE:-true}
+      SCAN_WORKER_DEPSCAN_DB: ${SCAN_WORKER_DEPSCAN_DB:-app}
+      CLAMAV_USE_CLAMD: ${CLAMAV_USE_CLAMD:-auto}
+      SCAN_VERIFY_SECRETS: ${SCAN_VERIFY_SECRETS:-false}
+      PYTHONPATH: /opt/python-tools
+      TZ: UTC
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 4096
+    mem_limit: ${SCAN_WORKER_MEMORY:-8g}
+    volumes:
+      # Vulnerability databases (about 15 GB)
+      - scan_worker_data:/data
+      # Artifacts while they are scanned; each worker has its own
+      - /work
+    tmpfs:
+      - /tmp
+    # Running scans finish or go back to the queue
+    stop_grace_period: 60s
 
   # ========== HIGH AVAILABILITY DEPLOYMENT (--profile ha) ==========
   
@@ -183,11 +231,13 @@ services:
     profiles: ["ha"]
     environment:
       POSTGRES_DB: securestor
-      POSTGRES_USER: securestor
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-      POSTGRES_HOST_AUTH_METHOD: md5
-      POSTGRES_INITDB_ARGS: "-A md5"
-      REPLICATION_PASSWORD_FILE: /run/secrets/postgres_replication_password
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_REPLICATION_USER: ${POSTGRES_REPLICATION_USER:?POSTGRES_REPLICATION_USER is required}
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?POSTGRES_REPLICATION_PASSWORD is required}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: "-A scram-sha-256"
+      TZ: UTC
     command: >
       postgres
       -c max_wal_senders=10
@@ -196,21 +246,19 @@ services:
       -c max_replication_slots=10
       -c listen_addresses='*'
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_primary_data:/var/lib/postgresql/data
       - ./scripts/postgres_setup.sh:/docker-entrypoint-initdb.d/setup.sh:ro
+      - /etc/localtime:/etc/localtime:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U securestor -h localhost"]
+      test: ["CMD-SHELL", "pg_isready -h localhost"]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - postgres_password
-      - postgres_replication_password
 
   # PostgreSQL Standby (for HA)
   postgres-standby:
@@ -218,15 +266,16 @@ services:
     profiles: ["ha"]
     environment:
       POSTGRES_DB: securestor
-      POSTGRES_USER: securestor
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-      REPLICATION_PASSWORD_FILE: /run/secrets/postgres_replication_password
-      PGUSER: securestor
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      PGUSER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      TZ: UTC
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - postgres_standby_data:/var/lib/postgresql/data
       - ./scripts/postgres_standby_entrypoint.sh:/docker-entrypoint-initdb.d/00-setup-replication.sh
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -234,100 +283,95 @@ services:
       bash -c "
       if [ ! -f /var/lib/postgresql/data/PG_VERSION ]; then
         echo 'Initializing standby from primary...';
-        export PGPASSWORD=\"$$(cat /run/secrets/postgres_replication_password)\";
-        pg_basebackup -h postgres-primary -D /var/lib/postgresql/data -U replication_user -v -P -R --wal-method=stream || exit 1;
+        export PGPASSWORD=${POSTGRES_REPLICATION_PASSWORD:?POSTGRES_REPLICATION_PASSWORD is required};
+        pg_basebackup -h postgres-primary -D /var/lib/postgresql/data -U ${POSTGRES_REPLICATION_USER:?POSTGRES_REPLICATION_USER is required} -v -P -R --wal-method=stream || exit 1;
         chmod 700 /var/lib/postgresql/data;
         chown -R postgres:postgres /var/lib/postgresql/data;
       fi;
       exec docker-entrypoint.sh postgres -c max_wal_senders=10 -c wal_level=replica -c hot_standby=on
       "
     healthcheck:
-      test: ["CMD-SHELL", "PGPASSWORD=\"$$(cat /run/secrets/postgres_password)\" pg_isready -U securestor -h localhost || exit 1"]
+      test: ["CMD-SHELL", "pg_isready -h localhost"]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - postgres_password
-      - postgres_replication_password
 
   # Redis Master (for HA)
   redis-master:
     image: redis:7-alpine
     profiles: ["ha"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      TZ: UTC
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_master_data:/data
-    command: >
-      sh -c 'REDIS_PASSWORD="$$(cat /run/secrets/redis_password)" &&
-      exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --bind 0.0.0.0'
+      - /etc/localtime:/etc/localtime:ro
+    command: redis-server --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required} --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --bind 0.0.0.0
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 3
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - redis_password
 
   # Redis Replicas (for HA)
   redis-replica-1:
     image: redis:7-alpine
     profiles: ["ha"]
+    environment:
+      TZ: UTC
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     volumes:
       - redis_replica_1_data:/data
-    command: >
-      sh -c 'REDIS_PASSWORD="$$(cat /run/secrets/redis_password)" &&
-      exec redis-server --slaveof redis-master 6379 --requirepass "$$REDIS_PASSWORD" --masterauth "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --bind 0.0.0.0'
+      - /etc/localtime:/etc/localtime:ro
+    command: redis-server --slaveof redis-master 6379 --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required} --masterauth ${REDIS_PASSWORD:?REDIS_PASSWORD is required} --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --bind 0.0.0.0
     depends_on:
       - redis-master
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 3
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - redis_password
 
   redis-replica-2:
     image: redis:7-alpine
     profiles: ["ha"]
+    environment:
+      TZ: UTC
     ports:
-      - "6381:6379"
+      - "127.0.0.1:6381:6379"
     volumes:
       - redis_replica_2_data:/data
-    command: >
-      sh -c 'REDIS_PASSWORD="$$(cat /run/secrets/redis_password)" &&
-      exec redis-server --slaveof redis-master 6379 --requirepass "$$REDIS_PASSWORD" --masterauth "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --bind 0.0.0.0'
+      - /etc/localtime:/etc/localtime:ro
+    command: redis-server --slaveof redis-master 6379 --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required} --masterauth ${REDIS_PASSWORD:?REDIS_PASSWORD is required} --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --bind 0.0.0.0
     depends_on:
       - redis-master
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 3
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - redis_password
 
   # Redis Sentinels (for HA)
   redis-sentinel-1:
     image: redis:7-alpine
     profiles: ["ha"]
     ports:
-      - "26379:26379"
+      - "127.0.0.1:26379:26379"
     volumes:
       - ./scripts/sentinel-dynamic.sh:/scripts/sentinel-dynamic.sh:ro
       - redis_sentinel_1_data:/var/lib/sentinel
@@ -343,16 +387,12 @@ services:
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - redis_password
-    environment:
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
 
   redis-sentinel-2:
     image: redis:7-alpine
     profiles: ["ha"]
     ports:
-      - "26380:26379"
+      - "127.0.0.1:26380:26379"
     volumes:
       - ./scripts/sentinel-dynamic.sh:/scripts/sentinel-dynamic.sh:ro
       - redis_sentinel_2_data:/var/lib/sentinel
@@ -368,16 +408,12 @@ services:
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - redis_password
-    environment:
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
 
   redis-sentinel-3:
     image: redis:7-alpine
     profiles: ["ha"]
     ports:
-      - "26381:26379"
+      - "127.0.0.1:26381:26379"
     volumes:
       - ./scripts/sentinel-dynamic.sh:/scripts/sentinel-dynamic.sh:ro
       - redis_sentinel_3_data:/var/lib/sentinel
@@ -393,10 +429,6 @@ services:
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - redis_password
-    environment:
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
 
   # API Instances (for HA load balancing)
   api-1:
@@ -406,23 +438,22 @@ services:
     profiles: ["ha"]
     env_file:
       - .env
+    secrets:
+      - admin_password
+      - super_admin_password
     environment:
       PORT: 8080
+      TZ: UTC
+      BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE: /run/secrets/super_admin_password
       INSTANCE_ID: api-1
-      DATABASE_HOST: postgres-primary
-      DATABASE_PORT: 5432
-      DATABASE_REPLICA_HOST: postgres-standby
-      DATABASE_REPLICA_PORT: 5432
-      DATABASE_NAME: securestor
-      DATABASE_USER: securestor
-      DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
-      REDIS_HOST: redis-master
-      REDIS_PORT: 6379
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      DATABASE_URL: ${DATABASE_HA_URL:?DATABASE_HA_URL is required}
+      DATABASE_REPLICA_URL: ${DATABASE_REPLICA_URL:?DATABASE_REPLICA_URL is required}
+      REDIS_URL: ${REDIS_HA_URL:?REDIS_HA_URL is required}
       REDIS_SENTINEL_URL: redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       REDIS_SENTINEL_MASTER: mymaster
-      JWT_SECRET_FILE: /run/secrets/jwt_secret
-      ENVIRONMENT: ha
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      ENVIRONMENT: ${HA_ENVIRONMENT:?HA_ENVIRONMENT is required}
       STORAGE_PATH: /app/storage
       MAX_FILE_SIZE: 524288000
       REPLICATION_BUCKETS: /app/storage/node1:/app/storage/node2:/app/storage/node3
@@ -443,19 +474,21 @@ services:
       KEY_ROTATION_DAYS: 90
       AWS_KMS_KEY_ID: "alias/securestor-master-key"
       AWS_REGION: us-east-1
-    command: >
-      sh -c 'DB_PASSWORD="$$(cat /run/secrets/postgres_password)" &&
-      REDIS_PASSWORD="$$(cat /run/secrets/redis_password)" &&
-      export DATABASE_URL="postgresql://$${DATABASE_USER}:$${DB_PASSWORD}@$${DATABASE_HOST}:$${DATABASE_PORT}/$${DATABASE_NAME}?sslmode=disable" &&
-      export DATABASE_REPLICA_URL="postgresql://$${DATABASE_USER}:$${DB_PASSWORD}@$${DATABASE_REPLICA_HOST}:$${DATABASE_REPLICA_PORT}/$${DATABASE_NAME}?sslmode=disable" &&
-      export REDIS_URL="redis://:$${REDIS_PASSWORD}@$${REDIS_HOST}:$${REDIS_PORT}/0" &&
-      exec ./main'
+      # ClamAV Configuration
+      CLAMAV_ENABLED: "true"
+      CLAMAV_DATABASE_PATH: /var/lib/clamav
+      # YARA Configuration
+      YARA_RULES_PATH: /app/yara_rules
     volumes:
+      - ./configs:/root/configs:ro
       - ./data/node1:/app/storage/node1
       - ./data/node2:/app/storage/node2
       - ./data/node3:/app/storage/node3
       - artifact_data_1:/app/storage/artifacts
       - ./logs:/app/logs
+      - ./yara_rules:/app/yara_rules:ro
+      - clamav_data:/var/lib/clamav
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -471,10 +504,6 @@ services:
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - postgres_password
-      - redis_password
-      - jwt_secret
 
   api-2:
     build:
@@ -483,23 +512,22 @@ services:
     profiles: ["ha"]
     env_file:
       - .env
+    secrets:
+      - admin_password
+      - super_admin_password
     environment:
       PORT: 8080
+      TZ: UTC
+      BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE: /run/secrets/super_admin_password
       INSTANCE_ID: api-2
-      DATABASE_HOST: postgres-primary
-      DATABASE_PORT: 5432
-      DATABASE_REPLICA_HOST: postgres-standby
-      DATABASE_REPLICA_PORT: 5432
-      DATABASE_NAME: securestor
-      DATABASE_USER: securestor
-      DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
-      REDIS_HOST: redis-master
-      REDIS_PORT: 6379
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      DATABASE_URL: ${DATABASE_HA_URL:?DATABASE_HA_URL is required}
+      DATABASE_REPLICA_URL: ${DATABASE_REPLICA_URL:?DATABASE_REPLICA_URL is required}
+      REDIS_URL: ${REDIS_HA_URL:?REDIS_HA_URL is required}
       REDIS_SENTINEL_URL: redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       REDIS_SENTINEL_MASTER: mymaster
-      JWT_SECRET_FILE: /run/secrets/jwt_secret
-      ENVIRONMENT: ha
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      ENVIRONMENT: ${HA_ENVIRONMENT:?HA_ENVIRONMENT is required}
       STORAGE_PATH: /app/storage
       MAX_FILE_SIZE: 524288000
       REPLICATION_BUCKETS: /app/storage/node1:/app/storage/node2:/app/storage/node3
@@ -520,19 +548,21 @@ services:
       KEY_ROTATION_DAYS: 90
       AWS_KMS_KEY_ID: "alias/securestor-master-key"
       AWS_REGION: us-east-1
-    command: >
-      sh -c 'DB_PASSWORD="$$(cat /run/secrets/postgres_password)" &&
-      REDIS_PASSWORD="$$(cat /run/secrets/redis_password)" &&
-      export DATABASE_URL="postgresql://$${DATABASE_USER}:$${DB_PASSWORD}@$${DATABASE_HOST}:$${DATABASE_PORT}/$${DATABASE_NAME}?sslmode=disable" &&
-      export DATABASE_REPLICA_URL="postgresql://$${DATABASE_USER}:$${DB_PASSWORD}@$${DATABASE_REPLICA_HOST}:$${DATABASE_REPLICA_PORT}/$${DATABASE_NAME}?sslmode=disable" &&
-      export REDIS_URL="redis://:$${REDIS_PASSWORD}@$${REDIS_HOST}:$${REDIS_PORT}/0" &&
-      exec ./main'
+      # ClamAV Configuration
+      CLAMAV_ENABLED: "true"
+      CLAMAV_DATABASE_PATH: /var/lib/clamav
+      # YARA Configuration
+      YARA_RULES_PATH: /app/yara_rules
     volumes:
+      - ./configs:/root/configs:ro
       - ./data/node1:/app/storage/node1
       - ./data/node2:/app/storage/node2
       - ./data/node3:/app/storage/node3
       - artifact_data_2:/app/storage/artifacts
       - ./logs:/app/logs
+      - ./yara_rules:/app/yara_rules:ro
+      - clamav_data:/var/lib/clamav
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -548,10 +578,6 @@ services:
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - postgres_password
-      - redis_password
-      - jwt_secret
 
   api-3:
     build:
@@ -560,23 +586,22 @@ services:
     profiles: ["ha"]
     env_file:
       - .env
+    secrets:
+      - admin_password
+      - super_admin_password
     environment:
       PORT: 8080
+      TZ: UTC
+      BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE: /run/secrets/super_admin_password
       INSTANCE_ID: api-3
-      DATABASE_HOST: postgres-primary
-      DATABASE_PORT: 5432
-      DATABASE_REPLICA_HOST: postgres-standby
-      DATABASE_REPLICA_PORT: 5432
-      DATABASE_NAME: securestor
-      DATABASE_USER: securestor
-      DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
-      REDIS_HOST: redis-master
-      REDIS_PORT: 6379
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      DATABASE_URL: ${DATABASE_HA_URL:?DATABASE_HA_URL is required}
+      DATABASE_REPLICA_URL: ${DATABASE_REPLICA_URL:?DATABASE_REPLICA_URL is required}
+      REDIS_URL: ${REDIS_HA_URL:?REDIS_HA_URL is required}
       REDIS_SENTINEL_URL: redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       REDIS_SENTINEL_MASTER: mymaster
-      JWT_SECRET_FILE: /run/secrets/jwt_secret
-      ENVIRONMENT: ha
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      ENVIRONMENT: ${HA_ENVIRONMENT:?HA_ENVIRONMENT is required}
       STORAGE_PATH: /app/storage
       MAX_FILE_SIZE: 524288000
       REPLICATION_BUCKETS: /app/storage/node1:/app/storage/node2:/app/storage/node3
@@ -597,19 +622,21 @@ services:
       KEY_ROTATION_DAYS: 90
       AWS_KMS_KEY_ID: "alias/securestor-master-key"
       AWS_REGION: us-east-1
-    command: >
-      sh -c 'DB_PASSWORD="$$(cat /run/secrets/postgres_password)" &&
-      REDIS_PASSWORD="$$(cat /run/secrets/redis_password)" &&
-      export DATABASE_URL="postgresql://$${DATABASE_USER}:$${DB_PASSWORD}@$${DATABASE_HOST}:$${DATABASE_PORT}/$${DATABASE_NAME}?sslmode=disable" &&
-      export DATABASE_REPLICA_URL="postgresql://$${DATABASE_USER}:$${DB_PASSWORD}@$${DATABASE_REPLICA_HOST}:$${DATABASE_REPLICA_PORT}/$${DATABASE_NAME}?sslmode=disable" &&
-      export REDIS_URL="redis://:$${REDIS_PASSWORD}@$${REDIS_HOST}:$${REDIS_PORT}/0" &&
-      exec ./main'
+      # ClamAV Configuration
+      CLAMAV_ENABLED: "true"
+      CLAMAV_DATABASE_PATH: /var/lib/clamav
+      # YARA Configuration
+      YARA_RULES_PATH: /app/yara_rules
     volumes:
+      - ./configs:/root/configs:ro
       - ./data/node1:/app/storage/node1
       - ./data/node2:/app/storage/node2
       - ./data/node3:/app/storage/node3
       - artifact_data_3:/app/storage/artifacts
       - ./logs:/app/logs
+      - ./yara_rules:/app/yara_rules:ro
+      - clamav_data:/var/lib/clamav
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -625,21 +652,20 @@ services:
     restart: unless-stopped
     networks:
       - securestor
-    secrets:
-      - postgres_password
-      - redis_password
-      - jwt_secret
 
   # Nginx Load Balancer (for HA)
   nginx-lb:
     image: nginx:alpine
     profiles: ["ha"]
+    environment:
+      TZ: UTC
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./configs/nginx-ha.conf:/etc/nginx/nginx.conf:ro
       - ./certs:/etc/nginx/certs:ro
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
       - api-1
       - api-2
@@ -660,36 +686,46 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        # Development: keep the manual tenant switcher (the image defaults to production)
+        REACT_APP_DEV_MODE: "true"
     profiles: ["", "default"]
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=production
+      - TZ=UTC
       - REACT_APP_API_URL=http://localhost:8080
       - REACT_APP_BACKEND_PORT=8080
     depends_on:
       - api
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/health"]
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/"]
       interval: 30s
       timeout: 3s
       retries: 3
     restart: unless-stopped
     networks:
       - securestor
+      - default
 
   keycloak:
     image: quay.io/keycloak/keycloak:24.0
     profiles: ["", "default", "ha"]
     environment:
-      KEYCLOAK_ADMIN: admin
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env or environment}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:?KEYCLOAK_ADMIN is required}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD is required}
+      TZ: UTC
       KC_DB: postgres
       KC_DB_URL_HOST: keycloak-db
       KC_DB_URL_DATABASE: keycloak
       KC_DB_URL_PORT: 5432
-      KC_DB_USERNAME: keycloak
-      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env or environment}
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER:?KEYCLOAK_DB_USER is required}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?KEYCLOAK_DB_PASSWORD is required}
+      # Browser-facing URLs use the public address; backchannel URLs (token, keys) follow
+      # the request host, so the API reaches Keycloak at http://keycloak:8080.
+      KC_HOSTNAME_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8090}
+      KC_HOSTNAME_STRICT_BACKCHANNEL: "false"
       KC_HOSTNAME_STRICT: "false"
       KC_HOSTNAME_STRICT_HTTPS: "false"
       KC_HTTP_ENABLED: "true"
@@ -700,13 +736,11 @@ services:
     volumes:
       - ./keycloak/themes:/opt/keycloak/themes
       - ./keycloak/imports:/opt/keycloak/data/import
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
       keycloak-db:
         condition: service_healthy
-    command:
-      - "start-dev"
-      - "--db=postgres"
-      - "--import-realm"
+    command: ["start-dev", "--db=postgres", "--import-realm"]
     healthcheck:
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 || exit 1"]
       interval: 30s
@@ -719,21 +753,27 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        - REACT_APP_EDITION=community
-        - REACT_APP_API_URL=http://localhost
+        - REACT_APP_EDITION=enterprise
+        - REACT_APP_API_URL=
         - REACT_APP_BACKEND_PORT=80
     profiles: ["ha"]
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=production
-      - REACT_APP_API_URL=http://localhost
+      - TZ=UTC
+      - REACT_APP_API_URL=
       - REACT_APP_BACKEND_PORT=80
-      - REACT_APP_EDITION=community
+      - REACT_APP_EDITION=enterprise
+      - API_UPSTREAM=http://nginx-lb
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
-      - nginx-lb
+      - api-1
+      - api-2
+      - api-3
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/health"]
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/"]
       interval: 30s
       timeout: 3s
       retries: 3
@@ -746,26 +786,37 @@ services:
     profiles: ["", "default", "ha"]
     environment:
       POSTGRES_DB: keycloak
-      POSTGRES_USER: keycloak
-      POSTGRES_PASSWORD_FILE: /run/secrets/keycloak_db_password
+      POSTGRES_USER: ${KEYCLOAK_DB_USER:?KEYCLOAK_DB_USER is required}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?KEYCLOAK_DB_PASSWORD is required}
+      TZ: UTC
     ports:
       - "5433:5432"
     volumes:
       - keycloak_data:/var/lib/postgresql/data
+      - /etc/localtime:/etc/localtime:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U keycloak"]
+      test: ["CMD-SHELL", "pg_isready"]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
-    secrets:
-      - keycloak_db_password
+
+secrets:
+  # Create with: ./scripts/init-secrets.sh (files are git-ignored)
+  admin_password:
+    file: ./secrets/admin_password.txt
+  super_admin_password:
+    file: ./secrets/super_admin_password.txt
 
 volumes:
   postgres_data:
   redis_data:
   artifact_data:
   keycloak_data:
+  clamav_data:
+  grype_db:
+  depscan_db:
+  scan_worker_data:
 
   # HA deployment volumes
   storage_node_1:
@@ -787,18 +838,6 @@ volumes:
   redis_sentinel_2_logs:
   redis_sentinel_3_data:
   redis_sentinel_3_logs:
-
-secrets:
-  postgres_password:
-    file: ./secrets/postgres_password
-  postgres_replication_password:
-    file: ./secrets/postgres_replication_password
-  redis_password:
-    file: ./secrets/redis_password
-  jwt_secret:
-    file: ./secrets/jwt_secret
-  keycloak_db_password:
-    file: ./secrets/keycloak_db_password
 
 networks:
   securestor:

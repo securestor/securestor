@@ -7,16 +7,10 @@ class RoleManagementAPI {
     this.baseURL = (process.env.REACT_APP_API_URL || getAPIBaseURL()) + '/api/v1';
   }
 
-  // Get JWT token from localStorage
-  getAuthToken() {
-    return localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token') || '';
-  }
-
   // Get common headers for API requests
   getHeaders() {
     return {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${this.getAuthToken()}`
+      'Content-Type': 'application/json'
     };
   }
 
@@ -207,34 +201,6 @@ class RoleManagementAPI {
     });
 
     return this.handleResponse(response);
-  }
-
-  // Login (for testing - you may already have this elsewhere)
-  async login(credentials) {
-    const response = await fetch(`${this.baseURL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(credentials)
-    });
-
-    const data = await this.handleResponse(response);
-    
-    if (data.token) {
-      localStorage.setItem('auth_token', data.token);
-    }
-    
-    return data;
-  }
-
-  // Logout
-  logout() {
-    localStorage.removeItem('auth_token');
-    sessionStorage.removeItem('auth_token');
-  }
-
-  // Check if user is authenticated
-  isAuthenticated() {
-    return !!this.getAuthToken();
   }
 }
 

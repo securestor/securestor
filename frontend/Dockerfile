@@ -1,19 +1,22 @@
 # Multi-stage build for optimized production frontend
 
 # Stage 1: Build the React application
-FROM node:18-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Accept build argument for edition
-ARG REACT_APP_EDITION=community
+# Build argument for edition (default to enterprise)
+ARG REACT_APP_EDITION=enterprise
 ENV REACT_APP_EDITION=${REACT_APP_EDITION}
 
 # Accept build arguments for tenant configuration
 ARG REACT_APP_DEFAULT_TENANT=admin
-ARG REACT_APP_DEV_MODE=true
+# Production defaults: no dev tenant switcher, and API calls go to the page's
+# own origin (empty API URL). Base domain and default tenant can be changed at
+# container start with SECURESTOR_BASE_DOMAIN / SECURESTOR_DEFAULT_TENANT.
+ARG REACT_APP_DEV_MODE=false
 ARG REACT_APP_BASE_DOMAIN=localhost
-ARG REACT_APP_API_URL=http://localhost:8080
+ARG REACT_APP_API_URL=
 ARG REACT_APP_BACKEND_PORT=8080
 ENV REACT_APP_DEFAULT_TENANT=${REACT_APP_DEFAULT_TENANT}
 ENV REACT_APP_DEV_MODE=${REACT_APP_DEV_MODE}
@@ -25,7 +28,7 @@ ENV REACT_APP_BACKEND_PORT=${REACT_APP_BACKEND_PORT}
 COPY package*.json ./
 
 # Install dependencies with legacy peer deps to handle TypeScript version conflicts
-RUN npm ci --legacy-peer-deps
+RUN for try in 1 2 3 4 5; do npm ci --legacy-peer-deps && exit 0; echo "interrupted, attempt $try of 5"; sleep 5; done; exit 1
 
 # Copy source code
 COPY . .
@@ -36,8 +39,12 @@ RUN npm run build
 # Stage 2: Serve with nginx
 FROM nginx:alpine
 
-# Copy custom nginx configuration
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Copy custom nginx configuration as a template; the official nginx entrypoint
+# substitutes ${API_UPSTREAM} at container start (other $vars are left intact).
+ENV API_UPSTREAM=http://api:8080
+COPY nginx.conf /etc/nginx/templates/default.conf.template
+COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY docker-entrypoint.d/40-securestor-config.sh /docker-entrypoint.d/40-securestor-config.sh
 
 # Copy built assets from builder stage
 COPY --from=builder /app/build /usr/share/nginx/html

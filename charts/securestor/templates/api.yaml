@@ -1,0 +1,379 @@
+{{- $fullname := include "securestor.fullname" . -}}
+{{- $secret := include "securestor.secretName" . -}}
+{{- $objects := .Values.storage.objectStore.backend -}}
+{{- $grype := .Values.scanners.grypeDB.persistence }}
+{{- $multi := or (gt (int .Values.api.replicas) 1) .Values.api.autoscaling.enabled }}
+{{- $grypeVolume := false }}
+{{- if eq (toString $grype.enabled) "true" }}{{ $grypeVolume = true }}
+{{- else if eq (toString $grype.enabled) "auto" }}{{ $grypeVolume = or (not $multi) (not $objects) }}
+{{- end }}
+{{- if and $grypeVolume $multi (eq $grype.accessMode "ReadWriteOnce") (not $grype.existingClaim) }}
+{{- fail "scanners.grypeDB.persistence: more than one API replica needs accessMode ReadWriteMany, or set enabled=false" }}
+{{- end }}
+{{- $depscan := .Values.scanners.depscanDB.persistence }}
+{{- $depscanUsed := and (ne (toString .Values.scanners.depscanDB.scope) "off") (not .Values.scanWorkers.enabled) }}
+{{- $depscanVolume := false }}
+{{- if eq (toString $depscan.enabled) "true" }}{{ $depscanVolume = $depscanUsed }}
+{{- else if eq (toString $depscan.enabled) "auto" }}{{ $depscanVolume = and $depscanUsed (or (not $multi) (not $objects)) }}
+{{- end }}
+{{- if and $depscanVolume $multi (eq $depscan.accessMode "ReadWriteOnce") (not $depscan.existingClaim) }}
+{{- fail "scanners.depscanDB.persistence: more than one API replica needs accessMode ReadWriteMany, or set enabled=false" }}
+{{- end }}
+{{- if and (gt (int .Values.api.replicas) 1) (not $objects) (ne .Values.storage.persistence.accessMode "ReadWriteMany") (not .Values.storage.persistence.existingClaim) }}
+{{- fail "api.replicas > 1 needs shared artifact storage: set storage.objectStore.backend (s3, gcs or azure) or storage.persistence.accessMode=ReadWriteMany" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-api
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  {{- if not .Values.api.autoscaling.enabled }}
+  replicas: {{ .Values.api.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "securestor.selector" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "securestor.selector" (dict "root" . "component" "api") | nindent 8 }}
+      annotations:
+        checksum/config: {{ toJson .Values | sha256sum }}
+        {{- with .Values.api.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "securestor.serviceAccountName" . }}
+      # The API drains in-flight uploads for up to SHUTDOWN_GRACE_SECONDS (50s) on SIGTERM
+      terminationGracePeriodSeconds: 60
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: api
+          image: "{{ .Values.image.api.repository }}:{{ default .Chart.AppVersion .Values.image.api.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+            {{- if .Values.scanWorkers.enabled }}
+            - name: scan-workers
+              containerPort: 8092
+            {{- end }}
+          env:
+            - { name: DEPSCAN_DB, value: {{ .Values.scanners.depscanDB.scope | quote }} }
+            {{- if .Values.scanWorkers.enabled }}
+            - { name: SCAN_EXECUTION, value: worker }
+            - name: SCAN_WORKER_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: scan-worker-token } }
+            {{- if .Values.scanWorkers.tlsSecret }}
+            - { name: SCAN_WORKER_TLS_CERT, value: /run/securestor/scan-worker-tls/tls.crt }
+            - { name: SCAN_WORKER_TLS_KEY, value: /run/securestor/scan-worker-tls/tls.key }
+            {{- end }}
+            {{- end }}
+            - { name: PORT, value: "8080" }
+            - { name: ENVIRONMENT, value: {{ .Values.environment | quote }} }
+            - { name: PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
+            - { name: STORAGE_PATH, value: /app/storage }
+            # Large uploads are spooled here, on the storage volume, not on the pod's ephemeral disk
+            - { name: TMPDIR, value: /app/storage/temp }
+            {{- if $objects }}
+            {{- $os := .Values.storage.objectStore }}
+            - { name: BLOB_BACKEND, value: {{ $objects | quote }} }
+            - { name: BLOB_BUCKET, value: {{ required "storage.objectStore.bucket is required with an object store" $os.bucket | quote }} }
+            - { name: BLOB_PREFIX, value: {{ $os.prefix | quote }} }
+            {{- if eq $objects "s3" }}
+            - { name: BLOB_S3_REGION, value: {{ $os.s3.region | quote }} }
+            - { name: BLOB_S3_ENDPOINT, value: {{ $os.s3.endpoint | quote }} }
+            - { name: BLOB_S3_FORCE_PATH_STYLE, value: {{ $os.s3.forcePathStyle | quote }} }
+            - { name: BLOB_S3_SSE, value: {{ $os.s3.sse | quote }} }
+            - { name: BLOB_S3_KMS_KEY_ID, value: {{ $os.s3.kmsKeyId | quote }} }
+            {{- end }}
+            {{- if eq $objects "azure" }}
+            - { name: BLOB_AZURE_ACCOUNT_URL, value: {{ required "storage.objectStore.azure.accountUrl is required with backend azure" $os.azure.accountUrl | quote }} }
+            {{- end }}
+            {{- end }}
+            - { name: ERASURE_DATA_SHARDS, value: {{ .Values.storage.erasureDataShards | quote }} }
+            - { name: ERASURE_PARITY_SHARDS, value: {{ .Values.storage.erasureParityShards | quote }} }
+            {{- if gt (int .Values.storage.shardVolumes.count) 0 }}
+            {{- $paths := list }}
+            {{- range $i := until (int .Values.storage.shardVolumes.count) }}
+            {{- $paths = append $paths (printf "/app/shards/%d" $i) }}
+            {{- end }}
+            - { name: ERASURE_SHARD_PATHS, value: {{ join "," $paths | quote }} }
+            {{- end }}
+            - { name: ENCRYPTION_ENABLED, value: {{ .Values.encryption.enabled | quote }} }
+            - { name: ENCRYPTION_ENFORCED, value: {{ .Values.encryption.enforced | quote }} }
+            - { name: ENCRYPTION_MODE, value: {{ .Values.encryption.mode | quote }} }
+            - { name: AWS_REGION, value: {{ .Values.encryption.awsRegion | quote }} }
+            {{- if eq .Values.encryption.mode "local" }}
+            - { name: LOCAL_KMS_KEY_FILE, value: /run/securestor/kms/master.key }
+            {{- end }}
+            - { name: REGISTRY_MAX_BLOB_MB, value: {{ .Values.registry.maxBlobMB | quote }} }
+            {{- $pc := .Values.proxyCache }}
+            - { name: PROXY_CACHE_MAX_GB, value: {{ $pc.maxGB | quote }} }
+            - { name: PROXY_SHARED_CACHE, value: {{ $pc.shared.mode | quote }} }
+            - { name: PROXY_SHARED_CACHE_BUCKET, value: {{ $pc.shared.bucket | quote }} }
+            - { name: PROXY_SHARED_CACHE_PREFIX, value: {{ $pc.shared.prefix | quote }} }
+            - { name: PROXY_SHARED_CACHE_MAX_GB, value: {{ $pc.shared.maxGB | quote }} }
+            - { name: PROXY_SHARED_CACHE_SYNC_INTERVAL, value: {{ $pc.shared.syncInterval | quote }} }
+            - { name: PROXY_SHARED_CACHE_GC_INTERVAL, value: {{ $pc.shared.gcInterval | quote }} }
+            - { name: PROXY_SHARED_CACHE_UPLOAD_WORKERS, value: {{ $pc.shared.uploadWorkers | quote }} }
+            - { name: DOWNLOAD_GATE_MODE, value: {{ .Values.downloadGate.mode | quote }} }
+            - { name: DOWNLOAD_GATE_MAX_CRITICAL, value: {{ .Values.downloadGate.maxCritical | quote }} }
+            - { name: DOWNLOAD_GATE_MAX_HIGH, value: {{ .Values.downloadGate.maxHigh | quote }} }
+            - { name: DOWNLOAD_GATE_BLOCK_UNSCANNED, value: {{ .Values.downloadGate.blockUnscanned | quote }} }
+            - { name: DOWNLOAD_GATE_BLOCK_FAILED, value: {{ .Values.downloadGate.blockFailed | quote }} }
+            - { name: MONITORING_ENABLED, value: {{ .Values.monitoring.enabled | quote }} }
+            - { name: SCAN_REFRESH_AFTER, value: {{ .Values.monitoring.scanRefreshAfter | quote }} }
+            {{- with .Values.monitoring.kevFeedURL }}
+            - { name: KEV_FEED_URL, value: {{ . | quote }} }
+            {{- end }}
+            - { name: VULNDB_ENABLED, value: {{ .Values.vulnerabilityDatabase.enabled | quote }} }
+            {{- with .Values.vulnerabilityDatabase.sourceURL }}
+            - { name: VULNDB_SOURCE_URL, value: {{ . | quote }} }
+            {{- end }}
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: database-url } }
+            - name: DATABASE_MIGRATION_URL
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: database-migration-url, optional: true } }
+            - { name: DATABASE_ALLOW_PRIVILEGED_ROLE, value: {{ .Values.secrets.allowPrivilegedDatabaseRole | quote }} }
+            - name: REDIS_URL
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: redis-url, optional: true } }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: jwt-secret } }
+            # Audit checkpoint key from the Secret, not the storage volume (production requires it)
+            - name: AUDIT_CHAIN_SIGNING_KEY
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: audit-chain-signing-key, optional: true } }
+            - name: AWS_KMS_KEY_ID
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: aws-kms-key-id, optional: true } }
+            - name: PROXY_SHARED_CACHE_HMAC_KEY
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: proxy-cache-hmac-key, optional: true } }
+            {{- if .Values.redis.sentinelAddrs }}
+            - { name: REDIS_SENTINEL_URL, value: {{ .Values.redis.sentinelAddrs | quote }} }
+            - { name: REDIS_SENTINEL_MASTER, value: {{ .Values.redis.sentinelMaster | quote }} }
+            {{- end }}
+            {{- if eq .Values.environment "production" }}
+            - { name: BOOTSTRAP_ADMIN_USERNAME, value: {{ required "bootstrap.adminUsername is required in production" .Values.bootstrap.adminUsername | quote }} }
+            - { name: BOOTSTRAP_ADMIN_EMAIL, value: {{ required "bootstrap.adminEmail is required in production" .Values.bootstrap.adminEmail | quote }} }
+            {{- else }}
+            {{- with .Values.bootstrap.adminUsername }}
+            - { name: BOOTSTRAP_ADMIN_USERNAME, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .Values.bootstrap.adminEmail }}
+            - { name: BOOTSTRAP_ADMIN_EMAIL, value: {{ . | quote }} }
+            {{- end }}
+            {{- end }}
+            - { name: BOOTSTRAP_TENANT_NAME, value: {{ .Values.bootstrap.tenantName | quote }} }
+            - { name: BOOTSTRAP_TENANT_SLUG, value: {{ .Values.bootstrap.tenantSlug | quote }} }
+            - name: BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: admin-password, optional: true } }
+            {{- with .Values.api.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - { name: storage, mountPath: /app/storage }
+            {{- if eq .Values.encryption.mode "local" }}
+            - { name: kms-master-key, mountPath: /run/securestor/kms, readOnly: true }
+            {{- end }}
+            {{- range $i := until (int .Values.storage.shardVolumes.count) }}
+            - { name: shards-{{ $i }}, mountPath: /app/shards/{{ $i }} }
+            {{- end }}
+            {{- if .Values.database.caSecret }}
+            - { name: postgres-ca, mountPath: /etc/ssl/postgres, readOnly: true }
+            {{- end }}
+            - { name: grype-db, mountPath: /app/cache/grype }
+            {{- if $depscanUsed }}
+            - { name: depscan-db, mountPath: /app/cache/depscan }
+            {{- end }}
+            {{- if and .Values.scanWorkers.enabled .Values.scanWorkers.tlsSecret }}
+            - { name: scan-worker-tls, mountPath: /run/securestor/scan-worker-tls, readOnly: true }
+            {{- end }}
+          livenessProbe:
+            httpGet: { path: /api/v1/health/live, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: { path: /api/v1/health/ready, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+      volumes:
+        {{- if and .Values.scanWorkers.enabled .Values.scanWorkers.tlsSecret }}
+        - name: scan-worker-tls
+          secret:
+            secretName: {{ .Values.scanWorkers.tlsSecret }}
+            defaultMode: 0440 # readable through the pod fsGroup
+        {{- end }}
+        {{- if eq .Values.encryption.mode "local" }}
+        - name: kms-master-key
+          secret:
+            secretName: {{ required "encryption.localKeySecret is required when encryption.mode=local" .Values.encryption.localKeySecret }}
+            defaultMode: 0440 # readable through the pod fsGroup; the API runs as uid 1000
+        {{- end }}
+        - name: storage
+          {{- if $objects }}
+          emptyDir:
+            sizeLimit: {{ .Values.storage.objectStore.tempSize }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ include "securestor.pvcName" . }}
+          {{- end }}
+        {{- range $i := until (int .Values.storage.shardVolumes.count) }}
+        - name: shards-{{ $i }}
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-shards-{{ $i }}
+        {{- end }}
+        - name: grype-db
+          {{- if $grypeVolume }}
+          persistentVolumeClaim:
+            claimName: {{ $grype.existingClaim | default (printf "%s-grype-db" $fullname) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if $depscanUsed }}
+        - name: depscan-db
+          {{- if $depscanVolume }}
+          persistentVolumeClaim:
+            claimName: {{ $depscan.existingClaim | default (printf "%s-depscan-db" $fullname) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+        {{- if .Values.database.caSecret }}
+        - name: postgres-ca
+          secret:
+            secretName: {{ .Values.database.caSecret }}
+            items:
+              - { key: {{ .Values.database.caKey }}, path: ca.crt }
+        {{- end }}
+      {{- with .Values.api.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-api
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "securestor.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+{{- if and (not .Values.storage.persistence.existingClaim) (not $objects) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "securestor.pvcName" . }}
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ .Values.storage.persistence.accessMode }}]
+  {{- with .Values.storage.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.persistence.size }}
+{{- end }}
+{{- if and $grypeVolume (not $grype.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-grype-db
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  accessModes: [{{ $grype.accessMode }}]
+  {{- with ($grype.storageClass | default .Values.storage.persistence.storageClass) }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $grype.size }}
+{{- end }}
+{{- if and $depscanVolume (not $depscan.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-depscan-db
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  accessModes: [{{ $depscan.accessMode }}]
+  {{- with ($depscan.storageClass | default .Values.storage.persistence.storageClass) }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $depscan.size }}
+{{- end }}
+{{- range $i := until (int .Values.storage.shardVolumes.count) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-shards-{{ $i }}
+  labels:
+    {{- include "securestor.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $.Values.storage.persistence.accessMode }}]
+  {{- with $.Values.storage.shardVolumes.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $.Values.storage.shardVolumes.size }}
+{{- end }}
+{{- if .Values.api.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $fullname }}-api
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $fullname }}-api
+  minReplicas: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage }} }
+{{- end }}

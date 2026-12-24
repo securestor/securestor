@@ -27,6 +27,7 @@
     "public": "Public"
   },
   "actions": {
+    "create": "Create Repository",
     "view": "View",
     "copy": "Copy",
     "delete": "Delete"
@@ -45,6 +46,10 @@
     "loading": "Loading artifacts...",
     "error": "Failed to load artifacts",
     "noArtifacts": "No artifacts found",
+    "viewDetails": "View details for {{name}} version {{version}}",
+    "closeDetails": "Close details",
+    "download": "Download",
+    "scan": "Run security scan",
     "stats": {
       "total": "Total Artifacts",
       "size": "Total Size",
@@ -75,7 +80,18 @@
       "downloadFailed": "Failed to download artifact",
       "deleteSuccess": "Artifact deleted successfully",
       "deleteFailed": "Failed to delete artifact"
-    }
+    },
+    "openPage": "Open findings, SBOM and history",
+    "upload": "Upload artifact",
+    "sections": "Repository sections",
+    "tabs": {
+      "artifacts": "Artifacts",
+      "setup": "Set me up",
+      "trust": "Trust policy",
+      "access": "Access"
+    },
+    "emptyTitle": "This repository has no artifacts yet.",
+    "emptyAction": "See how to push to it"
   },
   "legend": {
     "local": "Local",
@@ -198,7 +214,39 @@
       "retentionPeriod": "Retention period: 30 days for snapshots",
       "encryption": "<strong>AES-256-GCM encryption</strong> for all artifacts (enforced)",
       "cloudStorage": "Cloud storage: {{provider}}"
-    }
+    },
+    "wizard": {
+      "progress": "Progress",
+      "steps": {
+        "format": "Format",
+        "storage": "Name and storage",
+        "review": "Review"
+      },
+      "formatHeading": "What will this repository hold?",
+      "searchFormats": "Search formats",
+      "noFormats": "No format matches \"{{query}}\".",
+      "categories": {
+        "containers": "Containers and cloud native",
+        "packages": "Language packages",
+        "ai": "AI and ML",
+        "embedded": "Embedded and IoT",
+        "specialized": "Other",
+        "other": "Other"
+      },
+      "storageHeading": "Name it and choose where artifacts live",
+      "namePlaceholder": "{{type}}-prod",
+      "optional": "(optional)",
+      "reviewHeading": "Review and create",
+      "securityHeading": "Applied to every artifact in this repository",
+      "securityScan": "Each upload is scanned for vulnerabilities, malware and licenses as soon as it arrives.",
+      "securityGate": "Downloads are checked against your organization's security policy.",
+      "securityAudit": "Uploads, downloads and changes are written to the audit log.",
+      "options": "Options",
+      "publicWarning": "Anyone who can reach this server can read these artifacts without signing in.",
+      "back": "Back",
+      "next": "Next"
+    },
+    "remoteUrlHint": "Packages are fetched from this public registry through SecureStor, which caches them, checks their integrity and applies your download policy. Private mirrors and upstream credentials are not supported yet."
   },
   "validation": {
     "repositoryNameRequired": "Repository name is required",
@@ -211,7 +259,13 @@
     "awsRegionRequired": "AWS region is required for Amazon S3.",
     "customEndpointRequired": "Custom endpoint is required for S3-compatible storage.",
     "fillGithubFields": "Please fill in GitHub token and organization/username.",
-    "fillEcrFields": "Please fill in all required AWS ECR configuration fields."
+    "fillEcrFields": "Please fill in all required AWS ECR configuration fields.",
+    "formatRequired": "Choose a format",
+    "storageNotSupported": "This format can't be proxied from a remote registry",
+    "cloudProviderRequired": "Choose a cloud provider",
+    "fieldRequired": "Required",
+    "remoteUrlHttps": "The remote URL must use https",
+    "remoteUrlUnsupported": "SecureStor reads this format only from its public registry. Use the suggested URL."
   },
   "errors": {
     "failedToCreate": "Failed to create repository: {{message}}"
@@ -254,5 +308,126 @@
     "enable": "Enable",
     "disable": "Disable",
     "create": "Create Repository"
+  },
+  "notFound": {
+    "title": "Repository not found",
+    "body": "No repository named \"{{name}}\" exists in this tenant, or you can't access it.",
+    "back": "Back to repositories"
+  },
+  "rowActions": {
+    "open": "Open {{name}}",
+    "copyName": "Copy name of {{name}}",
+    "delete": "Delete {{name}}",
+    "copied": "Repository name copied",
+    "copyFailed": "Couldn't copy to the clipboard",
+    "confirmDelete": "Delete repository \"{{name}}\"? This can't be undone.",
+    "deleted": "Repository \"{{name}}\" deleted",
+    "deleteFailed": "Couldn't delete \"{{name}}\": {{message}}"
+  },
+  "setup": {
+    "keyTitle": "Use an API key",
+    "keyBody": "Replace <API_KEY> with the API key shown when you create one. Copy it whole: it already includes the key ID (key_id:secret), so do not add the key ID again. In pip URLs, use the same key with its ':' written as %3A (<API_KEY_URLENCODED>). Give it artifacts:write to push, or artifacts:read to pull. Use API keys, not passwords, in CI.",
+    "createKey": "Create API key",
+    "nativeIntro": "These commands use the standard {{type}} client.",
+    "restIntro": "This format is uploaded through the SecureStor API. Every upload is scanned automatically.",
+    "remoteTitle": "Read-only repository",
+    "remoteBody": "This repository reads from {{source}}. Clients pull through it and nothing is pushed here.",
+    "copy": "Copy",
+    "copyStep": "Copy the {{step}} command",
+    "copied": "Command copied",
+    "copyFailed": "Couldn't copy to the clipboard",
+    "uploadHint": "Uploading one file by hand?",
+    "uploadInBrowser": "Upload in the browser",
+    "steps": {
+      "login": "Sign in",
+      "push": "Push an image",
+      "pull": "Pull an image",
+      "configure": "Point the client at this repository",
+      "publish": "Publish",
+      "install": "Install",
+      "upload": "Upload",
+      "download": "Download",
+      "configureMaven": "Add a mirror to Maven's settings.xml"
+    },
+    "proxyTitle": "Remote repository",
+    "proxyBody": "Packages come from {{source}} through SecureStor. The first download fetches and caches each file, later ones are served from the cache, every file is integrity-checked, and your download policy applies. Nothing can be pushed here.",
+    "proxyIntro": "These commands point the standard {{type}} client at this repository. Give the API key artifacts:read.",
+    "proxyUnsupportedTitle": "Downloads are not available",
+    "proxyUnsupportedBody": "This {{type}} repository points at {{source}}, but SecureStor only reads Docker, Maven, npm and PyPI packages from their public registries. Clients cannot pull through it."
+  },
+  "trustPolicy": {
+    "title": "Trust policy",
+    "intro": "Choose which signatures this repository's artifacts and their build provenance must carry. The pipeline gate and the technical file use these settings.",
+    "loading": "Loading the trust policy…",
+    "loadFailed": "The trust policy could not be loaded.",
+    "retry": "Try again",
+    "forbidden": "Only security administrators can view and change a repository's trust policy.",
+    "identity": "Signer identity (certificate)",
+    "issuer": "OIDC issuer",
+    "save": "Save policy",
+    "saving": "Saving…",
+    "saved": "Trust policy saved. Stored provenance is being checked again.",
+    "saveFailed": "The trust policy could not be saved.",
+    "fixErrors": "Fix the marked fields first.",
+    "reverifyNote": "Saving checks this repository's stored provenance again in the background.",
+    "verifier": {
+      "ok": "Signature checks are available: cosign {{version}}, post-quantum co-signatures with {{pq}}.",
+      "problemTitle": "Provenance signatures cannot be checked on this server",
+      "problemHint": "Install cosign v{{min}} or later on the server. Until then, signed provenance is stored with the status \"error\"."
+    },
+    "artifacts": {
+      "title": "Artifact signatures",
+      "description": "Signatures on the artifact files themselves (cosign or the signature upload).",
+      "requireSignature": "Require a verified signature",
+      "requireSignatureHint": "Downloads and the pipeline gate refuse unsigned artifacts. Needs a public key or a signer identity.",
+      "registrySigned": "Container images carry their signatures in the registry; verify them with cosign in your pipeline.",
+      "requireSBOM": "Require an SBOM",
+      "publicKey": "Trusted public key (PEM)"
+    },
+    "provenance": {
+      "title": "Build provenance",
+      "description": "Who may sign the SLSA provenance your CI uploads. With a signer set, only provenance that verifies counts.",
+      "signer": "Provenance signer",
+      "modes": {
+        "none": "Not checked",
+        "key": "Public key",
+        "keyless": "Keyless (CI identity)"
+      },
+      "noneHint": "Provenance is stored but its signature is not checked, and the pipeline gate warns when provenance is required.",
+      "publicKey": "Provenance public key (PEM)",
+      "keylessHint": "Keyless signatures are checked from Sigstore bundles, which carry the certificate and transparency-log proof. GitHub: actions/attest-build-provenance, then gh attestation download.",
+      "pqKey": "Post-quantum co-signature key (ML-DSA-65, optional)",
+      "pqHint": "When set, provenance must also carry an ML-DSA-65 (FIPS 204) co-signature by this key, and both signatures must verify. Make a key pair with the CLI and sign with securestor attest --pq-key."
+    },
+    "transparency": {
+      "title": "Transparency log",
+      "ignoreTlog": "Skip the transparency-log check",
+      "ignoreTlogHint": "For air-gapped sites only. Key-based signatures still verify; keyless signatures need the log proof."
+    },
+    "rollout": {
+      "title": "Rollout safety",
+      "description": "Applies to over-the-air updates from this repository.",
+      "antiDowngrade": "Refuse updates to an older version",
+      "haltPct": "Halt a rollout above this failure rate (%)",
+      "haltMin": "Minimum reports before halting"
+    },
+    "errors": {
+      "pem": "Paste a PEM public key (-----BEGIN PUBLIC KEY-----).",
+      "identityPair": "Set the signer identity and the OIDC issuer together.",
+      "signerNeeded": "Requiring a signature needs a public key or a signer identity and issuer.",
+      "required": "This field is required.",
+      "pqFormat": "Paste the ML-DSA-65 public key as PEM or base64.",
+      "percent": "Enter a whole number from 1 to 100.",
+      "atLeastOne": "Enter a whole number of at least 1."
+    }
+  },
+  "cachedStats": {
+    "label": "cached",
+    "sizeHint": "Bytes this remote repository pulled through the proxy cache",
+    "countHint": "Packages this remote repository pulled through the proxy cache (indexes and metadata are not counted)"
+  },
+  "empty": {
+    "noneVisibleTitle": "No repositories yet",
+    "noneVisibleBody": "Repositories you have access to appear here. Ask an artifact administrator to create one or to give you access."
   }
 }

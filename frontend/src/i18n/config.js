@@ -1,7 +1,6 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
-import HttpBackend from 'i18next-http-backend';
 
 // Import translation files
 // English
@@ -104,8 +103,6 @@ const resources = {
 };
 
 i18n
-  // Load translation using http backend
-  .use(HttpBackend)
   // Detect user language
   .use(LanguageDetector)
   // Pass the i18n instance to react-i18next
@@ -144,10 +141,6 @@ i18n
       transEmptyNodeValue: '',
       transSupportBasicHtmlNodes: true,
       transKeepBasicHtmlNodesFor: ['br', 'strong', 'i', 'p'],
-    },
-    
-    backend: {
-      loadPath: '/locales/{{lng}}/{{ns}}.json',
     },
   });
 

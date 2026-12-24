@@ -3,7 +3,9 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/config"
+	"github.com/securestor/securestor/internal/tenantpolicy"
 )
 
 // AuthClaims represents the JWT claims
@@ -20,6 +23,11 @@ type AuthClaims struct {
 	Username string `json:"username"`
 	Email    string `json:"email"`
 	IsAdmin  bool   `json:"is_admin"`
+	// SessionVersion must match users.session_version; bumping it signs the
+	// user out of every session (see Sessions).
+	SessionVersion int64 `json:"sv"`
+	// CI is set on tokens issued to a CI run (see GenerateCIToken).
+	CI *CIIdentity `json:"ci,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -123,7 +131,8 @@ func (a *JWTAuth) GenerateToken(userID uuid.UUID, tenantID uuid.UUID, username, 
 		Email:    email,
 		IsAdmin:  isAdmin,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
+			ID:        newTokenID(),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(sessionLifetime(tenantID))),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			NotBefore: jwt.NewNumericDate(time.Now()),
 			Issuer:    "securestor",
@@ -131,11 +140,54 @@ func (a *JWTAuth) GenerateToken(userID uuid.UUID, tenantID uuid.UUID, username, 
 		},
 	}
 
+	if s := currentSessions(); s != nil {
+		version, active, err := s.Version(context.Background(), userID)
+		if err != nil {
+			return "", fmt.Errorf("cannot start session: %w", err)
+		}
+		if !active {
+			return "", errors.New("account is disabled")
+		}
+		claims.SessionVersion = version
+	}
+
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(a.jwtSecret)
 }
 
+// tenantPolicyFor is tenantpolicy.For; tests replace it.
+var tenantPolicyFor = tenantpolicy.For
+
+// sessionLifetime is how long a new sign-in lasts: the platform's
+// SessionTTL, or less when the tenant's policy says so.
+func sessionLifetime(tenantID uuid.UUID) time.Duration {
+	p, err := tenantPolicyFor(context.Background(), tenantID)
+	if err != nil {
+		slog.Warn("tenant policy unavailable, using the platform session lifetime", "component", "auth", "tenant_id", tenantID, "error", err)
+		return SessionTTL
+	}
+	if p.SessionMax > 0 && p.SessionMax < SessionTTL {
+		return p.SessionMax
+	}
+	return SessionTTL
+}
+
+// TokenExpiry returns when a token issued by GenerateToken expires, without
+// verifying it (for cookie lifetimes and responses; never for access checks).
+func TokenExpiry(token string) (time.Time, bool) {
+	claims := &AuthClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err != nil || claims.ExpiresAt == nil {
+		return time.Time{}, false
+	}
+	return claims.ExpiresAt.Time, true
+}
+
 // validateToken parses and validates a JWT token
+// ValidateToken parses and verifies a SecureStor JWT.
+func (a *JWTAuth) ValidateToken(tokenString string) (*AuthClaims, error) {
+	return a.validateToken(tokenString)
+}
+
 func (a *JWTAuth) validateToken(tokenString string) (*AuthClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &AuthClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -151,6 +203,16 @@ func (a *JWTAuth) validateToken(tokenString string) (*AuthClaims, error) {
 	claims, ok := token.Claims.(*AuthClaims)
 	if !ok || !token.Valid {
 		return nil, fmt.Errorf("invalid token claims")
+	}
+
+	// Signed and unexpired is not enough: the session may have been signed out
+	if s := currentSessions(); s != nil {
+		if err := s.Check(context.Background(), claims); err != nil {
+			if errors.Is(err, ErrSessionRevoked) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("cannot verify session: %w", err)
+		}
 	}
 
 	return claims, nil

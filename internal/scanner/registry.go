@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"fmt"
+	"log/slog"
 	"sync"
 )
 
@@ -51,7 +52,7 @@ func (r *ScannerRegistry) RegisterScanner(scanner Scanner) error {
 	}
 
 	r.scanners[name] = scanner
-	fmt.Printf("[REGISTRY] Registered scanner: %s, types: %v\n", name, scanner.SupportedTypes())
+	slog.Info("scanner registered", "scanner", name, "artifact_types", scanner.SupportedTypes())
 	return nil
 }
 
@@ -99,7 +100,7 @@ func (r *ScannerRegistry) RegisterWorkflow(workflow *WorkflowConfig) {
 	defer r.mu.Unlock()
 
 	r.workflows[workflow.Name] = workflow
-	fmt.Printf("[REGISTRY] Registered workflow: %s for types: %v\n", workflow.Name, workflow.ArtifactTypes)
+	slog.Debug("scan workflow registered", "workflow", workflow.Name, "artifact_types", workflow.ArtifactTypes)
 }
 
 // initializeDefaultWorkflows sets up the default scanning workflows
@@ -144,13 +145,95 @@ func (r *ScannerRegistry) initializeDefaultWorkflows() {
 		Priority:      []string{"NPM Package Scanner (OWASP dep-scan + Blint)", "Syft/Grype"},
 	}
 
-	// Generic Workflow - Fallback for unknown types
+	// NuGet Workflow - .NET packages: install-time code, dependency CVEs, secrets
+	r.workflows["nuget"] = &WorkflowConfig{
+		Name:          "nuget",
+		ArtifactTypes: []string{"nuget", "nupkg", "dotnet"},
+		Scanners:      []string{nugetScannerName, "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{nugetScannerName},
+	}
+
+	r.workflows["firmware"] = &WorkflowConfig{
+		Name:          "firmware",
+		ArtifactTypes: []string{"firmware"},
+		Scanners:      []string{"Embedded Integrity Scanner", "Firmware Analysis Scanner", "Firmware SBOM Scanner", "Syft/Grype", "TruffleHog Secret Scanner", blintScannerName},
+		Parallel:      true,
+		Timeout:       "10m",
+		Priority:      []string{"Embedded Integrity Scanner", "Firmware Analysis Scanner"},
+	}
+
+	r.workflows["ota"] = &WorkflowConfig{
+		Name:          "ota",
+		ArtifactTypes: []string{"ota"},
+		Scanners:      []string{"Embedded Integrity Scanner", "Firmware Analysis Scanner", "Firmware SBOM Scanner", "Syft/Grype", "TruffleHog Secret Scanner", blintScannerName},
+		Parallel:      true,
+		Timeout:       "10m",
+		Priority:      []string{"Embedded Integrity Scanner", "Firmware Analysis Scanner"},
+	}
+
+	r.workflows["sdk"] = &WorkflowConfig{
+		Name:          "sdk",
+		ArtifactTypes: []string{"sdk"},
+		Scanners:      []string{"Embedded Integrity Scanner", "Firmware SBOM Scanner", "Syft/Grype", "OSV-Scanner (SBOM-based CVE)", "TruffleHog Secret Scanner", blintScannerName},
+		Parallel:      true,
+		Timeout:       "10m",
+		Priority:      []string{"Embedded Integrity Scanner", "Firmware Analysis Scanner"},
+	}
+
+	r.workflows["fpga"] = &WorkflowConfig{
+		Name:          "fpga",
+		ArtifactTypes: []string{"fpga"},
+		Scanners:      []string{"Embedded Integrity Scanner", "TruffleHog Secret Scanner", blintScannerName},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{"Embedded Integrity Scanner", "Firmware Analysis Scanner"},
+	}
+
+	// Helm charts: chart misconfiguration, RBAC and supply-chain checks, plus secrets.
+	r.workflows["helm"] = &WorkflowConfig{
+		Name:          "helm",
+		ArtifactTypes: []string{"helm"},
+		Scanners:      []string{"Helm Chart Scanner", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{"Helm Chart Scanner"},
+	}
+
+	// AI models: static model-loading safety (pickle, Keras, safetensors, GGUF, ONNX),
+	// license terms and secrets. The weight-statistics backdoor scanner is advisory and
+	// opt-in through tenant workflows. Models run to tens of gigabytes, hence the timeout;
+	// the model scanner itself reads only headers, configs and pickle streams.
+	r.workflows["model"] = &WorkflowConfig{
+		Name:          "model",
+		ArtifactTypes: []string{"model"},
+		Scanners:      []string{"ai-model-security", "Firmware SBOM Scanner", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "30m",
+		Priority:      []string{"ai-model-security"},
+	}
+
+	// Datasets: PII, format and schema validation, poisoning indicators, CSV injection and
+	// secrets, on bounded samples of the data.
+	r.workflows["dataset"] = &WorkflowConfig{
+		Name:          "dataset",
+		ArtifactTypes: []string{"dataset"},
+		Scanners:      []string{"dataset-security", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "30m",
+		Priority:      []string{"dataset-security"},
+	}
+
+	// Generic Workflow - Fallback for unknown types. Syft/Grype matches the packages found in
+	// the file itself (a JAR, or a source zip with a pom.xml or lock file); the SBOM scanner
+	// matches an SBOM the publisher uploaded or bundled, and otherwise has nothing to do.
 	r.workflows["generic"] = &WorkflowConfig{
 		Name:          "generic",
 		ArtifactTypes: []string{"generic"},
-		Scanners:      []string{"TruffleHog Secret Scanner"},
+		Scanners:      []string{"Firmware SBOM Scanner", "Syft/Grype", "TruffleHog Secret Scanner", blintScannerName},
 		Parallel:      false,
-		Timeout:       "2m",
+		Timeout:       "5m",
 		Priority:      []string{"TruffleHog Secret Scanner"},
 	}
 }

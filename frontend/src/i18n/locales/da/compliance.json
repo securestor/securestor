@@ -102,5 +102,445 @@
     "erasureRequestRejected": "Datasletningsanmodning afvist",
     "confirmDeletePolicy": "Er du sikker på, at du vil slette denne politik?",
     "confirmReleaseLegalHold": "Er du sikker på, at du vil frigive dette juridiske hold?"
+  },
+  "craReporting": {
+    "title": "CRA-rapportering",
+    "subtitle": "Følg aktivt udnyttede sårbarheder og alvorlige hændelser mod rapporteringsfristerne i EU's Cyber Resilience Act",
+    "notice": "SecureStor registrerer, hvad du har rapporteret; systemet sender intet til CSIRT eller ENISA's fælles rapporteringsplatform. Indsend dér først, og registrer derefter referencen her.",
+    "refresh": "Opdater",
+    "newReport": "Ny rapport",
+    "loading": "Indlæser rapporter...",
+    "loadFailed": "Kunne ikke indlæse CRA-rapporter",
+    "view": "Vis",
+    "summary": {
+      "open": "Åbne rapporter",
+      "overdue": "Forfaldne",
+      "dueSoon": "Forfalder inden for 24 timer",
+      "awaitingMeasure": "Afventer afhjælpende foranstaltning",
+      "closed": "Lukkede"
+    },
+    "filters": {
+      "status": "Status",
+      "all": "Alle"
+    },
+    "status": {
+      "open": "Åben",
+      "closed": "Lukket",
+      "withdrawn": "Trukket tilbage"
+    },
+    "kind": {
+      "exploited_vulnerability": "Aktivt udnyttet sårbarhed",
+      "severe_incident": "Alvorlig hændelse"
+    },
+    "severity": {
+      "low": "Lav",
+      "medium": "Middel",
+      "high": "Høj",
+      "critical": "Kritisk"
+    },
+    "stage": {
+      "early_warning": "Tidlig varsling (24 t)",
+      "notification": "Underretning (72 t)",
+      "final_report": "Afsluttende rapport"
+    },
+    "deadline": {
+      "submitted": "Indsendt",
+      "pending": "Afventer",
+      "overdue": "Forfalden",
+      "waiting": "Ikke startet",
+      "dueIn": "Forfalder om {{time}}",
+      "overdueBy": "Forfalden med {{time}}",
+      "waitingForMeasure": "Forfalder 14 dage efter, at en afhjælpende foranstaltning er tilgængelig",
+      "waitingForNotification": "Forfalder én måned efter underretningen",
+      "none": "Ingen"
+    },
+    "columns": {
+      "title": "Rapport",
+      "kind": "Type",
+      "severity": "Alvorlighed",
+      "aware": "Bekendt siden",
+      "nextDeadline": "Næste frist",
+      "status": "Status",
+      "actions": "Handlinger"
+    },
+    "empty": {
+      "title": "Ingen CRA-rapporter",
+      "hint": "Opret en rapport, så snart du bliver bekendt med en aktivt udnyttet sårbarhed eller en alvorlig hændelse."
+    },
+    "form": {
+      "heading": "Ny CRA-rapport",
+      "kind": "Rapporttype",
+      "title": "Titel",
+      "description": "Beskrivelse",
+      "severity": "Alvorlighed",
+      "cveId": "CVE-id",
+      "cveHint": "Påkrævet for en aktivt udnyttet sårbarhed",
+      "awareAt": "Bekendt siden",
+      "awareHint": "Hvornår du blev bekendt med det. Fristerne på 24 t og 72 t starter her.",
+      "cancel": "Annuller",
+      "create": "Opret rapport",
+      "creating": "Opretter...",
+      "created": "CRA-rapport oprettet",
+      "createFailed": "Kunne ikke oprette rapporten"
+    },
+    "detail": {
+      "close": "Luk",
+      "awareAt": "Bekendt siden",
+      "deadlines": "Rapporteringsfrister",
+      "dueAt": "Frist",
+      "submittedAt": "Indsendt",
+      "reference": "Platformsreference",
+      "submissions": "Registrerede indsendelser",
+      "noSubmissions": "Intet er rapporteret endnu.",
+      "recordHeading": "Registrer en indsendelse",
+      "platformReference": "Platformsreference",
+      "summary": "Resumé af det rapporterede",
+      "submitStage": "Registrer {{stage}}",
+      "submitting": "Gemmer...",
+      "submitted": "Indsendelse registreret",
+      "submitFailed": "Kunne ikke registrere indsendelsen",
+      "allSubmitted": "Alle trin er rapporteret.",
+      "measureHeading": "Afhjælpende foranstaltning",
+      "measureHint": "Hvornår en rettelse eller afhjælpning blev tilgængelig. Det starter fristen på 14 dage for den afsluttende rapport.",
+      "measureAt": "Tilgængelig siden",
+      "saveMeasure": "Gem",
+      "measureSaved": "Afhjælpende foranstaltning registreret",
+      "measureFailed": "Kunne ikke registrere den afhjælpende foranstaltning",
+      "closeReport": "Luk rapport",
+      "closed": "Rapport lukket",
+      "closeFailed": "Kunne ikke lukke rapporten",
+      "withdrawHeading": "Træk rapport tilbage",
+      "withdrawHint": "Brug kun, hvis det viste sig ikke at være rapporteringspligtigt. Ikke muligt efter en indsendelse.",
+      "withdrawReason": "Begrundelse",
+      "withdrawReport": "Træk tilbage",
+      "withdrawn": "Rapport trukket tilbage",
+      "withdrawFailed": "Kunne ikke trække rapporten tilbage"
+    },
+    "monitoring": {
+      "title": "Advarsler om udnyttede sårbarheder",
+      "subtitle": "Artefakter, hvis seneste scanning indeholder en sårbarhed fra CISA-kataloget over kendte udnyttede sårbarheder. Er dit produkt berørt, skal en tidlig advarsel indsendes inden for 24 timer.",
+      "statuses": {
+        "open": "Kræver beslutning",
+        "reported": "Indberettet",
+        "dismissed": "Afvist",
+        "resolved": "Ikke længere til stede",
+        "all": "Alle"
+      },
+      "disabled": "Overvågning er slået fra (MONITORING_ENABLED=false): nye udnyttede sårbarheder opdages ikke.",
+      "catalog": "KEV-katalog: {{count}} poster, opdateret {{date}}",
+      "lastChecked": "Sidst kontrolleret {{date}}",
+      "jobFailed": "Seneste kørsel fejlede: {{error}}",
+      "loading": "Søger efter udnyttede sårbarheder…",
+      "unavailable": "Overvågningsstatus er ikke tilgængelig.",
+      "empty": {
+        "open": "Intet artefakt indeholder en kendt udnyttet sårbarhed.",
+        "reported": "Ingen indberettet endnu.",
+        "dismissed": "Ingen afvist.",
+        "resolved": "Ingen løst.",
+        "all": "Intet fundet endnu."
+      },
+      "ransomware": "Brugt i ransomware",
+      "inArtifact": "I {{artifact}} ({{repository}})",
+      "requiredAction": "CISA påkrævet handling: {{action}}",
+      "detected": "Opdaget {{date}}",
+      "resolved": "væk fra seneste scanning {{date}}",
+      "dismissReasonShown": "afvist: {{reason}}",
+      "earlyWarningDue": "Tidlig advarsel senest {{date}}",
+      "earlyWarningOverdue": "Tidlig advarsel overskredet siden {{date}}",
+      "openReport": "Åbn CRA-rapport",
+      "dismiss": "Afvis",
+      "dismissTitle": "Afvis {{cve}}",
+      "dismissBody": "Afvis kun, hvis produktet ikke er berørt, for eksempel fordi den sårbare kode aldrig indlæses. Begrundelsen gemmes i revisionsloggen.",
+      "dismissReason": "Hvorfor er en rapport ikke nødvendig",
+      "cancel": "Annuller",
+      "confirmDismiss": "Afvis",
+      "reportOpened": "CRA-rapport åbnet for {{cve}}",
+      "dismissed": "{{cve}} afvist",
+      "actionFailed": "Handlingen mislykkedes",
+      "filter": "Vis"
+    }
+  },
+  "products": {
+    "title": "Produkter",
+    "subtitle": "Det, I bringer i omsætning under Cyber Resilience Act: hvert produkts kategori, supportperiode og udgivelser, og de artefakter hver udgivelse er bygget af. VEX-dokumenter, CSAF-meddelelser og den tekniske dokumentation bygges herfra.",
+    "create": "Nyt produkt",
+    "refresh": "Opdater",
+    "edit": "Rediger",
+    "delete": "Slet",
+    "back": "Alle produkter",
+    "backToProduct": "Tilbage til produktet",
+    "backTo": "Tilbage til {{name}}",
+    "loading": "Indlæser…",
+    "loadFailed": "Det kunne ikke indlæses. Prøv igen.",
+    "empty": "Ingen produkter endnu. Tilføj et for at følge dets udgivelser og supportperiode.",
+    "releaseCount_one": "{{count}} af {{total}} understøttet",
+    "releaseCount_other": "{{count}} af {{total}} understøttet",
+    "months_one": "{{count}} måned",
+    "months_other": "{{count}} måneder",
+    "missingContact": "Ikke angivet",
+    "endOfSupport": "Support ophørt",
+    "deleteConfirm": "Slet {{name}} med alle dets udgivelser? Artefakter slettes ikke.",
+    "deleted": "{{name}} slettet",
+    "counts": "{{critical}} kritiske · {{high}} høje · {{medium}} mellem · {{low}} lave",
+    "columns": {
+      "name": "Produkt",
+      "category": "Kategori",
+      "latest": "Seneste udgivelse",
+      "supported": "Udgivelser",
+      "supportPeriod": "Supportperiode",
+      "artifact": "Artefakt",
+      "repository": "Repository",
+      "policy": "Sikkerhedspolitik",
+      "findings": "Fund"
+    },
+    "fields": {
+      "name": "Navn",
+      "description": "Beskrivelse",
+      "intendedPurpose": "Tilsigtet formål",
+      "category": "CRA-kategori",
+      "manufacturer": "Fabrikant",
+      "manufacturerAddress": "Fabrikantens adresse",
+      "securityContact": "Kontakt for indberetning af sårbarheder",
+      "supportPeriod": "Supportperiode (måneder)",
+      "supportJustification": "Hvorfor er supportperioden kortere end fem år?",
+      "conformityRoute": "Overensstemmelsesvurdering"
+    },
+    "category": {
+      "default": "Standard",
+      "important_class_i": "Vigtig, klasse I",
+      "important_class_ii": "Vigtig, klasse II",
+      "critical": "Kritisk"
+    },
+    "route": {
+      "default": "Intern kontrol (modul A): fabrikanten vurderer selv overensstemmelsen.",
+      "important_class_i": "Intern kontrol (modul A), hvis harmoniserede standarder anvendes fuldt ud; ellers EU-typeafprøvning (modul B og C) eller fuld kvalitetssikring (modul H).",
+      "important_class_ii": "EU-typeafprøvning (modul B og C) eller fuld kvalitetssikring (modul H) med et bemyndiget organ.",
+      "critical": "Europæisk cybersikkerhedscertificering (EUCC) eller ruterne for klasse II."
+    },
+    "tabs": {
+      "releases": "Udgivelser",
+      "vulnerabilities": "Sårbarheder"
+    },
+    "dialog": {
+      "createTitle": "Nyt produkt",
+      "editTitle": "Rediger produkt",
+      "body": "Oplysningerne indgår i den tekniske dokumentation og udkastet til EU-overensstemmelseserklæringen.",
+      "supportHelp": "CRA forventer mindst fem år (60 måneder), medmindre produktet bruges i kortere tid.",
+      "supportShort": "En supportperiode under fem år skal begrundes, f.eks. med produktets forventede brugstid.",
+      "cancel": "Annuller",
+      "save": "Gem",
+      "saving": "Gemmer…"
+    },
+    "releaseStatus": {
+      "planned": "Planlagt",
+      "released": "Udgivet",
+      "withdrawn": "Trukket tilbage"
+    },
+    "release": {
+      "create": "Ny udgivelse",
+      "createTitle": "Ny udgivelse af {{product}}",
+      "editTitle": "Rediger udgivelse {{version}}",
+      "body_one": "Support ophører {{count}} måned efter udgivelsesdatoen, medmindre du angiver en anden dato.",
+      "body_other": "Support ophører {{count}} måneder efter udgivelsesdatoen, medmindre du angiver en anden dato.",
+      "version": "Version",
+      "status": "Status",
+      "releasedAt": "Udgivelsesdato",
+      "supportUntil": "Understøttet til",
+      "supportHelp": "Lad feltet stå tomt for at bruge produktets supportperiode.",
+      "notes": "Noter",
+      "artifacts": "Artefakter",
+      "artifactsHelp": "De gemte artefakter udgivelsen er bygget af. Deres scanninger, SBOM'er og oprindelsesdata er dens dokumentation.",
+      "selected": "Valgte artefakter",
+      "searchArtifacts": "Søg artefakter efter navn",
+      "noArtifacts": "Ingen artefakter fundet.",
+      "add": "Tilføj",
+      "added": "Tilføjet",
+      "addArtifact": "Tilføj {{artifact}}",
+      "removeArtifact": "Fjern {{artifact}}",
+      "empty": "Ingen udgivelser endnu.",
+      "noArtifactsYet": "Ingen artefakter i udgivelsen endnu. Rediger udgivelsen for at tilføje dem.",
+      "releasedOn": "udgivet {{date}}",
+      "supportedUntil": "understøttet til {{date}}",
+      "vex": "OpenVEX",
+      "technicalFile": "Teknisk dokumentation",
+      "preparing": "Forbereder…",
+      "deleteConfirm": "Slet udgivelse {{version}}? Dens artefakter slettes ikke.",
+      "deleted": "Udgivelse {{version}} slettet"
+    },
+    "decision": {
+      "pass": "Overholder politik",
+      "warn": "Overholder med advarsler",
+      "pending": "Scanning afventer",
+      "fail": "Overholder ikke politik"
+    },
+    "vulnStatus": {
+      "not_affected": "ikke berørt",
+      "fixed": "rettet",
+      "affected": "berørt",
+      "under_investigation": "skal vurderes"
+    },
+    "vulns": {
+      "help": "Hver sårbarhed fundet i en udgivelse og dens status i alle udgivelser. 'Skal vurderes' betyder, at ingen har taget stilling endnu: undtag den med en VEX-begrundelse, hvis produktet ikke er berørt.",
+      "vulnerability": "Sårbarhed",
+      "severity": "Alvorlighed",
+      "releases": "Status pr. udgivelse",
+      "actions": "Handlinger",
+      "csaf": "CSAF-meddelelse",
+      "empty": "Ingen sårbarheder fundet i produktets scannede udgivelser."
+    },
+    "checklist": {
+      "title": "Teknisk dokumentation (bilag VII)",
+      "help": "Hvad den tekniske dokumentation indeholder for denne udgivelse, og hvad kun I kan tilføje.",
+      "status": {
+        "included": "Med",
+        "partial": "Delvist",
+        "missing": "Mangler",
+        "manufacturer": "Tilføjes af jer"
+      }
+    },
+    "errors": {
+      "forbidden": "Kun sikkerhedsadministratorer kan ændre produkter og udgivelser.",
+      "duplicate": "Navnet eller versionen er allerede brugt.",
+      "invalid": "Kontroller formularen.",
+      "notFound": "Produktet eller udgivelsen findes ikke længere.",
+      "generic": "Noget gik galt. Prøv igen.",
+      "download": "Download mislykkedes. Prøv igen.",
+      "downloadForbidden": "Jeres abonnement eller rolle omfatter ikke CRA-dokumenter (teknisk dokumentation og CSAF-meddelelser)."
+    }
+  },
+  "dashboard": {
+    "title": "Compliance-oversigt",
+    "subtitle": "Målte kontroller for Cyber Resilience Act, GDPR og arkivstyring, beregnet ud fra organisationens egne data",
+    "loading": "Måler kontroller…",
+    "refresh": "Opdater",
+    "retry": "Prøv igen",
+    "updated": "Målt kl. {{time}}",
+    "forbidden": "Compliance-oversigten er tilgængelig for revisorer, sikkerhedsadministratorer og administratorer.",
+    "loadFailed": "Compliance-oversigten kunne ikke indlæses.",
+    "refreshFailed": "Opdateringen mislykkedes; den seneste måling vises.",
+    "overallLabel": "Samlet compliance-status",
+    "overall": {
+      "pass": "Alle kontroller er bestået",
+      "warn": "Kræver opmærksomhed",
+      "fail": "Handling påkrævet",
+      "unknown": "Nogle kontroller kunne ikke måles",
+      "not_applicable": "Intet at måle endnu"
+    },
+    "passingOf": "{{passing}} af {{applicable}} relevante kontroller er bestået",
+    "status": {
+      "pass": "Bestået",
+      "warn": "Advarsel",
+      "fail": "Fejler",
+      "unknown": "Ukendt",
+      "not_applicable": "Ikke relevant"
+    },
+    "scopeReleased": "Dækningen måles på de {{n}} artefakter i frigivne produktversioner.",
+    "scopeAll": "Dækningen måles på alle {{n}} artefakter. Knyt artefakter til produktudgivelser for kun at måle det, I leverer.",
+    "issuesOnly": "Vis kun kontroller, der kræver opmærksomhed",
+    "noIssues": "Ingen kontroller kræver opmærksomhed.",
+    "advisory": "(anbefalet)",
+    "open": "Åbn",
+    "metricUnknown": "Kontrollens data kunne ikke læses. Opdater, eller se serverloggen.",
+    "areas": {
+      "vulnerabilities": "Sårbarhedshåndtering",
+      "reporting": "Indberetning af hændelser (CRA art. 14)",
+      "supply_chain": "Gennemsigtighed i forsyningskæden",
+      "lifecycle": "Produktlivscyklus",
+      "data_governance": "Datastyring",
+      "audit": "Revisionsspor"
+    },
+    "controls": {
+      "vulnerabilities": {
+        "open": {
+          "title": "Ingen åbne kritiske sårbarheder",
+          "description": "Kritiske og høje fund fra hvert artefakts seneste scanning, som ikke er undtaget. CRA bilag I kræver produkter uden kendte udnyttelige sårbarheder.",
+          "metric": "{{critical}} kritiske og {{high}} høje åbne ({{total}} åbne i alt, {{fixable}} med en rettelse, {{waived}} undtaget)"
+        },
+        "exploited": {
+          "title": "Kendte udnyttede sårbarheder håndteret",
+          "description": "Artefakter med en CVE fra CISA KEV-kataloget, som hverken er indberettet eller afvist.",
+          "metric": "{{value}} eksponeringer afventer en beslutning"
+        },
+        "scan_coverage": {
+          "title": "Artefakter scannet",
+          "description": "Artefakter, hvis seneste scanning er gennemført. Fejler under 80 %.",
+          "metric": "{{value}} af {{total}} artefakter ({{pct}} %)"
+        }
+      },
+      "reporting": {
+        "deadlines": {
+          "title": "Indberetningsfrister overholdt",
+          "description": "Tidlig varsling inden 24 timer, underretning inden 72 timer og endelig rapport til tiden for hver åben CRA-rapport.",
+          "metric": "{{overdue}} overskredet, {{due_within_24h}} forfalder inden 24 timer, {{awaiting_corrective_measure}} afventer en afhjælpende foranstaltning ({{open}} åbne rapporter)"
+        }
+      },
+      "supply_chain": {
+        "sbom_coverage": {
+          "title": "Softwarestykliste (SBOM)",
+          "description": "Artefakter med en SBOM (CRA bilag I, del II). Fejler under 80 %.",
+          "metric": "{{value}} af {{total}} artefakter ({{pct}} %)"
+        },
+        "provenance": {
+          "title": "Verificeret build-oprindelse",
+          "description": "Artefakter med en oprindelsesattestering, hvis signatur er verificeret.",
+          "metric": "{{value}} af {{total}} artefakter ({{pct}} %)"
+        }
+      },
+      "lifecycle": {
+        "security_contact": {
+          "title": "Sikkerhedskontakt offentliggjort",
+          "description": "Hvert produkt angiver et kontaktpunkt for sårbarhedsrapporter (CRA bilag II).",
+          "metric": "{{value}} af {{products}} produkter mangler en sikkerhedskontakt"
+        },
+        "support_window": {
+          "title": "Supportperioder",
+          "description": "Frigivne versioner, hvis supportperiode slutter inden for {{ending_within_days}} dage.",
+          "metric": "{{value}} versioner mister snart support; {{ended}} er allerede uden support"
+        }
+      },
+      "data_governance": {
+        "policies": {
+          "title": "Aktive compliance-politikker",
+          "description": "Mindst én compliance-politik er aktiv.",
+          "metric": "{{value}} aktive af {{total}}"
+        },
+        "retention": {
+          "title": "Opbevaring håndhævet",
+          "description": "Artefakter efter opbevaringens frist, som ikke er slettet (et retligt tilbageholdelseskrav kan være årsagen).",
+          "metric": "{{value}} artefakter efter opbevaringsfristen"
+        },
+        "legal_holds": {
+          "title": "Retlige tilbageholdelser gennemgået",
+          "description": "Tilbageholdelser, der har ventet over 7 dage på godkendelse eller stadig er aktive efter slutdatoen.",
+          "metric": "{{value}} aktive; {{pending_over_7_days}} har ventet på godkendelse i over 7 dage; {{past_end_date}} efter slutdatoen"
+        },
+        "erasure": {
+          "title": "Sletteanmodninger besvaret til tiden",
+          "description": "GDPR art. 12, stk. 3: behandl en anmodning inden for en måned.",
+          "metric": "{{value}} åbne; {{overdue}} ældre end en måned; {{due_within_7_days}} forfalder inden 7 dage"
+        }
+      },
+      "audit": {
+        "chain": {
+          "title": "Revisionsspor forseglet",
+          "description": "Revisionsposter er dækket af et nyligt signeret kontrolpunkt. Verificer hele kæden på siden Revisionslogge.",
+          "metric": "{{value}} poster; {{entries_after_checkpoint}} efter seneste kontrolpunkt ({{last_checkpoint_at}})"
+        }
+      }
+    },
+    "history": {
+      "title": "Historik",
+      "description": "Kontroller efter status, én søjle pr. dag (registreres når oversigten måles, og mindst dagligt).",
+      "empty": "Ingen historik endnu. Der registreres et punkt hver dag.",
+      "unavailable": "Historikken kunne ikke indlæses.",
+      "passing": "Bestået",
+      "warning": "Advarsel",
+      "failing": "Fejler",
+      "unknown": "Ukendt",
+      "day": "Dag",
+      "showTable": "Vis som tabel",
+      "showChart": "Vis som diagram",
+      "aria": "Compliance-kontroller efter status over {{n}} dage"
+    }
   }
 }

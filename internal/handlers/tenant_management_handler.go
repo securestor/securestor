@@ -1,19 +1,35 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
+	"github.com/securestor/securestor/internal/bootstrap"
+	"github.com/securestor/securestor/internal/middleware"
 	"github.com/securestor/securestor/internal/service"
 )
 
 // TenantManagementHandler handles tenant management endpoints using Gin
 type TenantManagementHandler struct {
 	tenantService *service.TenantManagementService
+	provisioner   TenantProvisioner
+}
+
+// TenantProvisioner seeds roles and creates the first admin of a new tenant.
+type TenantProvisioner func(ctx context.Context, tenantID string, admin bootstrap.TenantAdminSpec) (string, error)
+
+// WithProvisioner enables role seeding and admin creation on tenant creation.
+func (h *TenantManagementHandler) WithProvisioner(p TenantProvisioner) *TenantManagementHandler {
+	h.provisioner = p
+	return h
 }
 
 // NewTenantManagementHandler creates a new Gin-based tenant management handler
@@ -35,9 +51,6 @@ func (h *TenantManagementHandler) RegisterRoutes(rg *gin.RouterGroup) {
 		// Parameterized routes
 		tenants.GET("/:tenantId", h.GetTenant)
 		tenants.PUT("/:tenantId", h.UpdateTenant)
-		tenants.GET("/:tenantId/settings", h.GetTenantSettings)
-		tenants.PUT("/:tenantId/settings", h.UpdateTenantSettings)
-		tenants.PATCH("/:tenantId/settings", h.PartialUpdateTenantSettings)
 		tenants.GET("/:tenantId/usage", h.GetTenantUsage)
 	}
 
@@ -79,9 +92,26 @@ func (h *TenantManagementHandler) GetTenants(c *gin.Context) {
 		}
 	}
 
+	if !middleware.IsSuperAdminRequest(c) {
+		own, ok := c.Get("tenant_id")
+		ownID, isUUID := own.(uuid.UUID)
+		if !ok || !isUUID {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+			return
+		}
+		tenant, err := h.tenantService.GetTenantByID(c.Request.Context(), ownID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get tenant"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"tenants": []*service.Tenant{tenant}, "total_count": 1, "limit": filter.Limit, "offset": 0})
+		return
+	}
+
 	tenants, totalCount, err := h.tenantService.GetTenants(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get tenants: %v", err)})
+		slog.ErrorContext(c.Request.Context(), "list tenants failed", "error", err) // detail stays in the log, not the response
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get tenants"})
 		return
 	}
 
@@ -107,7 +137,7 @@ func (h *TenantManagementHandler) GetTenant(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Tenant not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get tenant: %v", err)})
+		respondInternal(c, err, "Failed to get tenant")
 		return
 	}
 
@@ -128,11 +158,23 @@ func (h *TenantManagementHandler) GetTenantBySlug(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Tenant not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to resolve tenant: %v", err)})
+		slog.ErrorContext(c.Request.Context(), "resolve tenant failed", "tenant_slug", slug, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to resolve tenant"})
+		return
+	}
+	if tenant == nil || !tenant.IsActive {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Tenant not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, tenant)
+	// Public endpoint: only what the sign-in page needs, never contacts or settings
+	c.JSON(http.StatusOK, gin.H{
+		"id":        tenant.ID,
+		"tenant_id": tenant.ID,
+		"slug":      tenant.Slug,
+		"name":      tenant.Name,
+		"is_active": tenant.IsActive,
+	})
 }
 
 // ValidateTenant handles GET /tenants/validate/:slug - PUBLIC endpoint for frontend tenant validation
@@ -140,8 +182,8 @@ func (h *TenantManagementHandler) ValidateTenant(c *gin.Context) {
 	slug := c.Param("slug")
 	if slug == "" {
 		c.JSON(http.StatusOK, gin.H{
-			"exists": false,
-			"error":  "Tenant slug is required",
+			"exists":  false,
+			"message": "Tenant slug is required",
 		})
 		return
 	}
@@ -155,27 +197,31 @@ func (h *TenantManagementHandler) ValidateTenant(c *gin.Context) {
 				"message": "Tenant not found",
 			})
 		} else {
+			slog.WarnContext(c.Request.Context(), "validate tenant failed", "tenant_slug", slug, "error", err)
 			c.JSON(http.StatusOK, gin.H{
-				"exists": false,
-				"error":  fmt.Sprintf("Validation error: %v", err),
+				"exists":  false,
+				"message": "Tenant could not be validated",
 			})
 		}
 		return
 	}
 
 	if tenant != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"exists":      tenant.IsActive,
-			"slug":        tenant.Slug,
-			"tenant_id":   tenant.ID,
-			"tenant_name": tenant.Name,
-		})
 		if !tenant.IsActive {
 			c.JSON(http.StatusOK, gin.H{
 				"exists":  false,
 				"message": "Tenant exists but is not active",
 			})
+			return
 		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"exists":      true,
+			"slug":        tenant.Slug,
+			"tenant_id":   tenant.ID,
+			"tenant_name": tenant.Name,
+			"message":     "Tenant validated successfully",
+		})
 	} else {
 		c.JSON(http.StatusOK, gin.H{
 			"exists":  false,
@@ -186,11 +232,18 @@ func (h *TenantManagementHandler) ValidateTenant(c *gin.Context) {
 
 // CreateTenant handles POST /tenants - Create new tenant
 func (h *TenantManagementHandler) CreateTenant(c *gin.Context) {
-	var tenant service.Tenant
-	if err := c.ShouldBindJSON(&tenant); err != nil {
+	var req struct {
+		service.Tenant
+		AdminEmail     string `json:"admin_email"`
+		AdminUsername  string `json:"admin_username"`
+		AdminFirstName string `json:"admin_first_name"`
+		AdminLastName  string `json:"admin_last_name"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
+	tenant := req.Tenant
 
 	// Validate required fields
 	if tenant.Name == "" {
@@ -214,12 +267,53 @@ func (h *TenantManagementHandler) CreateTenant(c *gin.Context) {
 	tenant.IsActive = true
 
 	createdTenant, err := h.tenantService.CreateTenant(c.Request.Context(), &tenant)
+	if isUniqueViolation(err) {
+		c.JSON(http.StatusConflict, gin.H{"error": "Another tenant already uses this name or slug"})
+		return
+	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to create tenant: %v", err)})
+		respondInternal(c, err, "Failed to create tenant")
 		return
 	}
 
-	c.JSON(http.StatusCreated, createdTenant)
+	// user_id comes from the request context; the client IP is not logged (PII).
+	slog.InfoContext(c.Request.Context(), "tenant created",
+		"tenant_id", createdTenant.ID,
+		"tenant_name", createdTenant.Name,
+		"plan", createdTenant.Plan,
+	)
+
+	resp := struct {
+		*service.Tenant
+		Admin gin.H `json:"admin,omitempty"`
+	}{Tenant: createdTenant}
+	if h.provisioner != nil {
+		pw, err := h.provisioner(c.Request.Context(), createdTenant.ID.String(), bootstrap.TenantAdminSpec{
+			Username: req.AdminUsername, Email: req.AdminEmail,
+			FirstName: req.AdminFirstName, LastName: req.AdminLastName,
+		})
+		if err != nil {
+			slog.ErrorContext(c.Request.Context(), "tenant provisioning failed", "tenant_id", createdTenant.ID, "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error":     fmt.Sprintf("Tenant %s was created but provisioning its roles/admin failed; see the server log", createdTenant.ID),
+				"tenant_id": createdTenant.ID,
+			})
+			return
+		}
+		if pw != "" {
+			resp.Admin = gin.H{"username": firstNonEmpty(req.AdminUsername, req.AdminEmail), "temporary_password": pw, "must_change_password": true}
+		}
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusCreated, resp)
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // UpdateTenant handles PUT /tenants/:tenantId - Update tenant
@@ -236,6 +330,14 @@ func (h *TenantManagementHandler) UpdateTenant(c *gin.Context) {
 		return
 	}
 
+	// The UI edits the subdomain, which is stored as the slug
+	if sub, ok := updates["subdomain"]; ok {
+		delete(updates, "subdomain")
+		if s, _ := sub.(string); s != "" {
+			updates["slug"] = s
+		}
+	}
+
 	// Remove read-only fields
 	delete(updates, "id")
 	delete(updates, "created_at")
@@ -243,145 +345,44 @@ func (h *TenantManagementHandler) UpdateTenant(c *gin.Context) {
 	delete(updates, "current_users")
 	delete(updates, "usage_percent")
 
+	// Suspending has rules of its own (a reason, sessions, not your own
+	// tenant): only the lifecycle endpoints change it.
+	if active, present := updates["is_active"].(bool); present {
+		current, err := h.tenantService.GetTenantByID(c.Request.Context(), tenantID)
+		if err == nil && current.IsActive != active && middleware.IsSuperAdminRequest(c) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Use suspend or reactivate to change whether a tenant is active"})
+			return
+		}
+	}
+	delete(updates, "is_active")
+	delete(updates, "status")
+
+	// Plan, quotas and feature entitlements are platform-controlled
+	if !middleware.IsSuperAdminRequest(c) {
+		for _, f := range []string{"plan", "max_users", "max_repositories", "features", "slug"} {
+			delete(updates, f)
+		}
+	}
+
 	updatedTenant, err := h.tenantService.UpdateTenant(c.Request.Context(), tenantID, updates)
 	if err != nil {
+		if errors.Is(err, service.ErrInvalidTenantField) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if isUniqueViolation(err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "Another tenant already uses this name or slug"})
+			return
+		}
 		if strings.Contains(err.Error(), "not found") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Tenant not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to update tenant: %v", err)})
+		respondInternal(c, err, "Failed to update tenant")
 		return
 	}
 
 	c.JSON(http.StatusOK, updatedTenant)
-}
-
-// GetTenantSettings handles GET /tenants/:tenantId/settings - Get tenant settings
-func (h *TenantManagementHandler) GetTenantSettings(c *gin.Context) {
-	tenantID, err := uuid.Parse(c.Param("tenantId"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tenant ID"})
-		return
-	}
-
-	settings, err := h.tenantService.GetTenantSettings(c.Request.Context(), tenantID)
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Tenant not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get tenant settings: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, settings)
-}
-
-// UpdateTenantSettings handles PUT /tenants/:tenantId/settings - Update tenant settings
-func (h *TenantManagementHandler) UpdateTenantSettings(c *gin.Context) {
-	tenantID, err := uuid.Parse(c.Param("tenantId"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tenant ID"})
-		return
-	}
-
-	var settings service.TenantSettings
-	if err := c.ShouldBindJSON(&settings); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
-		return
-	}
-
-	settings.TenantID = tenantID
-
-	err = h.tenantService.UpdateTenantSettings(c.Request.Context(), tenantID, &settings)
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Tenant not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to update tenant settings: %v", err)})
-		return
-	}
-
-	// Return updated settings
-	updatedSettings, err := h.tenantService.GetTenantSettings(c.Request.Context(), tenantID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get updated settings: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, updatedSettings)
-}
-
-// PartialUpdateTenantSettings handles PATCH /tenants/:tenantId/settings - Partial update
-func (h *TenantManagementHandler) PartialUpdateTenantSettings(c *gin.Context) {
-	tenantID, err := uuid.Parse(c.Param("tenantId"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tenant ID"})
-		return
-	}
-
-	type TenantSettingsRequest struct {
-		Security       *service.SecuritySettings     `json:"security,omitempty"`
-		UserManagement *service.UserSettings         `json:"user_management,omitempty"`
-		Storage        *service.StorageSettings      `json:"storage,omitempty"`
-		Notifications  *service.NotificationSettings `json:"notifications,omitempty"`
-		Integrations   *service.IntegrationSettings  `json:"integrations,omitempty"`
-		Compliance     *service.ComplianceSettings   `json:"compliance,omitempty"`
-	}
-
-	var request TenantSettingsRequest
-	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
-		return
-	}
-
-	// Get current settings
-	currentSettings, err := h.tenantService.GetTenantSettings(c.Request.Context(), tenantID)
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Tenant not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get current settings: %v", err)})
-		return
-	}
-
-	// Apply partial updates
-	if request.Security != nil {
-		currentSettings.SecuritySettings = *request.Security
-	}
-	if request.UserManagement != nil {
-		currentSettings.UserSettings = *request.UserManagement
-	}
-	if request.Storage != nil {
-		currentSettings.StorageSettings = *request.Storage
-	}
-	if request.Notifications != nil {
-		currentSettings.NotificationSettings = *request.Notifications
-	}
-	if request.Integrations != nil {
-		currentSettings.IntegrationSettings = *request.Integrations
-	}
-	if request.Compliance != nil {
-		currentSettings.ComplianceSettings = *request.Compliance
-	}
-
-	// Update settings
-	err = h.tenantService.UpdateTenantSettings(c.Request.Context(), tenantID, currentSettings)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to update tenant settings: %v", err)})
-		return
-	}
-
-	// Return updated settings
-	updatedSettings, err := h.tenantService.GetTenantSettings(c.Request.Context(), tenantID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get updated settings: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, updatedSettings)
 }
 
 // GetTenantUsage handles GET /tenants/:tenantId/usage - Get tenant usage statistics
@@ -394,7 +395,7 @@ func (h *TenantManagementHandler) GetTenantUsage(c *gin.Context) {
 
 	usage, err := h.tenantService.GetTenantUsage(c.Request.Context(), tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get tenant usage: %v", err)})
+		respondInternal(c, err, "Failed to get tenant usage")
 		return
 	}
 
@@ -405,9 +406,15 @@ func (h *TenantManagementHandler) GetTenantUsage(c *gin.Context) {
 func (h *TenantManagementHandler) GetTenantStats(c *gin.Context) {
 	stats, err := h.tenantService.GetTenantStats(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get tenant stats: %v", err)})
+		respondInternal(c, err, "Failed to get tenant stats")
 		return
 	}
 
 	c.JSON(http.StatusOK, stats)
+}
+
+// isUniqueViolation reports that a name or slug is already in use.
+func isUniqueViolation(err error) bool {
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == "23505"
 }

@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -11,18 +12,22 @@ type ScanPipeline struct {
 	registry   *ScannerRegistry
 	executor   *ParallelExecutor
 	aggregator *ResultAggregator
-	logger     Logger
 }
 
 // ScanRequest encapsulates all scanning parameters
 type ScanRequest struct {
-	ArtifactPath string
-	ArtifactType string
-	WorkflowName string
-	Scanners     []Scanner
-	Concurrency  int
-	Timeout      time.Duration
-	Options      ScanOptions
+	ArtifactPath     string
+	ArtifactType     string
+	ArtifactName     string                 // Original artifact/filename
+	ArtifactMetadata map[string]interface{} // Artifact metadata including original_filename
+	WorkflowName     string
+	Scanners         []Scanner
+	Concurrency      int
+	Timeout          time.Duration
+	// ScannerTimeouts bounds individual scanners by name; others get
+	// DefaultScannerTimeout.
+	ScannerTimeouts map[string]time.Duration
+	Options         ScanOptions
 }
 
 // ScanOptions provides additional scanning configuration
@@ -33,26 +38,18 @@ type ScanOptions struct {
 	Priority        []string // Scanner priority order
 }
 
-// Logger interface for pipeline logging
-type Logger interface {
-	Printf(format string, args ...interface{})
-	Debugf(format string, args ...interface{})
-	Errorf(format string, args ...interface{})
-}
-
 // NewScanPipeline creates a new unified scanning pipeline
-func NewScanPipeline(registry *ScannerRegistry, logger Logger) *ScanPipeline {
+func NewScanPipeline(registry *ScannerRegistry) *ScanPipeline {
 	return &ScanPipeline{
 		registry:   registry,
-		executor:   NewParallelExecutor(logger),
+		executor:   NewParallelExecutor(),
 		aggregator: NewResultAggregator(),
-		logger:     logger,
 	}
 }
 
 // Execute runs the complete scanning pipeline
 func (p *ScanPipeline) Execute(ctx context.Context, request *ScanRequest) (*AggregatedScanResult, error) {
-	p.logger.Printf("[PIPELINE] Starting scan pipeline for %s (type: %s)", request.ArtifactPath, request.ArtifactType)
+	slog.InfoContext(ctx, "scan pipeline started", "component", "scan_pipeline", "artifact_type", request.ArtifactType)
 
 	// Step 1: Validate request
 	if err := p.validateRequest(request); err != nil {
@@ -65,7 +62,7 @@ func (p *ScanPipeline) Execute(ctx context.Context, request *ScanRequest) (*Aggr
 		return nil, fmt.Errorf("scanner selection failed: %w", err)
 	}
 
-	p.logger.Printf("[PIPELINE] Selected %d scanners: %v", len(scanners), getScannerNames(scanners))
+	slog.DebugContext(ctx, "scanners selected", "component", "scan_pipeline", "scanner_count", len(scanners), "scanners", getScannerNames(scanners))
 
 	// Step 3: Execute scanners in parallel
 	results, err := p.executor.Execute(ctx, request, scanners)
@@ -73,7 +70,7 @@ func (p *ScanPipeline) Execute(ctx context.Context, request *ScanRequest) (*Aggr
 		return nil, fmt.Errorf("parallel execution failed: %w", err)
 	}
 
-	p.logger.Printf("[PIPELINE] Parallel execution completed: %d results", len(results))
+	slog.DebugContext(ctx, "parallel execution completed", "component", "scan_pipeline", "result_count", len(results))
 
 	// Step 4: Aggregate results
 	aggregated := p.aggregator.Aggregate(results)
@@ -81,7 +78,7 @@ func (p *ScanPipeline) Execute(ctx context.Context, request *ScanRequest) (*Aggr
 	aggregated.ArtifactType = request.ArtifactType
 	aggregated.WorkflowName = request.WorkflowName
 
-	p.logger.Printf("[PIPELINE] Pipeline completed: %d total vulnerabilities", len(aggregated.Vulnerabilities))
+	slog.InfoContext(ctx, "scan pipeline completed", "component", "scan_pipeline", "vulnerability_count", len(aggregated.Vulnerabilities))
 
 	return aggregated, nil
 }

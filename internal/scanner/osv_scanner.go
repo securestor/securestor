@@ -1,11 +1,17 @@
 package scanner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/securestor/securestor/internal/toolenv"
 )
 
 // OSVScanner implements SBOM-based vulnerability scanning using OSV-Scanner
@@ -43,7 +49,30 @@ func (s *OSVScanner) Supports(artifactType string) bool {
 }
 
 func (s *OSVScanner) Scan(ctx context.Context, artifactPath string, artifactType string) (*ScanResult, error) {
+	return s.ScanWithMetadata(ctx, artifactPath, artifactType, nil)
+}
+
+func (s *OSVScanner) ScanWithMetadata(ctx context.Context, artifactPath string, artifactType string, metadata map[string]interface{}) (*ScanResult, error) {
 	startTime := time.Now()
+
+	// OSV-Scanner requires dependency manifests/lock files, not binary artifacts
+	// Check if this is a supported file type
+	if !s.isValidLockFile(artifactPath) {
+		// Return empty result for binary artifacts - this is expected behavior
+		return &ScanResult{
+			ScannerName:     s.Name(),
+			ScannerVersion:  s.getVersion(),
+			ArtifactType:    artifactType,
+			Vulnerabilities: []Vulnerability{},
+			Summary:         VulnerabilitySummary{},
+			ScanDuration:    time.Since(startTime).Seconds(),
+			Metadata: map[string]interface{}{
+				"scan_type":   "osv",
+				"skipped":     true,
+				"skip_reason": "Binary artifact - OSV-Scanner requires dependency manifests (package-lock.json, pom.xml, requirements.txt, etc.)",
+			},
+		}, nil
+	}
 
 	// OSV-Scanner with JSON output
 	args := []string{
@@ -51,14 +80,32 @@ func (s *OSVScanner) Scan(ctx context.Context, artifactPath string, artifactType
 		"--lockfile", artifactPath,
 	}
 
-	cmd := exec.CommandContext(ctx, s.osvPath, args...)
-	output, err := cmd.CombinedOutput()
+	cmd := toolenv.Command(ctx, s.osvPath, args...)
+	// The report goes to stdout; stderr has progress messages, which would break the JSON
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
 	if err != nil {
 		// OSV-Scanner returns non-zero exit code when vulnerabilities are found
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
 			// This is expected when vulnerabilities are found
+		} else if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 127 {
+			// File not suitable for scanning - return empty result
+			return &ScanResult{
+				ScannerName:     s.Name(),
+				ScannerVersion:  s.getVersion(),
+				ArtifactType:    artifactType,
+				Vulnerabilities: []Vulnerability{},
+				Summary:         VulnerabilitySummary{},
+				ScanDuration:    time.Since(startTime).Seconds(),
+				Metadata: map[string]interface{}{
+					"scan_type":   "osv",
+					"skipped":     true,
+					"skip_reason": "File format not suitable for OSV-Scanner",
+				},
+			}, nil
 		} else {
-			return nil, fmt.Errorf("osv-scanner command failed: %w, output: %s", err, string(output))
+			return nil, fmt.Errorf("osv-scanner command failed: %w, output: %s", err, stderr.String())
 		}
 	}
 
@@ -85,12 +132,73 @@ func (s *OSVScanner) Scan(ctx context.Context, artifactPath string, artifactType
 }
 
 func (s *OSVScanner) getVersion() string {
-	cmd := exec.Command(s.osvPath, "--version")
+	cmd := toolenv.Command(context.Background(), s.osvPath, "--version")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "unknown"
 	}
 	return string(output)
+}
+
+// isValidLockFile checks if the file is a dependency manifest/lock file
+func (s *OSVScanner) isValidLockFile(filePath string) bool {
+	// Check file extension and name patterns
+	fileName := filepath.Base(filePath)
+
+	// Common lock files and manifests
+	validPatterns := []string{
+		"package-lock.json",
+		"yarn.lock",
+		"pnpm-lock.yaml",
+		"Gemfile.lock",
+		"Cargo.lock",
+		"composer.lock",
+		"poetry.lock",
+		"Pipfile.lock",
+		"requirements.txt",
+		"pom.xml",
+		"build.gradle",
+		"go.mod",
+		"go.sum",
+		"package.json",
+		"mix.lock",
+		"pubspec.lock",
+	}
+
+	for _, pattern := range validPatterns {
+		if fileName == pattern {
+			return true
+		}
+	}
+
+	// Check if file starts with text (not binary)
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return false
+	}
+
+	// Read first 512 bytes to detect binary
+	if len(data) > 512 {
+		data = data[:512]
+	}
+
+	// Simple binary detection - check for null bytes
+	for _, b := range data {
+		if b == 0 {
+			return false // Binary file
+		}
+	}
+
+	// Check if it's valid JSON, YAML, XML, or text format
+	contentStr := string(data)
+	if strings.HasPrefix(strings.TrimSpace(contentStr), "{") ||
+		strings.HasPrefix(strings.TrimSpace(contentStr), "[") ||
+		strings.HasPrefix(strings.TrimSpace(contentStr), "<") ||
+		strings.Contains(contentStr, ":") {
+		return true
+	}
+
+	return false
 }
 
 // OSVResult represents OSV-Scanner JSON output
@@ -121,6 +229,7 @@ type OSVPackageInfo struct {
 
 type OSVVulnerability struct {
 	ID         string         `json:"id"`
+	Aliases    []string       `json:"aliases"`
 	Summary    string         `json:"summary"`
 	Details    string         `json:"details"`
 	Severity   []OSVSeverity  `json:"severity"`
@@ -164,6 +273,11 @@ func (s *OSVScanner) parseOSVOutput(output []byte) ([]Vulnerability, error) {
 
 	for _, packageResult := range result.Results {
 		for _, pkg := range packageResult.Packages {
+			// Other scanners report Maven's group:artifact as the artifact alone
+			name := pkg.Package.Name
+			if pkg.Package.Ecosystem == "Maven" {
+				name = name[strings.LastIndex(name, ":")+1:]
+			}
 			for _, vuln := range pkg.Vulnerabilities {
 				// Extract CVSS score
 				var cvssScore float64
@@ -201,12 +315,21 @@ func (s *OSVScanner) parseOSVOutput(output []byte) ([]Vulnerability, error) {
 					references = append(references, ref.URL)
 				}
 
+				// The CVE, under which other scanners report the same finding
+				cve := ExtractCVE(vuln.ID)
+				for _, alias := range vuln.Aliases {
+					if cve == "" {
+						cve = ExtractCVE(alias)
+					}
+				}
+
 				vulnerability := Vulnerability{
 					ID:          vuln.ID,
+					CVE:         cve,
 					Severity:    severity,
 					Title:       vuln.Summary,
 					Description: vuln.Details,
-					Package:     pkg.Package.Name,
+					Package:     name,
 					Version:     pkg.Package.Version,
 					FixedIn:     fixedVersion,
 					CVSS:        cvssScore,

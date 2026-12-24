@@ -2,8 +2,9 @@ import React from 'react';
 import { Database, Eye, Copy, Trash2, HardDrive, Cloud, Network, Globe, Lock } from 'lucide-react';
 import { Badge, StatusIndicator } from '../../../../components/common';
 import { useTranslation } from '../../../../hooks/useTranslation';
+import { isProxyRepository } from '../../utils/setupInstructions';
 
-export const RepositoryRow = ({ repo, onClick }) => {
+export const RepositoryRow = ({ repo, onClick, onCopyName, onDelete, deleting = false }) => {
   const { t } = useTranslation('repositories');
   
   // Format the date
@@ -48,6 +49,7 @@ export const RepositoryRow = ({ repo, onClick }) => {
     }
   };
 
+  const isProxy = isProxyRepository(repo);
   const repoInfo = getRepositoryInfo();
   const Icon = repoInfo.icon;
 
@@ -90,23 +92,52 @@ export const RepositoryRow = ({ repo, onClick }) => {
           )}
         </div>
       </td>
-      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">{repo.total_size || '0 B'}</td>
-      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">{(repo.artifact_count || 0).toLocaleString()}</td>
+      {/* A remote repository holds nothing of its own: its figures are what it
+          pulled through the proxy cache (packages, not indexes or metadata). */}
+      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600" title={isProxy ? t('cachedStats.sizeHint') : undefined}>
+        {repo.total_size || '0 B'}
+        {isProxy && <div className="text-xs text-gray-400">{t('cachedStats.label')}</div>}
+      </td>
+      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600" title={isProxy ? t('cachedStats.countHint') : undefined}>
+        {(repo.artifact_count || 0).toLocaleString()}
+        {isProxy && <div className="text-xs text-gray-400">{t('cachedStats.label')}</div>}
+      </td>
       <td className="px-6 py-4 whitespace-nowrap">
         <StatusIndicator status={repo.status} />
       </td>
       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">{formatDate(repo.updated_at)}</td>
       <td className="px-6 py-4 whitespace-nowrap text-sm">
         <div className="flex space-x-2">
-          <button className="p-1 hover:bg-gray-100 rounded transition" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="p-1 hover:bg-gray-100 rounded transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            onClick={(e) => { e.stopPropagation(); onClick(); }}
+            title={t('rowActions.open', { name: repo.name })}
+            aria-label={t('rowActions.open', { name: repo.name })}
+          >
             <Eye className="w-4 h-4 text-gray-600" />
           </button>
-          <button className="p-1 hover:bg-gray-100 rounded transition" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="p-1 hover:bg-gray-100 rounded transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            onClick={(e) => { e.stopPropagation(); onCopyName(repo); }}
+            title={t('rowActions.copyName', { name: repo.name })}
+            aria-label={t('rowActions.copyName', { name: repo.name })}
+          >
             <Copy className="w-4 h-4 text-gray-600" />
           </button>
-          <button className="p-1 hover:bg-gray-100 rounded transition" onClick={(e) => e.stopPropagation()}>
-            <Trash2 className="w-4 h-4 text-red-600" />
-          </button>
+          {onDelete && (
+            <button
+              type="button"
+              className="p-1 hover:bg-red-50 rounded transition disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+              onClick={(e) => { e.stopPropagation(); onDelete(repo); }}
+              disabled={deleting}
+              title={t('rowActions.delete', { name: repo.name })}
+              aria-label={t('rowActions.delete', { name: repo.name })}
+            >
+              <Trash2 className="w-4 h-4 text-red-600" />
+            </button>
+          )}
         </div>
       </td>
     </tr>

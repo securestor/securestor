@@ -1,12 +1,17 @@
 package scanner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"os"
 	"os/exec"
-	"strings"
 	"time"
+
+	"github.com/securestor/securestor/internal/toolenv"
 )
 
 // TrivyScanner implements OS and container scanning using Trivy
@@ -46,7 +51,8 @@ func (s *TrivyScanner) Supports(artifactType string) bool {
 func (s *TrivyScanner) Scan(ctx context.Context, artifactPath string, artifactType string) (*ScanResult, error) {
 	startTime := time.Now()
 
-	// Trivy scan with JSON output
+	// "trivy fs" does not unpack image layers, so saved Docker images need image mode
+	scanType := "filesystem"
 	args := []string{
 		"fs", // Filesystem scan
 		"--format", "json",
@@ -54,23 +60,30 @@ func (s *TrivyScanner) Scan(ctx context.Context, artifactPath string, artifactTy
 		"--quiet", // Suppress progress messages and logs
 		artifactPath,
 	}
+	if artifactType == "docker" && isTarArchive(artifactPath) {
+		scanType = "image"
+		args = []string{
+			"image",
+			"--input", artifactPath,
+			"--format", "json",
+			"--severity", "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL",
+			"--quiet",
+		}
+	}
+	cmd := toolenv.Command(ctx, s.trivyPath, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("trivy timed out (%v); the vulnerability DB may still be downloading, stderr: %s", ctx.Err(), stderr.String())
+		}
+		return nil, fmt.Errorf("trivy command failed: %w, stderr: %s", err, stderr.String())
+	}
+	// Only stdout carries the JSON report; stderr holds logs
+	output := stdout.Bytes()
 
-	cmd := exec.CommandContext(ctx, s.trivyPath, args...)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("trivy command failed: %w, output: %s", err, string(output))
-	}
-
-	// Debug logging to see the actual output
-	fmt.Printf("[TRIVY_DEBUG] Raw output length: %d bytes\n", len(output))
-	previewLen := 500
-	if len(output) < previewLen {
-		previewLen = len(output)
-	}
-	fmt.Printf("[TRIVY_DEBUG] First 500 chars: %q\n", string(output[:previewLen]))
-	if len(output) > 500 {
-		fmt.Printf("[TRIVY_DEBUG] Last 200 chars: %q\n", string(output[len(output)-200:]))
-	}
+	slog.DebugContext(ctx, "trivy command finished", "output_bytes", len(output))
 
 	vulnerabilities, err := s.parseTrivyOutput(output)
 	if err != nil {
@@ -88,14 +101,43 @@ func (s *TrivyScanner) Scan(ctx context.Context, artifactPath string, artifactTy
 		Summary:         summary,
 		ScanDuration:    duration,
 		Metadata: map[string]interface{}{
-			"scan_type": "filesystem",
+			"scan_type": scanType,
 			"tool":      "trivy",
 		},
 	}, nil
 }
 
+// decodeFirstJSONObject decodes the first top-level JSON object in data, ignoring any
+// leading log lines and trailing content. A top-level object starts at column 0.
+func decodeFirstJSONObject(data []byte, v interface{}) error {
+	start := 0
+	if !bytes.HasPrefix(data, []byte("{")) {
+		i := bytes.Index(data, []byte("\n{"))
+		if i < 0 {
+			return fmt.Errorf("no JSON object found in output")
+		}
+		start = i + 1
+	}
+	return json.NewDecoder(bytes.NewReader(data[start:])).Decode(v)
+}
+
+// isTarArchive reports whether the file has a tar header ("ustar" magic at offset 257)
+func isTarArchive(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	header := make([]byte, 262)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return false
+	}
+	return string(header[257:262]) == "ustar"
+}
+
 func (s *TrivyScanner) getVersion() string {
-	cmd := exec.Command(s.trivyPath, "--version")
+	cmd := toolenv.Command(context.Background(), s.trivyPath, "--version")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "unknown"
@@ -132,20 +174,8 @@ type TrivyVulnerability struct {
 }
 
 func (s *TrivyScanner) parseTrivyOutput(output []byte) ([]Vulnerability, error) {
-	// Try to clean the output first - Trivy sometimes adds extra content
-	cleanedOutput := s.cleanTrivyOutput(string(output))
-
-	fmt.Printf("[TRIVY_DEBUG] Cleaned output length: %d bytes\n", len(cleanedOutput))
-	if len(cleanedOutput) > 100 {
-		fmt.Printf("[TRIVY_DEBUG] Cleaned output (first 100 chars): %q\n", cleanedOutput[:100])
-		fmt.Printf("[TRIVY_DEBUG] Cleaned output (last 100 chars): %q\n", cleanedOutput[len(cleanedOutput)-100:])
-	} else {
-		fmt.Printf("[TRIVY_DEBUG] Cleaned output (full): %q\n", cleanedOutput)
-	}
-
 	var result TrivyResult
-	if err := json.Unmarshal([]byte(cleanedOutput), &result); err != nil {
-		fmt.Printf("[TRIVY_DEBUG] JSON unmarshal failed: %v\n", err)
+	if err := decodeFirstJSONObject(output, &result); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal trivy JSON: %w", err)
 	}
 
@@ -183,163 +213,4 @@ func (s *TrivyScanner) parseTrivyOutput(output []byte) ([]Vulnerability, error) 
 	}
 
 	return vulnerabilities, nil
-}
-
-// cleanTrivyOutput extracts valid JSON from Trivy's raw output using robust line-by-line parsing
-// Trivy outputs log messages with timestamps that contain problematic characters for JSON parsing
-// This function filters out log lines and extracts only valid JSON content
-func (s *TrivyScanner) cleanTrivyOutput(rawOutput string) string {
-	lines := strings.Split(rawOutput, "\n")
-	var jsonLines []string
-	var potentialJson strings.Builder
-	inJsonBlock := false
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-
-		// Skip empty lines
-		if line == "" {
-			continue
-		}
-
-		// Skip obvious log lines (contain timestamps, info messages, etc.)
-		if s.isLogLine(line) {
-			continue
-		}
-
-		// Check if this line starts a JSON object
-		if strings.HasPrefix(line, "{") {
-			inJsonBlock = true
-			potentialJson.Reset()
-			potentialJson.WriteString(line)
-
-			// If it's a complete JSON object on one line, validate and add it
-			if strings.HasSuffix(line, "}") && s.isValidSingleLineJSON(line) {
-				jsonLines = append(jsonLines, line)
-				inJsonBlock = false
-			}
-			continue
-		}
-
-		// If we're in a JSON block, accumulate lines
-		if inJsonBlock {
-			potentialJson.WriteString("\n")
-			potentialJson.WriteString(line)
-
-			// Check if this completes the JSON object
-			if strings.HasSuffix(line, "}") {
-				jsonContent := potentialJson.String()
-				if s.isValidJSON(jsonContent) {
-					jsonLines = append(jsonLines, jsonContent)
-				}
-				inJsonBlock = false
-			}
-		}
-	}
-
-	// If no valid JSON found through line parsing, try fallback extraction
-	if len(jsonLines) == 0 {
-		return s.fallbackJSONExtraction(rawOutput)
-	}
-
-	// Join all valid JSON lines
-	result := strings.Join(jsonLines, "\n")
-
-	// Final cleanup of any remaining ANSI codes
-	return s.removeANSICodes(result)
-}
-
-// isLogLine detects log lines that should be filtered out
-func (s *TrivyScanner) isLogLine(line string) bool {
-	// Common log patterns in Trivy output
-	logPatterns := []string{
-		"INFO",
-		"WARN",
-		"ERROR",
-		"DEBUG",
-		"Downloading",
-		"Loading",
-		"Scanning",
-		"Need to update",
-		"DB Repository:",
-	}
-
-	// Check for timestamp patterns (ISO format, common log timestamps)
-	if strings.Contains(line, "T") && (strings.Contains(line, "-05:00") || strings.Contains(line, "Z")) {
-		return true
-	}
-
-	// Check for common log keywords
-	for _, pattern := range logPatterns {
-		if strings.Contains(line, pattern) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// isValidSingleLineJSON validates a single line as complete JSON
-func (s *TrivyScanner) isValidSingleLineJSON(line string) bool {
-	var temp interface{}
-	return json.Unmarshal([]byte(line), &temp) == nil
-}
-
-// isValidJSON validates multi-line JSON content
-func (s *TrivyScanner) isValidJSON(content string) bool {
-	var temp interface{}
-	return json.Unmarshal([]byte(content), &temp) == nil
-}
-
-// fallbackJSONExtraction provides fallback JSON extraction using brace counting
-func (s *TrivyScanner) fallbackJSONExtraction(rawOutput string) string {
-	startIndex := strings.Index(rawOutput, "{")
-	if startIndex == -1 {
-		return rawOutput
-	}
-
-	braceCount := 0
-	endIndex := -1
-
-	for i := startIndex; i < len(rawOutput); i++ {
-		char := rawOutput[i]
-		if char == '{' {
-			braceCount++
-		} else if char == '}' {
-			braceCount--
-			if braceCount == 0 {
-				endIndex = i
-				break
-			}
-		}
-	}
-
-	if endIndex == -1 {
-		lastBrace := strings.LastIndex(rawOutput, "}")
-		if lastBrace > startIndex {
-			endIndex = lastBrace
-		} else {
-			return rawOutput
-		}
-	}
-
-	return s.removeANSICodes(rawOutput[startIndex : endIndex+1])
-}
-
-// removeANSICodes removes ANSI color codes from text
-func (s *TrivyScanner) removeANSICodes(text string) string {
-	cleanedOutput := text
-	for {
-		ansiStart := strings.Index(cleanedOutput, "\x1b[")
-		if ansiStart == -1 {
-			break
-		}
-		ansiEnd := strings.Index(cleanedOutput[ansiStart:], "m")
-		if ansiEnd == -1 {
-			break
-		}
-		ansiEnd += ansiStart + 1
-		cleanedOutput = cleanedOutput[:ansiStart] + cleanedOutput[ansiEnd:]
-	}
-	return cleanedOutput
 }

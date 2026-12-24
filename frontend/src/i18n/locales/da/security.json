@@ -5,7 +5,8 @@
     "high": "Høj",
     "medium": "Mellem",
     "low": "Lav",
-    "info": "Info"
+    "info": "Info",
+    "unknown": "Ukendt"
   },
   "scan": {
     "title": "Sikkerhedsscanning",
@@ -75,5 +76,124 @@
     "detailsFailed": "Kunne ikke indlæse scanningsdetaljer",
     "errorLoading": "Fejl ved Indlæsning af Scanninger",
     "retry": "Prøv igen"
+  },
+  "findings": {
+    "title": "Fund",
+    "subtitle": "Alle sårbarheder i den seneste scanning af hver artefaktversion, én række pr. CVE, med de artefakter der indeholder den.",
+    "tabs": {
+      "findings": "Fund",
+      "waivers": "Undtagelser"
+    },
+    "summary": {
+      "fixable": "Rettelse findes",
+      "waived": "Helt undtaget"
+    },
+    "searchPlaceholder": "Søg efter CVE, pakke, artefakt eller repository",
+    "filters": {
+      "severity": "Alvorlighed",
+      "allSeverities": "Alle alvorligheder",
+      "status": "Status",
+      "statuses": {
+        "open": "Kræver handling",
+        "waived": "Undtaget",
+        "all": "Alle"
+      }
+    },
+    "refresh": "Opdater",
+    "loading": "Indlæser fund…",
+    "loadFailed": "Fundene kunne ikke indlæses. Prøv igen.",
+    "emptyTitle": "Ingen fund matcher",
+    "emptyBody": "Intet i de seneste scanninger matcher disse filtre.",
+    "columns": {
+      "expand": "Vis artefakter",
+      "vulnerability": "Sårbarhed",
+      "severity": "Alvorlighed",
+      "cvss": "CVSS",
+      "affected": "Berørt",
+      "fix": "Rettelse",
+      "status": "Status",
+      "actions": "Handlinger"
+    },
+    "showArtifacts": "Vis artefakter berørt af {{id}}",
+    "affectedArtifacts": "{{open}} åbne af {{total}} artefakter",
+    "repositories_one": "i {{count}} repository",
+    "repositories_other": "i {{count}} repositories",
+    "noFix": "Ingen rettelse endnu",
+    "status": {
+      "open": "Åben",
+      "partially_waived": "Delvist undtaget",
+      "waived": "Undtaget"
+    },
+    "waiveEverywhere": "Undtag overalt",
+    "waive": "Undtag",
+    "waivedUntil": "Undtaget indtil {{date}}",
+    "pageInfo": "{{from}}–{{to}} af {{total}}",
+    "previous": "Forrige",
+    "next": "Næste"
+  },
+  "waivers": {
+    "scope": {
+      "artifact": "Denne artefaktversion ({{artifact}})",
+      "repository": "Alle artefakter i {{repository}}",
+      "tenant": "Alle artefakter i organisationen"
+    },
+    "dialog": {
+      "title": "Accepter risikoen ved {{id}}",
+      "body": "Mens undtagelsen er aktiv, tæller fundet ikke med i downloadpolitikken. Den registreres i revisionsloggen og udløber af sig selv på den dato, du vælger.",
+      "appliesTo": "Gælder for",
+      "duration": "Gyldig i",
+      "days_one": "{{count}} dag",
+      "days_other": "{{count}} dage",
+      "durationHelp": "Undtagelser udløber, så accepterede risici bliver vurderet igen. Højst ét år.",
+      "reason": "Begrundelse",
+      "reasonPlaceholder": "Hvorfor er risikoen acceptabel? For eksempel: den sårbare kode kan ikke nås, eller en rettelse er planlagt.",
+      "reasonHelp": "Mindst {{count}} tegn. Revisorer læser dette.",
+      "cancel": "Annuller",
+      "submit": "Undtag fund",
+      "saving": "Gemmer…",
+      "vex": "Er produktet berørt?",
+      "vexHelp": "Hvis sårbarheden ikke kan udnyttes i dette produkt, så angiv hvorfor: VEX-dokumenter og CSAF-meddelelser angiver så 'ikke berørt'. Ellers accepterer undtagelsen en risiko, der findes."
+    },
+    "errors": {
+      "forbidden": "Kun sikkerhedsadministratorer kan acceptere risici.",
+      "duplicate": "En aktiv undtagelse dækker allerede dette fund for dette mål.",
+      "invalid": "Undtagelsen blev ikke accepteret.",
+      "notFound": "Artefaktet, repositoriet eller undtagelsen findes ikke længere.",
+      "generic": "Undtagelsen kunne ikke gemmes. Prøv igen."
+    },
+    "created": "Undtagelse for {{id}} gemt",
+    "revoked": "Undtagelse for {{id}} tilbagekaldt",
+    "revokeConfirm": "Tilbagekald undtagelsen for {{id}}? Den holder op med at gælde overalt, hvor den dækker, og fundet tæller igen med i downloadpolitikken.",
+    "revoke": "Tilbagekald",
+    "revokeReason": "Tilbagekaldt: {{reason}}",
+    "deletedTarget": "slettet",
+    "statusFilter": "Vis",
+    "status": {
+      "active": "Aktiv",
+      "expired": "Udløbet",
+      "revoked": "Tilbagekaldt",
+      "all": "Alle"
+    },
+    "policyNote": "Aktive undtagelser fjerner fund fra downloadpolitikkens kontrol, indtil de udløber.",
+    "loading": "Indlæser undtagelser…",
+    "loadFailed": "Undtagelserne kunne ikke indlæses. Prøv igen.",
+    "empty": "Ingen undtagelser her.",
+    "columns": {
+      "vulnerability": "Sårbarhed",
+      "appliesTo": "Gælder for",
+      "reason": "Begrundelse",
+      "approvedBy": "Godkendt af",
+      "expires": "Udløber",
+      "status": "Status",
+      "actions": "Handlinger"
+    },
+    "vex": {
+      "affected": "Berørt: accepter risikoen",
+      "component_not_present": "Ikke berørt: den sårbare komponent er ikke med",
+      "vulnerable_code_not_present": "Ikke berørt: den sårbare kode er ikke med",
+      "vulnerable_code_not_in_execute_path": "Ikke berørt: den sårbare kode køres aldrig",
+      "vulnerable_code_cannot_be_controlled_by_adversary": "Ikke berørt: en angriber kan ikke nå eller styre den sårbare kode",
+      "inline_mitigations_already_exist": "Ikke berørt: afhjælpning i produktet forhindrer udnyttelse"
+    }
   }
 }

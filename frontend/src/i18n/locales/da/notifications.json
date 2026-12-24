@@ -1,51 +1,78 @@
 {
   "title": "Notifikationer",
-  "types": {
-    "security": "Sikkerhed",
-    "scan": "Scanning",
-    "compliance": "Compliance",
-    "system": "System",
-    "artifact": "Artefakt",
-    "alert": "Alarm",
-    "info": "Information"
+  "bell": {
+    "label": "Notifikationer",
+    "unread": "{{n}} ulæste",
+    "empty": "Du er helt opdateret",
+    "showAll": "Alle notifikationer",
+    "loadFailed": "Notifikationerne kunne ikke hentes"
   },
-  "priorities": {
-    "critical": "Kritisk",
+  "categories": {
+    "vulnerabilities": "Sårbarheder",
+    "exploited": "Udnyttede sårbarheder",
+    "signatures": "Signaturer",
+    "downloads": "Blokerede downloads",
+    "audit": "Revisionslogens integritet",
+    "account": "Din konto",
+    "promotions": "Promoveringer til godkendelse"
+  },
+  "categoryHints": {
+    "vulnerabilities": "En scanning fandt kritiske eller høje sårbarheder i en artefakt.",
+    "exploited": "En artefakt indeholder en sårbarhed, der udnyttes aktivt (CRA art. 14: tidlig advarsel inden for 24 timer).",
+    "signatures": "En signatur kan ikke verificeres, kunne ikke kontrolleres eller mangler, hvor repositoriet kræver en.",
+    "downloads": "Downloadpolitikken afviste en artefakt.",
+    "audit": "Revisionsloggen bestod ikke integritetskontrollen.",
+    "account": "Ændringer af din egen konto, fx en ny adgangskode eller API-nøgle."
+  },
+  "severities": {
+    "info": "Info",
+    "low": "Lav",
+    "medium": "Middel",
     "high": "Høj",
-    "medium": "Mellem",
-    "low": "Lav"
+    "critical": "Kritisk"
   },
   "center": {
-    "title": "Notifikationscenter",
-    "markAllRead": "Marker alle som læst",
-    "clearAll": "Ryd alle",
-    "noNotifications": "Ingen notifikationer",
-    "unread": "{{count}} ulæst",
-    "unread_plural": "{{count}} ulæste",
-    "showUnread": "Vis ulæste",
-    "showAll": "Vis alle"
+    "title": "Notifikationer",
+    "all": "Alle",
+    "unreadOnly": "Kun ulæste",
+    "category": "Kategori",
+    "allCategories": "Alle kategorier",
+    "markAllRead": "Markér alle som læst",
+    "markRead": "Markér som læst",
+    "delete": "Slet",
+    "open": "Åbn",
+    "loadMore": "Hent flere",
+    "empty": "Ingen notifikationer",
+    "emptyUnread": "Ingen ulæste notifikationer",
+    "loadFailed": "Notifikationerne kunne ikke hentes.",
+    "actionFailed": "Det lykkedes ikke. Prøv igen.",
+    "retry": "Prøv igen",
+    "settings": "Indstillinger",
+    "close": "Luk",
+    "retention": "Notifikationer gemmes i 90 dage.",
+    "unread": "Ulæst"
+  },
+  "time": {
+    "justNow": "lige nu",
+    "minutes": "for {{n}} min. siden",
+    "hours": "for {{n}} t. siden",
+    "days": "for {{n}} d. siden"
   },
   "preferences": {
-    "title": "Notifikationspræferencer",
-    "email": "E-mail-notifikationer",
-    "push": "Push-notifikationer",
-    "inApp": "In-app-notifikationer",
-    "securityAlerts": "Sikkerhedsalarmer",
-    "scanResults": "Scanningsresultater",
-    "complianceAlerts": "Compliance-alarmer",
-    "systemUpdates": "Systemopdateringer"
-  },
-  "actions": {
-    "markAsRead": "Marker som læst",
-    "markAsUnread": "Marker som ulæst",
-    "delete": "Slet",
-    "viewDetails": "Se detaljer",
-    "snooze": "Udsæt",
-    "dismiss": "Afvis"
-  },
-  "messages": {
-    "newNotification": "Ny notifikation",
-    "notificationDeleted": "Notifikation slettet",
-    "allMarkedRead": "Alle notifikationer markeret som læst"
+    "title": "Notifikationsindstillinger",
+    "intro": "Vælg hvilke hændelser du får besked om, og hvordan. Hvem der modtager en hændelse afhænger af rollen: sikkerhedshændelser går til administratorer, sikkerhedsadministratorer og udviklere; udnyttede sårbarheder og revisionsfejl til administratorer, sikkerhedsadministratorer og revisorer.",
+    "category": "Kategori",
+    "inApp": "I appen",
+    "email": "Via e-mail",
+    "minSeverity": "Fra alvorlighed",
+    "accountAlways": "Vises altid i appen.",
+    "emailNeedsApp": "E-mail sendes kun for hændelser, der vises i appen.",
+    "save": "Gem",
+    "saving": "Gemmer…",
+    "saved": "Notifikationsindstillingerne er gemt",
+    "saveFailed": "Indstillingerne kunne ikke gemmes.",
+    "loadFailed": "Indstillingerne kunne ikke hentes.",
+    "cancel": "Annullér",
+    "retry": "Prøv igen"
   }
 }

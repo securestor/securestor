@@ -13,32 +13,42 @@ export const DefaultPasswordWarning = () => {
     sessionStorage.getItem('default-password-warning-dismissed') === 'true'
   );
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
-  const { user, getApiUrl } = useAuth();
+  const { user } = useAuth();
 
   useEffect(() => {
     // Check if user is using default credentials
     const checkDefaultPassword = async () => {
+      console.log('[DefaultPasswordWarning] Checking default password...');
+      console.log('[DefaultPasswordWarning] User:', user);
+      
       try {
-        const token = localStorage.getItem('auth_token');
-        if (!token) {
-          return;
-        }
-
-        const url = getApiUrl('/api/v1/auth/check-default-password');
+        const url = '/api/v1/auth/check-default-password';
+        console.log('[DefaultPasswordWarning] Fetching:', url);
         
         const response = await fetch(url, {
           headers: {
-            'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json'
           }
         });
         
+        console.log('[DefaultPasswordWarning] Response status:', response.status);
+        console.log('[DefaultPasswordWarning] Response headers:', response.headers);
+        
         if (response.ok) {
-          const data = await response.json();
+          const text = await response.text();
+          console.log('[DefaultPasswordWarning] Response text:', text);
+          const data = JSON.parse(text);
+          console.log('[DefaultPasswordWarning] Response data:', data);
+          console.log('[DefaultPasswordWarning] isDismissed:', isDismissed);
           setIsVisible(data.is_default_password && !isDismissed);
+        } else {
+          console.error('[DefaultPasswordWarning] Response not OK:', response.status);
+          const errorText = await response.text();
+          console.error('[DefaultPasswordWarning] Error response:', errorText);
         }
       } catch (error) {
-        console.error('Failed to check default password status:', error);
+        console.error('[DefaultPasswordWarning] Failed to check default password status:', error);
+        console.error('[DefaultPasswordWarning] Error details:', error.message, error.stack);
       }
     };
 
@@ -83,8 +93,8 @@ export const DefaultPasswordWarning = () => {
             </h3>
             <div className="mt-2 text-sm text-red-700">
               <p className="mb-2">
-                You are currently using the default password (<code className="bg-red-100 px-1 rounded">admin123</code>). 
-                This is a critical security risk!
+                You are still using the initial password issued during setup.
+                This is a security risk!
               </p>
               <p className="mb-3">
                 <strong>Please change your password immediately to secure your account.</strong>

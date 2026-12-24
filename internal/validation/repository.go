@@ -5,7 +5,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/securestor/securestor/internal/artifacttypes"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/remoteupstream"
+	"github.com/securestor/securestor/internal/security"
 )
 
 var repositoryNameRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*[a-z0-9]$`)
@@ -25,15 +28,23 @@ func ValidateCreateRepository(req *models.CreateRepositoryRequest) error {
 	}
 
 	// Validate type
-	validTypes := []string{"docker", "npm", "maven", "pypi", "helm", "generic"}
-	if !contains(validTypes, req.Type) {
+	if !artifacttypes.IsValid(req.Type) {
 		return errors.New("invalid repository type")
 	}
 
 	// Validate repository type
-	validRepoTypes := []string{"local", "remote", "cloud"}
+	validRepoTypes := []string{"local", "remote", "cloud", "virtual"}
 	if !contains(validRepoTypes, req.RepositoryType) {
 		return errors.New("invalid repository type")
+	}
+
+	// A virtual repository holds nothing itself: it resolves from members
+	if req.RepositoryType == "virtual" {
+		if req.RemoteURL != "" || req.EnableReplication || req.EnableEncryption || req.CloudProvider != "" {
+			return errors.New("a virtual repository has no upstream, storage, encryption or replication settings of its own")
+		}
+	} else if len(req.Members) > 0 || req.DeployRepositoryID != nil {
+		return errors.New("members and deploy_repository_id apply to virtual repositories only")
 	}
 
 	// Validate remote URL for remote repositories
@@ -43,6 +54,16 @@ func ValidateCreateRepository(req *models.CreateRepositoryRequest) error {
 		}
 		if !strings.HasPrefix(req.RemoteURL, "http://") && !strings.HasPrefix(req.RemoteURL, "https://") {
 			return errors.New("remote URL must start with http:// or https://")
+		}
+
+		// A remote repository reads through the proxy, which fetches from a
+		// fixed public registry per format, so the URL must name that
+		// registry. This allowlist is also the SSRF protection: no other host
+		// can be entered, and the proxy checks every address it connects to.
+		// (A DNS-based check here used to refuse registry.npmjs.org, which
+		// resolves to many addresses.)
+		if err := remoteupstream.Check(req.Type, req.RemoteURL); err != nil {
+			return err
 		}
 	}
 
@@ -68,8 +89,18 @@ func ValidateCreateRepository(req *models.CreateRepositoryRequest) error {
 			if req.CloudProvider == "s3" && req.Region == "" {
 				return errors.New("region is required for AWS S3")
 			}
-			if req.CloudProvider == "s3-compatible" && req.Endpoint == "" {
-				return errors.New("endpoint is required for S3-compatible storage")
+			if req.CloudProvider == "s3-compatible" {
+				if req.Endpoint == "" {
+					return errors.New("endpoint is required for S3-compatible storage")
+				}
+				// SECURITY: Validate S3-compatible endpoint for SSRF protection
+				ssrfProtection := security.NewSSRFProtection(security.SSRFConfig{
+					AllowedDomains: nil,   // No domain restriction for S3-compatible endpoints
+					AllowPrivate:   false, // Block private IPs in production
+				})
+				if err := ssrfProtection.ValidateURL(req.Endpoint); err != nil {
+					return errors.New("S3 endpoint validation failed: " + err.Error())
+				}
 			}
 		}
 

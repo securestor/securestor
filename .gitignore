@@ -21,17 +21,33 @@ data/
 .env.development.local
 .env.test.local
 .env.production.local
-
-# local secrets: created by scripts/bootstrap_secrets.sh and
-# scripts/generate_dev_certs.sh, never committed
-/.env
-certs/
+# Environment files and key material must never be committed (use .env*.example templates).
+.env
+.env.*
+!.env.example
+!.env.*.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+!frontend/.env.*.example
 *.pem
 *.key
+# License-signing PUBLIC keys, compiled into releases
+!internal/license/trustedkeys/*.pem
 *.p12
-secrets/*
-!secrets/.gitkeep
-!secrets/*.example
+*.pfx
+*.jks
+*.der
+*.cer
+certs/
+secrets/
+private/
+
+# Local credentials and generated token files
+*.env
+!.env.example
+!.env.*.example
+.jwt_token.env
 
 npm-debug.log*
 yarn-debug.log*
@@ -44,3 +60,9 @@ yarn-error.log*
 test_pypi_artifacts/
 test_vulnerable_maven/
 test_vulnerable_pypi_package/
+secrets/
+# Test-only sample license material
+.license-sample/
+
+# Deployment bundles built by deploy/compose/package.sh
+/dist/

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { CheckCircle2, Circle, AlertCircle, ChevronRight, ExternalLink } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
 
 /**
  * SetupChecklist - Shows initial setup tasks that need to be completed
@@ -10,14 +9,12 @@ export const SetupChecklist = () => {
   const [setupStatus, setSetupStatus] = useState(null);
   const [isExpanded, setIsExpanded] = useState(true);
   const [isHidden, setIsHidden] = useState(false);
-  const { getApiUrl } = useAuth();
 
   useEffect(() => {
     const checkSetupStatus = async () => {
       try {
-        const response = await fetch(getApiUrl('/api/v1/setup/status'), {
+        const response = await fetch('/api/v1/setup/status', {
           headers: {
-            'Authorization': `Bearer ${localStorage.getItem('auth_token')}`
           }
         });
         
@@ -49,12 +46,12 @@ export const SetupChecklist = () => {
     localStorage.setItem('setup-checklist-dismissed', 'true');
   };
 
-  if (!setupStatus || isHidden) {
+  if (!setupStatus || isHidden || !setupStatus.tasks) {
     return null;
   }
 
-  const criticalIncomplete = setupStatus.tasks.filter(t => t.priority === 'critical' && !t.completed).length;
-  const recommendedIncomplete = setupStatus.tasks.filter(t => t.priority === 'recommended' && !t.completed).length;
+  const criticalIncomplete = setupStatus.tasks?.filter(t => t.priority === 'critical' && !t.completed).length || 0;
+  const recommendedIncomplete = setupStatus.tasks?.filter(t => t.priority === 'recommended' && !t.completed).length || 0;
 
   return (
     <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
@@ -110,7 +107,7 @@ export const SetupChecklist = () => {
 
       {isExpanded && (
         <div className="border-t border-gray-200 p-4 space-y-3">
-          {setupStatus.tasks.map((task, index) => (
+          {setupStatus.tasks?.map((task, index) => (
             <SetupTask key={index} task={task} />
           ))}
 

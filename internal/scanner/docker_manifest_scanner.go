@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/securestor/securestor/internal/toolenv"
 )
 
 // DockerManifestScanner implements scanning for Docker/OCI manifests using Syft, Grype, and Trivy
@@ -71,6 +73,23 @@ type DockerDescriptor struct {
 
 func (s *DockerManifestScanner) Scan(ctx context.Context, artifactPath string, artifactType string) (*ScanResult, error) {
 	startTime := time.Now()
+
+	// Image tarballs (docker save) are scanned by the Trivy and Syft/Grype scanners
+	if isTarArchive(artifactPath) {
+		return &ScanResult{
+			ScannerName:     s.Name(),
+			ScannerVersion:  "1.0.0",
+			ArtifactType:    artifactType,
+			Vulnerabilities: []Vulnerability{},
+			ScanDuration:    time.Since(startTime).Seconds(),
+			Metadata:        map[string]interface{}{"skipped": "image tar archive is not a manifest"},
+		}, nil
+	}
+
+	// Docker repositories also hold plain Dockerfiles, which are not JSON manifests
+	if isDockerfile(artifactPath) {
+		return s.scanDockerfile(ctx, artifactPath, artifactType)
+	}
 
 	// Check if this is a Docker manifest
 	manifest, err := s.parseManifest(artifactPath)
@@ -164,17 +183,22 @@ func (s *DockerManifestScanner) scanManifestFile(ctx context.Context, manifestPa
 	sbomPath := filepath.Join(tempDir, "manifest.sbom.json")
 
 	// Generate SBOM for the manifest file
-	syftCmd := exec.CommandContext(ctx, s.syftPath, manifestPath, "-o", "syft-json="+sbomPath)
+	syftCmd := toolenv.Command(ctx, s.syftPath, manifestPath, "-o", "syft-json="+sbomPath)
 	if err := syftCmd.Run(); err != nil {
 		// Manifest files might not generate useful SBOMs, but try anyway
 		return []Vulnerability{}, nil
 	}
 
 	// Scan SBOM with Grype
-	grypeCmd := exec.CommandContext(ctx, s.grypePath, "sbom:"+sbomPath, "-o", "json")
+	env, err := grypeDB.ensure(ctx, s.grypePath)
+	if err != nil {
+		return nil, err
+	}
+	grypeCmd := toolenv.Command(ctx, s.grypePath, "sbom:"+sbomPath, "-o", "json")
+	grypeCmd.Env = env
 	output, err := grypeCmd.Output()
 	if err != nil {
-		return []Vulnerability{}, nil // Don't fail if no vulnerabilities found
+		return nil, fmt.Errorf("grype failed: %w", err)
 	}
 
 	return s.parseGrypeOutput(output)
@@ -262,7 +286,7 @@ func (s *DockerManifestScanner) checkManifestConfiguration(manifest *DockerManif
 	}
 
 	// Check for missing annotations that could improve security
-	if manifest.Annotations == nil || len(manifest.Annotations) == 0 {
+	if len(manifest.Annotations) == 0 {
 		vuln := Vulnerability{
 			ID:          "MANIFEST-NO-ANNOTATIONS",
 			Severity:    "LOW",
@@ -299,7 +323,7 @@ func (s *DockerManifestScanner) analyzeLayers(manifest *DockerManifest) []Vulner
 
 // runTrivyConfigScan runs Trivy configuration scanning on the manifest
 func (s *DockerManifestScanner) runTrivyConfigScan(ctx context.Context, manifestPath string) ([]Vulnerability, error) {
-	cmd := exec.CommandContext(ctx, s.trivyPath, "config", manifestPath, "--format", "json")
+	cmd := toolenv.Command(ctx, s.trivyPath, "config", manifestPath, "--format", "json")
 	output, err := cmd.Output()
 	if err != nil {
 		return []Vulnerability{}, nil // Don't fail if Trivy config scan doesn't work
@@ -310,7 +334,7 @@ func (s *DockerManifestScanner) runTrivyConfigScan(ctx context.Context, manifest
 
 // runTrivyFilesystemScan runs Trivy filesystem scanning on the manifest
 func (s *DockerManifestScanner) runTrivyFilesystemScan(ctx context.Context, manifestPath string) ([]Vulnerability, error) {
-	cmd := exec.CommandContext(ctx, s.trivyPath, "fs", manifestPath, "--format", "json", "--security-checks", "vuln,secret,config")
+	cmd := toolenv.Command(ctx, s.trivyPath, "fs", manifestPath, "--format", "json", "--security-checks", "vuln,secret,config")
 	output, err := cmd.Output()
 	if err != nil {
 		return []Vulnerability{}, nil // Don't fail if Trivy filesystem scan doesn't work

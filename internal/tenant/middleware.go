@@ -1,7 +1,7 @@
 package tenant
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -79,7 +79,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Skip tenant resolution for public endpoints
 		if isPublicEndpoint(r.URL.Path) {
-			log.Printf("[TENANT] Skipping tenant middleware for public endpoint: %s", r.URL.Path)
+			slog.DebugContext(r.Context(), "skipping tenant middleware for public endpoint", "path", r.URL.Path)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -92,12 +92,12 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 			if m.allowNoTenant {
 				info, err := m.resolver.GetDefaultTenant(r.Context())
 				if err != nil {
-					log.Printf("[TENANT] Failed to get default tenant: %v", err)
+					slog.ErrorContext(r.Context(), "failed to get default tenant", "error", err)
 					m.errorHandler(w, r, err)
 					return
 				}
 				slug = info.Slug
-				log.Printf("[TENANT] Using default tenant: %s", slug)
+				slog.DebugContext(r.Context(), "using default tenant", "tenant_slug", slug)
 			} else {
 				m.errorHandler(w, r, ErrNoTenantContext)
 				return
@@ -107,7 +107,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 		// Resolve tenant information
 		info, err := m.resolver.ResolveBySlug(r.Context(), slug)
 		if err != nil {
-			log.Printf("[TENANT] Failed to resolve tenant '%s': %v", slug, err)
+			slog.WarnContext(r.Context(), "failed to resolve tenant", "tenant_slug", slug, "error", err)
 			m.errorHandler(w, r, err)
 			return
 		}
@@ -120,7 +120,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 		w.Header().Set("X-Tenant-ID", info.ID.String())
 		w.Header().Set("X-Tenant-Slug", info.Slug)
 
-		log.Printf("[TENANT] Request authenticated for tenant: %s (ID: %s)", info.Name, info.ID)
+		slog.DebugContext(ctx, "request resolved to tenant", "tenant_slug", info.Slug, "tenant_id", info.ID)
 
 		next.ServeHTTP(w, r)
 	})
@@ -130,7 +130,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 func (m *Middleware) extractTenantSlug(r *http.Request) string {
 	// Priority 1: Check custom header (useful for API clients, testing)
 	if headerSlug := r.Header.Get(m.headerName); headerSlug != "" {
-		log.Printf("[TENANT] Tenant from header '%s': %s", m.headerName, headerSlug)
+		slog.DebugContext(r.Context(), "tenant from header", "header", m.headerName, "tenant_slug", headerSlug)
 		return headerSlug
 	}
 
@@ -161,7 +161,7 @@ func (m *Middleware) extractTenantSlug(r *http.Request) string {
 		if host == "localhost" || strings.HasPrefix(host, "127.0.0.1") || strings.HasPrefix(host, "192.168.") {
 			return "" // Local development without subdomain
 		}
-		log.Printf("[TENANT] Warning: Host '%s' doesn't match base domain '%s'", host, m.baseDomain)
+		slog.WarnContext(r.Context(), "host does not match base domain", "host", host, "base_domain", m.baseDomain)
 		return ""
 	}
 
@@ -176,7 +176,7 @@ func (m *Middleware) extractTenantSlug(r *http.Request) string {
 		subdomain = parts[len(parts)-1]
 	}
 
-	log.Printf("[TENANT] Tenant from subdomain: %s (host: %s)", subdomain, host)
+	slog.DebugContext(r.Context(), "tenant from subdomain", "tenant_slug", subdomain, "host", host)
 	return subdomain
 }
 
@@ -213,7 +213,7 @@ func (m *Middleware) GinMiddleware() func(*gin.Context) {
 			if m.allowNoTenant {
 				info, err := m.resolver.GetDefaultTenant(c.Request.Context())
 				if err != nil {
-					log.Printf("[TENANT] Failed to get default tenant: %v", err)
+					slog.ErrorContext(c.Request.Context(), "failed to get default tenant", "error", err)
 					c.JSON(http.StatusInternalServerError, gin.H{
 						"error":   "tenant_resolution_failed",
 						"message": "Failed to resolve default tenant",
@@ -235,7 +235,7 @@ func (m *Middleware) GinMiddleware() func(*gin.Context) {
 		// Resolve tenant
 		info, err := m.resolver.ResolveBySlug(c.Request.Context(), slug)
 		if err != nil {
-			log.Printf("[TENANT] Failed to resolve tenant '%s': %v", slug, err)
+			slog.WarnContext(c.Request.Context(), "failed to resolve tenant", "tenant_slug", slug, "error", err)
 			if strings.Contains(err.Error(), "not found") {
 				c.JSON(http.StatusNotFound, gin.H{
 					"error":   "tenant_not_found",
@@ -259,7 +259,7 @@ func (m *Middleware) GinMiddleware() func(*gin.Context) {
 		c.Header("X-Tenant-ID", info.ID.String())
 		c.Header("X-Tenant-Slug", info.Slug)
 
-		log.Printf("[TENANT] Gin request for tenant: %s (ID: %s)", info.Name, info.ID)
+		slog.DebugContext(ctx, "request resolved to tenant", "tenant_slug", info.Slug, "tenant_id", info.ID)
 
 		c.Next()
 	}

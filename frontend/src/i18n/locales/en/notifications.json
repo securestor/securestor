@@ -1,45 +1,78 @@
 {
   "title": "Notifications",
-  "subtitle": "Manage your notifications",
-  "types": {
-    "security": "Security Alert",
-    "scan": "Scan Result",
-    "compliance": "Compliance",
-    "system": "System",
-    "artifact": "Artifact",
-    "alert": "Alert",
-    "info": "Information"
+  "bell": {
+    "label": "Notifications",
+    "unread": "{{n}} unread",
+    "empty": "You're all caught up",
+    "showAll": "All notifications",
+    "loadFailed": "Could not load notifications"
   },
-  "priorities": {
-    "critical": "Critical",
-    "high": "High",
-    "medium": "Medium",
+  "categories": {
+    "vulnerabilities": "Vulnerabilities",
+    "exploited": "Exploited vulnerabilities",
+    "signatures": "Signatures",
+    "downloads": "Blocked downloads",
+    "audit": "Audit log integrity",
+    "account": "Your account",
+    "promotions": "Promotions to approve"
+  },
+  "categoryHints": {
+    "vulnerabilities": "A scan found critical or high vulnerabilities in an artifact.",
+    "exploited": "An artifact contains a vulnerability that is exploited in the wild (CRA Art. 14: 24-hour early warning).",
+    "signatures": "A signature does not verify, could not be checked, or is missing where the repository requires one.",
+    "downloads": "The download policy refused an artifact.",
+    "audit": "The audit log failed its integrity check.",
+    "account": "Changes to your own account, such as a new password or API key."
+  },
+  "severities": {
+    "info": "Info",
     "low": "Low",
-    "info": "Info"
+    "medium": "Medium",
+    "high": "High",
+    "critical": "Critical"
   },
   "center": {
-    "title": "Notifications Center",
-    "markAllRead": "Mark All as Read",
-    "clearAll": "Clear All",
-    "noNotifications": "No notifications",
-    "unread": "{{count}} unread",
-    "showUnread": "Show Unread Only",
-    "showAll": "Show All"
+    "title": "Notifications",
+    "all": "All",
+    "unreadOnly": "Unread only",
+    "category": "Category",
+    "allCategories": "All categories",
+    "markAllRead": "Mark all as read",
+    "markRead": "Mark as read",
+    "delete": "Delete",
+    "open": "Open",
+    "loadMore": "Load more",
+    "empty": "No notifications",
+    "emptyUnread": "No unread notifications",
+    "loadFailed": "Could not load notifications.",
+    "actionFailed": "That did not work. Try again.",
+    "retry": "Retry",
+    "settings": "Settings",
+    "close": "Close",
+    "retention": "Notifications are kept for 90 days.",
+    "unread": "Unread"
+  },
+  "time": {
+    "justNow": "just now",
+    "minutes": "{{n}} min ago",
+    "hours": "{{n}} h ago",
+    "days": "{{n}} d ago"
   },
   "preferences": {
-    "title": "Notification Preferences",
-    "email": "Email Notifications",
-    "push": "Push Notifications",
-    "inApp": "In-App Notifications",
-    "securityAlerts": "Security Alerts",
-    "scanResults": "Scan Results",
-    "complianceUpdates": "Compliance Updates",
-    "systemUpdates": "System Updates"
-  },
-  "actions": {
-    "markAsRead": "Mark as Read",
-    "markAsUnread": "Mark as Unread",
-    "delete": "Delete",
-    "viewDetails": "View Details"
+    "title": "Notification settings",
+    "intro": "Choose which events reach you and how. Who receives an event depends on your role: security events go to administrators, security admins and developers; exploited vulnerabilities and audit failures to administrators, security admins and auditors.",
+    "category": "Category",
+    "inApp": "In the app",
+    "email": "By e-mail",
+    "minSeverity": "From severity",
+    "accountAlways": "Always shown in the app.",
+    "emailNeedsApp": "E-mail is sent only for events shown in the app.",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Notification settings saved",
+    "saveFailed": "Could not save your notification settings.",
+    "loadFailed": "Could not load your notification settings.",
+    "cancel": "Cancel",
+    "retry": "Retry"
   }
 }

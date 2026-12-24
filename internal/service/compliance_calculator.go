@@ -1,6 +1,8 @@
 package service
 
 import (
+	"fmt"
+
 	"github.com/securestor/securestor/internal/models"
 )
 
@@ -51,6 +53,23 @@ func CalculateComplianceFromVulnerabilities(vulnerabilities *models.Vulnerabilit
 	}
 
 	return status, score
+}
+
+// ComplianceFromScan is an artifact's compliance after a scan. Malware makes
+// it non-compliant whatever else was found: its downloads are blocked too.
+// ok is false when the scan checked neither vulnerabilities nor malware.
+func ComplianceFromScan(vulns *models.VulnerabilityResults, malware *models.MalwareResults) (status string, score int, detail string, ok bool) {
+	if malware != nil && malware.ThreatsFound > 0 {
+		return "non-compliant", 0, fmt.Sprintf("Malware found: %d", malware.ThreatsFound), true
+	}
+	if vulns == nil {
+		return "", 0, "", false
+	}
+	status, score = CalculateComplianceFromVulnerabilities(&models.Vulnerability{
+		Critical: vulns.Critical, High: vulns.High, Medium: vulns.Medium, Low: vulns.Low,
+	})
+	return status, score, fmt.Sprintf("Critical: %d, High: %d, Medium: %d, Low: %d",
+		vulns.Critical, vulns.High, vulns.Medium, vulns.Low), true
 }
 
 // CalculateOverallScore calculates an overall security score from scan results

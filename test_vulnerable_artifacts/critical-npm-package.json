@@ -1,0 +1,62 @@
+{
+  "name": "critical-vulnerabilities-npm-test",
+  "version": "1.0.0",
+  "description": "Critical NPM vulnerabilities for enterprise scanning validation",
+  "main": "index.js",
+  "author": "SecureStor Testing Team",
+  "license": "MIT",
+  "dependencies": {
+    "@comment": "CVE-2021-23337 - lodash Prototype Pollution - CVSS 7.2",
+    "lodash": "4.17.19",
+    
+    "@comment": "CVE-2021-23343 - path-parse ReDoS - CVSS 7.5",
+    "path-parse": "1.0.6",
+    
+    "@comment": "CVE-2022-24434 - dicer Prototype Pollution - CVSS 7.5",
+    "dicer": "0.2.5",
+    
+    "@comment": "CVE-2021-23382 - postcss ReDoS - CVSS 5.3",
+    "postcss": "7.0.35",
+    
+    "@comment": "CVE-2020-28469 - glob-parent ReDos - CVSS 7.5",
+    "glob-parent": "5.1.0",
+    
+    "@comment": "CVE-2021-3807 - ansi-regex ReDos - CVSS 7.5",
+    "ansi-regex": "5.0.0",
+    
+    "@comment": "CVE-2022-3517 - minimatch ReDos - CVSS 7.5",
+    "minimatch": "3.0.4",
+    
+    "@comment": "CVE-2021-23368 - postcss Prototype Pollution - CVSS 5.3",
+    "postcss": "8.2.9",
+    
+    "@comment": "CVE-2020-7598 - minimist Prototype Pollution - CVSS 5.6",
+    "minimist": "1.2.0",
+    
+    "@comment": "CVE-2022-46175 - json5 Prototype Pollution - CVSS 7.1",
+    "json5": "2.2.0",
+    
+    "@comment": "CVE-2021-44906 - minimist Prototype Pollution - CVSS 9.8 CRITICAL",
+    "minimist": "0.2.1",
+    
+    "@comment": "CVE-2020-8116 - dot-prop Prototype Pollution - CVSS 7.3",
+    "dot-prop": "4.2.0",
+    
+    "@comment": "CVE-2021-23358 - underscore Template Injection - CVSS 7.2",
+    "underscore": "1.12.0",
+    
+    "@comment": "CVE-2022-25878 - protobufjs Prototype Pollution - CVSS 9.8 CRITICAL",
+    "protobufjs": "6.11.2"
+  },
+  "devDependencies": {
+    "@comment": "CVE-2020-7662 - websocket-extensions ReDos - CVSS 7.5",
+    "websocket-extensions": "0.1.3",
+    
+    "@comment": "CVE-2021-23364 - browserslist RCE - CVSS 7.8",
+    "browserslist": "4.16.3"
+  },
+  "scripts": {
+    "test": "echo \"Test package with critical vulnerabilities\"",
+    "preinstall": "echo \"WARNING: This package contains known vulnerabilities for testing\""
+  }
+}

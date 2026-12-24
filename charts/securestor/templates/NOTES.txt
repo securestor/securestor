@@ -1,0 +1,17 @@
+SecureStor {{ .Chart.AppVersion }} is deploying as release "{{ .Release.Name }}".
+
+  UI and API:   {{ .Values.publicUrl }}
+  Docker:       docker login {{ .Values.ingress.host }}   (password: an API key "<key_id>:<secret>")
+  npm:          {{ .Values.publicUrl }}/npm/<repository>/
+  PyPI:         {{ .Values.publicUrl }}/pypi/<repository>/simple/
+  NuGet:        {{ .Values.publicUrl }}/nuget/<repository>/v3/index.json
+
+Watch the rollout:
+  kubectl rollout status deployment/{{ include "securestor.fullname" . }}-api -n {{ .Release.Namespace }}
+
+For SSO, register {{ .Values.publicUrl }}/api/v1/auth/sso/callback as the redirect URI in your IdP.
+{{- if and (eq .Values.environment "production") .Values.postgresql.enabled }}
+
+WARNING: environment=production requires Postgres TLS (sslmode=verify-full), which the
+bundled evaluation database does not provide. Set environment=development to evaluate.
+{{- end }}

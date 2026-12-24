@@ -4,9 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"sync"
-
-	"github.com/securestor/securestor/internal/logger"
 )
 
 // ArtifactReplicator defines the interface for artifact replication across all repository types
@@ -44,16 +43,14 @@ type ReplicationStatus struct {
 // It implements the Strategy pattern to handle different repository types uniformly
 type UnifiedReplicator struct {
 	db           *sql.DB
-	logger       *logger.Logger
 	mu           sync.RWMutex
 	tenantCaches map[string]*ReplicationService // Cached replication services per tenant
 }
 
 // NewUnifiedReplicator creates a new unified replication service
-func NewUnifiedReplicator(db *sql.DB, logger *logger.Logger) *UnifiedReplicator {
+func NewUnifiedReplicator(db *sql.DB) *UnifiedReplicator {
 	return &UnifiedReplicator{
 		db:           db,
-		logger:       logger,
 		tenantCaches: make(map[string]*ReplicationService),
 	}
 }
@@ -78,7 +75,7 @@ func (ur *UnifiedReplicator) ReplicateArtifact(ctx context.Context, req *Replica
 	// Perform replication
 	result, err := rs.ReplicateFile(ctx, req.BucketName, req.FileName, req.Data)
 	if err != nil {
-		ur.logger.Printf("ERROR: Replication failed for %s:%s - %v", req.ArtifactType, req.ArtifactID, err)
+		slog.ErrorContext(ctx, "replication failed", "component", "replication", "artifact_type", req.ArtifactType, "artifact_id", req.ArtifactID, "error", err)
 		return &ReplicationResult{
 			Success:          false,
 			ActualReplicas:   0,
@@ -115,7 +112,7 @@ func (ur *UnifiedReplicator) getReplicationService(tenantID string) *Replication
 		return rs
 	}
 
-	rs = InitReplicationServiceWithDB(ur.logger, ur.db, tenantID)
+	rs = InitReplicationServiceWithDB(ur.db, tenantID)
 	ur.tenantCaches[tenantID] = rs
 	return rs
 }
@@ -126,7 +123,7 @@ func (ur *UnifiedReplicator) InvalidateCache(tenantID string) {
 	ur.mu.Lock()
 	defer ur.mu.Unlock()
 	delete(ur.tenantCaches, tenantID)
-	ur.logger.Printf("Replication cache invalidated for tenant: %s", tenantID)
+	slog.Debug("replication cache invalidated", "component", "replication", "tenant_id", tenantID)
 }
 
 // InvalidateAllCaches clears all cached replication services
@@ -134,5 +131,5 @@ func (ur *UnifiedReplicator) InvalidateAllCaches() {
 	ur.mu.Lock()
 	defer ur.mu.Unlock()
 	ur.tenantCaches = make(map[string]*ReplicationService)
-	ur.logger.Printf("All replication caches invalidated")
+	slog.Debug("all replication caches invalidated", "component", "replication")
 }

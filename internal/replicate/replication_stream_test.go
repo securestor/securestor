@@ -1,0 +1,62 @@
+package replicate
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func testService(t *testing.T, nodes []StorageNode) *ReplicationService {
+	return &ReplicationService{storageNodes: nodes, healthStatus: map[string]NodeHealth{}}
+}
+
+type countingReader struct {
+	*bytes.Reader
+	opens *int32
+}
+
+func (countingReader) Close() error { return nil }
+
+// Every node gets its own reader of the source (nothing is buffered), results
+// are collected without data races, and a failing node is reported.
+func TestReplicateStreamToNodes(t *testing.T) {
+	data := make([]byte, 3<<20)
+	rand.New(rand.NewSource(1)).Read(data)
+	dirs := []string{t.TempDir(), t.TempDir()}
+	blocked := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(blocked, nil, 0o600) // a node whose path is a file cannot be written
+	rs := testService(t, []StorageNode{
+		{ID: "a", Path: dirs[0], NodeType: "local"},
+		{ID: "b", Path: dirs[1], NodeType: "local"},
+		{ID: "bad", Path: blocked, NodeType: "local"},
+	})
+	var opens int32
+	open := func() (io.ReadSeekCloser, error) {
+		atomic.AddInt32(&opens, 1)
+		return countingReader{bytes.NewReader(data), &opens}, nil
+	}
+	res, err := rs.ReplicateStream(context.Background(), "repo/art", "art", open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ActualReplicas != 2 || len(res.FailedNodes) != 1 || res.FailedNodes[0] != "bad" || opens != 4 {
+		t.Fatalf("result %+v, opens %d", res, opens)
+	}
+	for _, d := range dirs {
+		got, err := os.ReadFile(filepath.Join(d, "repo", "art", "art"))
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("replica in %s wrong: %v", d, err)
+		}
+	}
+	// Fewer than two good replicas is an error
+	rs = testService(t, []StorageNode{{ID: "a", Path: dirs[0]}, {ID: "bad", Path: blocked}})
+	if _, err := rs.ReplicateStream(context.Background(), "x", "y", open); err == nil || !strings.Contains(err.Error(), "insufficient replicas") {
+		t.Fatalf("got %v", err)
+	}
+}
