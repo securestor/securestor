@@ -1,8 +1,8 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -11,6 +11,7 @@ import (
 // GinJWTAuth is a Gin middleware adapter for JWT authentication
 type GinJWTAuth struct {
 	jwtAuth *JWTAuth
+	apiKeys APIKeyValidator // optional: accept API keys as bearer tokens
 }
 
 // NewGinJWTAuth creates a new Gin JWT authentication middleware
@@ -20,24 +21,42 @@ func NewGinJWTAuth(jwtAuth *JWTAuth) *GinJWTAuth {
 	}
 }
 
+// AuthenticateToken validates a raw JWT for transports that cannot use the Gin middleware, such as WebSocket upgrades.
+func (m *GinJWTAuth) AuthenticateToken(tokenString string) (*AuthContext, error) {
+	claims, err := m.jwtAuth.validateToken(tokenString)
+	if err != nil {
+		return nil, err
+	}
+	userID, err := uuid.Parse(claims.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid user ID in token")
+	}
+	tenantID, err := uuid.Parse(claims.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid tenant ID in token")
+	}
+	return &AuthContext{UserID: userID, TenantID: tenantID, Username: claims.Username, Email: claims.Email, IsAdmin: claims.IsAdmin}, nil
+}
+
 // RequireAuth is Gin middleware that requires valid JWT authentication
 func (m *GinJWTAuth) RequireAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Extract token from Authorization header
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization header required"})
+		// Bearer header (API clients) or the HttpOnly session cookie (browsers)
+		tokenString, fromCookie := RequestToken(c.Request)
+		if tokenString == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
 			c.Abort()
 			return
 		}
-
-		// Check if header starts with "Bearer "
-		tokenString := ""
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			tokenString = authHeader[7:]
-		} else {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid authorization header format"})
+		if fromCookie && !CSRFValid(c.Request) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Missing or invalid CSRF token"})
 			c.Abort()
+			return
+		}
+		if !fromCookie && looksLikeAPIKey(tokenString) {
+			if m.authenticateAPIKey(c, tokenString) {
+				c.Next()
+			}
 			return
 		}
 
@@ -65,12 +84,17 @@ func (m *GinJWTAuth) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
+		setLogPrincipal(c, tenantID.String(), userID.String())
+
 		// Set auth context in Gin context
 		c.Set("user_id", userID)
 		c.Set("tenant_id", tenantID)
 		c.Set("username", claims.Username)
 		c.Set("email", claims.Email)
 		c.Set("is_admin", claims.IsAdmin)
+		if claims.CI != nil {
+			c.Set(ContextCIIdentity, claims.CI)
+		}
 
 		c.Next()
 	}
@@ -101,14 +125,8 @@ func (m *GinJWTAuth) RequireAdmin() gin.HandlerFunc {
 // Continues even if authentication fails, but sets context if token is valid
 func (m *GinJWTAuth) OptionalAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			c.Next()
-			return
-		}
-
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			tokenString := authHeader[7:]
+		tokenString, fromCookie := RequestToken(c.Request)
+		if tokenString != "" && (!fromCookie || CSRFValid(c.Request)) {
 			claims, err := m.jwtAuth.validateToken(tokenString)
 			if err == nil {
 				userID, _ := uuid.Parse(claims.UserID)

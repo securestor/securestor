@@ -10,24 +10,38 @@ import {
   XCircle,
   Clock,
   Eye,
-  MoreVertical,
   SortAsc,
   SortDesc,
   Wifi,
   WifiOff,
   HardDrive,
   Cloud,
-  Network
+  Network,
+  Upload
 } from 'lucide-react';
 import { Card, CardHeader, CardContent, Badge } from '../../../components/common';
+import ArtifactDetailsPanel from '../../artifacts/components/ArtifactDetailsPanel';
 import { useToast } from '../../../context/ToastContext';
-import repositoryArtifactsAPI from '../../../services/api/repositoryArtifactsAPI';
+import repositoryArtifactsAPI, { downloadErrorMessage } from '../../../services/api/repositoryArtifactsAPI';
 import { useArtifactUpdates, useScanUpdates } from '../../../hooks/useRealtime';
 import { useTranslation } from '../../../hooks/useTranslation';
+import { useDashboard } from '../../../context/DashboardContext/useDashboard';
+import { useSearchParams } from 'react-router-dom';
+import { DeployArtifactModal } from '../../../components/modals/DeployArtifactModal';
+import RepositorySetupPanel from './RepositorySetupPanel';
+import RepositoryTrustPolicyPanel from './RepositoryTrustPolicyPanel';
+import RepositoryAccessPanel from './RepositoryAccessPanel';
+import { useCurrentUser } from '../../../hooks/useCurrentUser';
+import { ACCESS } from '../../access/screenAccess';
+import { shortLabel } from '../../../utils/shorten';
 
 export const RepositoryArtifactsView = ({ repository, onBack }) => {
   const { t } = useTranslation('repositories');
+  // Uploading and scanning: developers and up (viewers and auditors read)
+  const { can } = useCurrentUser();
+  const canContribute = can(ACCESS.CONTRIBUTE);
   const [artifacts, setArtifacts] = useState([]);
+  const [selectedArtifactId, setSelectedArtifactId] = useState(null);
   const [stats, setStats] = useState(null);
   const [pagination, setPagination] = useState({});
   const [loading, setLoading] = useState(true);
@@ -41,7 +55,20 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
     type: '',
     complianceStatus: ''
   });
-  const { showSuccess, showError } = useToast();
+  const { showSuccess, showError, showInfo } = useToast();
+  const { openArtifact } = useDashboard();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedView = searchParams.get('view');
+  const view = ['setup', 'trust', 'access'].includes(requestedView) ? requestedView : 'artifacts';
+  const [showDeploy, setShowDeploy] = useState(false);
+  const selectView = (next) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === 'artifacts') params.delete('view'); else params.set('view', next);
+    setSearchParams(params, { replace: true });
+  };
+  const selectedArtifact = artifacts.find(
+    artifact => String(artifact.id) === String(selectedArtifactId)
+  );
 
   // Fetch repository artifacts
   const fetchArtifacts = useCallback(async () => {
@@ -191,7 +218,6 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
 
   const handleDownload = async (artifact) => {
     try {
-      showSuccess(`Downloading ${artifact.name}...`);
       const response = await repositoryArtifactsAPI.downloadArtifact(artifact.id);
       
       // Create download link
@@ -207,7 +233,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
       
       showSuccess(t('artifactsView.messages.downloadSuccess'));
     } catch (err) {
-      showError(t('artifactsView.messages.downloadFailed'));
+      showError(downloadErrorMessage(err, t('artifactsView.messages.downloadFailed')));
     }
   };
 
@@ -218,6 +244,12 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
       // Refresh the artifacts to get updated scan status
       fetchArtifacts();
     } catch (err) {
+      if (err.status === 409) {
+        // A scan is already running (a push starts one): not a failure
+        showInfo(err.message);
+        fetchArtifacts();
+        return;
+      }
       showError(`Failed to start scan: ${err.message}`);
     }
   };
@@ -357,6 +389,16 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
               </>
             )}
           </div>
+          {canContribute && (
+            <button
+              type="button"
+              onClick={() => setShowDeploy(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            >
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              {t('artifactsView.upload')}
+            </button>
+          )}
           <Badge className={`${repository.type === 'docker' ? 'bg-blue-100 text-blue-800' : 
             repository.type === 'maven' ? 'bg-orange-100 text-orange-800' :
             repository.type === 'npm' ? 'bg-red-100 text-red-800' : 
@@ -366,6 +408,35 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
         </div>
       </div>
 
+      <div role="tablist" aria-label={t('artifactsView.sections')} className="flex gap-1 border-b border-gray-200">
+        {[
+          { id: 'artifacts', label: t('artifactsView.tabs.artifacts') },
+          { id: 'setup', label: t('artifactsView.tabs.setup') },
+          { id: 'trust', label: t('artifactsView.tabs.trust') },
+          { id: 'access', label: t('artifactsView.tabs.access') },
+        ].map(tab => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={view === tab.id}
+            onClick={() => selectView(tab.id)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition ${
+              view === tab.id ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'setup' && (
+        <RepositorySetupPanel repository={repository} onUpload={canContribute ? () => setShowDeploy(true) : undefined} />
+      )}
+      {view === 'trust' && <RepositoryTrustPolicyPanel repository={repository} />}
+      {view === 'access' && <RepositoryAccessPanel repository={repository} />}
+      {view === 'artifacts' && (
+      <>
       {/* Repository Statistics */}
       {stats && (
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
@@ -450,6 +521,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                 <option value="maven">Maven</option>
                 <option value="npm">NPM</option>
                 <option value="pypi">PyPI</option>
+                <option value="nuget">NuGet</option>
                 <option value="helm">Helm</option>
                 <option value="generic">Generic</option>
               </select>
@@ -470,12 +542,20 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
         </CardContent>
       </Card>
 
-      {/* Artifacts Table */}
+      {/* Repository inventory and selected artifact details */}
+      <div className={`grid items-start gap-6 ${selectedArtifact ? 'xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,0.8fr)]' : ''}`}>
       <Card>
         <CardContent className="p-0">
           {artifacts.length === 0 ? (
             <div className="text-center py-12">
-              <p className="text-gray-500">No artifacts found in this repository</p>
+              <p className="text-gray-500">{t('artifactsView.emptyTitle')}</p>
+              <button
+                type="button"
+                onClick={() => selectView('setup')}
+                className="mt-3 text-sm font-medium text-blue-700 hover:underline"
+              >
+                {t('artifactsView.emptyAction')}
+              </button>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -523,10 +603,27 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {artifacts.map((artifact) => (
-                    <tr key={artifact.id} className="hover:bg-gray-50 transition">
+                    <tr
+                      key={artifact.id}
+                      className={`transition hover:bg-gray-50 ${
+                        String(selectedArtifactId) === String(artifact.id) ? 'bg-blue-50' : ''
+                      }`}
+                    >
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <div>
-                          <div className="font-medium text-gray-900">{artifact.name}</div>
+                        <div className="max-w-[20rem]">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedArtifactId(artifact.id)}
+                            title={artifact.name}
+                            className="block max-w-full truncate rounded-sm text-left font-medium text-gray-900 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                            aria-label={t('artifactsView.viewDetails', {
+                              name: artifact.name,
+                              version: artifact.version
+                            })}
+                            aria-pressed={String(selectedArtifactId) === String(artifact.id)}
+                          >
+                            {artifact.name}
+                          </button>
                           <div className="text-sm text-gray-500">
                             <Badge className="mr-2">{artifact.type}</Badge>
                             {artifact.downloads > 0 && (
@@ -535,7 +632,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      <td className="max-w-[14rem] truncate px-6 py-4 text-sm text-gray-900" title={artifact.version}>
                         {artifact.version}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
@@ -555,7 +652,17 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                         )}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
-                        {getVulnerabilityBadge(artifact.vulnerabilities)}
+                        {artifact.vulnerabilities ? (
+                          <button
+                            type="button"
+                            onClick={() => openArtifact(artifact.id, repository.name, 'findings')}
+                            className="rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                            aria-label={t('artifactsView.openPage')}
+                            title={t('artifactsView.openPage')}
+                          >
+                            {getVulnerabilityBadge(artifact.vulnerabilities)}
+                          </button>
+                        ) : getVulnerabilityBadge(artifact.vulnerabilities)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                         <div>
@@ -572,18 +679,29 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                           >
                             <Download className="w-4 h-4 text-gray-600" />
                           </button>
+                          {canContribute && (
+                            <button
+                              onClick={() => handleScan(artifact)}
+                              className="p-1 hover:bg-gray-100 rounded transition"
+                              title="Security Scan"
+                            >
+                              <Shield className="w-4 h-4 text-gray-600" />
+                            </button>
+                          )}
                           <button
-                            onClick={() => handleScan(artifact)}
-                            className="p-1 hover:bg-gray-100 rounded transition"
-                            title="Security Scan"
+                            type="button"
+                            onClick={() => setSelectedArtifactId(artifact.id)}
+                            className="p-1 hover:bg-gray-100 rounded transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                            title={t('artifactsView.viewDetails', {
+                              name: artifact.name,
+                              version: artifact.version
+                            })}
+                            aria-label={t('artifactsView.viewDetails', {
+                              name: artifact.name,
+                              version: artifact.version
+                            })}
                           >
-                            <Shield className="w-4 h-4 text-gray-600" />
-                          </button>
-                          <button
-                            className="p-1 hover:bg-gray-100 rounded transition"
-                            title="More Options"
-                          >
-                            <MoreVertical className="w-4 h-4 text-gray-600" />
+                            <Eye className="w-4 h-4 text-gray-600" />
                           </button>
                         </div>
                       </td>
@@ -595,6 +713,58 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
           )}
         </CardContent>
       </Card>
+      {selectedArtifact && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="break-words text-base font-semibold text-gray-900" title={`${selectedArtifact.name}:${selectedArtifact.version}`}>
+                  {shortLabel(selectedArtifact.name, selectedArtifact.version)}
+                </h2>
+                <p className="text-sm text-gray-500">{repository.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedArtifactId(null)}
+                className="shrink-0 rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                aria-label={t('artifactsView.closeDetails')}
+              >
+                {t('artifactsView.closeDetails')}
+              </button>
+            </div>
+          </CardHeader>
+          <CardContent className="p-6">
+            <ArtifactDetailsPanel artifact={selectedArtifact}>
+              <button
+                type="button"
+                onClick={() => openArtifact(selectedArtifact.id, repository.name)}
+                className="mb-2 w-full rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white transition hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              >
+                {t('artifactsView.openPage')}
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownload(selectedArtifact)}
+                  className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-blue-700"
+                >
+                  {t('artifactsView.download')}
+                </button>
+                {canContribute && (
+                  <button
+                    type="button"
+                    onClick={() => handleScan(selectedArtifact)}
+                    className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 transition hover:bg-blue-100"
+                  >
+                    {t('artifactsView.scan')}
+                  </button>
+                )}
+              </div>
+            </ArtifactDetailsPanel>
+          </CardContent>
+        </Card>
+      )}
+      </div>
 
       {/* Pagination */}
       {pagination.totalPages > 1 && (
@@ -645,6 +815,16 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
           </CardContent>
         </Card>
       )}
+      </>
+      )}
+
+      <DeployArtifactModal
+        isOpen={showDeploy}
+        onClose={() => setShowDeploy(false)}
+        defaultRepositoryId={repository.id}
+        defaultRepository={repository}
+        onSubmit={fetchArtifacts}
+      />
     </div>
   );
 };

@@ -1,5 +1,14 @@
 # Docker Compose Deployment Guide
 
+> **Installing at a customer site?** Follow
+> [CUSTOMER_DOCKER_DEPLOYMENT.md](CUSTOMER_DOCKER_DEPLOYMENT.md) (production
+> bundle, one server) or [CUSTOMER_DEPLOYMENT.md](CUSTOMER_DEPLOYMENT.md)
+> (Kubernetes on-premises and cloud). This guide covers the development
+> `docker-compose.yml`.
+
+> **Note:** `setup_admin.sh` and `populate_scopes.sh` were removed. The API now bootstraps the first tenant, admin, roles and scopes automatically on startup; see the README section "Initial Setup". Use `./main admin ...` for password resets and super-admin changes. Any script references below are obsolete.
+
+
 This guide covers deploying SecureStor using Docker Compose for development, testing, and small-scale production environments.
 
 ## Table of Contents
@@ -49,108 +58,20 @@ This guide covers deploying SecureStor using Docker Compose for development, tes
 
 ## Basic Deployment
 
-### Step 1: Clone Repository
+Use Docker Compose only for local evaluation. The setup script generates protected, unique local credentials; start the stack with:
 
 ```bash
-git clone https://github.com/securestor/securestor.git
-cd securestor
+./scripts/init-secrets.sh
+docker compose --env-file .env.compose up -d
 ```
 
-### Step 2: Configure Environment
+For the local HA profile, run `docker compose --env-file .env.compose --profile ha up -d`. The root Compose file is not a production deployment template. Initial administrator credentials are generated during bootstrap; do not rely on documented default usernames or passwords.
 
-```bash
-# Generate secrets and create .env
-./scripts/bootstrap_secrets.sh
+## Production Docker Deployment
 
-# Edit configuration
-nano .env
-```
+SecureStor does not ship a production Docker Compose stack. The root Compose file and HA profile are local-evaluation configurations and must not be used for customer data. Use the production Kubernetes manifests with externally managed PostgreSQL, Vault-backed secrets, and TLS as described in [the Kubernetes deployment guide](kubernetes-deployment.md).
 
-**Minimum Required Configuration:**
-
-```bash
-# Database
-POSTGRES_USER=securestor
-POSTGRES_PASSWORD=CHANGE_ME_STRONG_PASSWORD
-POSTGRES_DB=securestor
-DATABASE_URL=postgres://securestor:CHANGE_ME_STRONG_PASSWORD@postgres:5432/securestor?sslmode=disable
-
-# Redis
-REDIS_PASSWORD=CHANGE_ME_STRONG_PASSWORD
-REDIS_URL=redis://:CHANGE_ME_STRONG_PASSWORD@redis:6379
-
-# JWT Authentication
-JWT_SECRET=CHANGE_ME_RANDOM_64_CHAR_STRING
-
-# Encryption
-ENCRYPTION_ENABLED=true
-ENCRYPTION_KEY=CHANGE_ME_32_BYTE_HEX_KEY
-
-# Environment
-ENVIRONMENT=production
-LOG_LEVEL=info
-
-# Frontend
-FRONTEND_URL=http://your-domain.com
-API_BASE_URL=http://your-domain.com
-```
-
-### Step 3: Generate Secure Credentials
-
-```bash
-# Generate PostgreSQL password
-echo "POSTGRES_PASSWORD=$(openssl rand -base64 32)"
-
-# Generate Redis password
-echo "REDIS_PASSWORD=$(openssl rand -base64 32)"
-
-# Generate JWT secret
-echo "JWT_SECRET=$(openssl rand -base64 64)"
-
-# Generate encryption key
-echo "ENCRYPTION_KEY=$(openssl rand -hex 32)"
-```
-
-### Step 4: Start Services
-
-```bash
-# Pull latest images
-docker-compose pull
-
-# Start all services
-docker-compose up -d
-
-# Check service status
-docker-compose ps
-
-# View logs
-docker-compose logs -f
-```
-
-### Step 5: Verify Deployment
-
-```bash
-# Check API health
-curl http://localhost:8080/api/v1/health
-
-# Expected response:
-# {"status":"healthy","timestamp":"2026-01-07T10:00:00Z"}
-
-# Check database connectivity
-curl http://localhost:8080/api/v1/health/db
-
-# Check Redis connectivity
-curl http://localhost:8080/api/v1/health/cache
-```
-
-### Step 6: Access the Application
-
-1. Open browser: `http://localhost:3000`
-2. Login with default credentials:
-   - Username: `admin`
-   - Password: `admin123`
-   - Tenant: `admin`
-3. **Change the default password immediately!**
+Production PostgreSQL URLs must use `sslmode=verify-full` and an explicit `sslrootcert` path. The API refuses production startup if the database URL does not meet that requirement. Never place production credentials in a checked-in file.
 
 ## High Availability Setup
 
@@ -640,4 +561,3 @@ docker-compose logs -f --tail=100
 **Next Steps:**
 - [Kubernetes Deployment Guide](kubernetes-deployment.md)
 - [Production Hardening Guide](production-hardening.md)
-- [Monitoring & Observability](monitoring.md)

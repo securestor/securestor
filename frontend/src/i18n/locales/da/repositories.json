@@ -27,8 +27,9 @@
     "public": "Offentlig"
   },
   "actions": {
+    "create": "Opret Repository",
     "view": "Vis",
-    "copy": "Kopiér",
+    "copy": "Kopier",
     "delete": "Slet"
   },
   "artifactsView": {
@@ -45,6 +46,10 @@
     "loading": "Indlæser artefakter...",
     "error": "Kunne ikke indlæse artefakter",
     "noArtifacts": "Ingen artefakter fundet",
+    "viewDetails": "Se detaljer for {{name}} version {{version}}",
+    "closeDetails": "Luk detaljer",
+    "download": "Download",
+    "scan": "Kør sikkerhedsscanning",
     "stats": {
       "total": "Samlede Artefakter",
       "size": "Samlet Størrelse",
@@ -75,12 +80,24 @@
       "downloadFailed": "Kunne ikke downloade artefakt",
       "deleteSuccess": "Artefakt slettet",
       "deleteFailed": "Kunne ikke slette artefakt"
-    }
+    },
+    "openPage": "Åbn fund, SBOM og historik",
+    "upload": "Upload artefakt",
+    "sections": "Repository-sektioner",
+    "tabs": {
+      "artifacts": "Artefakter",
+      "setup": "Kom i gang",
+      "trust": "Tillidspolitik",
+      "access": "Adgang"
+    },
+    "emptyTitle": "Dette repository har ingen artefakter endnu.",
+    "emptyAction": "Se, hvordan du pusher til det"
   },
   "types": {
     "local": "Lokal",
     "remote": "Fjern",
-    "virtual": "Virtuel"
+    "virtual": "Virtuel",
+    "cloud": "Cloudlager"
   },
   "create": {
     "title": "Opret repository",
@@ -90,7 +107,42 @@
     "packageTypeLabel": "Pakketype",
     "descriptionLabel": "Beskrivelse",
     "descriptionPlaceholder": "Indtast beskrivelse",
-    "createButton": "Opret repository"
+    "createButton": "Opret repository",
+    "repositoryTypes": {
+      "cloudDescription": "Forbind til ekstern cloudlagring"
+    },
+    "wizard": {
+      "progress": "Fremskridt",
+      "steps": {
+        "format": "Format",
+        "storage": "Navn og lager",
+        "review": "Gennemse"
+      },
+      "formatHeading": "Hvad skal dette repository indeholde?",
+      "searchFormats": "Søg efter formater",
+      "noFormats": "Intet format matcher \"{{query}}\".",
+      "categories": {
+        "containers": "Containere og cloud native",
+        "packages": "Sprogpakker",
+        "ai": "AI og ML",
+        "embedded": "Embedded og IoT",
+        "specialized": "Andet",
+        "other": "Andet"
+      },
+      "storageHeading": "Navngiv det, og vælg hvor artefakterne gemmes",
+      "namePlaceholder": "{{type}}-prod",
+      "optional": "(valgfrit)",
+      "reviewHeading": "Gennemse og opret",
+      "securityHeading": "Gælder for alle artefakter i dette repository",
+      "securityScan": "Hver upload scannes for sårbarheder, malware og licenser, så snart den ankommer.",
+      "securityGate": "Downloads kontrolleres mod din organisations sikkerhedspolitik.",
+      "securityAudit": "Uploads, downloads og ændringer skrives i auditloggen.",
+      "options": "Indstillinger",
+      "publicWarning": "Alle, der kan nå denne server, kan læse disse artefakter uden at logge ind.",
+      "back": "Tilbage",
+      "next": "Næste"
+    },
+    "remoteUrlHint": "Pakker hentes fra dette offentlige registry gennem SecureStor, som cacher dem, kontrollerer deres integritet og anvender jeres downloadpolitik. Private spejle og upstream-legitimationsoplysninger understøttes endnu ikke."
   },
   "list": {
     "title": "Repositorier",
@@ -143,5 +195,139 @@
     "deleting": "Sletter...",
     "success": "Repository slettet succesfuldt",
     "failed": "Sletning fejlede"
+  },
+  "notFound": {
+    "title": "Repository ikke fundet",
+    "body": "Der findes intet repository med navnet \"{{name}}\" i denne tenant, eller du har ikke adgang til det.",
+    "back": "Tilbage til repositories"
+  },
+  "rowActions": {
+    "open": "Åbn {{name}}",
+    "copyName": "Kopiér navnet på {{name}}",
+    "delete": "Slet {{name}}",
+    "copied": "Repository-navn kopieret",
+    "copyFailed": "Kunne ikke kopiere til udklipsholderen",
+    "confirmDelete": "Slet repository \"{{name}}\"? Det kan ikke fortrydes.",
+    "deleted": "Repository \"{{name}}\" slettet",
+    "deleteFailed": "\"{{name}}\" kunne ikke slettes: {{message}}"
+  },
+  "setup": {
+    "keyTitle": "Brug en API-nøgle",
+    "keyBody": "Erstat <API_KEY> med den API-nøgle, der vises, når du opretter den. Kopiér den hele: den indeholder allerede nøgle-ID'et (key_id:secret), så tilføj ikke nøgle-ID'et igen. I pip-URL'er bruges den samme nøgle med ':' skrevet som %3A (<API_KEY_URLENCODED>). Giv den artifacts:write for at pushe eller artifacts:read for at hente. Brug API-nøgler, ikke adgangskoder, i CI.",
+    "createKey": "Opret API-nøgle",
+    "nativeIntro": "Disse kommandoer bruger den almindelige {{type}}-klient.",
+    "restIntro": "Dette format uploades via SecureStor-API'et. Hver upload scannes automatisk.",
+    "remoteTitle": "Skrivebeskyttet repository",
+    "remoteBody": "Dette repository læser fra {{source}}. Klienter henter gennem det, og der pushes intet hertil.",
+    "copy": "Kopiér",
+    "copyStep": "Kopiér kommandoen {{step}}",
+    "copied": "Kommando kopieret",
+    "copyFailed": "Kunne ikke kopiere til udklipsholderen",
+    "uploadHint": "Uploader du en enkelt fil manuelt?",
+    "uploadInBrowser": "Upload i browseren",
+    "steps": {
+      "login": "Log ind",
+      "push": "Push et image",
+      "pull": "Hent et image",
+      "configure": "Peg klienten på dette repository",
+      "publish": "Udgiv",
+      "install": "Installér",
+      "upload": "Upload",
+      "download": "Download",
+      "configureMaven": "Tilføj et spejl i Mavens settings.xml"
+    },
+    "proxyTitle": "Remote repository",
+    "proxyBody": "Pakker kommer fra {{source}} gennem SecureStor. Første download henter og cacher hver fil, senere downloads leveres fra cachen, hver fil kontrolleres for integritet, og jeres downloadpolitik gælder. Der kan ikke pushes hertil.",
+    "proxyIntro": "Disse kommandoer peger den almindelige {{type}}-klient på dette repository. Giv API-nøglen artifacts:read.",
+    "proxyUnsupportedTitle": "Downloads er ikke tilgængelige",
+    "proxyUnsupportedBody": "Dette {{type}}-repository peger på {{source}}, men SecureStor læser kun Docker-, Maven-, npm- og PyPI-pakker fra deres offentlige registries. Klienter kan ikke hente gennem det."
+  },
+  "validation": {
+    "formatRequired": "Vælg et format",
+    "storageNotSupported": "Dette format kan ikke hentes via et fjernregistry",
+    "cloudProviderRequired": "Vælg en cloududbyder",
+    "fieldRequired": "Påkrævet",
+    "repositoryNameRequired": "Repository-navn er påkrævet",
+    "repositoryNameTooShort": "Navnet skal være mindst 3 tegn",
+    "repositoryNameInvalid": "Repository-navnet må kun indeholde små bogstaver, tal og bindestreger",
+    "remoteUrlRequired": "Fjern-URL er påkrævet for fjern-repositories",
+    "remoteUrlInvalid": "Indtast en gyldig URL",
+    "remoteUrlHttps": "Remote-URL'en skal bruge https",
+    "remoteUrlUnsupported": "SecureStor læser kun dette format fra dets offentlige registry. Brug den foreslåede URL."
+  },
+  "trustPolicy": {
+    "title": "Tillidspolitik",
+    "intro": "Vælg hvilke signaturer dette repositorys artefakter og deres build-proveniens skal have. Pipeline-kontrollen og den tekniske fil bruger disse indstillinger.",
+    "loading": "Indlæser tillidspolitikken…",
+    "loadFailed": "Tillidspolitikken kunne ikke indlæses.",
+    "retry": "Prøv igen",
+    "forbidden": "Kun sikkerhedsadministratorer kan se og ændre et repositorys tillidspolitik.",
+    "identity": "Underskriveridentitet (certifikat)",
+    "issuer": "OIDC-udsteder",
+    "save": "Gem politik",
+    "saving": "Gemmer…",
+    "saved": "Tillidspolitikken er gemt. Gemt proveniens kontrolleres igen.",
+    "saveFailed": "Tillidspolitikken kunne ikke gemmes.",
+    "fixErrors": "Ret de markerede felter først.",
+    "reverifyNote": "Når du gemmer, kontrolleres repositoryets gemte proveniens igen i baggrunden.",
+    "verifier": {
+      "ok": "Signaturkontrol er tilgængelig: cosign {{version}}, post-kvante-medsignaturer med {{pq}}.",
+      "problemTitle": "Proveniens-signaturer kan ikke kontrolleres på denne server",
+      "problemHint": "Installer cosign v{{min}} eller nyere på serveren. Indtil da gemmes signeret proveniens med status \"error\"."
+    },
+    "artifacts": {
+      "title": "Artefaktsignaturer",
+      "description": "Signaturer på selve artefaktfilerne (cosign eller signatur-upload).",
+      "requireSignature": "Kræv en verificeret signatur",
+      "requireSignatureHint": "Downloads og pipeline-kontrollen afviser usignerede artefakter. Kræver en offentlig nøgle eller en underskriveridentitet.",
+      "registrySigned": "Container-images har deres signaturer i registret; verificer dem med cosign i din pipeline.",
+      "requireSBOM": "Kræv en SBOM",
+      "publicKey": "Betroet offentlig nøgle (PEM)"
+    },
+    "provenance": {
+      "title": "Build-proveniens",
+      "description": "Hvem der må signere den SLSA-proveniens, din CI uploader. Når en underskriver er angivet, tæller kun proveniens, der kan verificeres.",
+      "signer": "Proveniens-underskriver",
+      "modes": {
+        "none": "Kontrolleres ikke",
+        "key": "Offentlig nøgle",
+        "keyless": "Nøgleløs (CI-identitet)"
+      },
+      "noneHint": "Proveniens gemmes, men signaturen kontrolleres ikke, og pipeline-kontrollen advarer, når proveniens er påkrævet.",
+      "publicKey": "Offentlig nøgle til proveniens (PEM)",
+      "keylessHint": "Nøgleløse signaturer kontrolleres ud fra Sigstore-bundles, som indeholder certifikatet og bevis fra transparensloggen. GitHub: actions/attest-build-provenance og derefter gh attestation download.",
+      "pqKey": "Nøgle til post-kvante-medsignatur (ML-DSA-65, valgfri)",
+      "pqHint": "Når den er angivet, skal proveniens også have en ML-DSA-65-medsignatur (FIPS 204) med denne nøgle, og begge signaturer skal kunne verificeres. Lav et nøglepar med CLI'en og signer med securestor attest --pq-key."
+    },
+    "transparency": {
+      "title": "Transparenslog",
+      "ignoreTlog": "Spring kontrollen af transparensloggen over",
+      "ignoreTlogHint": "Kun til air-gapped installationer. Nøglebaserede signaturer kan stadig verificeres; nøgleløse kræver bevis fra loggen."
+    },
+    "rollout": {
+      "title": "Sikker udrulning",
+      "description": "Gælder for over-the-air-opdateringer fra dette repository.",
+      "antiDowngrade": "Afvis opdateringer til en ældre version",
+      "haltPct": "Stop en udrulning over denne fejlrate (%)",
+      "haltMin": "Mindste antal rapporter før stop"
+    },
+    "errors": {
+      "pem": "Indsæt en offentlig PEM-nøgle (-----BEGIN PUBLIC KEY-----).",
+      "identityPair": "Angiv underskriveridentitet og OIDC-udsteder sammen.",
+      "signerNeeded": "Krav om signatur kræver en offentlig nøgle eller en underskriveridentitet og udsteder.",
+      "required": "Feltet er påkrævet.",
+      "pqFormat": "Indsæt den offentlige ML-DSA-65-nøgle som PEM eller base64.",
+      "percent": "Angiv et helt tal fra 1 til 100.",
+      "atLeastOne": "Angiv et helt tal på mindst 1."
+    }
+  },
+  "cachedStats": {
+    "label": "i cache",
+    "sizeHint": "Bytes som dette fjernrepository har hentet gennem proxy-cachen",
+    "countHint": "Pakker som dette fjernrepository har hentet gennem proxy-cachen (indekser og metadata tælles ikke med)"
+  },
+  "empty": {
+    "noneVisibleTitle": "Ingen repositories endnu",
+    "noneVisibleBody": "Repositories, du har adgang til, vises her. Bed en artefaktadministrator om at oprette et eller give dig adgang."
   }
 }

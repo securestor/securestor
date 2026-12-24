@@ -2,20 +2,29 @@ package service
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 
+	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/publicurl"
 	"gopkg.in/gomail.v2"
 )
 
 // EmailService handles sending emails
 type EmailService struct {
-	dialer   *gomail.Dialer
-	from     string
-	fromName string
-	baseURL  string
+	dialer      *gomail.Dialer
+	from        string
+	fromName    string
+	baseURL     string
+	db          *sql.DB // Database connection for tenant SMTP lookup
+	smtpService *SMTPConfigurationService
 }
 
 // EmailConfig contains SMTP configuration
@@ -30,6 +39,24 @@ type EmailConfig struct {
 	TLSEnabled   bool
 }
 
+// ErrEmailNotConfigured is returned when no SMTP server is set up (neither
+// SMTP_HOST nor an enabled tenant SMTP configuration). Nothing is sent and,
+// unlike before, nothing is printed: message bodies hold sign-in links.
+var ErrEmailNotConfigured = errors.New("email is not configured: set SMTP_HOST (or a tenant SMTP server under Settings > Email)")
+
+// productName is the name used in emails (EMAIL_PRODUCT_NAME).
+func productName() string {
+	return getEnvWithDefault("EMAIL_PRODUCT_NAME", "SecureStor")
+}
+
+// Configured reports whether a global SMTP server is set.
+func (s *EmailService) Configured() bool {
+	return s != nil && s.dialer != nil && strings.TrimSpace(s.dialer.Host) != ""
+}
+
+// BaseURL returns the public URL used in email links.
+func (s *EmailService) BaseURL() string { return s.baseURL }
+
 // NewEmailService creates a new email service
 func NewEmailService(config EmailConfig) *EmailService {
 	dialer := gomail.NewDialer(config.SMTPHost, config.SMTPPort, config.SMTPUsername, config.SMTPPassword)
@@ -43,7 +70,19 @@ func NewEmailService(config EmailConfig) *EmailService {
 		from:     config.FromEmail,
 		fromName: config.FromName,
 		baseURL:  config.BaseURL,
+		db:       nil, // Set later via SetDatabase()
 	}
+}
+
+// SetDatabase sets the database connection and initializes SMTP service
+func (s *EmailService) SetDatabase(db *sql.DB, encryptionKey string) {
+	s.db = db
+	s.smtpService = NewSMTPConfigurationService(db, encryptionKey, s)
+}
+
+// GetSMTPService returns the SMTP configuration service (for handlers)
+func (s *EmailService) GetSMTPService() *SMTPConfigurationService {
+	return s.smtpService
 }
 
 // LoadEmailConfigFromEnv loads email configuration from environment variables
@@ -52,20 +91,26 @@ func LoadEmailConfigFromEnv() EmailConfig {
 	tlsEnabled, _ := strconv.ParseBool(getEnvWithDefault("SMTP_TLS", "true"))
 
 	return EmailConfig{
-		SMTPHost:     getEnvWithDefault("SMTP_HOST", "localhost"),
+		SMTPHost:     getEnvWithDefault("SMTP_HOST", ""),
 		SMTPPort:     port,
 		SMTPUsername: getEnvWithDefault("SMTP_USERNAME", ""),
 		SMTPPassword: getEnvWithDefault("SMTP_PASSWORD", ""),
-		FromEmail:    getEnvWithDefault("FROM_EMAIL", "noreply@securestor.io"),
-		FromName:     getEnvWithDefault("FROM_NAME", "SecurStor"),
-		BaseURL:      getEnvWithDefault("BASE_URL", "http://localhost:3000"),
-		TLSEnabled:   tlsEnabled,
+		FromEmail:    getEnvWithDefault("FROM_EMAIL", "noreply@securestor.local"),
+		FromName:     getEnvWithDefault("FROM_NAME", "SecureStor"),
+		// Links in emails: BASE_URL, else the public origin (PUBLIC_URL)
+		BaseURL:    publicurl.Normalize(getEnvWithDefault("BASE_URL", getEnvWithDefault("PUBLIC_URL", "http://localhost:3000"))),
+		TLSEnabled: tlsEnabled,
 	}
 }
 
 // SendUserInvitation sends an invitation email to a new user
 func (s *EmailService) SendUserInvitation(email, firstName, lastName, inviteToken string) error {
-	subject := "You're invited to SecurStor"
+	return s.SendUserInvitationWithTenant(uuid.Nil, email, firstName, lastName, inviteToken)
+}
+
+// SendUserInvitationWithTenant sends an invitation email using tenant-specific or global SMTP
+func (s *EmailService) SendUserInvitationWithTenant(tenantID uuid.UUID, email, firstName, lastName, inviteToken string) error {
+	subject := fmt.Sprintf("You're invited to %s", productName())
 
 	// Create invitation data
 	data := struct {
@@ -80,7 +125,7 @@ func (s *EmailService) SendUserInvitation(email, firstName, lastName, inviteToke
 		LastName:    lastName,
 		Email:       email,
 		InviteURL:   fmt.Sprintf("%s/invite/accept?token=%s", s.baseURL, inviteToken),
-		CompanyName: "SecurStor",
+		CompanyName: productName(),
 		BaseURL:     s.baseURL,
 	}
 
@@ -92,12 +137,18 @@ func (s *EmailService) SendUserInvitation(email, firstName, lastName, inviteToke
 
 	textContent := s.generateInvitationText(data)
 
-	return s.sendEmail(email, subject, htmlContent, textContent)
+	return s.sendEmailWithTenant(tenantID, email, subject, htmlContent, textContent)
 }
 
 // SendPasswordReset sends a password reset email
 func (s *EmailService) SendPasswordReset(email, firstName, resetToken string) error {
-	subject := "Reset your SecurStor password"
+	return s.SendPasswordResetWithTenant(uuid.Nil, email, firstName, resetToken)
+}
+
+// SendPasswordResetWithTenant sends a password reset email through the
+// tenant's SMTP server when it has one.
+func (s *EmailService) SendPasswordResetWithTenant(tenantID uuid.UUID, email, firstName, resetToken string) error {
+	subject := fmt.Sprintf("Reset your %s password", productName())
 
 	data := struct {
 		FirstName   string
@@ -109,7 +160,7 @@ func (s *EmailService) SendPasswordReset(email, firstName, resetToken string) er
 		FirstName:   firstName,
 		Email:       email,
 		ResetURL:    fmt.Sprintf("%s/reset-password?token=%s", s.baseURL, resetToken),
-		CompanyName: "SecurStor",
+		CompanyName: productName(),
 		BaseURL:     s.baseURL,
 	}
 
@@ -120,30 +171,80 @@ func (s *EmailService) SendPasswordReset(email, firstName, resetToken string) er
 
 	textContent := s.generatePasswordResetText(data)
 
-	return s.sendEmail(email, subject, htmlContent, textContent)
+	return s.sendEmailWithTenant(tenantID, email, subject, htmlContent, textContent)
 }
 
 // sendEmail sends an email using the configured SMTP settings
 func (s *EmailService) sendEmail(to, subject, htmlContent, textContent string) error {
+	return s.sendEmailWithTenant(uuid.Nil, to, subject, htmlContent, textContent)
+}
+
+// sendEmailWithTenant sends an email using tenant-specific SMTP or global fallback
+func (s *EmailService) sendEmailWithTenant(tenantID uuid.UUID, to, subject, htmlContent, textContent string) error {
+	var dialer *gomail.Dialer
+	var fromEmail, fromName string
+
+	// Try to get tenant-specific SMTP configuration
+	if s.smtpService != nil && tenantID != uuid.Nil {
+		ctx := context.Background()
+
+		tenantConfig, err := s.smtpService.GetConfiguration(ctx, tenantID)
+		if err == nil && tenantConfig != nil && tenantConfig.IsEnabled {
+			// Use tenant-specific SMTP
+			dialer, err = TenantSMTPDialer(ctx, tenantConfig)
+			if err != nil {
+				return fmt.Errorf("tenant SMTP: %w", err)
+			}
+			fromEmail = tenantConfig.FromEmail
+			fromName = tenantConfig.FromName
+
+			// Increment tenant email counter
+			_ = s.smtpService.IncrementEmailCount(ctx, tenantID)
+		} else {
+			// Fallback to global SMTP
+			dialer = s.dialer
+			fromEmail = s.from
+			fromName = s.fromName
+		}
+	} else {
+		// Use global SMTP
+		dialer = s.dialer
+		fromEmail = s.from
+		fromName = s.fromName
+	}
+
 	m := gomail.NewMessage()
-	m.SetHeader("From", m.FormatAddress(s.from, s.fromName))
+	m.SetHeader("From", m.FormatAddress(fromEmail, fromName))
 	m.SetHeader("To", to)
 	m.SetHeader("Subject", subject)
 	m.SetBody("text/plain", textContent)
 	m.AddAlternative("text/html", htmlContent)
 
-	// Check if SMTP is configured
-	if s.dialer.Host == "localhost" && s.dialer.Username == "" {
-		// In development mode without SMTP, just log the email
-		fmt.Printf("\n=== EMAIL WOULD BE SENT ===\n")
-		fmt.Printf("To: %s\n", to)
-		fmt.Printf("Subject: %s\n", subject)
-		fmt.Printf("Content:\n%s\n", textContent)
-		fmt.Printf("========================\n\n")
-		return nil
+	if dialer == nil || strings.TrimSpace(dialer.Host) == "" {
+		// Never print the message: it may carry an invite or reset link.
+		// For local testing, point SMTP_HOST at a catcher such as Mailpit.
+		slog.Warn("email not sent, no smtp server configured", "tenant_id", tenantID, "subject", subject)
+		return ErrEmailNotConfigured
 	}
+	if err := dialer.DialAndSend(m); err != nil {
+		return fmt.Errorf("SMTP delivery to %s failed: %w", maskAddress(to), err)
+	}
+	return nil
+}
 
-	return s.dialer.DialAndSend(m)
+// SendMessage sends a message through the tenant's SMTP server (or the global
+// one when the tenant has none, or tenantID is uuid.Nil).
+func (s *EmailService) SendMessage(tenantID uuid.UUID, to, subject, htmlContent, textContent string) error {
+	return s.sendEmailWithTenant(tenantID, to, subject, htmlContent, textContent)
+}
+
+// maskAddress shortens an address for logs: a***@example.com.
+func maskAddress(addr string) string {
+	at := strings.LastIndexByte(addr, '@')
+	if at <= 0 {
+		return "***"
+	}
+	return addr[:1] + "***" + addr[at:]
 }
 
 // generateInvitationHTML generates HTML content for invitation emails

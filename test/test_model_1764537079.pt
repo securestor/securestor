@@ -1,0 +1,7 @@
+PK\x03\x04
+Test PyTorch Model
+This is a test model for security scanning.
+Framework: PyTorch
+Version: 2.0.0
+Architecture: ResNet50
+Parameters: 25557032

@@ -42,6 +42,11 @@ func (a *ResultAggregator) Aggregate(results []*ScanResult) *AggregatedScanResul
 	totalDuration := time.Duration(0)
 
 	for _, result := range results {
+		if _, failed := result.Metadata[ScanErrorMetadataKey]; failed {
+			aggregated.FailedScans++
+			aggregated.SuccessfulScans--
+			continue
+		}
 		allVulnerabilities = append(allVulnerabilities, result.Vulnerabilities...)
 		totalDuration += time.Duration(result.ScanDuration * float64(time.Second))
 	}

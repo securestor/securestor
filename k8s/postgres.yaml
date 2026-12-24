@@ -1,3 +1,4 @@
+# Development-only PostgreSQL resources; production uses a managed TLS database.
 apiVersion: v1
 kind: Service
 metadata:
@@ -36,16 +37,29 @@ spec:
         - name: POSTGRES_DB
           value: securestor
         - name: POSTGRES_USER
-          value: securestor
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: postgres-username
         - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
               name: securestor-secrets
               key: postgres-password
         - name: POSTGRES_HOST_AUTH_METHOD
-          value: md5
+          value: scram-sha-256
         - name: POSTGRES_INITDB_ARGS
-          value: "-A md5"
+          value: "-A scram-sha-256"
+        - name: POSTGRES_REPLICATION_USER
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: replication-username
+        - name: POSTGRES_REPLICATION_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: replication-password
         args:
           - "postgres"
           - "-c"
@@ -66,7 +80,7 @@ spec:
             command:
             - /bin/sh
             - -c
-            - pg_isready -U securestor
+            - pg_isready
           initialDelaySeconds: 30
           periodSeconds: 10
         readinessProbe:
@@ -74,7 +88,7 @@ spec:
             command:
             - /bin/sh
             - -c
-            - pg_isready -U securestor
+            - pg_isready
           initialDelaySeconds: 5
           periodSeconds: 10
   volumeClaimTemplates:
@@ -124,6 +138,11 @@ spec:
             secretKeyRef:
               name: securestor-secrets
               key: replication-password
+        - name: POSTGRES_REPLICATION_USER
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: replication-username
         command:
         - /bin/sh
         - -c
@@ -132,7 +151,7 @@ spec:
             echo "Initializing standby from primary..."
             pg_basebackup -h postgres-primary-0.postgres-primary.securestor.svc.cluster.local \
               -D /var/lib/postgresql/data \
-              -U replication_user \
+              -U "$POSTGRES_REPLICATION_USER" \
               -v -P -R --wal-method=stream
             chmod 700 /var/lib/postgresql/data
           fi
@@ -148,14 +167,20 @@ spec:
         - name: POSTGRES_DB
           value: securestor
         - name: POSTGRES_USER
-          value: securestor
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: postgres-username
         - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
               name: securestor-secrets
               key: postgres-password
         - name: PGUSER
-          value: securestor
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: postgres-username
         args:
           - "postgres"
           - "-c"
@@ -172,7 +197,7 @@ spec:
             command:
             - /bin/sh
             - -c
-            - pg_isready -U securestor
+            - pg_isready
           initialDelaySeconds: 30
           periodSeconds: 10
         readinessProbe:
@@ -180,7 +205,7 @@ spec:
             command:
             - /bin/sh
             - -c
-            - pg_isready -U securestor
+            - pg_isready
           initialDelaySeconds: 5
           periodSeconds: 10
   volumeClaimTemplates:

@@ -6,6 +6,8 @@ import (
 	"crypto/md5"
 	"database/sql"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -15,14 +17,13 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/securestor/securestor/internal/config"
-	"github.com/securestor/securestor/internal/logger"
 )
 
 // ReplicationService handles 3-way synchronous replication
 type ReplicationService struct {
 	storageNodes []StorageNode
-	logger       *logger.Logger
 	mutex        sync.RWMutex
 	healthStatus map[string]NodeHealth
 	db           *sql.DB
@@ -43,6 +44,7 @@ type StorageNode struct {
 	S3SecretKey  string
 	S3UseSSL     bool
 	S3PathPrefix string
+	MarkedPath   string // see markerFile
 }
 
 // NodeHealth tracks node health status
@@ -64,47 +66,26 @@ type ReplicationResult struct {
 	ActualReplicas   int
 }
 
-var (
-	replicationService *ReplicationService
-	once               sync.Once
-	log                *logger.Logger
-)
-
-// InitReplicationService initializes the replication service (singleton)
-func InitReplicationService(l *logger.Logger) *ReplicationService {
-	once.Do(func() {
-		log = l
-		config.LoadEnvOnce()
-
-		nodes := parseStorageNodes()
-		replicationService = &ReplicationService{
-			storageNodes: nodes,
-			logger:       l,
-			healthStatus: make(map[string]NodeHealth),
-		}
-
-		// Initialize health status
-		for _, node := range nodes {
-			replicationService.healthStatus[node.ID] = NodeHealth{
-				IsHealthy:    true,
-				LastCheck:    time.Now(),
-				FailureCount: 0,
-			}
-		}
-
-		log.Printf("Replication service initialized with %d storage nodes", len(nodes))
-
-		// Start health checker
-		go replicationService.startHealthChecker()
-	})
-
-	return replicationService
+// NewNodeMonitor returns a replication service over the storage nodes named
+// in REPLICATION_BUCKETS (or the three default node paths). It holds node
+// health for the health checker; call RunHealthChecks to keep it current.
+func NewNodeMonitor() *ReplicationService {
+	config.LoadEnvOnce()
+	nodes := parseStorageNodes()
+	rs := &ReplicationService{
+		storageNodes: nodes,
+		healthStatus: make(map[string]NodeHealth),
+	}
+	for _, node := range nodes {
+		rs.healthStatus[node.ID] = NodeHealth{IsHealthy: true, LastCheck: time.Now()}
+	}
+	slog.Info("replication node monitor started", "component", "replication", "node_count", len(nodes))
+	return rs
 }
 
 // InitReplicationServiceWithDB initializes replication service with database support
-func InitReplicationServiceWithDB(l *logger.Logger, db *sql.DB, tenantID string) *ReplicationService {
+func InitReplicationServiceWithDB(db *sql.DB, tenantID string) *ReplicationService {
 	rs := &ReplicationService{
-		logger:       l,
 		mutex:        sync.RWMutex{},
 		healthStatus: make(map[string]NodeHealth),
 		db:           db,
@@ -117,24 +98,15 @@ func InitReplicationServiceWithDB(l *logger.Logger, db *sql.DB, tenantID string)
 	return rs
 }
 
-// GetInstance returns the singleton replication service
-func GetInstance() *ReplicationService {
-	if replicationService == nil {
-		log.Printf("WARNING: ReplicationService not initialized, initializing now")
-		return InitReplicationService(log)
-	}
-	return replicationService
-}
-
 // parseStorageNodes parses storage nodes from environment
 func parseStorageNodes() []StorageNode {
 	bucketsEnv := config.GetEnvWithFallback("REPLICATION_BUCKETS", "")
 	if bucketsEnv == "" {
 		// Default to 3-way replication
 		return []StorageNode{
-			{ID: "node1", Path: "/storage/ssd1/securestor", Priority: 1},
-			{ID: "node2", Path: "/storage/ssd2/securestor", Priority: 2},
-			{ID: "node3", Path: "/storage/ssd3/securestor", Priority: 3},
+			{ID: "node1", Path: "/app/storage/node1", Priority: 1},
+			{ID: "node2", Path: "/app/storage/node2", Priority: 2},
+			{ID: "node3", Path: "/app/storage/node3", Priority: 3},
 		}
 	}
 
@@ -155,69 +127,26 @@ func parseStorageNodes() []StorageNode {
 // loadNodesFromDB loads replication nodes from database
 func (rs *ReplicationService) loadNodesFromDB() {
 	if rs.db == nil {
-		rs.logger.Printf("WARNING: No database connection, using default local nodes")
+		slog.Warn("no database connection, using default local replication nodes", "component", "replication")
 		rs.storageNodes = parseStorageNodes()
 		return
 	}
 
-	query := `
-		SELECT 
-			id, node_name, node_path, priority, node_type,
-			s3_endpoint, s3_region, s3_bucket, s3_access_key, s3_secret_key,
-			s3_use_ssl, s3_path_prefix
-		FROM replication_nodes
-		WHERE tenant_id = $1 AND is_active = true
-		ORDER BY priority ASC
-	`
-
-	rows, err := rs.db.Query(query, rs.tenantID)
+	nodes, err := queryNodes(context.Background(), rs.db, rs.tenantID, true)
 	if err != nil {
-		rs.logger.Printf("ERROR: Failed to load nodes from DB: %v", err)
+		slog.Error("replication nodes load failed", "component", "replication", "error", err)
 		rs.storageNodes = parseStorageNodes()
 		return
-	}
-	defer rows.Close()
-
-	nodes := []StorageNode{}
-	for rows.Next() {
-		var node StorageNode
-		var nodeType, s3Endpoint, s3Region, s3Bucket, s3AccessKey, s3SecretKey, s3PathPrefix sql.NullString
-		var s3UseSSL sql.NullBool
-
-		err := rows.Scan(
-			&node.ID, &node.NodeName, &node.Path, &node.Priority, &nodeType,
-			&s3Endpoint, &s3Region, &s3Bucket, &s3AccessKey, &s3SecretKey,
-			&s3UseSSL, &s3PathPrefix,
-		)
-		if err != nil {
-			rs.logger.Printf("ERROR: Failed to scan node: %v", err)
-			continue
-		}
-
-		node.NodeType = nodeType.String
-		if node.NodeType == "" {
-			node.NodeType = "local"
-		}
-
-		node.S3Endpoint = s3Endpoint.String
-		node.S3Region = s3Region.String
-		node.S3Bucket = s3Bucket.String
-		node.S3AccessKey = s3AccessKey.String
-		node.S3SecretKey = s3SecretKey.String
-		node.S3UseSSL = s3UseSSL.Bool
-		node.S3PathPrefix = s3PathPrefix.String
-
-		nodes = append(nodes, node)
 	}
 
 	if len(nodes) == 0 {
-		rs.logger.Printf("WARNING: No nodes found in DB, using default local nodes")
+		slog.Warn("no replication nodes in database, using default local nodes", "component", "replication")
 		rs.storageNodes = parseStorageNodes()
 		return
 	}
 
 	rs.storageNodes = nodes
-	rs.logger.Printf("Loaded %d replication nodes from database", len(nodes))
+	slog.Info("replication nodes loaded", "component", "replication", "node_count", len(nodes))
 
 	// Initialize health status
 	for _, node := range nodes {
@@ -229,10 +158,93 @@ func (rs *ReplicationService) loadNodesFromDB() {
 	}
 }
 
-// ReplicateFile performs 3-way synchronous replication
+// queryNodes returns a tenant's storage nodes, best priority first.
+func queryNodes(ctx context.Context, db *sql.DB, tenantID string, activeOnly bool) ([]StorageNode, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT id, node_name, node_path, priority, COALESCE(NULLIF(node_type, ''), 'local'),
+		       COALESCE(s3_endpoint, ''), COALESCE(s3_region, ''), COALESCE(s3_bucket, ''),
+		       COALESCE(s3_access_key, ''), COALESCE(s3_secret_key, ''),
+		       COALESCE(s3_use_ssl, false), COALESCE(s3_path_prefix, ''), COALESCE(marked_path, '')
+		FROM replication_nodes
+		WHERE tenant_id = $1 AND (is_active OR NOT $2)
+		ORDER BY priority ASC`, tenantID, activeOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var nodes []StorageNode
+	for rows.Next() {
+		var n StorageNode
+		if err := rows.Scan(&n.ID, &n.NodeName, &n.Path, &n.Priority, &n.NodeType,
+			&n.S3Endpoint, &n.S3Region, &n.S3Bucket, &n.S3AccessKey, &n.S3SecretKey,
+			&n.S3UseSSL, &n.S3PathPrefix, &n.MarkedPath); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes, rows.Err()
+}
+
+// registerNodeSQL adds a local storage node unless the tenant already has one
+// of that name. It names only columns of replication_nodes (base table plus
+// migration 017); the former query also set "status" and "description",
+// which the table never had, so every registration failed.
+const registerNodeSQL = `
+	INSERT INTO replication_nodes (
+		tenant_id, node_name, node_path, priority, node_type,
+		is_active, is_healthy, health_status, created_at, updated_at
+	) VALUES ($1, $2, $3, $4, 'local', true, true, 'unknown', NOW(), NOW())
+	ON CONFLICT (tenant_id, node_name) DO NOTHING`
+
+// autoRegisterNodesFromEnv automatically registers storage nodes from REPLICATION_BUCKETS if they don't exist
+func (rs *ReplicationService) autoRegisterNodesFromEnv() error {
+	if rs.db == nil {
+		return fmt.Errorf("database connection required for auto-registration")
+	}
+
+	// Parse nodes from environment
+	envNodes := parseStorageNodes()
+	if len(envNodes) == 0 {
+		return nil
+	}
+
+	slog.Info("auto-registering storage nodes from REPLICATION_BUCKETS", "component", "replication", "node_count", len(envNodes))
+
+	for _, envNode := range envNodes {
+		// Idempotent: nodes already registered (by an earlier upload, another
+		// replica or an administrator) are left as they are.
+		res, err := rs.db.Exec(registerNodeSQL, rs.tenantID, envNode.ID, envNode.Path, envNode.Priority)
+		if err != nil {
+			slog.Error("replication node registration failed", "component", "replication", "node_id", envNode.ID, "error", err)
+			continue
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			slog.Info("replication node auto-registered", "component", "replication",
+				"node_id", envNode.ID, "path", envNode.Path, "priority", envNode.Priority)
+		}
+	}
+
+	return nil
+}
+
+// ReplicateFile performs 3-way synchronous replication of an in-memory file.
 func (rs *ReplicationService) ReplicateFile(ctx context.Context, bucketName, filename string, fileBytes []byte) (*ReplicationResult, error) {
-	// Reload nodes from DB if DB is available
+	return rs.ReplicateStream(ctx, bucketName, filename, func() (io.ReadSeekCloser, error) {
+		return nopSeekCloser{bytes.NewReader(fileBytes)}, nil
+	})
+}
+
+type nopSeekCloser struct{ io.ReadSeeker }
+
+func (nopSeekCloser) Close() error { return nil }
+
+// ReplicateStream replicates a file to every storage node without holding it
+// in memory: open is called once per node (and once for the checksum) and
+// must return a fresh reader positioned at the start each time.
+func (rs *ReplicationService) ReplicateStream(ctx context.Context, bucketName, filename string, open func() (io.ReadSeekCloser, error)) (*ReplicationResult, error) {
+	// Auto-register nodes from environment if DB is available
 	if rs.db != nil {
+		rs.autoRegisterNodesFromEnv()
 		rs.loadNodesFromDB()
 	}
 	start := time.Now()
@@ -242,100 +254,98 @@ func (rs *ReplicationService) ReplicateFile(ctx context.Context, bucketName, fil
 		RequiredReplicas: 2, // Need at least 2/3 replicas
 	}
 
-	// Calculate checksum
-	hash := md5.Sum(fileBytes)
-	result.Checksum = fmt.Sprintf("%x", hash)
+	src, err := open()
+	if err != nil {
+		return result, fmt.Errorf("open source: %w", err)
+	}
+	hash := md5.New()
+	_, err = io.Copy(hash, src)
+	src.Close()
+	if err != nil {
+		return result, fmt.Errorf("read source: %w", err)
+	}
+	result.Checksum = fmt.Sprintf("%x", hash.Sum(nil))
 
-	// Replicate to all healthy nodes in parallel
-	replicaChan := make(chan string, len(rs.storageNodes))
-	var wg sync.WaitGroup
-
+	var (
+		wg sync.WaitGroup
+		mu sync.Mutex
+	)
 	for _, node := range rs.storageNodes {
 		wg.Add(1)
 		go func(n StorageNode) {
 			defer wg.Done()
-
-			if err := rs.replicateToNode(ctx, n, bucketName, filename, fileBytes); err != nil {
+			err := func() error {
+				r, err := open()
+				if err != nil {
+					return err
+				}
+				defer r.Close()
+				return rs.replicateToNode(ctx, n, bucketName, filename, r)
+			}()
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				slog.WarnContext(ctx, "replication to node failed", "component", "replication", "node_id", n.ID, "error", err)
 				result.FailedNodes = append(result.FailedNodes, n.ID)
-				replicaChan <- ""
 				rs.recordNodeFailure(n.ID)
-				rs.logger.Printf("ERROR: Failed to replicate to %s: %v", n.ID, err)
 			} else {
 				result.ReplicatedNodes = append(result.ReplicatedNodes, n.ID)
-				replicaChan <- n.ID
+				result.ActualReplicas++
 				rs.recordNodeSuccess(n.ID)
 			}
 		}(node)
 	}
-
 	wg.Wait()
-	close(replicaChan)
 
-	// Count successful replications
-	successCount := 0
-	for range replicaChan {
-		successCount++
-	}
-	result.ActualReplicas = successCount
-
-	// Check if we have minimum required replicas
 	if result.ActualReplicas < result.RequiredReplicas {
 		result.Success = false
 		return result, fmt.Errorf("insufficient replicas: got %d, need %d", result.ActualReplicas, result.RequiredReplicas)
 	}
-
 	result.Success = true
 	result.ReplicationTime = time.Since(start)
-
-	rs.logger.Printf("Replication successful: file=%s, replicas=%d, time=%v", filename, result.ActualReplicas, result.ReplicationTime)
 	return result, nil
 }
 
-// replicateToNode replicates file to a specific node
-func (rs *ReplicationService) replicateToNode(ctx context.Context, node StorageNode, bucketName, filename string, fileBytes []byte) error {
-	// Check context
+func (rs *ReplicationService) replicateToNode(ctx context.Context, node StorageNode, bucketName, filename string, r io.ReadSeeker) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
 	}
 
-	// Route to appropriate replication method based on node type
 	switch node.NodeType {
 	case "s3", "minio":
-		return rs.replicateToS3(ctx, node, bucketName, filename, fileBytes)
+		return rs.replicateToS3(ctx, node, bucketName, filename, r)
 	case "local", "":
-		return rs.replicateToLocal(ctx, node, bucketName, filename, fileBytes)
+		if err := rs.replicateToLocal(ctx, node, bucketName, filename, r); err != nil {
+			return err
+		}
+		return node.mark(ctx, rs.db)
 	default:
 		return fmt.Errorf("unsupported node type: %s", node.NodeType)
 	}
 }
 
-// replicateToLocal replicates file to local filesystem
-func (rs *ReplicationService) replicateToLocal(ctx context.Context, node StorageNode, bucketName, filename string, fileBytes []byte) error {
-	// Create directory structure
+func (rs *ReplicationService) replicateToLocal(_ context.Context, node StorageNode, bucketName, filename string, r io.Reader) error {
 	replicaPath := filepath.Join(node.Path, bucketName)
 	if err := os.MkdirAll(replicaPath, 0700); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
 
-	// Write file atomically (write to temp, then rename)
 	fullPath := filepath.Join(replicaPath, filename)
 	tempPath := fullPath + ".tmp"
 
-	// Write to temporary file
 	file, err := os.Create(tempPath)
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
 
-	if _, err := file.Write(fileBytes); err != nil {
+	if _, err := io.Copy(file, r); err != nil {
 		file.Close()
 		os.Remove(tempPath)
 		return fmt.Errorf("failed to write file: %w", err)
 	}
 
-	// Sync to disk for durability
 	if err := file.Sync(); err != nil {
 		file.Close()
 		os.Remove(tempPath)
@@ -344,7 +354,6 @@ func (rs *ReplicationService) replicateToLocal(ctx context.Context, node Storage
 
 	file.Close()
 
-	// Atomic rename
 	if err := os.Rename(tempPath, fullPath); err != nil {
 		os.Remove(tempPath)
 		return fmt.Errorf("failed to rename file: %w", err)
@@ -353,9 +362,7 @@ func (rs *ReplicationService) replicateToLocal(ctx context.Context, node Storage
 	return nil
 }
 
-// replicateToS3 replicates file to S3-compatible storage (S3, MinIO, etc.)
-func (rs *ReplicationService) replicateToS3(ctx context.Context, node StorageNode, bucketName, filename string, fileBytes []byte) error {
-	// Create S3 client
+func (rs *ReplicationService) replicateToS3(ctx context.Context, node StorageNode, bucketName, filename string, r io.ReadSeeker) error {
 	client, err := rs.createS3Client(ctx, node)
 	if err != nil {
 		return fmt.Errorf("failed to create S3 client: %w", err)
@@ -369,18 +376,68 @@ func (rs *ReplicationService) replicateToS3(ctx context.Context, node StorageNod
 		key = filepath.Join(bucketName, filename)
 	}
 
-	// Upload to S3
-	_, err = client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(node.S3Bucket),
-		Key:    aws.String(key),
-		Body:   bytes.NewReader(fileBytes),
-	})
+	size, err := r.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if ra, ok := r.(io.ReaderAt); ok && size > multipartThreshold {
+		err = putMultipart(ctx, client, node.S3Bucket, key, ra, size)
+	} else {
+		// A seekable body is streamed, not buffered (single PUT: up to 5 GiB)
+		_, err = client.PutObject(ctx, &s3.PutObjectInput{
+			Bucket:        aws.String(node.S3Bucket),
+			Key:           aws.String(key),
+			Body:          r,
+			ContentLength: aws.Int64(size),
+		})
+	}
 
 	if err != nil {
 		return fmt.Errorf("failed to upload to S3: %w", err)
 	}
 
-	rs.logger.Printf("Successfully replicated to S3: bucket=%s, key=%s, size=%d", node.S3Bucket, key, len(fileBytes))
+	slog.DebugContext(ctx, "replicated to s3", "component", "replication", "bucket", node.S3Bucket, "key", key, "bytes", size)
+	return nil
+}
+
+// Objects above multipartThreshold go up in parts of multipartPartSize, each
+// read straight from the source: S3 caps a single PUT at 5 GiB.
+const (
+	multipartThreshold = 256 << 20
+	multipartPartSize  = 128 << 20
+)
+
+func putMultipart(ctx context.Context, client *s3.Client, bucket, key string, src io.ReaderAt, size int64) error {
+	up, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	if err != nil {
+		return err
+	}
+	abort := func() {
+		client.AbortMultipartUpload(context.Background(), &s3.AbortMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key), UploadId: up.UploadId})
+	}
+	var parts []s3types.CompletedPart
+	for off, num := int64(0), int32(1); off < size; off, num = off+multipartPartSize, num+1 {
+		n := min(int64(multipartPartSize), size-off)
+		out, err := client.UploadPart(ctx, &s3.UploadPartInput{
+			Bucket: aws.String(bucket), Key: aws.String(key), UploadId: up.UploadId,
+			PartNumber: aws.Int32(num), Body: io.NewSectionReader(src, off, n), ContentLength: aws.Int64(n),
+		})
+		if err != nil {
+			abort()
+			return fmt.Errorf("upload part %d: %w", num, err)
+		}
+		parts = append(parts, s3types.CompletedPart{ETag: out.ETag, PartNumber: aws.Int32(num)})
+	}
+	if _, err := client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		Bucket: aws.String(bucket), Key: aws.String(key), UploadId: up.UploadId,
+		MultipartUpload: &s3types.CompletedMultipartUpload{Parts: parts},
+	}); err != nil {
+		abort()
+		return err
+	}
 	return nil
 }
 
@@ -427,7 +484,9 @@ func (rs *ReplicationService) createS3Client(ctx context.Context, node StorageNo
 
 	// Create S3 client with path-style addressing for MinIO compatibility
 	client := s3.NewFromConfig(cfg, func(o *s3.Options) {
-		o.UsePathStyle = true // Required for MinIO
+		o.UsePathStyle = true                                                     // Required for MinIO
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired // many other stores refuse the SDK's extra checksums
+		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
 
 	return client, nil
@@ -458,7 +517,7 @@ func (rs *ReplicationService) ReadFile(ctx context.Context, bucketName, filename
 			return data, nil
 		}
 
-		rs.logger.Printf("DEBUG: Failed to read from %s: %v", node.ID, err)
+		slog.DebugContext(ctx, "replica read failed, trying next node", "component", "replication", "node_id", node.ID, "error", err)
 	}
 
 	return nil, fmt.Errorf("could not read file from any node")
@@ -512,12 +571,16 @@ func (rs *ReplicationService) VerifyReplication(bucketName, filename string) (*R
 	return result, nil
 }
 
-// startHealthChecker periodically checks node health
-func (rs *ReplicationService) startHealthChecker() {
+// RunHealthChecks checks every node every 30 seconds until ctx ends.
+func (rs *ReplicationService) RunHealthChecks(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
-
-	for range ticker.C {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 		for _, node := range rs.storageNodes {
 			go rs.checkNodeHealth(node)
 		}
@@ -588,14 +651,4 @@ func (rs *ReplicationService) GetHealthStatus() map[string]NodeHealth {
 	}
 
 	return status
-}
-
-// Deprecated: Use GetInstance().ReplicateFile instead
-func ReplicateFile(bucketName, filename string, fileBytes []byte) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	if replicationService != nil {
-		replicationService.ReplicateFile(ctx, bucketName, filename, fileBytes)
-	}
 }

@@ -4,22 +4,26 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/securestor/securestor/internal/artifactdata"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/mux"
+	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 
+	"github.com/securestor/securestor/internal/downloadgate"
 	"github.com/securestor/securestor/internal/handlers"
-	securelogger "github.com/securestor/securestor/internal/logger"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/replicate"
 	"github.com/securestor/securestor/internal/repository"
@@ -35,6 +39,53 @@ type HelmHandler struct {
 	repositoryService *service.RepositoryService
 	artifactRepo      *repository.ArtifactRepository
 	replicationMixin  *handlers.ReplicationMixin
+
+	// downloadGate, if set, can veto a chart download (vulnerability policy).
+	downloadGate func(ctx context.Context, artifact *models.Artifact) error
+
+	// store, if set, keeps new charts in the encrypted, erasure-coded blob store like every
+	// other artifact; charts stored earlier as plain files under storagePath stay readable.
+	store *artifactdata.Store
+	// onStored, if set, is called with each newly recorded chart (the automatic scan).
+	onStored func(*models.Artifact)
+}
+
+// SetContentStore makes chart uploads go to the blob store (with the tenant's envelope
+// encryption) and calls onStored for each new chart, which starts its security scan.
+func (h *HelmHandler) SetContentStore(store *artifactdata.Store, onStored func(*models.Artifact)) {
+	h.store, h.onStored = store, onStored
+}
+
+// blobStored reports whether a chart's content is in the blob store rather than a plain file.
+func blobStored(a *models.Artifact) bool {
+	id, _ := a.Metadata["storage_id"].(string)
+	return id != ""
+}
+
+// SetDownloadGate registers a policy check that runs before a chart is served.
+func (h *HelmHandler) SetDownloadGate(gate func(ctx context.Context, artifact *models.Artifact) error) {
+	h.downloadGate = gate
+}
+
+// findChartArtifact returns the artifact record for a chart file, or nil.
+func (h *HelmHandler) findChartArtifact(repoID uuid.UUID, filename string) (*models.Artifact, error) {
+	const page = 200
+	for offset := 0; ; offset += page {
+		artifacts, _, err := h.artifactRepo.List(&models.ArtifactFilter{
+			RepositoryID: &repoID, Types: []string{"helm"}, Limit: page, Offset: offset,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := range artifacts {
+			if name, _ := artifacts[i].Metadata["filename"].(string); name == filename {
+				return &artifacts[i], nil
+			}
+		}
+		if len(artifacts) < page {
+			return nil, nil
+		}
+	}
 }
 
 // HelmChartMetadata represents the Chart.yaml structure
@@ -73,27 +124,27 @@ type HelmMaintainer struct {
 
 // HelmIndexEntry represents an entry in index.yaml
 type HelmIndexEntry struct {
-	Name        string            `json:"name"`
-	Version     string            `json:"version"`
-	AppVersion  string            `json:"appVersion,omitempty"`
-	Description string            `json:"description,omitempty"`
-	Keywords    []string          `json:"keywords,omitempty"`
-	Home        string            `json:"home,omitempty"`
-	Sources     []string          `json:"sources,omitempty"`
-	Maintainers []HelmMaintainer  `json:"maintainers,omitempty"`
-	Icon        string            `json:"icon,omitempty"`
-	APIVersion  string            `json:"apiVersion"`
-	URLs        []string          `json:"urls"`
-	Created     time.Time         `json:"created"`
-	Digest      string            `json:"digest"`
-	Annotations map[string]string `json:"annotations,omitempty"`
+	Name        string            `yaml:"name" json:"name"`
+	Version     string            `yaml:"version" json:"version"`
+	AppVersion  string            `yaml:"appVersion,omitempty" json:"appVersion,omitempty"`
+	Description string            `yaml:"description,omitempty" json:"description,omitempty"`
+	Keywords    []string          `yaml:"keywords,omitempty" json:"keywords,omitempty"`
+	Home        string            `yaml:"home,omitempty" json:"home,omitempty"`
+	Sources     []string          `yaml:"sources,omitempty" json:"sources,omitempty"`
+	Maintainers []HelmMaintainer  `yaml:"maintainers,omitempty" json:"maintainers,omitempty"`
+	Icon        string            `yaml:"icon,omitempty" json:"icon,omitempty"`
+	APIVersion  string            `yaml:"apiVersion" json:"apiVersion"`
+	URLs        []string          `yaml:"urls" json:"urls"`
+	Created     time.Time         `yaml:"created" json:"created"`
+	Digest      string            `yaml:"digest" json:"digest"`
+	Annotations map[string]string `yaml:"annotations,omitempty" json:"annotations,omitempty"`
 }
 
 // HelmIndex represents the index.yaml file
 type HelmIndex struct {
-	APIVersion string                      `json:"apiVersion"`
-	Generated  time.Time                   `json:"generated"`
-	Entries    map[string][]HelmIndexEntry `json:"entries"`
+	APIVersion string                      `yaml:"apiVersion" json:"apiVersion"`
+	Generated  time.Time                   `yaml:"generated" json:"generated"`
+	Entries    map[string][]HelmIndexEntry `yaml:"entries" json:"entries"`
 }
 
 // NewHelmHandler creates a new Helm handler with replication support
@@ -128,68 +179,97 @@ func (h *HelmHandler) RegisterRoutes(r *gin.RouterGroup) {
 	r.DELETE("/api/charts/:name/:version", h.ginHandleDeleteChart)
 }
 
-// ginHandleGetIndex returns the index.yaml file listing all available charts (Gin version)
+// maxHelmChartBytes caps one chart upload; charts are small packages.
+const maxHelmChartBytes = 64 << 20
+
+// helmNamePattern limits chart names and versions to characters that can
+// never form a path: they become the stored file name.
+var helmNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
+
+func validHelmPart(s string) bool {
+	return helmNamePattern.MatchString(s) && !strings.Contains(s, "..")
+}
+
+// helmTenant returns the caller's tenant.
+func helmTenant(c *gin.Context) (uuid.UUID, bool) {
+	v, _ := c.Get("tenant_id")
+	tenantID, ok := v.(uuid.UUID)
+	if !ok || tenantID == uuid.Nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No tenant context found"})
+		return uuid.Nil, false
+	}
+	return tenantID, true
+}
+
+// tenantHelmRepo finds a Helm repository of the caller's tenant by name; with
+// no name ("default") it takes the tenant's first Helm repository. It never
+// looks at other tenants' repositories.
+func (h *HelmHandler) tenantHelmRepo(c *gin.Context, tenantID uuid.UUID, repoName string) (*models.Repository, bool) {
+	repos, err := h.repositoryService.ListByTenant(tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list repositories"})
+		return nil, false
+	}
+	for i := range repos {
+		if repos[i].Type == "helm" && repos[i].TenantID == tenantID && (repos[i].Name == repoName || repoName == "default") {
+			return &repos[i], true
+		}
+	}
+	c.JSON(http.StatusNotFound, gin.H{"error": "Helm repository not found"})
+	return nil, false
+}
+
+// chartPath is where a chart file of a repository is stored.
+func (h *HelmHandler) chartPath(repoID uuid.UUID, filename string) string {
+	return filepath.Join(h.storagePath, repoID.String(), filename)
+}
+
+// ginHandleGetIndex returns the index.yaml of one of the caller's Helm repositories.
 func (h *HelmHandler) ginHandleGetIndex(c *gin.Context) {
+	tenantID, ok := helmTenant(c)
+	if !ok {
+		return
+	}
 	repoName := c.Param("repo")
 	if repoName == "" {
 		repoName = "default"
 	}
-
-	// Get all Helm repositories
-	repos, err := h.repositoryService.List()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list repositories"})
+	targetRepo, ok := h.tenantHelmRepo(c, tenantID, repoName)
+	if !ok {
 		return
 	}
 
-	// Find the requested repository or use first Helm repo
-	var targetRepo *models.Repository
-	for _, repo := range repos {
-		if repo.Type == "helm" && (repo.Name == repoName || repoName == "default") {
-			targetRepo = &repo
-			break
-		}
-	}
-
-	if targetRepo == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Helm repository not found"})
-		return
-	}
-
-	// Get all artifacts from this repository
-	// Build index entries
 	index := &HelmIndex{
 		APIVersion: "v1",
 		Entries:    make(map[string][]HelmIndexEntry),
 		Generated:  time.Now(),
 	}
 
-	// Query artifacts for this repository
-	filter := &models.ArtifactFilter{
-		RepositoryID: &targetRepo.ID,
-	}
-	artifacts, _, err := h.artifactRepo.List(filter)
+	artifacts, _, err := h.artifactRepo.ListByTenant(tenantID, &models.ArtifactFilter{
+		RepositoryID: &targetRepo.ID, Types: []string{"helm"}, Limit: 10000,
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to query artifacts"})
 		return
 	}
 
-	// Build index entries from artifacts
 	for _, artifact := range artifacts {
-		if artifact.Type != "helm" {
+		if artifact.Type != "helm" || artifact.RepositoryID != targetRepo.ID {
 			continue
 		}
-
-		// Extract metadata
-		chartName := artifact.Name
-		entry := HelmIndexEntry{
-			Name:    chartName,
-			Version: artifact.Version,
-			Created: artifact.CreatedAt,
-			Digest:  artifact.Checksum,
+		filename, _ := artifact.Metadata["filename"].(string)
+		if filename == "" {
+			filename = fmt.Sprintf("%s-%s.tgz", artifact.Name, artifact.Version)
 		}
-
-		// Extract additional metadata from artifact.Metadata if available
+		entry := HelmIndexEntry{
+			Name:       artifact.Name,
+			Version:    artifact.Version,
+			APIVersion: "v2",
+			Created:    artifact.CreatedAt,
+			Digest:     strings.TrimPrefix(artifact.Checksum, "sha256:"), // helm expects bare hex
+			// Relative to the index URL, as helm resolves it
+			URLs: []string{"charts/" + filename},
+		}
 		if artifact.Metadata != nil {
 			if desc, ok := artifact.Metadata["description"].(string); ok {
 				entry.Description = desc
@@ -197,105 +277,127 @@ func (h *HelmHandler) ginHandleGetIndex(c *gin.Context) {
 			if appVer, ok := artifact.Metadata["appVersion"].(string); ok {
 				entry.AppVersion = appVer
 			}
+			if apiVer, ok := artifact.Metadata["apiVersion"].(string); ok && apiVer != "" {
+				entry.APIVersion = apiVer
+			}
 		}
-
-		// Add to index
-		if index.Entries[chartName] == nil {
-			index.Entries[chartName] = make([]HelmIndexEntry, 0)
-		}
-		index.Entries[chartName] = append(index.Entries[chartName], entry)
+		index.Entries[artifact.Name] = append(index.Entries[artifact.Name], entry)
 	}
 
-	// Marshal to YAML
 	yamlData, err := yaml.Marshal(index)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate index"})
 		return
 	}
-
+	c.Header("Cache-Control", "no-store")
 	c.Data(http.StatusOK, "application/x-yaml", yamlData)
 }
 
-// ginHandleUploadChart handles Helm chart upload (Gin version)
+// ginHandleUploadChart stores a chart in one of the caller's Helm repositories.
 func (h *HelmHandler) ginHandleUploadChart(c *gin.Context) {
+	tenantID, ok := helmTenant(c)
+	if !ok {
+		return
+	}
 	repoName := c.Param("repo")
 	if repoName == "" {
 		repoName = "default"
 	}
 
-	// Parse multipart form
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxHelmChartBytes+1<<20)
 	file, header, err := c.Request.FormFile("chart")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Failed to get chart file: %v", err)})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "A chart file (form field \"chart\") of at most 64 MiB is required"})
 		return
 	}
 	defer file.Close()
 
-	// Validate file extension
 	if !strings.HasSuffix(header.Filename, ".tgz") && !strings.HasSuffix(header.Filename, ".tar.gz") {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Chart file must be a .tgz or .tar.gz archive"})
 		return
 	}
 
-	// Read file content
-	chartData, err := io.ReadAll(file)
+	chartData, err := io.ReadAll(io.LimitReader(file, maxHelmChartBytes+1))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read chart data"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read chart data"})
+		return
+	}
+	if len(chartData) > maxHelmChartBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Chart is larger than 64 MiB"})
 		return
 	}
 
-	// Extract chart metadata
 	metadata, err := h.extractChartMetadata(chartData)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Failed to extract chart metadata: %v", err)})
 		return
 	}
-
-	// Get or create Helm repository
-	repos, err := h.repositoryService.List()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list repositories"})
+	// Name and version come from inside the archive and become the file name
+	if !validHelmPart(metadata.Name) || !validHelmPart(metadata.Version) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Chart name and version may only contain letters, digits, '.', '_', '+' and '-', and at most 128 characters each"})
 		return
 	}
 
-	var targetRepo *models.Repository
-	for _, repo := range repos {
-		if repo.Type == "helm" && repo.Name == repoName {
-			targetRepo = &repo
-			break
+	targetRepo, ok := h.tenantHelmRepo(c, tenantID, repoName)
+	if !ok {
+		return
+	}
+
+	hash := sha256.Sum256(chartData)
+	checksum := fmt.Sprintf("%x", hash)
+	filename := fmt.Sprintf("%s-%s.tgz", metadata.Name, metadata.Version)
+
+	existing, err := h.findChartArtifact(targetRepo.ID, filename)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to check for an existing chart"})
+		return
+	}
+	if existing != nil {
+		// A published chart version is immutable: overwriting it would change what a
+		// recorded scan and any promotion or download decision referred to.
+		c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("Chart %s version %s already exists", metadata.Name, metadata.Version)})
+		return
+	}
+
+	ctx := c.Request.Context()
+	var stored *artifactdata.Stored
+	if h.store != nil {
+		var createdBy uuid.UUID
+		if v, ok := c.Get("user_id"); ok {
+			if id, ok := v.(uuid.UUID); ok {
+				createdBy = id
+			}
+		}
+		storageID := fmt.Sprintf("helm-%s-%s-%s", metadata.Name, metadata.Version, uuid.NewString()[:8])
+		stored, err = h.store.Write(ctx, tenantID, targetRepo.ID, storageID, bytes.NewReader(chartData), createdBy)
+		if err != nil {
+			slog.ErrorContext(ctx, "chart not stored", "component", "helm", "repository_id", targetRepo.ID, "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to store chart"})
+			return
+		}
+	} else {
+		chartPath := h.chartPath(targetRepo.ID, filename)
+		if filepath.Dir(chartPath) != filepath.Join(h.storagePath, targetRepo.ID.String()) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid chart file name"})
+			return
+		}
+		if err := os.MkdirAll(filepath.Dir(chartPath), 0750); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create storage directory"})
+			return
+		}
+		if err := os.WriteFile(chartPath, chartData, 0600); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to write chart file"})
+			return
 		}
 	}
 
-	if targetRepo == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Helm repository not found"})
-		return
-	}
-
-	// Calculate checksum
-	hash := sha256.Sum256(chartData)
-	checksum := fmt.Sprintf("%x", hash)
-
-	// Generate filename
-	filename := fmt.Sprintf("%s-%s.tgz", metadata.Name, metadata.Version)
-
-	// Save chart to storage
-	chartPath := filepath.Join(h.storagePath, targetRepo.ID.String(), filename)
-	if err := os.MkdirAll(filepath.Dir(chartPath), 0755); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create storage directory"})
-		return
-	}
-
-	if err := os.WriteFile(chartPath, chartData, 0644); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to write chart file"})
-		return
-	}
-
-	// Create artifact record
 	artifact := &models.Artifact{
 		Name:         metadata.Name,
 		Version:      metadata.Version,
 		Type:         "helm",
+		TenantID:     tenantID,
 		RepositoryID: targetRepo.ID,
+		UploadedBy:   uploaderID(c),
 		Size:         int64(len(chartData)),
 		Checksum:     checksum,
 		Metadata: map[string]interface{}{
@@ -308,18 +410,28 @@ func (h *HelmHandler) ginHandleUploadChart(c *gin.Context) {
 			"sources":     metadata.Sources,
 			"maintainers": metadata.Maintainers,
 			"deprecated":  metadata.Deprecated,
-			"file_path":   chartPath,
 			"filename":    filename,
+			// The scanners identify the content from the uploaded file name.
+			"original_filename": filename,
+			"file_extension":    ".tgz",
 		},
+	}
+	if stored != nil {
+		stored.Apply(artifact)
 	}
 
 	if err := h.artifactRepo.Create(artifact); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to create artifact: %v", err)})
+		if stored != nil {
+			_ = h.store.Delete(ctx, tenantID, targetRepo.ID, stored.StorageID)
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to record chart"})
 		return
 	}
 
-	// Trigger replication asynchronously
 	go h.replicateHelmChart(targetRepo.TenantID.String(), targetRepo.ID.String(), artifact.ID.String(), chartData)
+	if h.onStored != nil {
+		h.onStored(artifact)
+	}
 
 	c.JSON(http.StatusCreated, gin.H{
 		"message": "Chart uploaded successfully",
@@ -331,428 +443,142 @@ func (h *HelmHandler) ginHandleUploadChart(c *gin.Context) {
 	})
 }
 
-// ginHandleDownloadChart handles chart file downloads (Gin version)
+// ginHandleDownloadChart serves a chart of one of the caller's repositories.
 func (h *HelmHandler) ginHandleDownloadChart(c *gin.Context) {
+	tenantID, ok := helmTenant(c)
+	if !ok {
+		return
+	}
 	filename := c.Param("filename")
 	repoName := c.Param("repo")
-
 	if repoName == "" {
 		repoName = "default"
 	}
 
-	// Get repository
-	repos, err := h.repositoryService.List()
+	// Only plain chart file names: no "..", no directories.
+	if filename != filepath.Base(filename) || filename == "." || filename == ".." || !strings.HasSuffix(filename, ".tgz") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid chart file name"})
+		return
+	}
+
+	targetRepo, ok := h.tenantHelmRepo(c, tenantID, repoName)
+	if !ok {
+		return
+	}
+
+	// Serve only charts with a record: the record is what the download
+	// policy is checked against, so a file without one is never served.
+	artifact, err := h.findChartArtifact(targetRepo.ID, filename)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list repositories"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to evaluate download policy"})
 		return
 	}
-
-	var targetRepo *models.Repository
-	for _, repo := range repos {
-		if repo.Type == "helm" && repo.Name == repoName {
-			targetRepo = &repo
-			break
-		}
-	}
-
-	if targetRepo == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Repository not found"})
-		return
-	}
-
-	// Build file path
-	chartPath := filepath.Join(h.storagePath, targetRepo.ID.String(), filename)
-
-	// Check if file exists
-	if _, err := os.Stat(chartPath); os.IsNotExist(err) {
+	if artifact == nil || artifact.TenantID != tenantID {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Chart not found"})
 		return
 	}
 
-	// Serve file
+	chartPath := h.chartPath(targetRepo.ID, filename)
+	if !blobStored(artifact) {
+		if info, err := os.Stat(chartPath); err != nil || info.IsDir() {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Chart not found"})
+			return
+		}
+	}
+
+	if h.downloadGate != nil {
+		if err := h.downloadGate(c.Request.Context(), artifact); err != nil {
+			status := http.StatusInternalServerError
+			if downloadgate.IsBlocked(err) {
+				status = http.StatusForbidden
+				c.Header("X-SecureStor-Policy", "blocked")
+			}
+			c.JSON(status, gin.H{"error": err.Error(), "code": "policy_violation"})
+			return
+		}
+	}
+
 	c.Header("Content-Type", "application/gzip")
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
-	c.File(chartPath)
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	if !blobStored(artifact) {
+		c.File(chartPath)
+		return
+	}
+	if h.store == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Chart storage is not configured"})
+		return
+	}
+	content, err := h.store.Open(c.Request.Context(), artifact)
+	if err != nil {
+		if errors.Is(err, artifactdata.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Chart not found"})
+			return
+		}
+		slog.ErrorContext(c.Request.Context(), "chart content unavailable", "component", "helm", "artifact_id", artifact.ID, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read chart"})
+		return
+	}
+	defer content.Close()
+	http.ServeContent(c.Writer, c.Request, filename, artifact.UpdatedAt, content)
 }
 
-// ginHandleDeleteChart handles chart deletion (Gin version)
+// ginHandleDeleteChart deletes a chart version from the caller's tenant.
 func (h *HelmHandler) ginHandleDeleteChart(c *gin.Context) {
+	tenantID, ok := helmTenant(c)
+	if !ok {
+		return
+	}
 	chartName := c.Param("name")
 	version := c.Param("version")
+	if !validHelmPart(chartName) || !validHelmPart(version) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Chart not found"})
+		return
+	}
 
-	// Find the artifact
-	filter := &models.ArtifactFilter{}
-	artifacts, _, err := h.artifactRepo.List(filter)
+	artifacts, _, err := h.artifactRepo.ListByTenant(tenantID, &models.ArtifactFilter{Types: []string{"helm"}, Limit: 10000})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to query artifacts"})
 		return
 	}
 
-	var targetArtifact *models.Artifact
-	for _, artifact := range artifacts {
-		if artifact.Type == "helm" && artifact.Name == chartName && artifact.Version == version {
-			targetArtifact = &artifact
+	var target *models.Artifact
+	for i := range artifacts {
+		if artifacts[i].Type == "helm" && artifacts[i].TenantID == tenantID && artifacts[i].Name == chartName && artifacts[i].Version == version {
+			target = &artifacts[i]
 			break
 		}
 	}
-
-	if targetArtifact == nil {
+	if target == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Chart not found"})
 		return
 	}
 
-	// Get file path from metadata
-	var filePath string
-	if targetArtifact.Metadata != nil {
-		if fp, ok := targetArtifact.Metadata["file_path"].(string); ok {
-			filePath = fp
-		}
-	}
-
-	// Delete file if exists
-	if filePath != "" {
-		if err := os.Remove(filePath); err != nil && !os.IsNotExist(err) {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete chart file"})
+	// Delete the record first: it refuses while a legal hold covers the chart
+	if err := h.artifactRepo.Delete(target.ID); err != nil {
+		if errors.Is(err, repository.ErrUnderLegalHold) {
+			c.JSON(http.StatusConflict, gin.H{"error": "Chart is under an active legal hold"})
 			return
 		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete chart"})
+		return
 	}
 
-	// Delete artifact from database
-	if err := h.artifactRepo.Delete(targetArtifact.ID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete artifact"})
+	if blobStored(target) {
+		if h.store != nil {
+			if err := h.store.Delete(c.Request.Context(), tenantID, target.RepositoryID, artifactdata.StorageID(target)); err != nil {
+				slog.WarnContext(c.Request.Context(), "chart record deleted but content removal failed", "repository_id", target.RepositoryID, "chart", chartName, "version", version, "error", err)
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"message": "Chart deleted successfully"})
 		return
+	}
+	// The file path is derived, never taken from stored metadata
+	filename := fmt.Sprintf("%s-%s.tgz", chartName, version)
+	if err := os.Remove(h.chartPath(target.RepositoryID, filename)); err != nil && !os.IsNotExist(err) {
+		slog.WarnContext(c.Request.Context(), "chart record deleted but file removal failed", "repository_id", target.RepositoryID, "chart", chartName, "version", version, "error", err)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Chart deleted successfully"})
-}
-
-// Legacy mux.Router methods for backward compatibility
-// SetupHelmRoutes sets up Helm chart repository routes (mux version - deprecated)
-func (s *Server) SetupHelmRoutes(r *mux.Router) {
-	handler := NewHelmHandler(s.config.StoragePath, s.artifactService, s.repositoryService, s.artifactRepo, CreateReplicationMixin(securelogger.NewLogger("helm")))
-
-	// Helm chart repository routes
-	helmRouter := r.PathPrefix("/helm").Subrouter()
-
-	// Index file (required by Helm clients)
-	helmRouter.HandleFunc("/index.yaml", handler.handleGetIndex).Methods("GET")
-	helmRouter.HandleFunc("/{repo}/index.yaml", handler.handleGetIndex).Methods("GET")
-
-	// Chart upload
-	helmRouter.HandleFunc("/{repo}/api/charts", handler.handleUploadChart).Methods("POST")
-	helmRouter.HandleFunc("/api/charts", handler.handleUploadChart).Methods("POST")
-
-	// Chart download
-	helmRouter.HandleFunc("/charts/{filename}", handler.handleDownloadChart).Methods("GET")
-	helmRouter.HandleFunc("/{repo}/charts/{filename}", handler.handleDownloadChart).Methods("GET")
-
-	// Chart deletion
-	helmRouter.HandleFunc("/api/charts/{name}/{version}", handler.handleDeleteChart).Methods("DELETE")
-}
-
-// handleGetIndex returns the index.yaml file listing all available charts (mux version)
-func (h *HelmHandler) handleGetIndex(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	repoName := vars["repo"]
-	if repoName == "" {
-		repoName = "default"
-	}
-
-	// Get all Helm repositories
-	repos, err := h.repositoryService.List()
-	if err != nil {
-		http.Error(w, "Failed to list repositories", http.StatusInternalServerError)
-		return
-	}
-
-	// Find the requested repository or use first Helm repo
-	var targetRepo *models.Repository
-	for _, repo := range repos {
-		if repo.Type == "helm" && (repo.Name == repoName || repoName == "default") {
-			targetRepo = &repo
-			break
-		}
-	}
-
-	if targetRepo == nil {
-		http.Error(w, "Helm repository not found", http.StatusNotFound)
-		return
-	}
-
-	// Get all artifacts in this repository
-	filter := &models.ArtifactFilter{
-		RepositoryID: &targetRepo.ID,
-		Types:        []string{"helm"},
-		Limit:        1000,
-	}
-	artifacts, _, err := h.artifactService.List(filter)
-	if err != nil {
-		http.Error(w, "Failed to list charts", http.StatusInternalServerError)
-		return
-	}
-
-	// Build index
-	index := HelmIndex{
-		APIVersion: "v1",
-		Generated:  time.Now(),
-		Entries:    make(map[string][]HelmIndexEntry),
-	}
-
-	for _, artifact := range artifacts {
-		// Parse metadata from artifact
-		var chartMeta HelmChartMetadata
-		if metaBytes, err := json.Marshal(artifact.Metadata); err == nil {
-			json.Unmarshal(metaBytes, &chartMeta)
-		}
-
-		entry := HelmIndexEntry{
-			Name:        artifact.Name,
-			Version:     artifact.Version,
-			AppVersion:  chartMeta.AppVersion,
-			Description: chartMeta.Description,
-			Keywords:    chartMeta.Keywords,
-			Home:        chartMeta.Home,
-			Sources:     chartMeta.Sources,
-			Maintainers: chartMeta.Maintainers,
-			Icon:        chartMeta.Icon,
-			APIVersion:  chartMeta.APIVersion,
-			URLs:        []string{fmt.Sprintf("/helm/charts/%s-%s.tgz", artifact.Name, artifact.Version)},
-			Created:     artifact.UploadedAt,
-			Digest:      artifact.Checksum,
-			Annotations: chartMeta.Annotations,
-		}
-
-		index.Entries[artifact.Name] = append(index.Entries[artifact.Name], entry)
-	}
-
-	// Return as YAML
-	w.Header().Set("Content-Type", "application/x-yaml")
-	yamlData, err := yaml.Marshal(index)
-	if err != nil {
-		http.Error(w, "Failed to generate index", http.StatusInternalServerError)
-		return
-	}
-
-	w.Write(yamlData)
-}
-
-// handleUploadChart handles Helm chart upload
-func (h *HelmHandler) handleUploadChart(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	repoName := vars["repo"]
-	if repoName == "" {
-		repoName = "default"
-	}
-
-	// Parse multipart form
-	err := r.ParseMultipartForm(100 << 20) // 100MB max
-	if err != nil {
-		http.Error(w, "Failed to parse form", http.StatusBadRequest)
-		return
-	}
-
-	file, fileHeader, err := r.FormFile("chart")
-	if err != nil {
-		http.Error(w, "Chart file required", http.StatusBadRequest)
-		return
-	}
-	defer file.Close()
-
-	// Read chart data
-	chartData, err := io.ReadAll(file)
-	if err != nil {
-		http.Error(w, "Failed to read chart file", http.StatusInternalServerError)
-		return
-	}
-
-	// Extract Chart.yaml metadata
-	chartMeta, err := h.extractChartMetadata(chartData)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Invalid chart: %v", err), http.StatusBadRequest)
-		return
-	}
-
-	// Get repository
-	repos, err := h.repositoryService.List()
-	if err != nil {
-		http.Error(w, "Failed to list repositories", http.StatusInternalServerError)
-		return
-	}
-
-	var helmRepo *models.Repository
-	for _, repo := range repos {
-		if repo.Type == "helm" && (repo.Name == repoName || repoName == "default") {
-			helmRepo = &repo
-			break
-		}
-	}
-
-	if helmRepo == nil {
-		http.Error(w, "Helm repository not found", http.StatusNotFound)
-		return
-	}
-
-	// Calculate checksum
-	checksum := fmt.Sprintf("sha256:%x", sha256.Sum256(chartData))
-
-	// Create artifact record
-	artifact := &models.Artifact{
-		TenantID:     helmRepo.TenantID,
-		RepositoryID: helmRepo.ID,
-		Name:         chartMeta.Name,
-		Version:      chartMeta.Version,
-		Type:         "helm",
-		Size:         int64(len(chartData)),
-		Checksum:     checksum,
-		Metadata: map[string]interface{}{
-			"apiVersion":  chartMeta.APIVersion,
-			"appVersion":  chartMeta.AppVersion,
-			"description": chartMeta.Description,
-			"keywords":    chartMeta.Keywords,
-			"home":        chartMeta.Home,
-			"sources":     chartMeta.Sources,
-			"maintainers": chartMeta.Maintainers,
-			"icon":        chartMeta.Icon,
-			"filename":    fileHeader.Filename,
-		},
-	}
-
-	// Save artifact to database
-	err = h.artifactService.Create(artifact)
-	if err != nil {
-		http.Error(w, "Failed to save artifact", http.StatusInternalServerError)
-		return
-	}
-
-	// Save chart file to storage
-	chartPath := filepath.Join(h.storagePath, "helm", helmRepo.TenantID.String(), helmRepo.ID.String(),
-		fmt.Sprintf("%s-%s.tgz", chartMeta.Name, chartMeta.Version))
-
-	if err := os.MkdirAll(filepath.Dir(chartPath), 0755); err != nil {
-		http.Error(w, "Failed to create storage directory", http.StatusInternalServerError)
-		return
-	}
-
-	if err := os.WriteFile(chartPath, chartData, 0644); err != nil {
-		http.Error(w, "Failed to save chart file", http.StatusInternalServerError)
-		return
-	}
-
-	// Trigger replication
-	go h.replicateHelmChart(helmRepo.TenantID.String(), helmRepo.ID.String(),
-		fmt.Sprintf("%s-%s", chartMeta.Name, chartMeta.Version), chartData)
-
-	// Return success response
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"saved":   true,
-		"name":    chartMeta.Name,
-		"version": chartMeta.Version,
-		"id":      artifact.ID,
-	})
-}
-
-// handleDownloadChart handles chart download
-func (h *HelmHandler) handleDownloadChart(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	filename := vars["filename"]
-
-	if !strings.HasSuffix(filename, ".tgz") {
-		http.Error(w, "Invalid chart filename", http.StatusBadRequest)
-		return
-	}
-
-	// Extract name and version from filename (format: name-version.tgz)
-	parts := strings.TrimSuffix(filename, ".tgz")
-	lastDash := strings.LastIndex(parts, "-")
-	if lastDash == -1 {
-		http.Error(w, "Invalid chart filename format", http.StatusBadRequest)
-		return
-	}
-
-	name := parts[:lastDash]
-	version := parts[lastDash+1:]
-
-	// Find artifact
-	filter := &models.ArtifactFilter{
-		Types:  []string{"helm"},
-		Search: name,
-		Limit:  100,
-	}
-	artifacts, _, err := h.artifactService.List(filter)
-	if err != nil {
-		http.Error(w, "Failed to find chart", http.StatusInternalServerError)
-		return
-	}
-
-	var targetArtifact *models.Artifact
-	for _, artifact := range artifacts {
-		if artifact.Name == name && artifact.Version == version {
-			targetArtifact = &artifact
-			break
-		}
-	}
-
-	if targetArtifact == nil {
-		http.NotFound(w, r)
-		return
-	}
-
-	// Read chart file
-	chartPath := filepath.Join(h.storagePath, "helm", targetArtifact.TenantID.String(),
-		targetArtifact.RepositoryID.String(), filename)
-
-	chartData, err := os.ReadFile(chartPath)
-	if err != nil {
-		http.Error(w, "Chart file not found", http.StatusNotFound)
-		return
-	}
-
-	// Return chart
-	w.Header().Set("Content-Type", "application/x-gzip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
-	w.Write(chartData)
-}
-
-// handleDeleteChart handles chart deletion
-func (h *HelmHandler) handleDeleteChart(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	name := vars["name"]
-	version := vars["version"]
-
-	// Find and delete artifact
-	filter := &models.ArtifactFilter{
-		Types:  []string{"helm"},
-		Search: name,
-		Limit:  100,
-	}
-	artifacts, _, err := h.artifactService.List(filter)
-	if err != nil {
-		http.Error(w, "Failed to find chart", http.StatusInternalServerError)
-		return
-	}
-
-	var targetArtifact *models.Artifact
-	for _, artifact := range artifacts {
-		if artifact.Name == name && artifact.Version == version {
-			targetArtifact = &artifact
-			break
-		}
-	}
-
-	if targetArtifact == nil {
-		http.NotFound(w, r)
-		return
-	}
-
-	// Delete from database
-	err = h.artifactService.Delete(targetArtifact.ID)
-	if err != nil {
-		http.Error(w, "Failed to delete chart", http.StatusInternalServerError)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // extractChartMetadata extracts Chart.yaml from the chart tarball

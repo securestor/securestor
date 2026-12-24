@@ -1,6 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../hooks/useTranslation';
+import { getTenantApiUrl, getCurrentTenant, getTenantHeaders } from '../utils/tenant';
+import MFASignInStep from './mfa/MFASignInStep';
+
+// Same tenant mapping the password login uses
+const loginTenant = () => {
+  const current = getCurrentTenant();
+  return current === 'default' ? 'admin' : current;
+};
 
 const LoginForm = () => {
   const { login } = useAuth();
@@ -11,6 +19,26 @@ const LoginForm = () => {
   });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [ssoProviders, setSsoProviders] = useState([]);
+  // {mode: 'verify'|'enroll', token} once the password was accepted
+  const [mfaStep, setMfaStep] = useState(null);
+
+  // Enabled single sign-on providers for this tenant (public endpoint)
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${getTenantApiUrl()}/api/v1/auth/sso/providers?tenant=${encodeURIComponent(loginTenant())}`, {
+      headers: getTenantHeaders(),
+    })
+      .then((res) => (res.ok ? res.json() : { providers: [] }))
+      .then((data) => { if (!cancelled) setSsoProviders(data.providers || []); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const ssoLoginUrl = (providerId) => {
+    const params = new URLSearchParams({ tenant: loginTenant(), redirect_uri: window.location.origin + '/' });
+    return `${getTenantApiUrl()}/api/v1/auth/sso/login/${encodeURIComponent(providerId)}?${params}`;
+  };
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -27,7 +55,10 @@ const LoginForm = () => {
 
     const result = await login(formData.username, formData.password);
     
-    if (!result.success) {
+    if (result.mfaRequired || result.mfaEnrollmentRequired) {
+      setMfaStep({ mode: result.mfaRequired ? 'verify' : 'enroll', token: result.mfaToken });
+      setFormData((prev) => ({ ...prev, password: '' }));
+    } else if (!result.success) {
       setError(result.error);
     }
     
@@ -50,7 +81,16 @@ const LoginForm = () => {
             {t('login.subtitle')}
           </p>
         </div>
-        
+
+        {mfaStep ? (
+          <div className="mt-8">
+            <MFASignInStep
+              mode={mfaStep.mode}
+              mfaToken={mfaStep.token}
+              onRestart={(message) => { setMfaStep(null); setError(message || ''); }}
+            />
+          </div>
+        ) : (
         <form className="mt-8 space-y-6" onSubmit={handleSubmit} autoComplete="off">
           {error && (
             <div className="rounded-md bg-red-50 p-4">
@@ -65,7 +105,7 @@ const LoginForm = () => {
                     {t('errors.loginFailed')}
                   </h3>
                   <div className="mt-2 text-sm text-red-700">
-                    {error}
+                    {typeof error === 'string' ? error : (error?.message || String(error))}
                   </div>
                 </div>
               </div>
@@ -127,14 +167,31 @@ const LoginForm = () => {
               )}
               {isLoading ? t('common:status.loading') : t('login.signInButton')}
             </button>
-          </div>
-
-          <div className="text-center">
-            <p className="text-sm text-gray-600">
-              Demo credentials: <span className="font-mono font-semibold">admin / admin123</span>
+            <p className="mt-3 text-center text-sm">
+              <a href="/forgot-password" className="text-blue-600 hover:text-blue-700">Forgot your password?</a>
             </p>
           </div>
+
+          {ssoProviders.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 text-xs text-gray-500">
+                <span className="h-px flex-1 bg-gray-200" />
+                or
+                <span className="h-px flex-1 bg-gray-200" />
+              </div>
+              {ssoProviders.map((p) => (
+                <a
+                  key={p.provider_id}
+                  href={ssoLoginUrl(p.provider_id)}
+                  className="flex w-full justify-center rounded-lg border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                >
+                  Sign in with {p.provider_name}
+                </a>
+              ))}
+            </div>
+          )}
         </form>
+        )}
       </div>
     </div>
   );

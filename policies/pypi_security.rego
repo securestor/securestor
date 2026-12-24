@@ -24,19 +24,19 @@ allow_upload if {
 # Package name validation (PEP 508)
 valid_package_name if {
     # Package name must be valid according to PEP 508
-    regex.match(`^([A-Z0-9]|[A-Z0-9][A-Z0-9._-]*[A-Z0-9])$`, upper(input.package.name))
+    regex.match(`^([A-Z0-9]|[A-Z0-9][A-Z0-9._-]*[A-Z0-9])$`, upper(input["package"].name))
     
     # Name must not be reserved
     not reserved_package_name
     
     # Length constraints
-    count(input.package.name) <= 214
-    count(input.package.name) >= 1
+    count(input["package"].name) <= 214
+    count(input["package"].name) >= 1
 }
 
 # Reserved package names that should not be allowed
 reserved_package_name if {
-    lower(input.package.name) in {
+    lower(input["package"].name) in {
         "pip", "setuptools", "wheel", "python", "stdlib",
         "admin", "administrator", "root", "test", "tests",
         "www", "ftp", "mail", "email", "api", "app"
@@ -46,7 +46,7 @@ reserved_package_name if {
 # Version format validation (PEP 440)
 valid_version_format if {
     # Basic version pattern validation
-    regex.match(`^([1-9][0-9]*!)?(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*((a|b|rc)(0|[1-9][0-9]*))?(\.post(0|[1-9][0-9]*))?(\.dev(0|[1-9][0-9]*))?$`, input.package.version)
+    regex.match(`^([1-9][0-9]*!)?(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*((a|b|rc)(0|[1-9][0-9]*))?(\.post(0|[1-9][0-9]*))?(\.dev(0|[1-9][0-9]*))?$`, input["package"].version)
 }
 
 # Critical vulnerability check
@@ -60,14 +60,14 @@ no_critical_vulnerabilities if {
 # License approval check
 approved_license if {
     # Package must have a license
-    input.package.license
+    input["package"].license
     
     # License must be in approved list or meet criteria
     license_approved
 }
 
 license_approved if {
-    lower(input.package.license) in approved_licenses
+    lower(input["package"].license) in approved_licenses
 }
 
 license_approved if {
@@ -96,7 +96,7 @@ dependency_security_check if {
 dep_vulnerable(dep) if {
     # Check if dependency has known vulnerabilities
     vuln := input.scan_results.vulnerabilities[_]
-    vuln.package == dep.name
+    vuln["package"] == dep.name
     vuln.severity in ["high", "critical"]
 }
 
@@ -171,7 +171,7 @@ allow_delete if {
 
 deletion_time_window_valid if {
     # Allow deletion within 72 hours of upload
-    upload_time := time.parse_rfc3339_ns(input.package.upload_time)
+    upload_time := time.parse_rfc3339_ns(input["package"].upload_time)
     current_time := time.now_ns()
     time_diff := current_time - upload_time
     time_diff <= 259200000000000  # 72 hours in nanoseconds
@@ -179,7 +179,7 @@ deletion_time_window_valid if {
 
 delete_authorization_check if {
     # Package uploader can delete
-    input.user.id == input.package.uploaded_by
+    input.user.id == input["package"].uploaded_by
 }
 
 delete_authorization_check if {
@@ -189,13 +189,13 @@ delete_authorization_check if {
 
 no_active_dependencies if {
     # Check if other packages depend on this one
-    count(input.package.dependents) == 0
+    count(input["package"].dependents) == 0
 }
 
 # Content scanning requirements
 content_scan_required if {
     # Large packages must be scanned
-    input.package.file_size > 10485760  # 10MB
+    input["package"].file_size > 10485760  # 10MB
 }
 
 content_scan_required if {
@@ -205,7 +205,7 @@ content_scan_required if {
 
 has_executable_content if {
     # Check for executable file patterns
-    file := input.package.files[_]
+    file := input["package"].files[_]
     regex.match(`\.(exe|bat|sh|py|js)$`, lower(file.name))
 }
 
@@ -221,7 +221,7 @@ no_malware_detected if {
 malicious_content_found if {
     # Check for suspicious patterns
     pattern := suspicious_patterns[_]
-    contains(input.package.description, pattern)
+    contains(input["package"].description, pattern)
 }
 
 malicious_content_found if {
@@ -237,7 +237,7 @@ suspicious_patterns := [
 
 has_base64_encoded_content if {
     # Simple base64 detection in package content
-    regex.match(`[A-Za-z0-9+/]{20,}={0,2}`, input.package.content)
+    regex.match(`[A-Za-z0-9+/]{20,}={0,2}`, input["package"].content)
 }
 
 malware_scan_clean if {
@@ -252,21 +252,21 @@ version_increment_valid if {
 }
 
 version_already_exists if {
-    existing_version := input.package.existing_versions[_]
-    existing_version == input.package.version
+    existing_version := input["package"].existing_versions[_]
+    existing_version == input["package"].version
 }
 
 semantic_version_valid if {
     # Version should follow semantic versioning principles
     # This is a simplified check
-    parts := split(input.package.version, ".")
+    parts := split(input["package"].version, ".")
     count(parts) >= 2
     count(parts) <= 4
 }
 
 # File type restrictions
 allowed_file_types if {
-    file := input.package.files[_]
+    file := input["package"].files[_]
     file_extension := lower(substring(file.name, indexof(file.name, "."), -1))
     file_extension in {".whl", ".tar.gz", ".zip"}
 }
@@ -274,25 +274,25 @@ allowed_file_types if {
 # Size limitations
 within_size_limits if {
     # Individual file size limit (100MB)
-    file := input.package.files[_]
+    file := input["package"].files[_]
     file.size <= 104857600
     
     # Total package size limit (500MB)
     total_size <= 524288000
 }
 
-total_size := sum([file.size | file := input.package.files[_]])
+total_size := sum([file.size | file := input["package"].files[_]])
 
 # Metadata completeness
 complete_metadata if {
     # Required fields must be present
-    input.package.name
-    input.package.version
-    input.package.summary
-    input.package.author
+    input["package"].name
+    input["package"].version
+    input["package"].summary
+    input["package"].author
     
     # Description should be meaningful
-    count(input.package.description) > 20
+    count(input["package"].description) > 20
 }
 
 # Rate limiting

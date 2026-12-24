@@ -24,6 +24,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import DefaultPasswordWarning from '../../../components/DefaultPasswordWarning';
 import SetupChecklist from '../../../components/SetupChecklist';
 
+
 // Constants moved outside component for better performance
 const HEALTHY_STATUSES = ['active', 'healthy', 'online'];
 const SIZE_MULTIPLIERS = { B: 1, KB: 1024, MB: 1024**2, GB: 1024**3, TB: 1024**4 };

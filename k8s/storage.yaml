@@ -49,3 +49,20 @@ spec:
     requests:
       storage: 50Gi
   storageClassName: standard
+---
+# Grype's vulnerability database (1-2 GB unpacked), shared by the API pods so
+# a new pod does not download it again. The pods take turns updating it (a
+# lock file in the volume). Use ReadWriteMany when the pods can land on
+# different nodes.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grype-db
+  namespace: securestor
+spec:
+  accessModes:
+    - ReadWriteOnce  # ReadWriteMany for multi-node clusters
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: standard

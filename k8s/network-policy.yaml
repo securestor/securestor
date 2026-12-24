@@ -1,0 +1,232 @@
+# Default deny inside the namespace, then only the paths the platform needs.
+# Requires a CNI that enforces NetworkPolicy (Calico, Cilium, ...).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: securestor
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# Every pod may resolve names
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: securestor
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+  - to:
+    - namespaceSelector: {}
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+---
+# The load balancer takes traffic from outside and reaches the API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nginx-lb
+  namespace: securestor
+spec:
+  podSelector:
+    matchLabels: { app: nginx-lb }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+  - ports:
+    - { protocol: TCP, port: 80 }
+    - { protocol: TCP, port: 443 }
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: { app: api }
+    ports:
+    - { protocol: TCP, port: 8080 }
+---
+# The API is reached only through the load balancer or the ingress
+# controller; it reaches Postgres, Redis, OPA and the internet (upstream
+# registries, vulnerability feeds, KMS), but never the cloud metadata service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api
+  namespace: securestor
+spec:
+  podSelector:
+    matchLabels: { app: api }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: { app: nginx-lb }
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+    ports:
+    - { protocol: TCP, port: 8080 }
+  egress:
+  - to:
+    - podSelector:
+        matchExpressions:
+        - { key: app, operator: In, values: [postgres-primary, postgres-standby] }
+    ports:
+    - { protocol: TCP, port: 5432 }
+  - to:
+    - podSelector:
+        matchExpressions:
+        - { key: app, operator: In, values: [redis-master, redis-replica, redis-sentinel] }
+    ports:
+    - { protocol: TCP, port: 6379 }
+    - { protocol: TCP, port: 26379 }
+  - to:
+    - podSelector:
+        matchLabels: { app: opa }
+    ports:
+    - { protocol: TCP, port: 8181 }
+  - to:
+    - podSelector:
+        matchLabels: { app: keycloak }
+    ports:
+    - { protocol: TCP, port: 8080 }
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: ["169.254.169.254/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+    ports:
+    - { protocol: TCP, port: 443 }
+    - { protocol: TCP, port: 80 }
+    - { protocol: TCP, port: 25 }
+    - { protocol: TCP, port: 465 }
+    - { protocol: TCP, port: 587 }
+---
+# Postgres accepts the API and its own replication only
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  namespace: securestor
+spec:
+  podSelector:
+    matchExpressions:
+    - { key: app, operator: In, values: [postgres-primary, postgres-standby] }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - { key: app, operator: In, values: [api, keycloak, postgres-primary, postgres-standby] }
+    ports:
+    - { protocol: TCP, port: 5432 }
+  egress:
+  - to:
+    - podSelector:
+        matchExpressions:
+        - { key: app, operator: In, values: [postgres-primary, postgres-standby] }
+    ports:
+    - { protocol: TCP, port: 5432 }
+---
+# Redis accepts the API and its own replication and sentinels only
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis
+  namespace: securestor
+spec:
+  podSelector:
+    matchExpressions:
+    - { key: app, operator: In, values: [redis-master, redis-replica, redis-sentinel] }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - { key: app, operator: In, values: [api, redis-master, redis-replica, redis-sentinel] }
+    ports:
+    - { protocol: TCP, port: 6379 }
+    - { protocol: TCP, port: 26379 }
+  egress:
+  - to:
+    - podSelector:
+        matchExpressions:
+        - { key: app, operator: In, values: [redis-master, redis-replica, redis-sentinel] }
+    ports:
+    - { protocol: TCP, port: 6379 }
+    - { protocol: TCP, port: 26379 }
+---
+# OPA answers the API only
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: opa
+  namespace: securestor
+spec:
+  podSelector:
+    matchLabels: { app: opa }
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: { app: api }
+    ports:
+    - { protocol: TCP, port: 8181 }
+---
+# The frontend serves browsers through the load balancer or ingress, and
+# proxies /api to the API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend
+  namespace: securestor
+spec:
+  podSelector:
+    matchLabels: { app: frontend }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: { app: nginx-lb }
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+    ports:
+    - { protocol: TCP, port: 3000 }
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: { app: api }
+    ports:
+    - { protocol: TCP, port: 8080 }
+---
+# Keycloak serves browsers and the API, and uses Postgres
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak
+  namespace: securestor
+spec:
+  podSelector:
+    matchLabels: { app: keycloak }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - { key: app, operator: In, values: [api, nginx-lb] }
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+    ports:
+    - { protocol: TCP, port: 8080 }
+  egress:
+  - to:
+    - podSelector:
+        matchExpressions:
+        - { key: app, operator: In, values: [postgres-primary, postgres-standby] }
+    ports:
+    - { protocol: TCP, port: 5432 }

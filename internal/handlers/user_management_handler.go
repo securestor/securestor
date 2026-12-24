@@ -1,13 +1,16 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/middleware"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/service"
 )
@@ -17,7 +20,11 @@ type UserManagementHandler struct {
 	userService     *service.UserManagementService
 	passwordService *service.PasswordService
 	emailService    *service.EmailService
+	notifier        *service.Notifier
 }
+
+// SetNotifier emails users when an administrator changes their account.
+func (h *UserManagementHandler) SetNotifier(n *service.Notifier) { h.notifier = n }
 
 // NewUserManagementHandler creates a new Gin-based user management handler
 func NewUserManagementHandler(
@@ -41,6 +48,7 @@ func (h *UserManagementHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.PUT("/users/:id", h.UpdateUser)
 	rg.PATCH("/users/:id", h.UpdateUser)
 	rg.DELETE("/users/:id", h.DeleteUser)
+	rg.POST("/users/:id/sessions/revoke", h.RevokeUserSessions)
 
 	// Simple roles endpoint for dropdowns
 	rg.GET("/users/roles", h.GetSimpleRoles)
@@ -54,6 +62,49 @@ func (h *UserManagementHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/users/invite", h.InviteUser)
 	rg.GET("/users/invites", h.GetUserInvites)
 	rg.POST("/users/invites/:id/resend", h.ResendInvite)
+	rg.POST("/users/invites/:id/cancel", h.CancelInvite)
+	rg.GET("/users/invites/:id/logs", h.GetInviteEmailLogs)
+	rg.GET("/users/invite-statistics", h.GetInviteStatistics)
+}
+
+// callerTenant returns the caller's tenant and whether they are a platform admin.
+func callerTenant(c *gin.Context) (uuid.UUID, bool, bool) {
+	v, ok := c.Get("tenant_id")
+	tenantID, isUUID := v.(uuid.UUID)
+	if !ok || !isUUID {
+		return uuid.Nil, false, false
+	}
+	super, _ := c.Get("is_super_admin")
+	isSuper, _ := super.(bool)
+	return tenantID, isSuper, true
+}
+
+// platformAdminProtected: a tenant administrator must not be able to remove
+// a platform administrator, let alone the last one.
+const platformAdminProtected = "This person is a platform administrator. A platform administrator must remove that access first."
+
+// userInCallerTenant loads a user and answers 404 if it belongs to another
+// tenant (platform admins excepted), so user IDs cannot be probed.
+func (h *UserManagementHandler) userInCallerTenant(c *gin.Context, userID uuid.UUID) (*models.User, bool) {
+	tenantID, isSuper, ok := callerTenant(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No tenant context found"})
+		return nil, false
+	}
+	user, err := h.userService.GetUserByID(c.Request.Context(), userID)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+			return nil, false
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get user"})
+		return nil, false
+	}
+	if user.TenantID != tenantID && !isSuper {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return nil, false
+	}
+	return user, true
 }
 
 // GetUsers handles GET /users - List users with filtering
@@ -93,16 +144,22 @@ func (h *UserManagementHandler) GetUsers(c *gin.Context) {
 		}
 	}
 
-	if tenantIDStr := c.Query("tenant_id"); tenantIDStr != "" {
-		if tenantID, err := strconv.ParseInt(tenantIDStr, 10, 64); err == nil {
-			filter.TenantID = &tenantID
-		}
+	// Always the caller's tenant; platform admins may ask for another one
+	tenantID, isSuper, ok := callerTenant(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No tenant context found"})
+		return
 	}
+	if requested, err := uuid.Parse(c.Query("tenant_id")); err == nil && isSuper {
+		tenantID = requested
+	}
+	filter.TenantID = &tenantID
 
 	// Get users
 	users, totalCount, err := h.userService.GetUsers(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get users: %v", err)})
+		slog.ErrorContext(c.Request.Context(), "list users failed", "error", err) // detail stays in the log, not the response
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get users"})
 		return
 	}
 
@@ -123,13 +180,8 @@ func (h *UserManagementHandler) GetUser(c *gin.Context) {
 		return
 	}
 
-	user, err := h.userService.GetUserByID(c.Request.Context(), userID)
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get user: %v", err)})
+	user, ok := h.userInCallerTenant(c, userID)
+	if !ok {
 		return
 	}
 
@@ -173,7 +225,7 @@ func (h *UserManagementHandler) CreateUser(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Username or email already exists"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to create user: %v", err)})
+		respondInternal(c, err, "Failed to create user")
 		return
 	}
 
@@ -194,17 +246,47 @@ func (h *UserManagementHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
-	// Remove fields that shouldn't be updated directly
-	delete(updates, "id")
-	delete(updates, "created_at")
+	// Ignore read-only fields the UI sends back with the user object
+	for _, f := range []string{"id", "user_id", "created_at", "updated_at", "last_login_at", "roles", "permissions", "username", "tenant_id", "is_email_verified", "is_super_admin"} {
+		if v, present := updates[f]; present {
+			if f == "is_super_admin" && v == true {
+				c.JSON(http.StatusForbidden, gin.H{"error": "Platform administrator access cannot be granted here"})
+				return
+			}
+			delete(updates, f)
+		}
+	}
 
-	updatedUser, err := h.userService.UpdateUser(c.Request.Context(), userID, updates)
+	target, ok := h.userInCallerTenant(c, userID)
+	if !ok {
+		return
+	}
+
+	if active, present := updates["is_active"]; present && active == false && target.IsSuperAdmin && target.IsActive {
+		c.JSON(http.StatusConflict, gin.H{"error": platformAdminProtected})
+		return
+	}
+
+	updatedUser, err := h.userService.UpdateUserInTenant(c.Request.Context(), target.TenantID, userID, updates)
+	if err == nil {
+		if active, present := updates["is_active"]; present && active == false {
+			// A deactivated user is signed out everywhere at once
+			if rerr := h.userService.RevokeSessions(c.Request.Context(), userID); rerr == nil {
+				middleware.CurrentSessions().Forget(userID)
+			}
+			h.notifier.AccountDeactivated(c.Request.Context(), userID)
+		}
+	}
 	if err != nil {
+		if errors.Is(err, service.ErrFieldNotUpdatable) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		if strings.Contains(err.Error(), "not found") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to update user: %v", err)})
+		respondInternal(c, err, "Failed to update user")
 		return
 	}
 
@@ -219,24 +301,65 @@ func (h *UserManagementHandler) DeleteUser(c *gin.Context) {
 		return
 	}
 
+	target, ok := h.userInCallerTenant(c, userID)
+	if !ok {
+		return
+	}
+	if callerID, _ := c.Get("user_id"); callerID == userID {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "You cannot delete your own account"})
+		return
+	}
+	if target.IsSuperAdmin {
+		c.JSON(http.StatusConflict, gin.H{"error": platformAdminProtected})
+		return
+	}
+
+	if err := h.userService.RevokeSessions(c.Request.Context(), userID); err == nil {
+		middleware.CurrentSessions().Forget(userID)
+	}
+
 	if err := h.userService.DeleteUser(c.Request.Context(), userID); err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to delete user: %v", err)})
+		respondInternal(c, err, "Failed to delete user")
 		return
 	}
 
 	c.Status(http.StatusNoContent)
 }
 
+// RevokeUserSessions handles POST /users/:id/sessions/revoke: an admin signs
+// a user out of every session (for example after a lost laptop).
+func (h *UserManagementHandler) RevokeUserSessions(c *gin.Context) {
+	userID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		return
+	}
+	if _, ok := h.userInCallerTenant(c, userID); !ok {
+		return
+	}
+	if err := h.userService.RevokeSessions(c.Request.Context(), userID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to revoke sessions"})
+		return
+	}
+	middleware.CurrentSessions().Forget(userID)
+	h.notifier.SessionsRevoked(c.Request.Context(), userID, true)
+	c.JSON(http.StatusOK, gin.H{"message": "All sessions of the user were signed out"})
+}
+
 // GetSimpleRoles handles GET /users/roles - Get roles list for dropdowns
 func (h *UserManagementHandler) GetSimpleRoles(c *gin.Context) {
-	// Get roles from service
-	roles, err := h.userService.GetRoles(c.Request.Context())
+	tenantID, _, ok := callerTenant(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+		return
+	}
+	roles, err := h.userService.GetRoles(c.Request.Context(), tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get roles: %v", err)})
+		respondInternal(c, err, "Failed to get roles")
 		return
 	}
 
@@ -265,8 +388,8 @@ func (h *UserManagementHandler) AssignUserRole(c *gin.Context) {
 	}
 
 	type AssignRoleRequest struct {
-		RoleID   uuid.UUID `json:"role_id" binding:"required"`
-		TenantID uuid.UUID `json:"tenant_id" binding:"required"`
+		RoleID uuid.UUID `json:"role_id" binding:"required"`
+		// tenant_id in the body is ignored: the role is assigned in the user's own tenant
 	}
 
 	var req AssignRoleRequest
@@ -275,15 +398,30 @@ func (h *UserManagementHandler) AssignUserRole(c *gin.Context) {
 		return
 	}
 
-	if err := h.userService.AssignUserRole(c.Request.Context(), userID, req.RoleID, req.TenantID); err != nil {
+	target, ok := h.userInCallerTenant(c, userID)
+	if !ok {
+		return
+	}
+	assignable, err := h.userService.RoleAssignableInTenant(c.Request.Context(), req.RoleID, target.TenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to check role"})
+		return
+	}
+	if !assignable {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Role not found"})
+		return
+	}
+
+	if err := h.userService.AssignUserRole(c.Request.Context(), userID, req.RoleID, target.TenantID); err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "User or role not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to assign role: %v", err)})
+		respondInternal(c, err, "Failed to assign role")
 		return
 	}
 
+	h.notifier.RoleChanged(c.Request.Context(), userID, "a role was added")
 	c.JSON(http.StatusOK, gin.H{"message": "Role assigned successfully"})
 }
 
@@ -301,15 +439,20 @@ func (h *UserManagementHandler) RemoveUserRole(c *gin.Context) {
 		return
 	}
 
+	if _, ok := h.userInCallerTenant(c, userID); !ok {
+		return
+	}
+
 	if err := h.userService.RemoveUserRole(c.Request.Context(), userID, roleID); err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "User or role assignment not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to remove role: %v", err)})
+		respondInternal(c, err, "Failed to remove role")
 		return
 	}
 
+	h.notifier.RoleChanged(c.Request.Context(), userID, "a role was removed")
 	c.Status(http.StatusNoContent)
 }
 
@@ -320,8 +463,8 @@ func (h *UserManagementHandler) InviteUser(c *gin.Context) {
 		FirstName *string  `json:"first_name,omitempty"`
 		LastName  *string  `json:"last_name,omitempty"`
 		RoleIDs   []string `json:"role_ids"`
-		InvitedBy string   `json:"invited_by"` // UUID string
-		TenantID  string   `json:"tenant_id"`  // UUID string
+		// invited_by and tenant_id in the body are ignored: the invite is
+		// always made by the caller, in the caller's own tenant.
 	}
 
 	var req InviteRequest
@@ -329,8 +472,14 @@ func (h *UserManagementHandler) InviteUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
+	tenantID, _, ok := callerTenant(c)
+	uid, _ := c.Get("user_id")
+	invitedBy, isUUID := uid.(uuid.UUID)
+	if !ok || !isUUID {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+		return
+	}
 
-	// Convert role IDs from strings to UUIDs
 	var roleUUIDs []uuid.UUID
 	for _, roleIDStr := range req.RoleIDs {
 		roleID, err := uuid.Parse(roleIDStr)
@@ -341,34 +490,48 @@ func (h *UserManagementHandler) InviteUser(c *gin.Context) {
 		roleUUIDs = append(roleUUIDs, roleID)
 	}
 
-	// Parse invitedBy and tenantID
-	invitedByUUID, err := uuid.Parse(req.InvitedBy)
+	invite, err := h.userService.InviteUser(c.Request.Context(), req.Email, req.FirstName, req.LastName, roleUUIDs, invitedBy, tenantID)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid invited_by UUID"})
-		return
-	}
-
-	tenantUUID, err := uuid.Parse(req.TenantID)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tenant_id UUID"})
-		return
-	}
-
-	// Create user invite
-	invite, err := h.userService.InviteUser(c.Request.Context(), req.Email, req.FirstName, req.LastName, roleUUIDs, invitedByUUID, tenantUUID)
-	if err != nil {
-		if strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "duplicate") {
+		switch {
+		case errors.Is(err, service.ErrInviteRoleNotAssignable):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "One of the roles does not exist in this tenant"})
+		case strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "duplicate"):
 			c.JSON(http.StatusConflict, gin.H{"error": "User already exists or invite pending"})
-			return
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to invite user"})
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to invite user: %v", err)})
 		return
 	}
 
+	// The invitation is saved either way; say whether the email went out so
+	// the administrator is not told "sent" when it was not.
+	emailSent := invite.EmailStatus == "sent"
+	message := "Invitation sent to " + invite.Email
+	problem := ""
+	if !emailSent {
+		message = "Invitation saved, but the email was not sent"
+		if invite.EmailErrorMessage != nil {
+			problem = *invite.EmailErrorMessage
+		}
+	}
 	c.JSON(http.StatusCreated, gin.H{
-		"message": "User invited successfully",
-		"invite":  invite,
+		"message":       message,
+		"invite":        invite,
+		"email_sent":    emailSent,
+		"email_problem": problem,
 	})
+}
+
+// inviteCaller returns the caller's tenant and user, or answers 401.
+func inviteCaller(c *gin.Context) (uuid.UUID, uuid.UUID, bool) {
+	tenantID, _, ok := callerTenant(c)
+	uid, _ := c.Get("user_id")
+	userID, isUUID := uid.(uuid.UUID)
+	if !ok || !isUUID {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+		return uuid.Nil, uuid.Nil, false
+	}
+	return tenantID, userID, true
 }
 
 // GetUserInvites handles GET /users/invites - List pending invitations
@@ -381,9 +544,13 @@ func (h *UserManagementHandler) GetUserInvites(c *gin.Context) {
 		}
 	}
 
-	invites, err := h.userService.GetUserInvites(c.Request.Context(), includeExpired)
+	tenantID, _, ok := inviteCaller(c)
+	if !ok {
+		return
+	}
+	invites, err := h.userService.GetUserInvites(c.Request.Context(), tenantID, includeExpired)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get invites: %v", err)})
+		respondInternal(c, err, "Failed to get invites")
 		return
 	}
 
@@ -395,8 +562,236 @@ func (h *UserManagementHandler) GetUserInvites(c *gin.Context) {
 
 // ResendInvite handles POST /users/invites/:id/resend - Resend invitation email
 func (h *UserManagementHandler) ResendInvite(c *gin.Context) {
-	// Note: ResendInvite method not exported in service - needs implementation
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "ResendInvite not yet implemented in service"})
+	inviteIDstr := c.Param("id")
+	inviteID, err := uuid.Parse(inviteIDstr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid invite ID"})
+		return
+	}
+
+	tenantID, sentBy, ok := inviteCaller(c)
+	if !ok {
+		return
+	}
+
+	err = h.userService.ResendInvite(c.Request.Context(), tenantID, inviteID, sentBy)
+	if err != nil {
+		if err.Error() == "invite not found" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Invite not found"})
+			return
+		}
+		if err.Error() == "invite already accepted" {
+			c.JSON(http.StatusConflict, gin.H{"error": "Invite has already been accepted"})
+			return
+		}
+		if err.Error() == "invite has been cancelled" {
+			c.JSON(http.StatusConflict, gin.H{"error": "Invite has been cancelled"})
+			return
+		}
+		if err.Error() == "invite has expired" {
+			c.JSON(http.StatusGone, gin.H{"error": "Invite has expired"})
+			return
+		}
+		if strings.Contains(err.Error(), "maximum resend limit") {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
+			return
+		}
+		if strings.Contains(err.Error(), "failed to resend invitation email") || errors.Is(err, service.ErrEmailNotConfigured) {
+			status := http.StatusBadGateway
+			if errors.Is(err, service.ErrEmailNotConfigured) {
+				status = http.StatusServiceUnavailable
+			}
+			c.JSON(status, gin.H{"error": service.InviteEmailProblem(err)})
+			return
+		}
+		respondInternal(c, err, "Failed to resend invite")
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Invitation email resent successfully",
+	})
+}
+
+// CancelInvite handles POST /users/invites/:id/cancel - Cancel a pending invitation
+func (h *UserManagementHandler) CancelInvite(c *gin.Context) {
+	inviteIDstr := c.Param("id")
+	inviteID, err := uuid.Parse(inviteIDstr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid invite ID"})
+		return
+	}
+
+	tenantID, cancelledBy, ok := inviteCaller(c)
+	if !ok {
+		return
+	}
+
+	err = h.userService.CancelInvite(c.Request.Context(), tenantID, inviteID, cancelledBy)
+	if err != nil {
+		if err.Error() == "invite not found" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Invite not found"})
+			return
+		}
+		if strings.Contains(err.Error(), "cannot cancel accepted invite") {
+			c.JSON(http.StatusConflict, gin.H{"error": "Cannot cancel an accepted invite"})
+			return
+		}
+		if strings.Contains(err.Error(), "already cancelled") {
+			c.JSON(http.StatusConflict, gin.H{"error": "Invite is already cancelled"})
+			return
+		}
+		respondInternal(c, err, "Failed to cancel invite")
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Invitation cancelled successfully",
+	})
+}
+
+// GetInviteEmailLogs handles GET /users/invites/:id/logs - Get email delivery logs for an invitation
+func (h *UserManagementHandler) GetInviteEmailLogs(c *gin.Context) {
+	inviteIDstr := c.Param("id")
+	inviteID, err := uuid.Parse(inviteIDstr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid invite ID"})
+		return
+	}
+
+	tenantID, _, ok := inviteCaller(c)
+	if !ok {
+		return
+	}
+	logs, err := h.userService.GetInviteEmailLogs(c.Request.Context(), tenantID, inviteID)
+	if err != nil {
+		respondInternal(c, err, "Failed to get email logs")
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"invite_id": inviteID,
+		"logs":      logs,
+		"count":     len(logs),
+	})
+}
+
+// GetInviteStatistics handles GET /users/invite-statistics - Get comprehensive invite statistics
+func (h *UserManagementHandler) GetInviteStatistics(c *gin.Context) {
+	// Always the caller's own tenant (a tenant_id query parameter is ignored)
+	tenantID, _, ok := inviteCaller(c)
+	if !ok {
+		return
+	}
+
+	stats, err := h.userService.GetInviteStatistics(c.Request.Context(), tenantID)
+	if err != nil {
+		respondInternal(c, err, "Failed to get invite statistics")
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"tenant_id":  tenantID,
+		"statistics": stats,
+	})
+}
+
+// RegisterPublicInviteRoutes mounts the invitee's endpoints (no session):
+//
+//	POST /api/auth/invites/preview {token}           -> email, tenant, expiry
+//	POST /api/auth/invites/accept  {token, username, password, first_name, last_name}
+//
+// The token travels in the body, never in a URL, so it stays out of access logs.
+func (h *UserManagementHandler) RegisterPublicInviteRoutes(rg *gin.RouterGroup) {
+	rg.POST("/invites/preview", h.PreviewInvite)
+	rg.POST("/invites/accept", h.AcceptInvite)
+}
+
+// PreviewInvite handles POST /api/auth/invites/preview.
+func (h *UserManagementHandler) PreviewInvite(c *gin.Context) {
+	var req struct {
+		Token string `json:"token" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "token is required"})
+		return
+	}
+	p, err := h.userService.PreviewInvite(c.Request.Context(), req.Token)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "This invitation is invalid, expired or was cancelled"})
+		return
+	}
+	c.JSON(http.StatusOK, p)
+}
+
+// AcceptInvite handles POST /api/auth/invites/accept: creates the account
+// with the invited roles, in the inviting tenant.
+func (h *UserManagementHandler) AcceptInvite(c *gin.Context) {
+	var req struct {
+		Token     string `json:"token" binding:"required"`
+		Username  string `json:"username" binding:"required"`
+		Password  string `json:"password" binding:"required"`
+		FirstName string `json:"first_name"`
+		LastName  string `json:"last_name"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "token, username and password are required"})
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !validInviteUsername(req.Username) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Username must be 3-64 characters: letters, digits, dot, dash or underscore"})
+		return
+	}
+	if h.passwordService == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Password service unavailable"})
+		return
+	}
+	if err := h.passwordService.ValidatePassword(req.Password); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	invite, err := h.userService.PreviewInvite(c.Request.Context(), req.Token)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "This invitation is invalid, expired or was cancelled"})
+		return
+	}
+	if err := checkTenantPassword(c.Request.Context(), invite.TenantID, req.Password); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	hash, err := h.passwordService.HashPassword(req.Password)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process password"})
+		return
+	}
+	user, err := h.userService.AcceptInvite(c.Request.Context(), req.Token, req.Username, hash)
+	switch {
+	case errors.Is(err, service.ErrInviteInvalid):
+		c.JSON(http.StatusNotFound, gin.H{"error": "This invitation is invalid, expired or was cancelled"})
+		return
+	case errors.Is(err, service.ErrUsernameTaken):
+		c.JSON(http.StatusConflict, gin.H{"error": "That username is already taken"})
+		return
+	case err != nil:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to accept the invitation"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"message": "Account created. You can sign in now.", "username": user.Username})
+}
+
+func validInviteUsername(u string) bool {
+	if len(u) < 3 || len(u) > 64 {
+		return false
+	}
+	for _, r := range u {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Removed duplicate getUserIDFromContext - it already exists in mfa_handler.go

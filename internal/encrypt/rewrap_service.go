@@ -412,3 +412,27 @@ func (rs *RewrapService) CancelJob(jobID uuid.UUID) error {
 func (rs *RewrapService) SetAuditCallback(callback func(ctx context.Context, event RewrapAuditEvent)) {
 	rs.auditCallback = callback
 }
+
+// ListJobs lists all rewrap jobs for a tenant (optionally filtered by status)
+func (rs *RewrapService) ListJobs(ctx context.Context, tenantID uuid.UUID, status string) ([]*RewrapJob, error) {
+	rs.progressMutex.RLock()
+	defer rs.progressMutex.RUnlock()
+
+	var jobs []*RewrapJob
+
+	for _, job := range rs.activeJobs {
+		// Filter by tenant ID
+		if job.TenantID != tenantID {
+			continue
+		}
+
+		// Filter by status if provided
+		if status != "" && job.Status != status {
+			continue
+		}
+
+		jobs = append(jobs, job)
+	}
+
+	return jobs, nil
+}

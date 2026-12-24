@@ -62,7 +62,7 @@
     "minimal": "Minimal Risk"
   },
   "table": {
-    "scanId": "Scan ID",
+    "unknownArtifact": "Unknown artifact",
     "artifact": "Artifact",
     "type": "Type",
     "status": "Status",
@@ -125,6 +125,7 @@
     "malwareScan": "Malware Scan",
     "licenseScan": "License Scan",
     "dependencyScan": "Dependency Scan",
+    "alwaysRuns": "always runs",
     "cancel": "Cancel",
     "startScan": "Start Scan",
     "loadingArtifacts": "Loading artifacts...",
@@ -143,5 +144,125 @@
     "detailsFailed": "Failed to load scan details",
     "errorLoading": "Error Loading Scans",
     "retry": "Retry"
+  },
+  "tools": "Security Tools",
+  "findings": {
+    "title": "Findings",
+    "subtitle": "Every vulnerability in the latest scan of each artifact version, one row per CVE, with the artifacts that contain it.",
+    "tabs": {
+      "findings": "Findings",
+      "waivers": "Waivers"
+    },
+    "summary": {
+      "fixable": "Fix available",
+      "waived": "Fully waived"
+    },
+    "searchPlaceholder": "Search CVE, package, artifact or repository",
+    "filters": {
+      "severity": "Severity",
+      "allSeverities": "All severities",
+      "status": "Status",
+      "statuses": {
+        "open": "Needs action",
+        "waived": "Waived",
+        "all": "All"
+      }
+    },
+    "refresh": "Refresh",
+    "loading": "Loading findings…",
+    "loadFailed": "Findings could not be loaded. Try again.",
+    "emptyTitle": "No findings match",
+    "emptyBody": "Nothing in the latest scans matches these filters.",
+    "columns": {
+      "expand": "Show artifacts",
+      "vulnerability": "Vulnerability",
+      "severity": "Severity",
+      "cvss": "CVSS",
+      "affected": "Affected",
+      "fix": "Fix",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "showArtifacts": "Show artifacts affected by {{id}}",
+    "affectedArtifacts": "{{open}} open of {{total}} artifacts",
+    "repositories_one": "in {{count}} repository",
+    "repositories_other": "in {{count}} repositories",
+    "noFix": "No fix yet",
+    "status": {
+      "open": "Open",
+      "partially_waived": "Partly waived",
+      "waived": "Waived"
+    },
+    "waiveEverywhere": "Waive everywhere",
+    "waive": "Waive",
+    "waivedUntil": "Waived until {{date}}",
+    "pageInfo": "{{from}}–{{to}} of {{total}}",
+    "previous": "Previous",
+    "next": "Next"
+  },
+  "waivers": {
+    "scope": {
+      "artifact": "This artifact version ({{artifact}})",
+      "repository": "Every artifact in {{repository}}",
+      "tenant": "Every artifact in the organization"
+    },
+    "dialog": {
+      "title": "Accept the risk of {{id}}",
+      "body": "While the waiver is active this finding does not count against the download policy. It is recorded in the audit log and ends by itself on the date you choose.",
+      "appliesTo": "Applies to",
+      "duration": "Valid for",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "durationHelp": "Waivers expire so that accepted risks are looked at again. The maximum is one year.",
+      "reason": "Justification",
+      "reasonPlaceholder": "Why is this risk acceptable? For example: the vulnerable code path is not reachable, or a fix is scheduled.",
+      "reasonHelp": "At least {{count}} characters. Auditors will read this.",
+      "cancel": "Cancel",
+      "submit": "Waive finding",
+      "saving": "Saving…",
+      "vex": "Is the product affected?",
+      "vexHelp": "If the vulnerability cannot be exploited in this product, say why: VEX documents and CSAF advisories then state 'not affected'. Otherwise the waiver accepts a risk that is there."
+    },
+    "errors": {
+      "forbidden": "Only security administrators can accept risks.",
+      "duplicate": "An active waiver already covers this finding for this target.",
+      "invalid": "The waiver was not accepted.",
+      "notFound": "The artifact, repository or waiver no longer exists.",
+      "generic": "The waiver could not be saved. Try again."
+    },
+    "created": "Waiver for {{id}} saved",
+    "revoked": "Waiver for {{id}} revoked",
+    "revokeConfirm": "Revoke the waiver for {{id}}? It stops applying everywhere it covers, and the finding counts against the download policy again.",
+    "revoke": "Revoke",
+    "revokeReason": "Revoked: {{reason}}",
+    "deletedTarget": "deleted",
+    "statusFilter": "Show",
+    "status": {
+      "active": "Active",
+      "expired": "Expired",
+      "revoked": "Revoked",
+      "all": "All"
+    },
+    "policyNote": "Active waivers take findings out of the download policy check until they expire.",
+    "loading": "Loading waivers…",
+    "loadFailed": "Waivers could not be loaded. Try again.",
+    "empty": "No waivers here.",
+    "columns": {
+      "vulnerability": "Vulnerability",
+      "appliesTo": "Applies to",
+      "reason": "Justification",
+      "approvedBy": "Approved by",
+      "expires": "Expires",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "vex": {
+      "affected": "Affected: accept the risk",
+      "component_not_present": "Not affected: the vulnerable component is not included",
+      "vulnerable_code_not_present": "Not affected: the vulnerable code is not included",
+      "vulnerable_code_not_in_execute_path": "Not affected: the vulnerable code is never run",
+      "vulnerable_code_cannot_be_controlled_by_adversary": "Not affected: an attacker cannot reach or control the vulnerable code",
+      "inline_mitigations_already_exist": "Not affected: mitigations in the product prevent exploitation"
+    }
   }
 }

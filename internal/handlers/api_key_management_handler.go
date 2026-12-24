@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
+	"github.com/securestor/securestor/internal/tenantpolicy"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,13 +13,45 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/securestor/securestor/internal/middleware"
 	"github.com/securestor/securestor/internal/service"
 )
+
+// scopesAllowedFor rejects API key scopes broader than the caller's own
+// access: read-only users get read scopes, contributors cannot mint admin
+// keys. Without this a viewer could create an admin key and use it to push.
+func scopesAllowedFor(c *gin.Context, scopes []string) (string, bool) {
+	for _, s := range scopes {
+		if scopeRefusal(c, s) != "" {
+			return s, false
+		}
+	}
+	return "", true
+}
+
+// scopeRefusal says why the caller may not put scope on a key, or "" when
+// they may. The text is shown to the user as it is.
+func scopeRefusal(c *gin.Context, scope string) string {
+	if middleware.CallerIsAdmin(c) {
+		return ""
+	}
+	if middleware.ScopeIsAdmin(scope) {
+		return fmt.Sprintf("Only administrators can create keys with the scope %q.", scope)
+	}
+	if !middleware.CallerMayWrite(c) && !middleware.ScopeOnlyReads(scope) {
+		return fmt.Sprintf("Your role can only create read-only keys. Remove the scope %q and choose read scopes only.", scope)
+	}
+	return ""
+}
 
 // APIKeyManagementHandler handles API key management endpoints using Gin
 type APIKeyManagementHandler struct {
 	apiKeyService *service.APIKeyManagementService
+	notifier      *service.Notifier
 }
+
+// SetNotifier emails the owner when a key is created on their account.
+func (h *APIKeyManagementHandler) SetNotifier(n *service.Notifier) { h.notifier = n }
 
 // NewAPIKeyManagementHandler creates a new API key management handler for Gin
 func NewAPIKeyManagementHandler(apiKeyService *service.APIKeyManagementService) *APIKeyManagementHandler {
@@ -42,6 +77,17 @@ func (h *APIKeyManagementHandler) RegisterRoutes(rg *gin.RouterGroup) {
 
 	// Validation endpoint (for middleware use)
 	rg.POST("/keys/validate", h.ValidateAPIKey)
+}
+
+// mayManageKey reports whether the caller may see or revoke the key: its
+// owner, or an administrator of the tenant. Callers check the tenant first.
+func mayManageKey(c *gin.Context, key *service.APIKey) bool {
+	if middleware.CallerIsAdmin(c) {
+		return true
+	}
+	callerID, _ := c.Get("user_id")
+	uid, ok := callerID.(uuid.UUID)
+	return ok && uid == key.UserID
 }
 
 // GetAPIKeys handles GET /keys - List API keys with filtering
@@ -90,6 +136,16 @@ func (h *APIKeyManagementHandler) GetAPIKeys(c *gin.Context) {
 
 	// ENFORCE: Use tenant UUID directly for filtering
 	filter.TenantID = &tenantID
+	// Users list only their own keys; administrators see the whole tenant's
+	if !middleware.CallerIsAdmin(c) {
+		callerID, ok := c.Get("user_id")
+		uid, isUUID := callerID.(uuid.UUID)
+		if !ok || !isUUID {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication context not found"})
+			return
+		}
+		filter.UserID = &uid
+	}
 
 	if isActiveStr := c.Query("is_active"); isActiveStr != "" {
 		if isActive, err := strconv.ParseBool(isActiveStr); err == nil {
@@ -104,7 +160,8 @@ func (h *APIKeyManagementHandler) GetAPIKeys(c *gin.Context) {
 	// Get API keys
 	apiKeys, totalCount, err := h.apiKeyService.GetAPIKeys(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get API keys: %v", err)})
+		slog.ErrorContext(c.Request.Context(), "list api keys failed", "error", err) // detail stays in the log, not the response
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get API keys"})
 		return
 	}
 
@@ -143,12 +200,12 @@ func (h *APIKeyManagementHandler) GetAPIKey(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get API key: %v", err)})
+		respondInternal(c, err, "Failed to get API key")
 		return
 	}
 
 	// ENFORCE: Verify API key belongs to current tenant (tenant isolation)
-	if apiKey.TenantID != tenantID {
+	if apiKey.TenantID != tenantID || !mayManageKey(c, apiKey) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"}) // Don't reveal existence
 		return
 	}
@@ -170,6 +227,11 @@ func (h *APIKeyManagementHandler) CreateAPIKey(c *gin.Context) {
 	var req CreateAPIKeyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+
+	if scope, ok := scopesAllowedFor(c, req.Scopes); !ok {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeRefusal(c, scope), "scope": scope})
 		return
 	}
 
@@ -217,6 +279,23 @@ func (h *APIKeyManagementHandler) CreateAPIKey(c *gin.Context) {
 		return
 	}
 
+	// The organization's API key policy: keys may be turned off, and their
+	// lifetime capped (a key without an expiry gets the longest allowed)
+	policy, err := tenantpolicy.For(c.Request.Context(), tenantID)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Unable to check the organization's API key policy, try again"})
+		return
+	}
+	expiresAt, err = policy.APIKeyExpiry(expiresAt, time.Now())
+	if errors.Is(err, tenantpolicy.ErrAPIKeysDisabled) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "api_keys_disabled", "message": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "api_key_lifetime", "message": err.Error()})
+		return
+	}
+
 	apiKey, err := h.apiKeyService.CreateAPIKey(
 		c.Request.Context(),
 		userID,
@@ -233,10 +312,11 @@ func (h *APIKeyManagementHandler) CreateAPIKey(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "API key name already exists"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to create API key: %v", err)})
+		respondInternal(c, err, "Failed to create API key")
 		return
 	}
 
+	h.notifier.APIKeyCreated(c.Request.Context(), userID, req.Name)
 	c.JSON(http.StatusCreated, apiKey)
 }
 
@@ -268,11 +348,11 @@ func (h *APIKeyManagementHandler) RevokeAPIKey(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get API key: %v", err)})
+		respondInternal(c, err, "Failed to get API key")
 		return
 	}
 
-	if apiKey.TenantID != tenantID {
+	if apiKey.TenantID != tenantID || !mayManageKey(c, apiKey) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"}) // Don't reveal existence
 		return
 	}
@@ -293,7 +373,7 @@ func (h *APIKeyManagementHandler) RevokeAPIKey(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to revoke API key: %v", err)})
+		respondInternal(c, err, "Failed to revoke API key")
 		return
 	}
 
@@ -328,11 +408,11 @@ func (h *APIKeyManagementHandler) GetAPIKeyAnalytics(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get API key: %v", err)})
+		respondInternal(c, err, "Failed to get API key")
 		return
 	}
 
-	if apiKey.TenantID != tenantID {
+	if apiKey.TenantID != tenantID || !mayManageKey(c, apiKey) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"}) // Don't reveal existence
 		return
 	}
@@ -347,7 +427,7 @@ func (h *APIKeyManagementHandler) GetAPIKeyAnalytics(c *gin.Context) {
 
 	analytics, err := h.apiKeyService.GetUsageAnalytics(c.Request.Context(), keyID, days)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get analytics: %v", err)})
+		respondInternal(c, err, "Failed to get analytics")
 		return
 	}
 
@@ -382,12 +462,12 @@ func (h *APIKeyManagementHandler) GetAPIKeyUsage(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get API key: %v", err)})
+		respondInternal(c, err, "Failed to get API key")
 		return
 	}
 
 	// ENFORCE: Verify API key belongs to current tenant
-	if apiKey.TenantID != tenantID {
+	if apiKey.TenantID != tenantID || !mayManageKey(c, apiKey) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "API key not found"}) // Don't reveal existence
 		return
 	}
@@ -410,8 +490,13 @@ func (h *APIKeyManagementHandler) GetAPIKeyUsage(c *gin.Context) {
 func (h *APIKeyManagementHandler) GetAPIScopes(c *gin.Context) {
 	scopes, err := h.apiKeyService.GetAPIScopes(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get API scopes: %v", err)})
+		respondInternal(c, err, "Failed to get API scopes")
 		return
+	}
+	// Tell the key dialog which scopes the caller may choose, and why not
+	for i := range scopes {
+		scopes[i].NotAllowedReason = scopeRefusal(c, scopes[i].Name)
+		scopes[i].Allowed = scopes[i].NotAllowedReason == ""
 	}
 
 	// Group scopes by resource for better organization
@@ -447,14 +532,14 @@ func (h *APIKeyManagementHandler) ValidateAPIKey(c *gin.Context) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired API key"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to validate API key: %v", err)})
+		respondInternal(c, err, "Failed to validate API key")
 		return
 	}
 
 	// Check rate limits
 	withinLimits, err := h.apiKeyService.CheckRateLimit(c.Request.Context(), apiKey)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to check rate limits: %v", err)})
+		respondInternal(c, err, "Failed to check rate limits")
 		return
 	}
 

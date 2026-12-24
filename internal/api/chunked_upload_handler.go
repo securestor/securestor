@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/artifactdata"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/tenant"
 )
@@ -22,6 +24,7 @@ import (
 type ChunkedUploadSession struct {
 	UploadID     string                 `json:"upload_id"`
 	TenantID     uuid.UUID              `json:"tenant_id"`
+	UploadedBy   *string                `json:"-"` // the user who started the upload
 	RepositoryID uuid.UUID              `json:"repository_id"`
 	Name         string                 `json:"name"`
 	Version      string                 `json:"version"`
@@ -36,11 +39,56 @@ type ChunkedUploadSession struct {
 	mu           sync.RWMutex           // Protect concurrent chunk uploads
 }
 
-// In-memory session storage (in production, use Redis for distributed HA)
-var (
-	uploadSessions   = make(map[string]*ChunkedUploadSession)
-	uploadSessionsMu sync.RWMutex
-)
+// chunkSessions holds the server's resumable uploads in progress. They live
+// in this replica's memory, so a client must finish an upload on the replica
+// it started on (sticky sessions); a shared store would lift that.
+type chunkSessions struct {
+	mu       sync.RWMutex
+	sessions map[string]*ChunkedUploadSession
+}
+
+// uploaderID is the signed-in user's ID, or nil without one.
+func uploaderID(c *gin.Context) *string {
+	v, _ := c.Get("user_id")
+	id, ok := v.(uuid.UUID)
+	if !ok || id == uuid.Nil {
+		return nil
+	}
+	s := id.String()
+	return &s
+}
+
+func newChunkSessions() *chunkSessions {
+	return &chunkSessions{sessions: make(map[string]*ChunkedUploadSession)}
+}
+
+func (cs *chunkSessions) put(id string, s *ChunkedUploadSession) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	cs.sessions[id] = s
+}
+
+func (cs *chunkSessions) get(id string) (*ChunkedUploadSession, bool) {
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	s, ok := cs.sessions[id]
+	return s, ok
+}
+
+// take removes and returns a session, so only one caller can complete it.
+func (cs *chunkSessions) take(id string) (*ChunkedUploadSession, bool) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	s, ok := cs.sessions[id]
+	delete(cs.sessions, id)
+	return s, ok
+}
+
+func (cs *chunkSessions) remove(id string) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	delete(cs.sessions, id)
+}
 
 // InitiateChunkedUploadRequest for starting a resumable upload
 type InitiateChunkedUploadRequest struct {
@@ -133,6 +181,7 @@ func (s *Server) handleInitiateChunkedUpload(c *gin.Context) {
 	session := &ChunkedUploadSession{
 		UploadID:     uploadID,
 		TenantID:     tenantID,
+		UploadedBy:   uploaderID(c),
 		RepositoryID: repoID,
 		Name:         req.Name,
 		Version:      req.Version,
@@ -147,12 +196,11 @@ func (s *Server) handleInitiateChunkedUpload(c *gin.Context) {
 	}
 
 	// Store session (in production, use Redis with TTL)
-	uploadSessionsMu.Lock()
-	uploadSessions[uploadID] = session
-	uploadSessionsMu.Unlock()
+	s.chunkSessions.put(uploadID, session)
 
-	s.logger.Printf("[CHUNKED_UPLOAD] Initiated upload session %s for %s:%s in repo %s (tenant %s) - %d chunks of %d bytes",
-		uploadID, req.Name, req.Version, repo.Name, tenantID, totalChunks, chunkSize)
+	slog.InfoContext(c.Request.Context(), "chunked upload session initiated", "component", "chunked_upload",
+		"upload_id", uploadID, "artifact", req.Name, "version", req.Version,
+		"repository_id", repo.ID, "tenant_id", tenantID, "chunks", totalChunks, "chunk_size", chunkSize)
 
 	// Return session details
 	c.JSON(http.StatusCreated, &InitiateChunkedUploadResponse{
@@ -182,9 +230,7 @@ func (s *Server) handleUploadChunk(c *gin.Context) {
 	}
 
 	// Get upload session
-	uploadSessionsMu.RLock()
-	session, exists := uploadSessions[uploadID]
-	uploadSessionsMu.RUnlock()
+	session, exists := s.chunkSessions.get(uploadID)
 
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Upload session not found or expired"})
@@ -193,9 +239,7 @@ func (s *Server) handleUploadChunk(c *gin.Context) {
 
 	// Check if session expired
 	if time.Now().After(session.ExpiresAt) {
-		uploadSessionsMu.Lock()
-		delete(uploadSessions, uploadID)
-		uploadSessionsMu.Unlock()
+		s.chunkSessions.remove(uploadID)
 		c.JSON(http.StatusGone, gin.H{"error": "Upload session expired"})
 		return
 	}
@@ -264,8 +308,8 @@ func (s *Server) handleUploadChunk(c *gin.Context) {
 
 	progress := float64(uploadedCount) / float64(session.TotalChunks) * 100
 
-	s.logger.Printf("[CHUNKED_UPLOAD] Received chunk %d/%d for upload %s (%.1f%% complete)",
-		chunkNum+1, session.TotalChunks, uploadID, progress)
+	slog.DebugContext(c.Request.Context(), "chunk received", "component", "chunked_upload",
+		"upload_id", uploadID, "chunk", chunkNum+1, "total_chunks", session.TotalChunks, "percent_complete", progress)
 
 	// Return progress
 	c.JSON(http.StatusOK, &ChunkUploadResponse{
@@ -283,12 +327,7 @@ func (s *Server) handleCompleteChunkedUpload(c *gin.Context) {
 	uploadID := c.Param("upload_id")
 
 	// Get upload session
-	uploadSessionsMu.Lock()
-	session, exists := uploadSessions[uploadID]
-	if exists {
-		delete(uploadSessions, uploadID) // Remove from active sessions
-	}
-	uploadSessionsMu.Unlock()
+	session, exists := s.chunkSessions.take(uploadID)
 
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Upload session not found"})
@@ -312,59 +351,41 @@ func (s *Server) handleCompleteChunkedUpload(c *gin.Context) {
 		return
 	}
 
-	s.logger.Printf("[CHUNKED_UPLOAD] Completing upload %s - assembling %d chunks", uploadID, session.TotalChunks)
+	slog.InfoContext(c.Request.Context(), "completing chunked upload", "component", "chunked_upload", "upload_id", uploadID, "chunks", session.TotalChunks)
 
-	// Assemble chunks into final artifact
-	ctx := context.Background()
-	var assembledData bytes.Buffer
-	globalHasher := sha256.New()
-
-	for i := 0; i < session.TotalChunks; i++ {
-		chunkStoragePath := fmt.Sprintf("%s/chunk-%d", uploadID, i)
-
-		// Download chunk from blob storage (returns []byte)
-		chunkData, err := s.blobStorage.DownloadArtifact(ctx,
-			session.TenantID.String(),
-			session.RepositoryID.String(),
-			chunkStoragePath)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to retrieve chunk %d", i)})
-			return
+	// Stream the chunks, in order, into the final artifact (encrypted when
+	// encryption is on); one chunk is open at a time.
+	ctx := c.Request.Context()
+	tid, rid := session.TenantID.String(), session.RepositoryID.String()
+	chunks := &chunkReader{open: func(i int) (io.ReadCloser, error) {
+		if i >= session.TotalChunks {
+			return nil, io.EOF
 		}
-
-		// Write chunk to assembled data and calculate global checksum
-		if _, err := assembledData.Write(chunkData); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to assemble chunks"})
-			return
-		}
-		if _, err := globalHasher.Write(chunkData); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to calculate checksum"})
-			return
-		}
-
-		// Clean up chunk
-		s.blobStorage.DeleteArtifact(ctx, session.TenantID.String(), session.RepositoryID.String(), chunkStoragePath)
-	}
-
-	finalChecksum := "sha256:" + hex.EncodeToString(globalHasher.Sum(nil))
-	finalData := assembledData.Bytes()
-
-	s.logger.Printf("[CHUNKED_UPLOAD] Assembled artifact %s:%s - %d bytes, checksum: %s",
-		session.Name, session.Version, len(finalData), finalChecksum)
-
-	// Create final artifact
+		return s.blobStorage.Open(ctx, tid, rid, fmt.Sprintf("%s/chunk-%d", uploadID, i))
+	}}
+	defer chunks.Close()
 	artifactID := fmt.Sprintf("%s-%s-%d", session.Name, session.Version, time.Now().Unix())
-
-	// Upload final artifact to blob storage
-	if err := s.blobStorage.UploadArtifact(ctx,
-		session.TenantID.String(),
-		session.RepositoryID.String(),
-		artifactID,
-		bytes.NewReader(finalData),
-		int64(len(finalData))); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to store final artifact"})
+	store := &artifactdata.Store{
+		Blobs:      s.blobStorage,
+		Encrypt:    s.config != nil && s.config.EncryptionEnabled,
+		Encryption: s.encryptionService,
+		TMK:        s.tmkService,
+	}
+	if s.config != nil {
+		store.KMSKeyID = s.config.AWSKMSKeyID
+	}
+	stored, err := store.Write(ctx, session.TenantID, session.RepositoryID, artifactID, chunks, uuid.Nil)
+	if err != nil {
+		respondInternal(c, err, "Failed to assemble chunks")
 		return
 	}
+	for i := 0; i < session.TotalChunks; i++ {
+		s.blobStorage.DeleteArtifact(ctx, tid, rid, fmt.Sprintf("%s/chunk-%d", uploadID, i))
+	}
+	finalChecksum := stored.Checksum()
+	slog.InfoContext(ctx, "chunked upload assembled", "component", "chunked_upload",
+		"upload_id", uploadID, "artifact", session.Name, "version", session.Version,
+		"bytes", stored.Size, "checksum", finalChecksum)
 
 	// Get repository info
 	repo, _ := s.repositoryService.GetByID(session.RepositoryID)
@@ -376,9 +397,9 @@ func (s *Server) handleCompleteChunkedUpload(c *gin.Context) {
 		Type:         repo.Type,
 		RepositoryID: session.RepositoryID,
 		TenantID:     session.TenantID,
-		Size:         int64(len(finalData)),
+		Size:         stored.Size,
 		Checksum:     finalChecksum,
-		UploadedBy:   nil,
+		UploadedBy:   session.UploadedBy,
 		Metadata:     session.Metadata,
 	}
 
@@ -388,19 +409,18 @@ func (s *Server) handleCompleteChunkedUpload(c *gin.Context) {
 	artifact.Metadata["upload_type"] = "chunked"
 	artifact.Metadata["total_chunks"] = session.TotalChunks
 	artifact.Metadata["chunk_size"] = session.ChunkSize
-	artifact.Metadata["storage_id"] = artifactID
+	stored.Apply(artifact)
 
 	if err := s.artifactService.Create(artifact); err != nil {
 		s.blobStorage.DeleteArtifact(ctx, session.TenantID.String(), session.RepositoryID.String(), artifactID)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create artifact record"})
+		respondInternal(c, err, "Failed to create artifact record")
 		return
 	}
 
 	// Initialize security scans asynchronously
 	go s.initializeArtifactScans(artifact.ID.String())
 
-	s.logger.Printf("[CHUNKED_UPLOAD] ✅ Successfully completed chunked upload %s for artifact %s",
-		uploadID, artifact.ID)
+	slog.InfoContext(c.Request.Context(), "chunked upload completed", "component", "chunked_upload", "upload_id", uploadID, "artifact_id", artifact.ID)
 
 	// Return artifact details
 	c.JSON(http.StatusCreated, artifact)
@@ -411,9 +431,7 @@ func (s *Server) handleCompleteChunkedUpload(c *gin.Context) {
 func (s *Server) handleGetUploadProgress(c *gin.Context) {
 	uploadID := c.Param("upload_id")
 
-	uploadSessionsMu.RLock()
-	session, exists := uploadSessions[uploadID]
-	uploadSessionsMu.RUnlock()
+	session, exists := s.chunkSessions.get(uploadID)
 
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Upload session not found"})
@@ -445,4 +463,40 @@ func (s *Server) handleGetUploadProgress(c *gin.Context) {
 		"uploaded_list":    uploadedChunks,
 		"expires_at":       session.ExpiresAt,
 	})
+}
+
+// chunkReader reads chunk 0, 1, ... in turn, opening each only when needed.
+type chunkReader struct {
+	open func(i int) (io.ReadCloser, error)
+	cur  io.ReadCloser
+	next int
+}
+
+func (r *chunkReader) Read(p []byte) (int, error) {
+	for {
+		if r.cur == nil {
+			c, err := r.open(r.next)
+			if err != nil {
+				return 0, err
+			}
+			r.cur, r.next = c, r.next+1
+		}
+		n, err := r.cur.Read(p)
+		if err == io.EOF {
+			r.cur.Close()
+			r.cur = nil
+			if n > 0 {
+				return n, nil
+			}
+			continue
+		}
+		return n, err
+	}
+}
+
+func (r *chunkReader) Close() error {
+	if r.cur != nil {
+		return r.cur.Close()
+	}
+	return nil
 }

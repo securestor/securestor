@@ -1,0 +1,15 @@
+{
+  "name": "vulnerable-test-app",
+  "version": "1.0.0",
+  "description": "Test application with known vulnerabilities",
+  "dependencies": {
+    "lodash": "4.17.19",
+    "minimist": "1.2.5",
+    "express": "4.17.0",
+    "axios": "0.21.0",
+    "jquery": "3.4.1"
+  },
+  "devDependencies": {
+    "webpack": "4.46.0"
+  }
+}

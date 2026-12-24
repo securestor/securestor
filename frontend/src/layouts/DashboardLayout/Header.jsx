@@ -1,26 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Package, Activity, Settings, Bell, Plus, LogOut, User } from 'lucide-react';
-import { Badge } from '../../components/common';
-import { CreateRepositoryModal } from '../../components/modals';
+import { Package, Bell, LogOut, User, Menu } from 'lucide-react';
 import { NotificationsCenter } from '../../components/notifications/NotificationsCenter';
-import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { useDashboard } from '../../context/DashboardContext';
-import NotificationsAPI from '../../services/api/notificationsAPI';
+import { listNotifications, markRead } from '../../services/api/notificationsAPI';
+import { useNotificationInbox } from '../../hooks/useNotificationInbox';
+import { SeverityBadge, CategoryIcon, relativeTime, useOpenLink } from '../../components/notifications/notificationUi';
 import { useTranslation } from '../../hooks/useTranslation';
 import LanguageSwitcher from '../../components/LanguageSwitcher';
 
 export const Header = () => {
   const { t } = useTranslation('common');
-  const [showCreateRepo, setShowCreateRepo] = useState(false);
+  const { user, logout } = useAuth();
   const [showNotifications, setShowNotifications] = useState(false);
   const [showNotificationsCenter, setShowNotificationsCenter] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [recentNotifications, setRecentNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const { showSuccess } = useToast();
-  const { user, logout } = useAuth();
-  const { setActiveTab, setSelectedRepo, addRepository, refreshRepositories } = useDashboard();
+  const [recentStatus, setRecentStatus] = useState('idle'); // idle | loading | error
+  const { count: unreadCount, capped: unreadCapped, refresh: refreshUnread } = useNotificationInbox({ enabled: Boolean(user) });
+  const openLink = useOpenLink();
+  const { setActiveTab, isSidebarOpen, setIsSidebarOpen } = useDashboard();
 
   const notificationsRef = useRef(null);
   const userMenuRef = useRef(null);
@@ -40,216 +39,130 @@ export const Header = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleCreateRepository = async (response) => {
-    
-    // Add the new repository to global state for immediate update
-    if (response && response.repository) {
-      addRepository(response.repository);
-    }
-    
-    // Refresh from server to ensure consistency
-    await refreshRepositories();
-    
-    const repoName = response?.repository?.name || 'Repository';
-    showSuccess(`Repository "${repoName}" created successfully!`);
-  };
-
   const handleProfileClick = () => {
     setActiveTab('profile');
-    setSelectedRepo(null); // Clear any selected repository
     setShowUserMenu(false); // Close the user menu
-    showSuccess('Opening profile settings...'); // Give user feedback
   };
 
-  // Fetch recent notifications on mount and set up real-time updates
-  useEffect(() => {
-    fetchRecentNotifications();
-    fetchUnreadCount();
-
-    // TODO: Set up WebSocket for real-time updates
-    // const unsubscribe = NotificationsAPI.subscribeToNotifications((notification) => {
-    //   setRecentNotifications(prev => [notification, ...prev].slice(0, 5));
-    //   fetchUnreadCount();
-    // });
-    // return () => unsubscribe();
-  }, []);
-
+  // The newest notifications, fetched each time the dropdown opens.
   const fetchRecentNotifications = async () => {
+    setRecentStatus('loading');
     try {
-      // TODO: Replace with actual API call
-      // const response = await NotificationsAPI.getNotifications({ limit: 5, page: 1 });
-      // setRecentNotifications(response.notifications);
-      
-      // Mock data for now
-      setRecentNotifications([
-        { 
-          id: 1, 
-          title: 'New artifact deployed',
-          message: 'Successfully deployed to docker-local', 
-          timestamp: new Date(Date.now() - 1000 * 60 * 5).toISOString(), 
-          read: false,
-          type: 'artifact',
-          priority: 'info'
-        },
-        { 
-          id: 2, 
-          title: 'Security scan completed',
-          message: 'Scan completed for maven-central - 2 vulnerabilities found', 
-          timestamp: new Date(Date.now() - 1000 * 60 * 60).toISOString(), 
-          read: false,
-          type: 'scan',
-          priority: 'high'
-        },
-        { 
-          id: 3, 
-          title: 'Storage quota warning',
-          message: 'Storage quota at 75% for npm-remote', 
-          timestamp: new Date(Date.now() - 1000 * 60 * 180).toISOString(), 
-          read: true,
-          type: 'system',
-          priority: 'medium'
-        }
-      ]);
-    } catch (error) {
-      console.error('Failed to fetch notifications:', error);
+      const page = await listNotifications({ limit: 5 });
+      setRecentNotifications(page.items || []);
+      setRecentStatus('idle');
+    } catch {
+      setRecentStatus('error');
     }
   };
 
-  const fetchUnreadCount = async () => {
-    try {
-      // TODO: Replace with actual API call
-      // const count = await NotificationsAPI.getUnreadCount();
-      // setUnreadCount(count);
-      setUnreadCount(2); // Mock data
-    } catch (error) {
-      console.error('Failed to fetch unread count:', error);
-    }
-  };
+  useEffect(() => {
+    if (showNotifications) fetchRecentNotifications();
+  }, [showNotifications]);
 
-  const handleNotificationClick = async (notificationId, read) => {
-    if (!read) {
+  const handleNotificationClick = async (notification) => {
+    if (!notification.read_at) {
       try {
-        // await NotificationsAPI.markAsRead(notificationId);
-        setRecentNotifications(prev => 
-          prev.map(n => n.id === notificationId ? { ...n, read: true } : n)
+        await markRead([notification.id]);
+        setRecentNotifications(prev =>
+          prev.map(n => (n.id === notification.id ? { ...n, read_at: new Date().toISOString() } : n))
         );
-        setUnreadCount(prev => Math.max(0, prev - 1));
-      } catch (error) {
-        console.error('Failed to mark as read:', error);
+        refreshUnread();
+      } catch {
+        // The badge refreshes on the next poll.
       }
     }
+    if (openLink(notification)) setShowNotifications(false);
   };
 
-  const formatTimestamp = (timestamp) => {
-    const date = new Date(timestamp);
-    const now = new Date();
-    const diff = now - date;
-    
-    const minutes = Math.floor(diff / 60000);
-    const hours = Math.floor(diff / 3600000);
-    const days = Math.floor(diff / 86400000);
-    
-    if (minutes < 1) return 'Just now';
-    if (minutes < 60) return `${minutes}m ago`;
-    if (hours < 24) return `${hours}h ago`;
-    if (days < 7) return `${days}d ago`;
-    return date.toLocaleDateString();
-  };
+  const formatTimestamp = (timestamp) => relativeTime(timestamp, t);
 
   return (
     <>
       <header className="bg-white border-b border-gray-200 sticky top-0 z-10">
-        <div className="px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-4">
-              <div className="flex items-center space-x-2">
-                <Package className="w-8 h-8 text-blue-600" />
-                <h1 className="text-2xl font-bold text-gray-900">SecureStor</h1>
-              </div>
-              {/* <Badge variant="info">Enterprise</Badge> */}
-            </div>
-            
-            <div className="flex items-center space-x-3">
-              {/* Quick Create Button */}
+        <div className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+              {/* Hamburger menu for mobile */}
               <button
-                onClick={() => setShowCreateRepo(true)}
-                className="flex items-center space-x-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition"
+                onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+                aria-label={t('navigation.menu', 'Menu')}
+                aria-expanded={isSidebarOpen}
+                className="lg:hidden p-2 hover:bg-gray-100 rounded-lg transition flex-shrink-0"
               >
-                <Plus className="w-4 h-4" />
-                <span>{t('repositories:repositoryActions.create')}</span>
+                <Menu className="w-5 h-5 text-gray-600" aria-hidden="true" />
               </button>
 
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <Package className="w-6 h-6 sm:w-8 sm:h-8 text-blue-600 flex-shrink-0" />
+                <h1 className="text-lg sm:text-xl lg:text-2xl font-bold text-gray-900 truncate">SecureStor</h1>
+              </div>
+            </div>
+            
+            <div className="flex items-center gap-1 sm:gap-2 lg:gap-3">
               {/* Notifications */}
               <div className="relative" ref={notificationsRef}>
                 <button
                   onClick={() => setShowNotifications(!showNotifications)}
+                  aria-label={unreadCount > 0
+                    ? `${t('notifications:bell.label')}, ${t('notifications:bell.unread', { n: unreadCapped || unreadCount > 99 ? '99+' : unreadCount })}`
+                    : t('notifications:bell.label')}
+                  aria-expanded={showNotifications}
                   className="p-2 hover:bg-gray-100 rounded-lg transition relative"
                 >
-                  <Bell className="w-5 h-5 text-gray-600" />
+                  <Bell className="w-5 h-5 text-gray-600" aria-hidden="true" />
                   {unreadCount > 0 && (
-                    <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] bg-red-500 text-white text-xs font-semibold rounded-full flex items-center justify-center px-1">
-                      {unreadCount > 99 ? '99+' : unreadCount}
+                    <span aria-hidden="true" className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] bg-red-500 text-white text-xs font-semibold rounded-full flex items-center justify-center px-1">
+                      {unreadCapped || unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                   )}
                 </button>
 
                 {/* Notifications Dropdown - Enhanced */}
                 {showNotifications && (
-                  <div className="absolute right-0 mt-2 w-96 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
+                  <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-96 max-w-md bg-white rounded-lg shadow-xl border border-gray-200 z-50">
                     <div className="px-4 py-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-indigo-50">
                       <div className="flex items-center justify-between">
-                        <h3 className="font-semibold text-gray-900">{t('notifications:center.title')}</h3>
+                        <h3 className="font-semibold text-gray-900">{t('notifications:bell.label')}</h3>
                         {unreadCount > 0 && (
                           <span className="px-2 py-0.5 bg-red-100 text-red-800 text-xs font-semibold rounded-full">
-                            {t('notifications:center.unread', { count: unreadCount })}
+                            {t('notifications:bell.unread', { n: unreadCapped || unreadCount > 99 ? '99+' : unreadCount })}
                           </span>
                         )}
                       </div>
                     </div>
                     <div className="max-h-[400px] overflow-y-auto">
-                      {recentNotifications.length === 0 ? (
+                      {recentStatus === 'error' ? (
+                        <p className="px-4 py-6 text-center text-sm text-gray-600">{t('notifications:bell.loadFailed')}</p>
+                      ) : recentNotifications.length === 0 && recentStatus !== 'loading' ? (
                         <div className="flex flex-col items-center justify-center py-8 text-gray-500">
-                          <Bell className="w-12 h-12 mb-2 opacity-50" />
-                          <p className="text-sm">{t('notifications:center.noNotifications')}</p>
+                          <Bell className="w-12 h-12 mb-2 opacity-50" aria-hidden="true" />
+                          <p className="text-sm">{t('notifications:bell.empty')}</p>
                         </div>
                       ) : (
                         recentNotifications.map(notification => (
-                          <div
+                          <button
+                            type="button"
                             key={notification.id}
-                            onClick={() => handleNotificationClick(notification.id, notification.read)}
-                            className={`px-4 py-3 hover:bg-gray-50 cursor-pointer border-b border-gray-100 transition ${
-                              !notification.read ? 'bg-blue-50 border-l-4 border-l-blue-500' : ''
+                            onClick={() => handleNotificationClick(notification)}
+                            className={`block w-full text-left px-4 py-3 hover:bg-gray-50 border-b border-gray-100 transition ${
+                              !notification.read_at ? 'bg-blue-50 border-l-4 border-l-blue-500' : ''
                             }`}
                           >
-                            <div className="flex items-start space-x-3">
-                              {!notification.read && (
-                                <span className="w-2 h-2 mt-1.5 bg-blue-600 rounded-full"></span>
-                              )}
+                            <div className="flex items-start gap-3">
+                              <span className="mt-0.5 text-gray-600"><CategoryIcon category={notification.category} className="h-4 w-4" /></span>
                               <div className="flex-1 min-w-0">
-                                <p className="text-sm font-semibold text-gray-900 mb-0.5">
-                                  {notification.title}
-                                </p>
-                                <p className="text-sm text-gray-700 mb-1 line-clamp-2">
-                                  {notification.message}
-                                </p>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-xs text-gray-500">
-                                    {formatTimestamp(notification.timestamp)}
-                                  </span>
-                                  {notification.priority && notification.priority !== 'info' && (
-                                    <span className={`text-xs font-medium ${
-                                      notification.priority === 'critical' ? 'text-red-600' :
-                                      notification.priority === 'high' ? 'text-orange-600' :
-                                      notification.priority === 'medium' ? 'text-yellow-600' :
-                                      'text-blue-600'
-                                    }`}>
-                                      {notification.priority.toUpperCase()}
-                                    </span>
-                                  )}
+                                <p className="text-sm font-semibold text-gray-900 mb-0.5">{notification.title}</p>
+                                {notification.message && (
+                                  <p className="text-sm text-gray-700 mb-1 line-clamp-2">{notification.message}</p>
+                                )}
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs text-gray-500">{formatTimestamp(notification.created_at)}</span>
+                                  <SeverityBadge severity={notification.severity} t={t} />
                                 </div>
                               </div>
                             </div>
-                          </div>
+                          </button>
                         ))
                       )}
                     </div>
@@ -261,34 +174,28 @@ export const Header = () => {
                         }}
                         className="text-sm text-blue-600 hover:text-blue-800 font-medium transition"
                       >
-                        {t('notifications:center.showAll')} →
+                        {t('notifications:bell.showAll')} →
                       </button>
                     </div>
                   </div>
                 )}
               </div>
 
-              <button className="p-2 hover:bg-gray-100 rounded-lg transition">
-                <Activity className="w-5 h-5 text-gray-600" />
-              </button>
-              
-              <button className="p-2 hover:bg-gray-100 rounded-lg transition">
-                <Settings className="w-5 h-5 text-gray-600" />
-              </button>
-              
               {/* Language Switcher */}
-              <LanguageSwitcher />
+              <div className="hidden sm:block">
+                <LanguageSwitcher />
+              </div>
               
               {/* User Menu */}
               <div className="relative" ref={userMenuRef}>
                 <button
                   onClick={() => setShowUserMenu(!showUserMenu)}
-                  className="flex items-center space-x-2 p-2 hover:bg-gray-100 rounded-lg transition"
+                  className="flex items-center gap-2 p-1.5 sm:p-2 hover:bg-gray-100 rounded-lg transition"
                 >
-                  <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-semibold">
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-semibold text-sm">
                     {user?.first_name?.charAt(0) || user?.username?.charAt(0) || 'U'}
                   </div>
-                  <span className="text-sm font-medium text-gray-700 hidden md:block">
+                  <span className="text-sm font-medium text-gray-700 hidden lg:block max-w-[120px] truncate">
                     {user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user?.username}
                   </span>
                 </button>
@@ -329,20 +236,13 @@ export const Header = () => {
         </div>
       </header>
 
-      {/* Create Repository Modal */}
-      <CreateRepositoryModal
-        isOpen={showCreateRepo}
-        onClose={() => setShowCreateRepo(false)}
-        onSubmit={handleCreateRepository}
-      />
-
       {/* Notifications Center */}
       <NotificationsCenter
         isOpen={showNotificationsCenter}
+        onChanged={refreshUnread}
         onClose={() => {
           setShowNotificationsCenter(false);
-          fetchRecentNotifications();
-          fetchUnreadCount();
+          refreshUnread();
         }}
       />
     </>

@@ -1,14 +1,18 @@
 package repository
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/securestor/securestor/internal/models"
 )
 
@@ -20,25 +24,102 @@ func NewArtifactRepository(db *sql.DB) *ArtifactRepository {
 	return &ArtifactRepository{db: db}
 }
 
+// ErrArtifactExists is returned by CreateNew when the repository already holds an artifact
+// with this name and version.
+var ErrArtifactExists = errors.New("artifact already exists")
+
+// ErrRepositoryNotFound is returned by CreateNew when the artifact's repository is not one of
+// its tenant's.
+var ErrRepositoryNotFound = errors.New("repository not found")
+
+// CreateNew records an artifact that must not exist yet. Of several concurrent calls for one
+// name and version, the database lets exactly one succeed.
+func (r *ArtifactRepository) CreateNew(artifact *models.Artifact) error {
+	var owned bool
+	if err := r.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM repositories WHERE repository_id = $1 AND tenant_id = $2)`,
+		artifact.RepositoryID, artifact.TenantID).Scan(&owned); err != nil {
+		return fmt.Errorf("failed to check the repository: %w", err)
+	}
+	if !owned {
+		return ErrRepositoryNotFound
+	}
+	return r.insert(artifact)
+}
+
 func (r *ArtifactRepository) Create(artifact *models.Artifact) error {
 	return r.CreateOrUpdate(artifact)
 }
 
 func (r *ArtifactRepository) CreateOrUpdate(artifact *models.Artifact) error {
-	metadataJSON, err := json.Marshal(artifact.Metadata)
-	if err != nil {
-		return fmt.Errorf("failed to marshal metadata: %w", err)
+	updated, err := r.updateExisting(artifact)
+	if err != nil || updated {
+		return err
 	}
+	err = r.insert(artifact)
+	if errors.Is(err, ErrArtifactExists) {
+		// Created by someone else since the lookup: this write replaces it, as it would have a
+		// moment later.
+		if updated, uerr := r.updateExisting(artifact); uerr != nil || updated {
+			return uerr
+		}
+	}
+	return err
+}
 
-	// Log the marshaled JSON for debugging
-	fmt.Printf("[DEBUG] Marshaled metadata JSON: %s\n", string(metadataJSON))
-
-	// First try to get existing artifact
+// updateExisting updates the artifact with the same repository, name and version, and reports
+// whether there was one.
+func (r *ArtifactRepository) updateExisting(artifact *models.Artifact) (bool, error) {
 	existing, err := r.GetByNameVersionRepo(artifact.Name, artifact.Version, artifact.RepositoryID)
 	if err == nil && existing != nil {
-		// Artifact exists, update it
+		// Artifact exists, update it. Replacing the content of an artifact
+		// under a legal hold would destroy what the hold preserves.
 		artifact.ID = existing.ID
-		return r.Update(artifact)
+		contentChanged := artifact.Checksum != existing.Checksum || artifact.Size != existing.Size
+		if contentChanged {
+			held, err := underLegalHold(r.db, existing.TenantID, existing.RepositoryID, &existing.ID)
+			if err != nil {
+				return false, fmt.Errorf("failed to check legal holds: %w", err)
+			}
+			if held {
+				return false, ErrUnderLegalHold
+			}
+		}
+		if err := r.Update(artifact); err != nil {
+			if IsLegalHoldViolation(err) {
+				return false, ErrUnderLegalHold
+			}
+			return false, err
+		}
+		// When the content was replaced, earlier scans describe the old bytes
+		// and must not decide whether the new ones are served. A metadata-only
+		// update (npm dist-tags, NuGet unlist) keeps them.
+		if !contentChanged {
+			return true, nil
+		}
+		if _, err := r.db.Exec(`UPDATE security_scans SET status = 'superseded', updated_at = NOW()
+			WHERE artifact_id = $1 AND status <> 'superseded'`, artifact.ID); err != nil {
+			return false, fmt.Errorf("failed to retire earlier scans: %w", err)
+		}
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+// uploaderExpr is the uploaded_by value for a user ID parameter: the user, or
+// NULL when there is none (an anonymous or system upload, or an account that
+// is gone). Erasing a person's uploads and four-eyes promotion rely on it.
+func uploaderExpr(param string) string {
+	return `(SELECT user_id FROM users WHERE user_id::text = ` + param + `::text)`
+}
+
+// insert adds the artifact, or returns ErrArtifactExists.
+func (r *ArtifactRepository) insert(artifact *models.Artifact) error {
+	metadataJSON, err := marshalMetadata(artifact.Metadata)
+	if err != nil {
+		return fmt.Errorf("failed to marshal metadata: %w", err)
 	}
 
 	// Artifact doesn't exist, create new one
@@ -70,8 +151,8 @@ func (r *ArtifactRepository) CreateOrUpdate(artifact *models.Artifact) error {
         INSERT INTO artifacts (artifact_id, name, version, type, repository_id, tenant_id, size, checksum, 
                               uploaded_by, license, metadata, uploaded_at, created_at, updated_at,
                               encrypted, encryption_version, encrypted_dek, encryption_algorithm, encryption_metadata)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
-        RETURNING artifact_id, uploaded_at, created_at, updated_at
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, ` + uploaderExpr("$9") + `, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+        RETURNING artifact_id, uploaded_at, created_at, updated_at, uploaded_by
     `
 
 	now := time.Now()
@@ -84,7 +165,7 @@ func (r *ArtifactRepository) CreateOrUpdate(artifact *models.Artifact) error {
 		tenantID, // tenant_id - use from artifact (set during upload)
 		artifact.Size,
 		artifact.Checksum,
-		nil, // uploaded_by - TODO: Get user UUID from auth context
+		artifact.UploadedBy,
 		artifact.License,
 		metadataJSON,
 		now, // uploaded_at
@@ -95,48 +176,29 @@ func (r *ArtifactRepository) CreateOrUpdate(artifact *models.Artifact) error {
 		artifact.EncryptedDEK,
 		artifact.EncryptionAlgorithm,
 		encryptionMetadataJSON,
-	).Scan(&artifact.ID, &artifact.UploadedAt, &artifact.CreatedAt, &artifact.UpdatedAt)
+	).Scan(&artifact.ID, &artifact.UploadedAt, &artifact.CreatedAt, &artifact.UpdatedAt, &artifact.UploadedBy)
 
 	if err != nil {
-		// Log the actual PostgreSQL error for debugging
-		fmt.Printf("[ERROR] Failed to insert artifact into database: %v\n", err)
-		fmt.Printf("[ERROR] Artifact details - Name: %s, Version: %s, Type: %s\n", artifact.Name, artifact.Version, artifact.Type)
-		fmt.Printf("[ERROR] Metadata JSON length: %d bytes\n", len(metadataJSON))
-		if encryptionMetadataJSON != nil {
-			if b, ok := encryptionMetadataJSON.([]byte); ok {
-				fmt.Printf("[ERROR] Encryption metadata JSON length: %d bytes\n", len(b))
-			}
-		} else {
-			fmt.Printf("[ERROR] Encryption metadata is NULL\n")
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && pqErr.Code == "23505" { // unique_violation
+			return ErrArtifactExists
 		}
-
-		// Check if it's a duplicate key error - return success
-		if strings.Contains(err.Error(), "duplicate key value violates unique constraint") {
-			fmt.Printf("[INFO] Artifact %s-%s already exists, retrieving existing record\n", artifact.Name, artifact.Version)
-			existing, getErr := r.GetByNameVersionRepo(artifact.Name, artifact.Version, artifact.RepositoryID)
-			if getErr == nil && existing != nil {
-				// Copy existing artifact data
-				artifact.ID = existing.ID
-				artifact.UploadedAt = existing.UploadedAt
-				artifact.CreatedAt = existing.CreatedAt
-				artifact.UpdatedAt = time.Now()
-				fmt.Printf("[INFO] Successfully retrieved existing artifact with ID: %s\n", artifact.ID)
-				return nil // Return success for duplicate
-			}
-			// Even if we can't fetch the existing record, treat duplicate as success
-			fmt.Printf("[WARN] Could not fetch existing artifact but treating duplicate as success\n")
-			artifact.ID = uuid.New() // Generate a temporary ID
-			artifact.UploadedAt = now
-			artifact.CreatedAt = now
-			artifact.UpdatedAt = now
-			return nil
-		}
+		slog.Error("artifact insert failed",
+			"artifact_name", artifact.Name,
+			"artifact_version", artifact.Version,
+			"artifact_type", artifact.Type,
+			"metadata_bytes", len(metadataJSON),
+			"error", err)
 		return fmt.Errorf("failed to create artifact: %w", err)
 	}
 
 	// Add tags
 	if len(artifact.Tags) > 0 {
 		if err := r.addTags(artifact.ID, artifact.Tags); err != nil {
+			// Leave nothing behind: the caller removes the content of a failed upload
+			if _, derr := r.db.Exec(`DELETE FROM artifacts WHERE artifact_id = $1`, artifact.ID); derr != nil {
+				slog.Error("artifact without its tags was not removed", "artifact_id", artifact.ID, "error", derr)
+			}
 			return err
 		}
 	}
@@ -145,6 +207,28 @@ func (r *ArtifactRepository) CreateOrUpdate(artifact *models.Artifact) error {
 	_ = r.initializeIndexing(tenantID, artifact.ID)
 
 	return nil
+}
+
+// marshalMetadata encodes metadata for a jsonb column, which cannot hold NUL characters: a
+// package description may contain one, and must not make the package unpublishable.
+func marshalMetadata(m map[string]interface{}) ([]byte, error) {
+	b, err := json.Marshal(m)
+	if err != nil || !bytes.Contains(b, []byte(`\u0000`)) {
+		return b, err
+	}
+	out := b[:0]
+	for i := 0; i < len(b); {
+		n := 1
+		if b[i] == '\\' {
+			if n = 2; bytes.HasPrefix(b[i:], []byte(`\u0000`)) {
+				i += 6
+				continue
+			}
+		}
+		out = append(out, b[i:i+n]...)
+		i += n
+	}
+	return out, nil
 }
 
 func (r *ArtifactRepository) GetByID(id uuid.UUID) (*models.Artifact, error) {
@@ -270,28 +354,33 @@ func (r *ArtifactRepository) GetByNameVersionRepo(name, version string, reposito
 }
 
 func (r *ArtifactRepository) Update(artifact *models.Artifact) error {
-	metadataJSON, err := json.Marshal(artifact.Metadata)
+	metadataJSON, err := marshalMetadata(artifact.Metadata)
 	if err != nil {
 		return fmt.Errorf("failed to marshal metadata: %w", err)
 	}
 
 	// Marshal encryption metadata to JSON if present
-	var encryptionMetadataJSON []byte
+	// (an untyped nil is NULL; a nil []byte would be sent as "", which is not JSON)
+	var encryptionMetadataJSON interface{}
 	if artifact.EncryptionMetadata != nil {
-		encryptionMetadataJSON, err = json.Marshal(artifact.EncryptionMetadata)
+		b, err := json.Marshal(artifact.EncryptionMetadata)
 		if err != nil {
 			return fmt.Errorf("failed to marshal encryption metadata: %w", err)
 		}
+		encryptionMetadataJSON = b
 	}
 
 	query := `
         UPDATE artifacts 
-        SET type = $2, size = $3, checksum = $4, uploaded_by = $5, 
+        SET type = $2, size = $3,
+            uploaded_by = CASE WHEN checksum = $4 THEN COALESCE(uploaded_by, ` + uploaderExpr("$5") + `)
+                               ELSE ` + uploaderExpr("$5") + ` END,
+            checksum = $4,
             license = $6, metadata = $7, updated_at = CURRENT_TIMESTAMP,
             encrypted = $8, encryption_version = $9, encrypted_dek = $10, 
             encryption_algorithm = $11, encryption_metadata = $12
         WHERE artifact_id = $1
-        RETURNING uploaded_at, created_at, updated_at
+        RETURNING uploaded_at, created_at, updated_at, uploaded_by
     `
 
 	err = r.db.QueryRow(query,
@@ -307,7 +396,7 @@ func (r *ArtifactRepository) Update(artifact *models.Artifact) error {
 		artifact.EncryptedDEK,
 		artifact.EncryptionAlgorithm,
 		encryptionMetadataJSON,
-	).Scan(&artifact.UploadedAt, &artifact.CreatedAt, &artifact.UpdatedAt)
+	).Scan(&artifact.UploadedAt, &artifact.CreatedAt, &artifact.UpdatedAt, &artifact.UploadedBy)
 
 	if err != nil {
 		return fmt.Errorf("failed to update artifact: %w", err)
@@ -608,9 +697,22 @@ func (r *ArtifactRepository) getCompliance(artifactID uuid.UUID) (*models.Compli
 	return compliance, nil
 }
 
+// getVulnerabilities returns the counts of the artifact's latest finished
+// scan, or nil when it has never been scanned.
 func (r *ArtifactRepository) getVulnerabilities(artifactID uuid.UUID) (*models.Vulnerability, error) {
-	// vulnerabilities table doesn't exist in schema, return nil
-	return nil, nil
+	v := &models.Vulnerability{ArtifactID: artifactID}
+	err := r.db.QueryRow(`SELECT ls.scan_id, ls.status, ls.finished_at, ls.critical, ls.high, ls.medium, ls.low, ls.total, ls.malware
+		FROM artifacts a `+scanLateral+`
+		WHERE a.artifact_id = $1 AND ls.scan_id IS NOT NULL`, artifactID).Scan(
+		&v.ScanID, &v.ScanStatus, &v.ScannedAt, &v.Critical, &v.High, &v.Medium, &v.Low, &v.Total, &v.Malware)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v.LastScan = v.ScannedAt.Format(time.RFC3339)
+	return v, nil
 }
 
 func (r *ArtifactRepository) getIndexing(artifactID uuid.UUID) (*models.ArtifactIndexing, error) {
@@ -653,160 +755,65 @@ func (r *ArtifactRepository) IncrementDownloads(id uuid.UUID) error {
 	return err
 }
 
+// Delete removes an artifact record unless a legal hold covers it.
 func (r *ArtifactRepository) Delete(id uuid.UUID) error {
-	_, err := r.db.Exec("DELETE FROM artifacts WHERE artifact_id = $1", id)
-	return err
+	var tenantID, repositoryID uuid.UUID
+	err := r.db.QueryRow("SELECT tenant_id, repository_id FROM artifacts WHERE artifact_id = $1", id).Scan(&tenantID, &repositoryID)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("artifact not found")
+	}
+	if err != nil {
+		return err
+	}
+	held, err := underLegalHold(r.db, tenantID, repositoryID, &id)
+	if err != nil {
+		return fmt.Errorf("failed to check legal holds: %w", err)
+	}
+	if held {
+		return ErrUnderLegalHold
+	}
+	if n, err := r.deleteWithContent(id, tenantID); err != nil || n > 0 {
+		return err
+	}
+	return fmt.Errorf("artifact not found")
+}
+
+// deleteWithContent deletes an artifact's row and, in the same transaction,
+// queues its stored content for removal if no other artifact uses it.
+func (r *ArtifactRepository) deleteWithContent(id, tenantID uuid.UUID) (int64, error) {
+	ctx := context.Background()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	contents, err := storedContentOf(ctx, tx, tenantID, []uuid.UUID{id})
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, "DELETE FROM artifacts WHERE artifact_id = $1 AND tenant_id = $2", id, tenantID)
+	if IsLegalHoldViolation(err) {
+		// A hold placed between the check and the delete: the database refused.
+		return 0, ErrUnderLegalHold
+	}
+	if err != nil {
+		return 0, err
+	}
+	orphans, err := unreferenced(ctx, tx, contents)
+	if err != nil {
+		return 0, err
+	}
+	if err := queueContent(ctx, tx, orphans, uuid.Nil, 0); err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
 }
 
 // Tenant-aware methods for multi-tenant isolation
-
-func (r *ArtifactRepository) ListByTenant(tenantID uuid.UUID, filter *models.ArtifactFilter) ([]models.Artifact, int, error) {
-	queryBuilder := strings.Builder{}
-	countBuilder := strings.Builder{}
-	args := []interface{}{tenantID}
-	argIndex := 2
-
-	// Base query with tenant filter
-	queryBuilder.WriteString(`
-        SELECT a.artifact_id, a.tenant_id, a.name, a.version, a.type, a.repository_id, r.name as repository,
-               a.size, a.checksum, a.uploaded_by, a.uploaded_at, a.downloads,
-               a.license, a.metadata, a.created_at, a.updated_at
-        FROM artifacts a
-        JOIN repositories r ON a.repository_id = r.repository_id
-        WHERE a.tenant_id = $1`)
-
-	countBuilder.WriteString(`
-        SELECT COUNT(*)
-        FROM artifacts a
-        WHERE a.tenant_id = $1`)
-
-	// Log the query parameters for debugging
-	log.Printf("[ArtifactRepository] ListByTenant called - TenantID: %s, RepositoryID: %v, Search: %s, Limit: %d, Offset: %d",
-		tenantID,
-		func() string {
-			if filter != nil && filter.RepositoryID != nil {
-				return filter.RepositoryID.String()
-			}
-			return "nil"
-		}(),
-		func() string {
-			if filter != nil {
-				return filter.Search
-			}
-			return ""
-		}(),
-		func() int {
-			if filter != nil {
-				return filter.Limit
-			}
-			return 0
-		}(),
-		func() int {
-			if filter != nil {
-				return filter.Offset
-			}
-			return 0
-		}(),
-	)
-
-	// Add search filter
-	if filter != nil && filter.Search != "" {
-		queryBuilder.WriteString(fmt.Sprintf(" AND (a.name ILIKE $%d OR a.version ILIKE $%d)", argIndex, argIndex))
-		countBuilder.WriteString(fmt.Sprintf(" AND (a.name ILIKE $%d OR a.version ILIKE $%d)", argIndex, argIndex))
-		args = append(args, "%"+filter.Search+"%")
-		argIndex++
-	}
-
-	// Add repository filter - CRITICAL for repository isolation
-	if filter != nil && filter.RepositoryID != nil {
-		queryBuilder.WriteString(fmt.Sprintf(" AND a.repository_id = $%d", argIndex))
-		countBuilder.WriteString(fmt.Sprintf(" AND a.repository_id = $%d", argIndex))
-		args = append(args, *filter.RepositoryID)
-		argIndex++
-	}
-
-	// Add type filter
-	if filter != nil && len(filter.Types) > 0 {
-		queryBuilder.WriteString(fmt.Sprintf(" AND a.type = ANY($%d)", argIndex))
-		countBuilder.WriteString(fmt.Sprintf(" AND a.type = ANY($%d)", argIndex))
-		args = append(args, filter.Types)
-		argIndex++
-	}
-
-	// Get total count
-	var total int
-	err := r.db.QueryRow(countBuilder.String(), args...).Scan(&total)
-	if err != nil {
-		return nil, 0, fmt.Errorf("failed to count artifacts: %w", err)
-	}
-
-	// Add ordering and pagination
-	queryBuilder.WriteString(" ORDER BY a.uploaded_at DESC")
-	if filter != nil && filter.Limit > 0 {
-		queryBuilder.WriteString(fmt.Sprintf(" LIMIT $%d", argIndex))
-		args = append(args, filter.Limit)
-		argIndex++
-	}
-	if filter != nil && filter.Offset > 0 {
-		queryBuilder.WriteString(fmt.Sprintf(" OFFSET $%d", argIndex))
-		args = append(args, filter.Offset)
-		argIndex++
-	}
-
-	// Execute query
-	rows, err := r.db.Query(queryBuilder.String(), args...)
-	if err != nil {
-		return nil, 0, fmt.Errorf("failed to list artifacts: %w", err)
-	}
-	defer rows.Close()
-
-	var artifacts []models.Artifact
-	for rows.Next() {
-		var artifact models.Artifact
-		var metadataJSON []byte
-
-		err := rows.Scan(
-			&artifact.ID,
-			&artifact.TenantID,
-			&artifact.Name,
-			&artifact.Version,
-			&artifact.Type,
-			&artifact.RepositoryID,
-			&artifact.Repository,
-			&artifact.Size,
-			&artifact.Checksum,
-			&artifact.UploadedBy,
-			&artifact.UploadedAt,
-			&artifact.Downloads,
-			&artifact.License,
-			&metadataJSON,
-			&artifact.CreatedAt,
-			&artifact.UpdatedAt,
-		)
-		if err != nil {
-			return nil, 0, fmt.Errorf("failed to scan artifact: %w", err)
-		}
-
-		if len(metadataJSON) > 0 {
-			if err := json.Unmarshal(metadataJSON, &artifact.Metadata); err != nil {
-				return nil, 0, fmt.Errorf("failed to unmarshal metadata: %w", err)
-			}
-		}
-
-		// Load associated data
-		artifact.Tags, _ = r.getTags(artifact.ID)
-		artifact.Compliance, _ = r.getCompliance(artifact.ID)
-		artifact.Vulnerabilities, _ = r.getVulnerabilities(artifact.ID)
-
-		artifacts = append(artifacts, artifact)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("error iterating artifacts: %w", err)
-	}
-
-	return artifacts, total, nil
-}
 
 func (r *ArtifactRepository) GetByIDAndTenant(id, tenantID uuid.UUID) (*models.Artifact, error) {
 	query := `
@@ -861,17 +868,31 @@ func (r *ArtifactRepository) GetByIDAndTenant(id, tenantID uuid.UUID) (*models.A
 	return artifact, nil
 }
 
+// DeleteByTenant removes an artifact of the tenant unless a legal hold
+// covers it (ErrUnderLegalHold).
 func (r *ArtifactRepository) DeleteByTenant(id, tenantID uuid.UUID) error {
-	result, err := r.db.Exec("DELETE FROM artifacts WHERE artifact_id = $1 AND tenant_id = $2", id, tenantID)
+	var repositoryID uuid.UUID
+	err := r.db.QueryRow("SELECT repository_id FROM artifacts WHERE artifact_id = $1 AND tenant_id = $2", id, tenantID).Scan(&repositoryID)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("artifact not found or access denied")
+	}
 	if err != nil {
 		return fmt.Errorf("failed to delete artifact: %w", err)
 	}
-
-	rowsAffected, err := result.RowsAffected()
+	held, err := underLegalHold(r.db, tenantID, repositoryID, &id)
 	if err != nil {
-		return fmt.Errorf("failed to check rows affected: %w", err)
+		return fmt.Errorf("failed to check legal holds: %w", err)
 	}
-
+	if held {
+		return ErrUnderLegalHold
+	}
+	rowsAffected, err := r.deleteWithContent(id, tenantID)
+	if errors.Is(err, ErrUnderLegalHold) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("failed to delete artifact: %w", err)
+	}
 	if rowsAffected == 0 {
 		return fmt.Errorf("artifact not found or access denied")
 	}

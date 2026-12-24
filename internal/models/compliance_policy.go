@@ -20,6 +20,11 @@ type CompliancePolicy struct {
 	UpdatedAt   time.Time  `json:"updated_at" db:"updated_at"`
 	EnforcedAt  *time.Time `json:"enforced_at" db:"enforced_at"`
 	Description string     `json:"description" db:"description"`
+	// Change record: why the policy was introduced, for auditors.
+	ChangeJustification string   `json:"change_justification,omitempty" db:"change_justification"`
+	ChangeSummary       string   `json:"change_summary,omitempty" db:"change_summary"`
+	BreakingChange      bool     `json:"breaking_change" db:"breaking_change"`
+	Tags                []string `json:"tags" db:"tags"`
 }
 
 // DataRetentionRule defines automatic deletion rules
@@ -58,7 +63,8 @@ type LegalHold struct {
 
 // AuditLog for immutable audit trail
 type AuditLog struct {
-	ID           int64     `json:"id" db:"id"`
+	ID           string    `json:"id" db:"log_id"`
+	TenantID     string    `json:"tenant_id" db:"tenant_id"`
 	EventType    string    `json:"event_type" db:"event_type"`
 	ResourceID   string    `json:"resource_id" db:"resource_id"`
 	ResourceType string    `json:"resource_type" db:"resource_type"`

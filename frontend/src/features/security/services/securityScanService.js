@@ -1,5 +1,41 @@
 import { api } from '../../../services/api';
-import artifactAPI from '../../../services/api/artifactAPI';
+
+// withArtifactInfo names the artifact a scan from GET /scanning belongs to.
+// The API puts the name and version of a stored artifact in
+// metadata.artifact_name and metadata.version; a cache scan carries them in
+// its own metadata with source "cache"; a scan with neither is of an
+// artifact that has since been deleted.
+export const withArtifactInfo = (scan) => {
+  const metadata = scan.metadata || {};
+  if (metadata.source === 'cache' && metadata.artifact_name) {
+    return {
+      ...scan,
+      artifact_name: metadata.artifact_name,
+      artifact_version: metadata.version || 'N/A',
+      artifact_type: metadata.artifact_type,
+      artifact_exists: true,
+      is_cache_scan: true,
+      cache_key: metadata.cache_key,
+    };
+  }
+  if (metadata.artifact_name) {
+    return {
+      ...scan,
+      artifact_name: metadata.artifact_name,
+      artifact_version: metadata.version || 'N/A',
+      artifact_exists: true,
+      is_cache_scan: false,
+    };
+  }
+  return {
+    ...scan,
+    artifact_name: 'Unknown Artifact',
+    artifact_version: 'N/A',
+    artifact_exists: false,
+    artifact_deleted: true,
+    is_cache_scan: false,
+  };
+};
 
 export const securityScanService = {
   // Get all scans with artifact details
@@ -8,48 +44,22 @@ export const securityScanService = {
       const response = await api.get('/scanning');
       const scans = response.scans || [];
       
-      // Fetch artifact details for each scan
-      const scansWithArtifacts = await Promise.all(scans.map(async (scan) => {
-        // Check if this is a cache scan (has metadata with artifact info)
-        if (scan.metadata && scan.metadata.artifact_name && scan.metadata.source === 'cache') {
-          return {
-            ...scan,
-            artifact_name: scan.metadata.artifact_name,
-            artifact_version: scan.metadata.version || 'N/A',
-            artifact_type: scan.metadata.artifact_type,
-            artifact_exists: true,
-            is_cache_scan: true,
-            cache_key: scan.metadata.cache_key
-          };
-        }
-        
-        // For regular artifact scans, fetch from artifacts API
-        try {
-          const artifactDetails = await artifactAPI.getArtifact(scan.artifact_id);
-          return {
-            ...scan,
-            artifact_name: artifactDetails.name,
-            artifact_version: artifactDetails.version,
-            artifact_exists: true,
-            is_cache_scan: false
-          };
-        } catch (error) {
-          // Artifact may have been deleted or doesn't exist
-          return {
-            ...scan,
-            artifact_name: 'Unknown Artifact',
-            artifact_version: 'N/A',
-            artifact_exists: false,
-            artifact_deleted: true,
-            is_cache_scan: false
-          };
-        }
-      }));
+      // The list endpoint joins the artifacts table, so the artifact's name
+      // is already in each scan; no per-scan request is needed.
+      const scansWithArtifacts = scans.map(withArtifactInfo);
       
       return scansWithArtifacts;
     } catch (error) {
       console.error('Error fetching scans:', error);
-      throw new Error(error.message || 'Failed to fetch scans');
+      // Handle specific error cases
+      if (error.message && error.message.includes('403')) {
+        throw new Error('Access denied to this tenant');
+      }
+      if (error.message && error.message.includes('404')) {
+        // No scans yet - return empty array
+        return [];
+      }
+      throw new Error(error.message || 'Unable to load security scans. Please check your connection.');
     }
   },
 

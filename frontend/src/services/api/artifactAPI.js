@@ -1,4 +1,6 @@
 import { getAPIBaseURL } from "../../constants/apiConfig";
+import { downloadError } from './repositoryArtifactsAPI';
+import { splitTags } from '../../utils/artifactFields';
 
 class ArtifactAPI {
   constructor() {
@@ -7,24 +9,12 @@ class ArtifactAPI {
     this.baseURL = baseOrigin + "/api/v1";
   }
 
-  // Get JWT token from storage
-  getAuthToken() {
-    return localStorage.getItem('auth_token') || 
-           sessionStorage.getItem('auth_token') || 
-           localStorage.getItem('jwt_token') || '';
-  }
-
   // Get common headers for API requests
   getHeaders(includeContentType = true) {
-    const token = this.getAuthToken();
     const headers = {};
     
     if (includeContentType) {
       headers['Content-Type'] = 'application/json';
-    }
-    
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
     }
     
     // Add tenant headers (imported from api.js or extracted inline)
@@ -72,11 +62,7 @@ class ArtifactAPI {
     }
 
     if (artifactData.tags && artifactData.tags.length > 0) {
-      const tags = artifactData.tags
-        .split(",")
-        .map((t) => t.trim())
-        .filter((t) => t);
-      formData.append("tags", JSON.stringify(tags));
+      formData.append("tags", JSON.stringify(splitTags(artifactData.tags)));
     }
 
     if (artifactData.metadata) {
@@ -164,9 +150,7 @@ class ArtifactAPI {
     
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('[DOWNLOAD] Error response:', errorText);
-      throw new Error(`Download failed: ${response.status} ${response.statusText}`);
+      throw await downloadError(response);
     }
 
     // Try to get filename from Content-Disposition header
@@ -222,23 +206,78 @@ class ArtifactAPI {
     const response = await fetch(`${this.baseURL}/artifacts?${queryParams}`, {
       headers: this.getHeaders()
     });
-    if (!response.ok) throw new Error("Failed to fetch artifacts");
-    return response.json();
+    
+    if (!response.ok) {
+      if (response.status === 403) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Access denied to this tenant');
+      }
+      if (response.status === 404) {
+        return { artifacts: [], total: 0 };
+      }
+      throw new Error("Unable to load artifacts. Please check your connection.");
+    }
+    
+    const data = await response.json();
+    return data || { artifacts: [], total: 0 };
   }
 
   // Fetch artifacts with filters
-  async fetchArtifacts(filter = {}) {
-    const queryParams = new URLSearchParams();
-    if (filter.search) queryParams.append("search", filter.search);
-    if (filter.limit) queryParams.append("limit", filter.limit);
-    if (filter.offset) queryParams.append("offset", filter.offset);
-    if (filter.type) queryParams.append("type", filter.type);
-
-    const response = await fetch(`${this.baseURL}/artifacts?${queryParams}`, {
-      headers: this.getHeaders()
+  // artifactQuery turns list filters into query parameters, leaving out
+  // empty values. Keys match GET /artifacts (see artifact_list_handler.go).
+  artifactQuery(params = {}) {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === '' || value === 'all') return;
+      query.append(key, Array.isArray(value) ? value.join(',') : String(value));
     });
-    if (!response.ok) throw new Error("Failed to fetch artifacts");
+    return query;
+  }
+
+  async getJSON(path, signal) {
+    const response = await fetch(`${this.baseURL}${path}`, { headers: this.getHeaders(), signal });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      if (response.status === 403) throw new Error(body.error || 'Access denied to this tenant');
+      if (response.status === 400) throw new Error(body.error || 'Invalid filter');
+      throw new Error('Unable to load artifacts. Please check your connection.');
+    }
     return response.json();
+  }
+
+  // fetchArtifacts returns { artifacts, total, limit, offset } for one page.
+  async fetchArtifacts(params = {}, { signal } = {}) {
+    const data = await this.getJSON(`/artifacts?${this.artifactQuery(params)}`, signal);
+    return { artifacts: data?.artifacts || [], total: Number(data?.total) || 0, limit: data?.limit, offset: data?.offset };
+  }
+
+  // fetchArtifactSummary returns tenant-wide counts for the same filters.
+  async fetchArtifactSummary(params = {}, { signal } = {}) {
+    const { limit, offset, sort_by, sort_order, ...filters } = params;
+    return this.getJSON(`/artifacts/summary?${this.artifactQuery(filters)}`, signal);
+  }
+
+  // exportArtifacts downloads every artifact the filters match as CSV.
+  async exportArtifacts(params = {}) {
+    const { limit, offset, ...filters } = params;
+    const response = await fetch(`${this.baseURL}/artifacts/export?${this.artifactQuery(filters)}`, {
+      headers: this.getHeaders(false),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || 'Export failed');
+    }
+    const blob = await response.blob();
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const name = /filename="([^"]+)"/.exec(disposition)?.[1] || 'artifacts.csv';
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
   // Advanced search

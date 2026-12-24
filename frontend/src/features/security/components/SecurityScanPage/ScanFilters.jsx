@@ -14,18 +14,18 @@ export const ScanFilters = ({ filters, onFiltersChange }) => {
 
   return (
     <div className="mb-6 bg-white rounded-lg shadow-sm border p-4">
-      <div className="flex items-center space-x-4">
-        <div className="flex items-center space-x-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center lg:gap-4">
+        <div className="flex items-center gap-2">
           <Filter className="h-5 w-5 text-gray-500" />
           <span className="text-sm font-medium text-gray-700">{t('filters.title')}:</span>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <label className="text-sm text-gray-600">{t('filters.status')}:</label>
           <select
             value={filters.status}
             onChange={(e) => handleFilterChange('status', e.target.value)}
-            className="border border-gray-300 rounded-md px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="min-w-0 flex-1 lg:flex-none border border-gray-300 rounded-md px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="all">{t('filters.allStatus')}</option>
             <option value="initiated">{t('statuses.initiated')}</option>
@@ -36,12 +36,12 @@ export const ScanFilters = ({ filters, onFiltersChange }) => {
           </select>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <label className="text-sm text-gray-600">{t('filters.type')}:</label>
           <select
             value={filters.type}
             onChange={(e) => handleFilterChange('type', e.target.value)}
-            className="border border-gray-300 rounded-md px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="min-w-0 flex-1 lg:flex-none border border-gray-300 rounded-md px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="all">{t('filters.allTypes')}</option>
             <option value="full">{t('scanTypes.full')}</option>
@@ -51,12 +51,12 @@ export const ScanFilters = ({ filters, onFiltersChange }) => {
           </select>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <label className="text-sm text-gray-600">{t('filters.priority')}:</label>
           <select
             value={filters.priority}
             onChange={(e) => handleFilterChange('priority', e.target.value)}
-            className="border border-gray-300 rounded-md px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="min-w-0 flex-1 lg:flex-none border border-gray-300 rounded-md px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="all">{t('filters.allPriorities')}</option>
             <option value="low">{t('priorities.low')}</option>
@@ -66,12 +66,12 @@ export const ScanFilters = ({ filters, onFiltersChange }) => {
           </select>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <label className="text-sm text-gray-600">{t('filters.date')}:</label>
           <select
             value={filters.dateRange}
             onChange={(e) => handleFilterChange('dateRange', e.target.value)}
-            className="border border-gray-300 rounded-md px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="min-w-0 flex-1 lg:flex-none border border-gray-300 rounded-md px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="all">{t('filters.allTime')}</option>
             <option value="today">{t('filters.today')}</option>

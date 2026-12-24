@@ -7,6 +7,9 @@ import { CreateRepositoryModal } from '../../../../components/modals';
 import { filterRepositories } from '../../utils';
 import { useToast } from '../../../../context/ToastContext';
 import { useTranslation } from '../../../../hooks/useTranslation';
+import repositoryAPI from '../../../../services/api/repositoryAPI';
+import { useCurrentUser } from '../../../../hooks/useCurrentUser';
+import { ACCESS } from '../../../access/screenAccess';
 
 export const RepositoryTable = () => {
   const { t } = useTranslation('repositories');
@@ -18,12 +21,40 @@ export const RepositoryTable = () => {
     repositoriesError: error,
     fetchRepositories,
     addRepository,
+    removeRepository,
     refreshRepositories
   } = useDashboard();
   
   const [showCreateRepo, setShowCreateRepo] = useState(false);
+  // Creating and deleting repositories: artifact admins and admins
+  const { can } = useCurrentUser();
+  const canManage = can(ACCESS.MANAGE_REPOSITORIES);
   const filteredRepos = filterRepositories(repositories, searchTerm);
-  const { showSuccess } = useToast();
+  const { showSuccess, showError } = useToast();
+  const [deletingId, setDeletingId] = useState(null);
+
+  const handleCopyName = async (repo) => {
+    try {
+      await navigator.clipboard.writeText(repo.name);
+      showSuccess(t('rowActions.copied'));
+    } catch {
+      showError(t('rowActions.copyFailed'));
+    }
+  };
+
+  const handleDelete = async (repo) => {
+    if (!window.confirm(t('rowActions.confirmDelete', { name: repo.name }))) return;
+    setDeletingId(repo.id);
+    try {
+      await repositoryAPI.deleteRepository(repo.id);
+      removeRepository(repo.id);
+      showSuccess(t('rowActions.deleted', { name: repo.name }));
+    } catch (err) {
+      showError(t('rowActions.deleteFailed', { name: repo.name, message: err.message }));
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   // Fetch repositories on mount
   useEffect(() => {
@@ -73,13 +104,15 @@ export const RepositoryTable = () => {
                 </div>
               </div>
             </div>
-            <button
-              onClick={() => setShowCreateRepo(true)}
-              className="flex items-center space-x-2 px-3 py-2 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded-lg transition"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{t('addRepository')}</span>
-            </button>
+            {canManage && (
+              <button
+                onClick={() => setShowCreateRepo(true)}
+                className="flex items-center space-x-2 px-3 py-2 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded-lg transition"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t('addRepository')}</span>
+              </button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
@@ -89,24 +122,63 @@ export const RepositoryTable = () => {
             </div>
           ) : error ? (
             <div className="text-center py-12">
-              <p className="text-red-500 mb-4">{t('error')}: {error}</p>
-              <button
-                onClick={refreshRepositories}
-                className="inline-flex items-center space-x-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition"
-              >
-                <span>{t('retry')}</span>
-              </button>
+              <div className="mb-4">
+                <p className="text-red-500 font-medium mb-2">{error}</p>
+                {error.includes('Access denied') ? (
+                  <p className="text-gray-600 text-sm">
+                    You don't have permission to access this tenant's resources.
+                  </p>
+                ) : (
+                  <p className="text-gray-600 text-sm">
+                    There was a problem loading repositories.
+                  </p>
+                )}
+              </div>
+              {!error.includes('Access denied') && (
+                <button
+                  onClick={refreshRepositories}
+                  className="inline-flex items-center space-x-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition"
+                >
+                  <span>{t('retry')}</span>
+                </button>
+              )}
             </div>
           ) : filteredRepos.length === 0 ? (
             <div className="text-center py-12">
-              <p className="text-gray-500 mb-4">{t('noRepositories')}</p>
-              <button
-                onClick={() => setShowCreateRepo(true)}
-                className="inline-flex items-center space-x-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Create First Repository</span>
-              </button>
+              {searchTerm ? (
+                <>
+                  <p className="text-gray-500 mb-2">No repositories match "{searchTerm}"</p>
+                  <p className="text-gray-400 text-sm">Try a different search term</p>
+                </>
+              ) : (
+                <>
+                  <div className="mb-4">
+                    <HardDrive className="w-12 h-12 text-gray-300 mx-auto mb-3" />
+                    {canManage ? (
+                      <>
+                        <p className="text-gray-700 font-medium mb-1">Welcome! Let's get started</p>
+                        <p className="text-gray-500 text-sm mb-4">
+                          Create your first repository to start managing artifacts
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-gray-700 font-medium mb-1">{t('empty.noneVisibleTitle')}</p>
+                        <p className="text-gray-500 text-sm mb-4">{t('empty.noneVisibleBody')}</p>
+                      </>
+                    )}
+                  </div>
+                  {canManage && (
+                    <button
+                      onClick={() => setShowCreateRepo(true)}
+                      className="inline-flex items-center space-x-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Create Your First Repository</span>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -124,7 +196,14 @@ export const RepositoryTable = () => {
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {filteredRepos.map(repo => (
-                    <RepositoryRow key={repo.id} repo={repo} onClick={() => setSelectedRepo(repo)} />
+                    <RepositoryRow
+                      key={repo.id}
+                      repo={repo}
+                      onClick={() => setSelectedRepo(repo)}
+                      onCopyName={handleCopyName}
+                      onDelete={canManage ? handleDelete : undefined}
+                      deleting={deletingId === repo.id}
+                    />
                   ))}
                 </tbody>
               </table>

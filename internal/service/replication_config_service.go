@@ -334,7 +334,8 @@ func (s *ReplicationConfigService) UpdateReplicationNode(tenantID, nodeID uuid.U
 		SET node_path = $1, priority = $2, is_active = $3, 
 		    s3_endpoint = $4, s3_region = $5, s3_bucket = $6, 
 		    s3_access_key = $7, s3_secret_key = $8, s3_use_ssl = $9, 
-		    s3_path_prefix = $10, updated_at = $11
+		    s3_path_prefix = $10, updated_at = $11,
+		    marked_path = NULL -- the disk may have been replaced: the next copy marks it again
 		WHERE id = $12 AND tenant_id = $13
 	`, req.NodePath, req.Priority, req.IsActive,
 		req.S3Endpoint, req.S3Region, req.S3Bucket,
@@ -635,7 +636,8 @@ func (s *ReplicationConfigService) CheckNodeHealth(tenantID, nodeID uuid.UUID) (
 	var storageAvailGB, storageTotalGB int64
 
 	// Check based on node type
-	if node.NodeType == "local" || node.NodeType == "" {
+	switch node.NodeType {
+	case "local", "":
 		// Local filesystem check
 		fileInfo, err := os.Stat(node.NodePath)
 		if err != nil {
@@ -663,7 +665,7 @@ func (s *ReplicationConfigService) CheckNodeHealth(tenantID, nodeID uuid.UUID) (
 				storageAvailGB = int64(availBytes / (1024 * 1024 * 1024))
 			}
 		}
-	} else if node.NodeType == "s3" || node.NodeType == "minio" {
+	case "s3", "minio":
 		// S3/MinIO health check
 		ctx := context.Background()
 
@@ -691,6 +693,8 @@ func (s *ReplicationConfigService) CheckNodeHealth(tenantID, nodeID uuid.UUID) (
 		} else {
 			// Create S3 client with custom endpoint if specified
 			s3Client := s3.NewFromConfig(cfg, func(o *s3.Options) {
+				o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired // as in replicate
+				o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 				if node.S3Endpoint != "" {
 					o.BaseEndpoint = aws.String(node.S3Endpoint)
 					o.UsePathStyle = true // Required for MinIO
@@ -715,7 +719,7 @@ func (s *ReplicationConfigService) CheckNodeHealth(tenantID, nodeID uuid.UUID) (
 				storageAvailGB = 900  // Placeholder: 90% available
 			}
 		}
-	} else {
+	default:
 		// Unsupported node type
 		isHealthy = false
 		healthStatus = "unsupported_node_type"

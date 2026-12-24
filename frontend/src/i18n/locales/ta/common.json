@@ -110,16 +110,42 @@
   "navigation": {
     "home": "முகப்பு",
     "dashboard": "டாஷ்போர்டு",
+    "overview": "மேலோட்டம்",
     "artifacts": "கலைப்பொருட்கள்",
     "repositories": "களஞ்சியங்கள்",
-    "logs": "தணிக்கை பதிவுகள்",
-    "users": "பயனர் நிர்வாகம்",
-    "roles": "பங்கு நிர்வாகம்",
-    "security": "பாதுகாப்பு",
+    "security": "பாதுகாப்பு ஸ்கேன்",
+    "securityTools": "பாதுகாப்பு கருவிகள்",
     "compliance": "இணக்கம்",
+    "craReporting": "CRA அறிக்கையிடல்",
     "settings": "அமைப்புகள்",
+    "tenantSettings": "அமைப்புகள்",
+    "enterpriseFeatures": "நிறுவன அம்சங்கள்",
+    "users": "பயனர்கள்",
+    "roles": "பங்குகள்",
+    "apiKeys": "API விசைகள்",
+    "licenseManagement": "உரிமம்",
+    "usageDashboard": "பயன்பாடு",
+    "replication": "நகலெடுப்பு",
+    "cache": "தற்காலிக சேமிப்பு",
+    "tenantManagement": "குத்தகைதார மேலாண்மை",
+    "logs": "தணிக்கை பதிவுகள்",
     "profile": "சுயவிவரம்",
-    "logout": "வெளியேறு"
+    "logout": "வெளியேறு",
+    "securityGroup": "பாதுகாப்பு",
+    "scanResults": "ஸ்கேன் முடிவுகள்",
+    "scanners": "ஸ்கேனர்கள்",
+    "securityPolicies": "பாதுகாப்புக் கொள்கைகள்",
+    "access": "அணுகல்",
+    "administration": "நிர்வாகம்",
+    "governance": "இணக்கம்",
+    "complianceDashboard": "இணக்க டாஷ்போர்டு",
+    "dataRetention": "தரவு தக்கவைப்புக் கொள்கைகள்",
+    "legalHolds": "சட்டப் பிடிப்புகள்",
+    "dataErasure": "தரவு அழிப்புக் கோரிக்கைகள்",
+    "complianceAudit": "இணக்கத் தணிக்கைப் பதிவுகள்",
+    "automationScheduler": "தானியங்கு அட்டவணையாளர்",
+    "findings": "கண்டறிதல்கள்",
+    "products": "தயாரிப்புகள்"
   },
   "messages": {
     "success": "செயல்பாடு வெற்றிகரமாக முடிந்தது",
@@ -133,5 +159,10 @@
     "loadingData": "தரவு ஏற்றுகிறது...",
     "savingData": "தரவு சேமிக்கிறது...",
     "copiedToClipboard": "கிளிப்போர்டில் நகலெடுக்கப்பட்டது"
+  },
+  "access": {
+    "deniedTitle": "இந்தப் பக்கத்தை அணுக உங்களுக்கு அனுமதி இல்லை",
+    "deniedBody": "உங்கள் பங்கில் இந்தப் பக்கம் இல்லை. தேவைப்பட்டால், உங்கள் பங்கை மாற்ற குத்தகைதாரர் நிர்வாகியிடம் கேளுங்கள்.",
+    "noPermission": "உங்கள் பங்கு இந்தச் செயலை அனுமதிக்காது"
   }
 }

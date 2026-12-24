@@ -1,7 +1,7 @@
 package handlers
 
 import (
-	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -50,12 +50,49 @@ func (h *RoleManagementHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/permissions/resources", h.GetResourcesAndActions)
 }
 
+// roleChangeAllowed answers 404 unless the role belongs to the caller's tenant,
+// and 403 for built-in roles, which every tenant shares.
+func (h *RoleManagementHandler) roleChangeAllowed(c *gin.Context, roleID uuid.UUID) bool {
+	tenantID, isSuper, ok := callerTenant(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No tenant context found"})
+		return false
+	}
+	roleTenant, system, err := h.roleService.RoleTenant(c.Request.Context(), roleID)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Role not found"})
+			return false
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get role"})
+		return false
+	}
+	if roleTenant != tenantID && !isSuper {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Role not found"})
+		return false
+	}
+	if system && !isSuper {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Built-in roles cannot be changed"})
+		return false
+	}
+	return true
+}
+
 // GetRoles handles GET /roles - List roles with filtering
 func (h *RoleManagementHandler) GetRoles(c *gin.Context) {
 	// Parse query parameters for filtering
+	tenantID, ok := tenantFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No tenant context found"})
+		return
+	}
 	filter := &service.RoleFilter{
-		Search:        c.Query("search"),
-		IncludeSystem: c.Query("include_system") == "true",
+		TenantID: tenantID,
+		Search:   c.Query("search"),
+		// The built-in roles (admin, developer, viewer, ...) are system roles;
+		// they are what most users are given, so they are listed unless the
+		// caller asks for custom roles only (include_system=false).
+		IncludeSystem: c.Query("include_system") != "false",
 		SortBy:        c.Query("sort_by"),
 		SortOrder:     c.Query("sort_order"),
 	}
@@ -85,7 +122,8 @@ func (h *RoleManagementHandler) GetRoles(c *gin.Context) {
 	// Get roles
 	roles, totalCount, err := h.roleService.GetRoles(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get roles: %v", err)})
+		slog.ErrorContext(c.Request.Context(), "list roles failed", "error", err) // detail stays in the log, not the response
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get roles"})
 		return
 	}
 
@@ -111,7 +149,7 @@ func (h *RoleManagementHandler) GetRole(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Role not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get role: %v", err)})
+		respondInternal(c, err, "Failed to get role")
 		return
 	}
 
@@ -155,7 +193,7 @@ func (h *RoleManagementHandler) CreateRole(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Role name already exists"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to create role: %v", err)})
+		respondInternal(c, err, "Failed to create role")
 		return
 	}
 
@@ -167,6 +205,9 @@ func (h *RoleManagementHandler) UpdateRole(c *gin.Context) {
 	roleID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role ID"})
+		return
+	}
+	if !h.roleChangeAllowed(c, roleID) {
 		return
 	}
 
@@ -191,7 +232,7 @@ func (h *RoleManagementHandler) UpdateRole(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Cannot update system role"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to update role: %v", err)})
+		respondInternal(c, err, "Failed to update role")
 		return
 	}
 
@@ -203,6 +244,9 @@ func (h *RoleManagementHandler) DeleteRole(c *gin.Context) {
 	roleID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role ID"})
+		return
+	}
+	if !h.roleChangeAllowed(c, roleID) {
 		return
 	}
 
@@ -220,7 +264,7 @@ func (h *RoleManagementHandler) DeleteRole(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Cannot delete role with assigned users"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to delete role: %v", err)})
+		respondInternal(c, err, "Failed to delete role")
 		return
 	}
 
@@ -241,7 +285,7 @@ func (h *RoleManagementHandler) GetRolePermissions(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Role not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get role: %v", err)})
+		respondInternal(c, err, "Failed to get role")
 		return
 	}
 
@@ -257,6 +301,9 @@ func (h *RoleManagementHandler) AssignRolePermissions(c *gin.Context) {
 	roleID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role ID"})
+		return
+	}
+	if !h.roleChangeAllowed(c, roleID) {
 		return
 	}
 
@@ -280,7 +327,7 @@ func (h *RoleManagementHandler) AssignRolePermissions(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Cannot modify system role permissions"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to assign permissions: %v", err)})
+		respondInternal(c, err, "Failed to assign permissions")
 		return
 	}
 
@@ -292,6 +339,9 @@ func (h *RoleManagementHandler) AddRolePermission(c *gin.Context) {
 	roleID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role ID"})
+		return
+	}
+	if !h.roleChangeAllowed(c, roleID) {
 		return
 	}
 
@@ -315,7 +365,7 @@ func (h *RoleManagementHandler) AddRolePermission(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Role already has this permission"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to add permission: %v", err)})
+		respondInternal(c, err, "Failed to add permission")
 		return
 	}
 
@@ -327,6 +377,9 @@ func (h *RoleManagementHandler) RemoveRolePermission(c *gin.Context) {
 	roleID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role ID"})
+		return
+	}
+	if !h.roleChangeAllowed(c, roleID) {
 		return
 	}
 
@@ -346,7 +399,7 @@ func (h *RoleManagementHandler) RemoveRolePermission(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Cannot modify system role permissions"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to remove permission: %v", err)})
+		respondInternal(c, err, "Failed to remove permission")
 		return
 	}
 
@@ -367,7 +420,7 @@ func (h *RoleManagementHandler) GetRoleUsers(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Role not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get role users: %v", err)})
+		respondInternal(c, err, "Failed to get role users")
 		return
 	}
 
@@ -406,7 +459,8 @@ func (h *RoleManagementHandler) GetPermissions(c *gin.Context) {
 	// Get permissions
 	permissions, totalCount, err := h.roleService.GetPermissions(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get permissions: %v", err)})
+		slog.ErrorContext(c.Request.Context(), "list permissions failed", "error", err) // detail stays in the log, not the response
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get permissions"})
 		return
 	}
 
@@ -438,7 +492,7 @@ func (h *RoleManagementHandler) CreatePermission(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Permission already exists"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to create permission: %v", err)})
+		respondInternal(c, err, "Failed to create permission")
 		return
 	}
 
@@ -449,7 +503,7 @@ func (h *RoleManagementHandler) CreatePermission(c *gin.Context) {
 func (h *RoleManagementHandler) GetResourcesAndActions(c *gin.Context) {
 	resourceActions, err := h.roleService.GetResourcesAndActions(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get resources and actions: %v", err)})
+		respondInternal(c, err, "Failed to get resources and actions")
 		return
 	}
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -54,16 +54,16 @@ func NewTenantResolver(config TenantResolverConfig) (*TenantResolver, error) {
 	// Initialize cache if enabled
 	if config.EnableCache {
 		resolver.cache = newTenantCache(config.CacheTTL)
-		log.Printf("[TENANT] Cache enabled with TTL: %v", config.CacheTTL)
+		slog.Info("tenant cache enabled", "ttl", config.CacheTTL)
 	}
 
 	// Verify default tenant exists
 	if config.DefaultTenantSlug != "" {
 		_, err := resolver.ResolveBySlug(context.Background(), config.DefaultTenantSlug)
 		if err != nil {
-			log.Printf("[TENANT] Warning: Default tenant '%s' not found: %v", config.DefaultTenantSlug, err)
+			slog.Warn("default tenant not found", "tenant_slug", config.DefaultTenantSlug, "error", err)
 		} else {
-			log.Printf("[TENANT] Default tenant validated: %s", config.DefaultTenantSlug)
+			slog.Info("default tenant validated", "tenant_slug", config.DefaultTenantSlug)
 		}
 	}
 

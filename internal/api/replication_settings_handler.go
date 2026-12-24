@@ -1,7 +1,6 @@
 package api
 
 import (
-	"log"
 	"net/http"
 	"strconv"
 
@@ -15,15 +14,13 @@ import (
 type ReplicationSettingsHandler struct {
 	replicationConfigService *service.ReplicationConfigService
 	tenantService            *service.TenantManagementService
-	logger                   *log.Logger
 }
 
 // NewReplicationSettingsHandler creates a new handler instance
-func NewReplicationSettingsHandler(configService *service.ReplicationConfigService, tenantService *service.TenantManagementService, logger *log.Logger) *ReplicationSettingsHandler {
+func NewReplicationSettingsHandler(configService *service.ReplicationConfigService, tenantService *service.TenantManagementService) *ReplicationSettingsHandler {
 	return &ReplicationSettingsHandler{
 		replicationConfigService: configService,
 		tenantService:            tenantService,
-		logger:                   logger,
 	}
 }
 
@@ -57,7 +54,7 @@ func (h *ReplicationSettingsHandler) HandleGetGlobalReplicationConfig(c *gin.Con
 
 	config, err := h.replicationConfigService.GetGlobalConfig(tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -76,7 +73,7 @@ func (h *ReplicationSettingsHandler) HandleUpdateGlobalReplicationConfig(c *gin.
 
 	config, err := h.replicationConfigService.UpdateGlobalConfig(tenantID, &req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -89,7 +86,7 @@ func (h *ReplicationSettingsHandler) HandleListReplicationNodes(c *gin.Context) 
 
 	nodes, err := h.replicationConfigService.GetReplicationNodes(tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -108,7 +105,7 @@ func (h *ReplicationSettingsHandler) HandleCreateReplicationNode(c *gin.Context)
 
 	node, err := h.replicationConfigService.CreateReplicationNode(tenantID, &req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -152,7 +149,7 @@ func (h *ReplicationSettingsHandler) HandleUpdateReplicationNode(c *gin.Context)
 
 	node, err := h.replicationConfigService.UpdateReplicationNode(tenantID, nodeID, &req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -171,7 +168,7 @@ func (h *ReplicationSettingsHandler) HandleDeleteReplicationNode(c *gin.Context)
 
 	err = h.replicationConfigService.DeleteReplicationNode(tenantID, nodeID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -231,7 +228,7 @@ func (h *ReplicationSettingsHandler) HandleGetConfigHistory(c *gin.Context) {
 
 	history, err := h.replicationConfigService.GetConfigHistory(tenantID, limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -279,14 +276,14 @@ func (h *ReplicationSettingsHandler) HandleUpdateRepositoryReplicationSettings(c
 
 	err = h.replicationConfigService.UpdateRepositoryReplicationSettings(tenantID, repoID, &req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
 	// Return updated settings
 	settings, err := h.replicationConfigService.GetRepositoryReplicationSettings(tenantID, repoID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -305,7 +302,7 @@ func (h *ReplicationSettingsHandler) HandleGetEffectiveReplicationConfig(c *gin.
 
 	effectiveConfig, err := h.replicationConfigService.GetEffectiveReplicationConfig(tenantID, repoID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 

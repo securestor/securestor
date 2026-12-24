@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,7 +13,6 @@ import (
 // UserSessionService handles user session tracking
 type UserSessionService struct {
 	db           *sql.DB
-	logger       *log.Logger
 	auditService *AuditLogService
 }
 
@@ -41,10 +40,9 @@ type SessionStats struct {
 }
 
 // NewUserSessionService creates a new user session service
-func NewUserSessionService(db *sql.DB, logger *log.Logger, auditService *AuditLogService) *UserSessionService {
+func NewUserSessionService(db *sql.DB, auditService *AuditLogService) *UserSessionService {
 	service := &UserSessionService{
 		db:           db,
-		logger:       logger,
 		auditService: auditService,
 	}
 
@@ -54,7 +52,8 @@ func NewUserSessionService(db *sql.DB, logger *log.Logger, auditService *AuditLo
 	return service
 }
 
-// CreateSession creates a new user session
+// CreateSession creates a new user session. It writes no audit entry: the
+// caller knows how the user signed in and records that once.
 func (s *UserSessionService) CreateSession(ctx context.Context, tenantID, userID, ipAddress, userAgent string) (*UserSession, error) {
 	sessionID, err := generateSessionID()
 	if err != nil {
@@ -87,15 +86,7 @@ func (s *UserSessionService) CreateSession(ctx context.Context, tenantID, userID
 		return nil, fmt.Errorf("failed to create session: %w", err)
 	}
 
-	// Log session creation
-	if s.auditService != nil {
-		s.auditService.LogUserSession(ctx, tenantID, userID, "login", ipAddress, userAgent, sessionID, map[string]interface{}{
-			"session_created": true,
-			"login_time":      time.Now().Unix(),
-		})
-	}
-
-	s.logger.Printf("Created session %s for user %s", sessionID, userID)
+	slog.InfoContext(ctx, "session created", "session_id", sessionID, "user_id", userID, "tenant_id", tenantID)
 	return session, nil
 }
 
@@ -125,67 +116,6 @@ func (s *UserSessionService) GetSession(ctx context.Context, sessionID string) (
 	}
 
 	return &session, nil
-}
-
-// UpdateActivity updates the last activity time for a session
-func (s *UserSessionService) UpdateActivity(ctx context.Context, sessionID, userID, ipAddress, userAgent string) error {
-	query := `
-		UPDATE user_sessions 
-		SET last_activity = $1 
-		WHERE id = $2 AND is_active = true AND expires_at > $1`
-
-	result, err := s.db.ExecContext(ctx, query, time.Now(), sessionID)
-	if err != nil {
-		return fmt.Errorf("failed to update session activity: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err == nil && rowsAffected == 0 {
-		// Session might be expired or doesn't exist, create a new one
-		// Query user to get tenant_id
-		var tenantID string
-		userQuery := `SELECT tenant_id FROM users WHERE id = $1`
-		err = s.db.QueryRowContext(ctx, userQuery, userID).Scan(&tenantID)
-		if err != nil && err != sql.ErrNoRows {
-			s.logger.Printf("Warning: failed to get tenant_id for user %s: %v", userID, err)
-			tenantID = "" // Use empty tenant_id if we can't query it
-		}
-		_, err = s.CreateSession(ctx, tenantID, userID, ipAddress, userAgent)
-		return err
-	}
-
-	return err
-}
-
-// EndSession ends a user session
-func (s *UserSessionService) EndSession(ctx context.Context, sessionID, userID, ipAddress, userAgent string) error {
-	query := `
-		UPDATE user_sessions 
-		SET is_active = false, last_activity = $1 
-		WHERE id = $2`
-
-	_, err := s.db.ExecContext(ctx, query, time.Now(), sessionID)
-	if err != nil {
-		return fmt.Errorf("failed to end session: %w", err)
-	}
-
-	// Log session end - query user to get tenant_id
-	if s.auditService != nil {
-		var tenantID string
-		userQuery := `SELECT tenant_id FROM users WHERE id = $1`
-		qErr := s.db.QueryRowContext(ctx, userQuery, userID).Scan(&tenantID)
-		if qErr != nil && qErr != sql.ErrNoRows {
-			s.logger.Printf("Warning: failed to get tenant_id for user %s: %v", userID, qErr)
-			tenantID = "" // Use empty tenant_id if we can't query it
-		}
-		s.auditService.LogUserSession(ctx, tenantID, userID, "logout", ipAddress, userAgent, sessionID, map[string]interface{}{
-			"session_ended": true,
-			"logout_time":   time.Now().Unix(),
-		})
-	}
-
-	s.logger.Printf("Ended session %s for user %s", sessionID, userID)
-	return nil
 }
 
 // GetActiveSessions returns all active sessions for a user
@@ -260,7 +190,7 @@ func (s *UserSessionService) CleanupExpiredSessions(ctx context.Context) error {
 
 	rowsAffected, _ := result.RowsAffected()
 	if rowsAffected > 0 {
-		s.logger.Printf("Cleaned up %d expired sessions", rowsAffected)
+		slog.InfoContext(ctx, "expired sessions cleaned up", "count", rowsAffected)
 	}
 
 	return nil
@@ -271,16 +201,13 @@ func (s *UserSessionService) startCleanupRoutine() {
 	ticker := time.NewTicker(1 * time.Hour)
 	defer ticker.Stop()
 
-	for {
-		select {
-		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			err := s.CleanupExpiredSessions(ctx)
-			if err != nil {
-				s.logger.Printf("Failed to cleanup expired sessions: %v", err)
-			}
-			cancel()
+	for t := range ticker.C {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := s.CleanupExpiredSessions(ctx)
+		if err != nil {
+			slog.WarnContext(ctx, "expired session cleanup failed", "scheduled_at", t, "error", err)
 		}
+		cancel()
 	}
 }
 
@@ -288,29 +215,4 @@ func (s *UserSessionService) startCleanupRoutine() {
 func generateSessionID() (string, error) {
 	id := uuid.New()
 	return id.String(), nil
-}
-
-// GetOrCreateSession gets an existing session or creates a new one
-func (s *UserSessionService) GetOrCreateSession(ctx context.Context, sessionID, userID, ipAddress, userAgent string) (*UserSession, error) {
-	if sessionID != "" {
-		// Try to get existing session
-		session, err := s.GetSession(ctx, sessionID)
-		if err == nil && session != nil {
-			// Update activity
-			s.UpdateActivity(ctx, sessionID, userID, ipAddress, userAgent)
-			return session, nil
-		}
-	}
-
-	// Create new session - query user to get tenant_id
-	var tenantID string
-	userQuery := `SELECT tenant_id FROM users WHERE id = $1`
-	err := s.db.QueryRowContext(ctx, userQuery, userID).Scan(&tenantID)
-	if err != nil && err != sql.ErrNoRows {
-		s.logger.Printf("Warning: failed to get tenant_id for user %s: %v", userID, err)
-		tenantID = "" // Use empty tenant_id if we can't query it
-	}
-
-	// Create new session
-	return s.CreateSession(ctx, tenantID, userID, ipAddress, userAgent)
 }

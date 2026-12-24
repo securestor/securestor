@@ -7,23 +7,11 @@ class RepositoryAPI {
     this.baseURL = baseOrigin + '/api/v1';
   }
 
-  // Get JWT token from storage
-  getAuthToken() {
-    return localStorage.getItem('auth_token') || 
-           sessionStorage.getItem('auth_token') || 
-           localStorage.getItem('jwt_token') || '';
-  }
-
   // Get common headers for API requests
   getHeaders() {
-    const token = this.getAuthToken();
     const headers = {
       'Content-Type': 'application/json'
     };
-    
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
     
     // Add tenant context headers
     const hostname = window.location.hostname;
@@ -109,8 +97,19 @@ class RepositoryAPI {
     return response.json();
   }
 
-  // List repositories with stats
-  async listRepositories() {
+  // List repositories with stats. Screens that open together (overview,
+  // repository table, deploy dialog) share one request instead of each
+  // sending their own.
+  listRepositories() {
+    if (!this.pendingList) {
+      this.pendingList = this.fetchRepositoryList().finally(() => {
+        this.pendingList = null;
+      });
+    }
+    return this.pendingList;
+  }
+
+  async fetchRepositoryList() {
     // Add timestamp to prevent caching
     const timestamp = new Date().getTime();
     const response = await fetch(`${this.baseURL}/repositories/stats?_t=${timestamp}`, {
@@ -118,15 +117,28 @@ class RepositoryAPI {
     });
     
     if (!response.ok) {
-      throw new Error('Failed to fetch repositories');
+      // Handle specific error cases
+      if (response.status === 403) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Access denied to this tenant');
+      }
+      if (response.status === 404) {
+        // Tenant exists but no data yet
+        return { repositories: [] };
+      }
+      throw new Error('Unable to load repositories. Please check your connection.');
     }
     
-    return response.json();
+    const data = await response.json();
+    // Return empty array if no repositories instead of throwing error
+    return data || { repositories: [] };
   }
 
   // Get repository with stats
   async getRepository(id) {
-    const response = await fetch(`${this.baseURL}/repositories/${id}/stats`);
+    const response = await fetch(`${this.baseURL}/repositories/${id}/stats`, {
+      headers: this.getHeaders()
+    });
     
     if (!response.ok) {
       throw new Error('Repository not found');
@@ -153,11 +165,13 @@ class RepositoryAPI {
   // Delete repository
   async deleteRepository(id) {
     const response = await fetch(`${this.baseURL}/repositories/${id}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: this.getHeaders()
     });
     
     if (!response.ok) {
-      throw new Error('Failed to delete repository');
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || `Failed to delete repository (HTTP ${response.status})`);
     }
     
     return response.json();

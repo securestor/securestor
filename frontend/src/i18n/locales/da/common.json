@@ -110,16 +110,42 @@
   "navigation": {
     "home": "Hjem",
     "dashboard": "Dashboard",
+    "overview": "Oversigt",
     "artifacts": "Artefakter",
     "repositories": "Repositorier",
-    "logs": "Revisionslogger",
-    "users": "Brugerstyring",
-    "roles": "Rollestyring",
-    "security": "Sikkerhed",
+    "security": "Sikkerhedsscanning",
+    "securityTools": "Sikkerhedsværktøjer",
     "compliance": "Compliance",
+    "craReporting": "CRA-rapportering",
     "settings": "Indstillinger",
+    "tenantSettings": "Indstillinger",
+    "enterpriseFeatures": "Virksomhedsfunktioner",
+    "users": "Brugere",
+    "roles": "Roller",
+    "apiKeys": "API-nøgler",
+    "licenseManagement": "Licens",
+    "usageDashboard": "Forbrug",
+    "replication": "Replikering",
+    "cache": "Cache",
+    "tenantManagement": "Lejerstyring",
+    "logs": "Revisionslogger",
     "profile": "Profil",
-    "logout": "Log ud"
+    "logout": "Log ud",
+    "securityGroup": "Sikkerhed",
+    "scanResults": "Scanningsresultater",
+    "scanners": "Scannere",
+    "securityPolicies": "Sikkerhedspolitikker",
+    "access": "Adgang",
+    "administration": "Administration",
+    "governance": "Compliance",
+    "complianceDashboard": "Compliance-dashboard",
+    "dataRetention": "Politikker for dataopbevaring",
+    "legalHolds": "Retslige tilbageholdelser",
+    "dataErasure": "Anmodninger om datasletning",
+    "complianceAudit": "Compliance-auditlogge",
+    "automationScheduler": "Automatiseringsplanlægger",
+    "findings": "Fund",
+    "products": "Produkter"
   },
   "messages": {
     "success": "Operation gennemført",
@@ -133,5 +159,10 @@
     "loadingData": "Indlæser data...",
     "savingData": "Gemmer data...",
     "copiedToClipboard": "Kopieret til udklipsholder"
+  },
+  "access": {
+    "deniedTitle": "Du har ikke adgang til denne side",
+    "deniedBody": "Din rolle giver ikke adgang til denne side. Har du brug for den, så bed en lejeradministrator om at ændre din rolle.",
+    "noPermission": "Din rolle tillader ikke denne handling"
   }
 }

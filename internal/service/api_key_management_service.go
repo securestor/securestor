@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"github.com/securestor/securestor/internal/tenantpolicy"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -69,6 +71,10 @@ type APIScope struct {
 	IsSensitive bool      `json:"is_sensitive"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// Allowed and NotAllowedReason describe the caller: whether their role
+	// may put this scope on a key (set by the handler, not stored).
+	Allowed          bool   `json:"allowed"`
+	NotAllowedReason string `json:"not_allowed_reason,omitempty"`
 }
 
 // APIKeyUsageLog represents usage analytics
@@ -129,8 +135,7 @@ type HourlyUsage struct {
 
 // CreateAPIKey creates a new API key
 func (s *APIKeyManagementService) CreateAPIKey(ctx context.Context, userID, tenantID uuid.UUID, name, description string, scopes []string, expiresAt *time.Time, rateLimitPerHour, rateLimitPerDay int) (*APIKeyWithSecret, error) {
-	// DEBUG: Log received parameters
-	fmt.Printf("DEBUG: CreateAPIKey Service - userID = %s, tenantID = %s, name = %s, description = %s, scopes = %v\n", userID.String(), tenantID.String(), name, description, scopes)
+	slog.DebugContext(ctx, "creating api key", "user_id", userID, "tenant_id", tenantID, "scope_count", len(scopes))
 
 	// Generate key ID (UUID) and secret
 	keyID := uuid.New().String()
@@ -142,7 +147,6 @@ func (s *APIKeyManagementService) CreateAPIKey(ctx context.Context, userID, tena
 
 	// Create key hash - hash the full key string (keyID:keySecret)
 	keyHash := s.hashKey(keyID + ":" + keySecret)
-	fmt.Printf("DEBUG: CreateAPIKey Service - keyID = %s, keyHash = %s (first 20 chars), keyPrefix = %s\n", keyID, keyHash[:20], keyID[:8])
 	keyPrefix := keyID[:8] // First 8 characters for display
 
 	// Begin transaction
@@ -249,14 +253,8 @@ func (s *APIKeyManagementService) GetAPIKeys(ctx context.Context, filter *APIKey
 	}
 
 	// Build ORDER BY clause
-	orderBy := "ORDER BY ak.created_at DESC"
-	if filter.SortBy != "" {
-		sortOrder := "ASC"
-		if strings.ToUpper(filter.SortOrder) == "DESC" {
-			sortOrder = "DESC"
-		}
-		orderBy = fmt.Sprintf("ORDER BY ak.%s %s", filter.SortBy, sortOrder)
-	}
+	// sort_by is matched against an allowlist, never inserted as given.
+	orderBy := sortClause(filter.SortBy, filter.SortOrder, apiKeySortColumns, "ORDER BY ak.created_at DESC")
 
 	// Build LIMIT and OFFSET
 	limit := 50
@@ -364,6 +362,7 @@ func (s *APIKeyManagementService) ValidateAPIKey(ctx context.Context, keyString 
 		FROM api_keys ak
 		LEFT JOIN users u ON ak.user_id = u.user_id
 		WHERE ak.key_id = $1 AND ak.key_hash = $2 AND ak.is_active = true
+		  AND COALESCE(u.is_active, false) = true -- keys stop working when their owner is deactivated
 		  AND (ak.expires_at IS NULL OR ak.expires_at > NOW())
 	`
 
@@ -381,6 +380,15 @@ func (s *APIKeyManagementService) ValidateAPIKey(ctx context.Context, keyString 
 			return nil, fmt.Errorf("invalid or expired API key")
 		}
 		return nil, fmt.Errorf("failed to validate API key: %w", err)
+	}
+
+	// The key's organization may have turned API keys off
+	policy, err := tenantpolicy.For(ctx, apiKey.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to validate API key: %w", err)
+	}
+	if !policy.APIKeysEnabled {
+		return nil, tenantpolicy.ErrAPIKeysDisabled
 	}
 
 	return apiKey, nil

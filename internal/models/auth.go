@@ -14,12 +14,13 @@ type User struct {
 	Sub             *string    `json:"sub,omitempty"` // OIDC subject identifier - nullable for local auth
 	Username        string     `json:"username"`
 	Email           string     `json:"email"`
-	PasswordHash    *string    `json:"password_hash,omitempty"` // Bcrypt password hash - nullable for OIDC users
+	PasswordHash    *string    `json:"-"` // Bcrypt password hash - nullable for OIDC users
 	FirstName       *string    `json:"first_name,omitempty"`
 	LastName        *string    `json:"last_name,omitempty"`
 	DisplayName     *string    `json:"display_name,omitempty"`
 	IsActive        bool       `json:"is_active"`
 	IsEmailVerified bool       `json:"is_email_verified"`
+	IsSuperAdmin    bool       `json:"is_super_admin"` // Platform operator - break-glass access only
 	LastLoginAt     *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
@@ -40,7 +41,7 @@ func (u User) Value() (driver.Value, error) {
 	return json.Marshal(u)
 }
 
-// IsAdmin checks if the user has admin role
+// IsAdmin checks if the user has admin role (tenant-level)
 func (u *User) IsAdmin() bool {
 	for _, role := range u.Roles {
 		if role.Name == "admin" {
@@ -48,6 +49,12 @@ func (u *User) IsAdmin() bool {
 		}
 	}
 	return false
+}
+
+// IsPlatformOperator checks if user is a super admin (platform-level)
+// Super admins have unrestricted access across all tenants and system resources
+func (u *User) IsPlatformOperator() bool {
+	return u.IsSuperAdmin
 }
 
 // Role represents a role in the RBAC system
@@ -168,16 +175,17 @@ type UserSession struct {
 
 // AuthContext holds the authentication context for a request
 type AuthContext struct {
-	UserID      string              `json:"user_id"`
-	Username    string              `json:"username"`
-	Email       string              `json:"email"`
-	User        *User               `json:"user"`
-	SessionID   string              `json:"session_id"`
-	Roles       []string            `json:"roles"`
-	Permissions map[string][]string `json:"permissions"` // resource -> actions
-	Claims      *TokenClaims        `json:"claims"`
-	IsAdmin     bool                `json:"is_admin"`
-	ExpiresAt   time.Time           `json:"expires_at"`
+	UserID       string              `json:"user_id"`
+	Username     string              `json:"username"`
+	Email        string              `json:"email"`
+	User         *User               `json:"user"`
+	SessionID    string              `json:"session_id"`
+	Roles        []string            `json:"roles"`
+	Permissions  map[string][]string `json:"permissions"` // resource -> actions
+	Claims       *TokenClaims        `json:"claims"`
+	IsAdmin      bool                `json:"is_admin"`       // Tenant-level admin
+	IsSuperAdmin bool                `json:"is_super_admin"` // Platform operator
+	ExpiresAt    time.Time           `json:"expires_at"`
 
 	// OAuth2/M2M specific fields
 	ClientID *string  `json:"client_id,omitempty"` // For OAuth2 client credentials
@@ -187,7 +195,12 @@ type AuthContext struct {
 
 // HasPermission checks if the user has a specific permission
 func (ctx *AuthContext) HasPermission(resource, action string) bool {
-	// Admin has all permissions
+	// Super admin has unrestricted access (break-glass)
+	if ctx.IsSuperAdmin {
+		return true
+	}
+
+	// Admin has all permissions within their tenant
 	if ctx.IsAdmin {
 		return true
 	}

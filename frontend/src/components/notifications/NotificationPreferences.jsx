@@ -1,462 +1,176 @@
-import React, { useState, useEffect } from 'react';
-import { X, Save, Bell, Mail, MessageSquare, Shield, Lock, Activity, FileText, Package } from 'lucide-react';
-import NotificationsAPI from '../../services/api/notificationsAPI';
+import React, { useEffect, useRef, useState } from 'react';
+import { Settings, X } from 'lucide-react';
+import { useTranslation } from '../../hooks/useTranslation';
 import { useToast } from '../../context/ToastContext';
+import { getPreferences, savePreferences } from '../../services/api/notificationsAPI';
+import { CategoryIcon } from './notificationUi';
+
+const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
 
 /**
- * Notification Preferences Modal
- * Allow users to customize notification settings per channel and category
+ * The user's notification settings, per category: show in the app, also
+ * e-mail, and the lowest severity worth telling them about. Loaded from and
+ * saved to the server; nothing is reported as saved unless it was.
  */
 export const NotificationPreferences = ({ isOpen, onClose }) => {
-  const [preferences, setPreferences] = useState({
-    channels: {
-      in_app: true,
-      email: true,
-      browser: false
-    },
-    categories: {
-      security: {
-        enabled: true,
-        email: true,
-        priority_threshold: 'medium'
-      },
-      encryption: {
-        enabled: true,
-        email: true,
-        priority_threshold: 'high'
-      },
-      compliance: {
-        enabled: true,
-        email: true,
-        priority_threshold: 'medium'
-      },
-      scan: {
-        enabled: true,
-        email: false,
-        priority_threshold: 'high'
-      },
-      artifact: {
-        enabled: true,
-        email: false,
-        priority_threshold: 'info'
-      },
-      system: {
-        enabled: true,
-        email: true,
-        priority_threshold: 'high'
-      }
-    },
-    quiet_hours: {
-      enabled: false,
-      start: '22:00',
-      end: '08:00'
-    },
-    digest: {
-      enabled: false,
-      frequency: 'daily', // daily, weekly
-      time: '09:00'
+  const { t } = useTranslation('notifications');
+  const { showSuccess } = useToast();
+  const [prefs, setPrefs] = useState(null);
+  const [categories, setCategories] = useState([]);
+  const [status, setStatus] = useState('loading'); // loading | ready | error | saving
+  const [saveError, setSaveError] = useState('');
+  const dialogRef = useRef(null);
+
+  const load = async () => {
+    setStatus('loading');
+    try {
+      const res = await getPreferences();
+      setPrefs(res.preferences || {});
+      setCategories(res.categories || Object.keys(res.preferences || {}));
+      setStatus('ready');
+    } catch {
+      setStatus('error');
     }
-  });
-
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const { showSuccess, showError } = useToast();
-
-  const categoryIcons = {
-    security: Shield,
-    encryption: Lock,
-    compliance: FileText,
-    scan: Activity,
-    artifact: Package,
-    system: Bell
   };
-
-  const categoryLabels = {
-    security: 'Security Alerts',
-    encryption: 'Encryption Events',
-    compliance: 'Compliance Violations',
-    scan: 'Security Scans',
-    artifact: 'Artifact Operations',
-    system: 'System Notifications'
-  };
-
-  const priorityLevels = [
-    { value: 'info', label: 'All (Info+)' },
-    { value: 'low', label: 'Low+' },
-    { value: 'medium', label: 'Medium+' },
-    { value: 'high', label: 'High+' },
-    { value: 'critical', label: 'Critical Only' }
-  ];
 
   useEffect(() => {
-    if (isOpen) {
-      fetchPreferences();
-    }
+    if (!isOpen) return undefined;
+    setSaveError('');
+    load();
+    dialogRef.current?.focus();
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
-
-  const fetchPreferences = async () => {
-    setLoading(true);
-    try {
-      // TODO: Replace with actual API call
-      // const prefs = await NotificationsAPI.getPreferences();
-      // setPreferences(prefs);
-      
-      // Mock data loaded
-      await new Promise(resolve => setTimeout(resolve, 500));
-    } catch (error) {
-      console.error('Failed to fetch preferences:', error);
-      showError('Failed to load preferences');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      // await NotificationsAPI.updatePreferences(preferences);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      showSuccess('Notification preferences saved successfully');
-      onClose();
-    } catch (error) {
-      console.error('Failed to save preferences:', error);
-      showError('Failed to save preferences');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const updateChannel = (channel, value) => {
-    setPreferences(prev => ({
-      ...prev,
-      channels: {
-        ...prev.channels,
-        [channel]: value
-      }
-    }));
-  };
-
-  const updateCategory = (category, field, value) => {
-    setPreferences(prev => ({
-      ...prev,
-      categories: {
-        ...prev.categories,
-        [category]: {
-          ...prev.categories[category],
-          [field]: value
-        }
-      }
-    }));
-  };
-
-  const updateQuietHours = (field, value) => {
-    setPreferences(prev => ({
-      ...prev,
-      quiet_hours: {
-        ...prev.quiet_hours,
-        [field]: value
-      }
-    }));
-  };
-
-  const updateDigest = (field, value) => {
-    setPreferences(prev => ({
-      ...prev,
-      digest: {
-        ...prev.digest,
-        [field]: value
-      }
-    }));
-  };
-
-  const requestBrowserPermission = async () => {
-    if ('Notification' in window) {
-      const permission = await Notification.requestPermission();
-      if (permission === 'granted') {
-        updateChannel('browser', true);
-        showSuccess('Browser notifications enabled');
-      } else {
-        showError('Browser notification permission denied');
-      }
-    }
-  };
 
   if (!isOpen) return null;
 
+  const update = (category, change) => setPrefs(prev => ({ ...prev, [category]: { ...prev[category], ...change } }));
+
+  const save = async (e) => {
+    e.preventDefault();
+    setStatus('saving');
+    setSaveError('');
+    try {
+      const res = await savePreferences(prefs);
+      setPrefs(res.preferences || prefs);
+      setStatus('ready');
+      showSuccess(t('preferences.saved'));
+      onClose();
+    } catch {
+      setStatus('ready');
+      setSaveError(t('preferences.saveFailed'));
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
-      {/* Backdrop */}
-      <div 
-        className="absolute inset-0 bg-black bg-opacity-50 transition-opacity"
-        onClick={onClose}
-      />
-      
-      {/* Modal */}
-      <div className="absolute inset-y-0 right-0 max-w-3xl w-full bg-white shadow-2xl flex flex-col">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-indigo-50">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="p-2 bg-blue-600 rounded-lg">
-                <Bell className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h2 className="text-xl font-bold text-gray-900">Notification Preferences</h2>
-                <p className="text-sm text-gray-600">
-                  Customize how you receive notifications
-                </p>
-              </div>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+      <button type="button" aria-label={t('preferences.cancel')} className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <form
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="notification-preferences-title"
+        onSubmit={save}
+        className="relative flex max-h-[90vh] w-full max-w-3xl flex-col rounded-lg bg-white shadow-xl outline-none"
+      >
+        <header className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+          <h2 id="notification-preferences-title" className="flex items-center gap-2 text-lg font-semibold text-gray-900">
+            <Settings className="h-5 w-5" aria-hidden="true" /> {t('preferences.title')}
+          </h2>
+          <button type="button" onClick={onClose} aria-label={t('preferences.cancel')} className="rounded-lg p-1.5 text-gray-600 hover:bg-gray-100">
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="overflow-y-auto px-5 py-4">
+          <p className="mb-4 text-sm text-gray-600">{t('preferences.intro')}</p>
+          {status === 'loading' && <p className="text-sm text-gray-600">…</p>}
+          {status === 'error' && (
+            <div className="text-sm text-gray-700">
+              <p>{t('preferences.loadFailed')}</p>
+              <button type="button" onClick={load} className="mt-2 font-medium text-blue-700 hover:underline">{t('preferences.retry')}</button>
             </div>
-            <button
-              onClick={onClose}
-              className="p-2 hover:bg-white rounded-lg transition"
-            >
-              <X className="w-5 h-5 text-gray-600" />
-            </button>
-          </div>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {loading ? (
-            <div className="flex items-center justify-center h-64">
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-            </div>
-          ) : (
-            <>
-              {/* Notification Channels */}
-              <section>
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">Notification Channels</h3>
-                <div className="space-y-3">
-                  <label className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer">
-                    <div className="flex items-center space-x-3">
-                      <Bell className="w-5 h-5 text-gray-600" />
-                      <div>
-                        <p className="font-medium text-gray-900">In-App Notifications</p>
-                        <p className="text-sm text-gray-600">Show notifications in the app</p>
-                      </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={preferences.channels.in_app}
-                      onChange={(e) => updateChannel('in_app', e.target.checked)}
-                      className="w-5 h-5 rounded text-blue-600 focus:ring-blue-500"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer">
-                    <div className="flex items-center space-x-3">
-                      <Mail className="w-5 h-5 text-gray-600" />
-                      <div>
-                        <p className="font-medium text-gray-900">Email Notifications</p>
-                        <p className="text-sm text-gray-600">Receive notifications via email</p>
-                      </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={preferences.channels.email}
-                      onChange={(e) => updateChannel('email', e.target.checked)}
-                      className="w-5 h-5 rounded text-blue-600 focus:ring-blue-500"
-                    />
-                  </label>
-
-                  <div className="p-4 bg-gray-50 rounded-lg">
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center space-x-3">
-                        <MessageSquare className="w-5 h-5 text-gray-600" />
-                        <div>
-                          <p className="font-medium text-gray-900">Browser Notifications</p>
-                          <p className="text-sm text-gray-600">Show desktop notifications</p>
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={preferences.channels.browser}
-                        onChange={(e) => {
-                          if (e.target.checked && Notification.permission !== 'granted') {
-                            requestBrowserPermission();
-                          } else {
-                            updateChannel('browser', e.target.checked);
-                          }
-                        }}
-                        className="w-5 h-5 rounded text-blue-600 focus:ring-blue-500"
-                      />
-                    </div>
-                    {Notification.permission === 'denied' && (
-                      <p className="text-xs text-red-600 ml-8">
-                        Browser notifications are blocked. Please enable them in your browser settings.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </section>
-
-              {/* Category Preferences */}
-              <section>
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">Notification Categories</h3>
-                <div className="space-y-4">
-                  {Object.entries(preferences.categories).map(([category, settings]) => {
-                    const Icon = categoryIcons[category];
-                    return (
-                      <div key={category} className="p-4 bg-gray-50 rounded-lg">
-                        <div className="flex items-center justify-between mb-3">
-                          <div className="flex items-center space-x-3">
-                            <Icon className="w-5 h-5 text-gray-600" />
-                            <span className="font-medium text-gray-900">
-                              {categoryLabels[category]}
-                            </span>
-                          </div>
+          )}
+          {prefs && status !== 'loading' && status !== 'error' && (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-200 text-left text-gray-600">
+                  <th scope="col" className="py-2 pr-3 font-medium">{t('preferences.category')}</th>
+                  <th scope="col" className="px-3 py-2 font-medium">{t('preferences.inApp')}</th>
+                  <th scope="col" className="px-3 py-2 font-medium">{t('preferences.email')}</th>
+                  <th scope="col" className="py-2 pl-3 font-medium">{t('preferences.minSeverity')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {categories.map(c => {
+                  const p = prefs[c] || { in_app: true, email: false, min_severity: 'info' };
+                  const account = c === 'account';
+                  const label = t(`categories.${c}`, { defaultValue: c });
+                  return (
+                    <tr key={c} className="border-b border-gray-100 align-top">
+                      <th scope="row" className="py-3 pr-3 text-left font-normal">
+                        <span className="flex items-center gap-2 font-medium text-gray-900">
+                          <CategoryIcon category={c} className="h-4 w-4 text-gray-600" /> {label}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-gray-600">{t(`categoryHints.${c}`, { defaultValue: '' })}</span>
+                      </th>
+                      <td className="px-3 py-3">
+                        {account ? (
+                          <span className="text-xs text-gray-600">{t('preferences.accountAlways')}</span>
+                        ) : (
                           <input
                             type="checkbox"
-                            checked={settings.enabled}
-                            onChange={(e) => updateCategory(category, 'enabled', e.target.checked)}
-                            className="w-5 h-5 rounded text-blue-600 focus:ring-blue-500"
+                            aria-label={`${label}: ${t('preferences.inApp')}`}
+                            checked={Boolean(p.in_app)}
+                            onChange={e => update(c, { in_app: e.target.checked, ...(e.target.checked ? {} : { email: false }) })}
                           />
-                        </div>
-                        
-                        {settings.enabled && (
-                          <div className="ml-8 space-y-2">
-                            <label className="flex items-center space-x-2 text-sm">
-                              <input
-                                type="checkbox"
-                                checked={settings.email}
-                                onChange={(e) => updateCategory(category, 'email', e.target.checked)}
-                                className="rounded text-blue-600 focus:ring-blue-500"
-                              />
-                              <span className="text-gray-700">Send email notifications</span>
-                            </label>
-                            <div className="flex items-center space-x-2 text-sm">
-                              <span className="text-gray-700">Priority threshold:</span>
-                              <select
-                                value={settings.priority_threshold}
-                                onChange={(e) => updateCategory(category, 'priority_threshold', e.target.value)}
-                                className="px-2 py-1 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500"
-                              >
-                                {priorityLevels.map(level => (
-                                  <option key={level.value} value={level.value}>
-                                    {level.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          </div>
                         )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Quiet Hours */}
-              <section>
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">Quiet Hours</h3>
-                <div className="p-4 bg-gray-50 rounded-lg space-y-3">
-                  <label className="flex items-center space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={preferences.quiet_hours.enabled}
-                      onChange={(e) => updateQuietHours('enabled', e.target.checked)}
-                      className="rounded text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className="text-gray-900">Enable quiet hours (no notifications during this time)</span>
-                  </label>
-                  
-                  {preferences.quiet_hours.enabled && (
-                    <div className="ml-6 flex items-center space-x-4">
-                      <div>
-                        <label className="block text-sm text-gray-700 mb-1">Start</label>
+                      </td>
+                      <td className="px-3 py-3">
                         <input
-                          type="time"
-                          value={preferences.quiet_hours.start}
-                          onChange={(e) => updateQuietHours('start', e.target.value)}
-                          className="px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
+                          type="checkbox"
+                          aria-label={`${label}: ${t('preferences.email')}`}
+                          checked={Boolean(p.email)}
+                          disabled={!account && !p.in_app}
+                          title={!account && !p.in_app ? t('preferences.emailNeedsApp') : undefined}
+                          onChange={e => update(c, { email: e.target.checked })}
                         />
-                      </div>
-                      <div>
-                        <label className="block text-sm text-gray-700 mb-1">End</label>
-                        <input
-                          type="time"
-                          value={preferences.quiet_hours.end}
-                          onChange={(e) => updateQuietHours('end', e.target.value)}
-                          className="px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Digest Settings */}
-              <section>
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">Digest Summary</h3>
-                <div className="p-4 bg-gray-50 rounded-lg space-y-3">
-                  <label className="flex items-center space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={preferences.digest.enabled}
-                      onChange={(e) => updateDigest('enabled', e.target.checked)}
-                      className="rounded text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className="text-gray-900">Receive periodic digest summaries</span>
-                  </label>
-                  
-                  {preferences.digest.enabled && (
-                    <div className="ml-6 space-y-3">
-                      <div>
-                        <label className="block text-sm text-gray-700 mb-1">Frequency</label>
+                      </td>
+                      <td className="py-3 pl-3">
                         <select
-                          value={preferences.digest.frequency}
-                          onChange={(e) => updateDigest('frequency', e.target.value)}
-                          className="px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
+                          aria-label={`${label}: ${t('preferences.minSeverity')}`}
+                          value={p.min_severity || 'info'}
+                          onChange={e => update(c, { min_severity: e.target.value })}
+                          className="rounded-md border border-gray-300 px-2 py-1 text-sm"
                         >
-                          <option value="daily">Daily</option>
-                          <option value="weekly">Weekly</option>
+                          {SEVERITIES.map(s => <option key={s} value={s}>{t(`severities.${s}`)}</option>)}
                         </select>
-                      </div>
-                      <div>
-                        <label className="block text-sm text-gray-700 mb-1">Time</label>
-                        <input
-                          type="time"
-                          value={preferences.digest.time}
-                          onChange={(e) => updateDigest('time', e.target.value)}
-                          className="px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-            </>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
+          {saveError && <p role="alert" className="mt-3 rounded bg-red-50 px-3 py-2 text-sm text-red-800">{saveError}</p>}
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex items-center justify-end space-x-3">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition"
-          >
-            Cancel
+        <footer className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
+          <button type="button" onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50">
+            {t('preferences.cancel')}
           </button>
           <button
-            onClick={handleSave}
-            disabled={saving}
-            className="flex items-center space-x-2 px-4 py-2 text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition disabled:opacity-50"
+            type="submit"
+            disabled={!prefs || status === 'saving' || status === 'error'}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            {saving ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                <span>Saving...</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-4 h-4" />
-                <span>Save Preferences</span>
-              </>
-            )}
+            {status === 'saving' ? t('preferences.saving') : t('preferences.save')}
           </button>
-        </div>
-      </div>
+        </footer>
+      </form>
     </div>
   );
 };

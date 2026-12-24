@@ -29,8 +29,11 @@ class ScanAPI {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
+        const errorData = await response.json().catch(() => ({}));
+        const err = new Error(errorData.error || errorData.message || `HTTP ${response.status}`);
+        err.status = response.status;
+        err.code = errorData.code;
+        throw err;
       }
 
       return await response.json();

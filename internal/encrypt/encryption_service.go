@@ -139,87 +139,9 @@ func (s *EncryptionService) DecryptArtifact(encryptedData *EncryptedData, kekKey
 	return plaintext, nil
 }
 
-// EncryptStream encrypts data from a reader and writes to a writer (for large files)
-func (s *EncryptionService) EncryptStream(tenantID string, reader io.Reader, writer io.Writer, kekKeyID string) (*EncryptedData, error) {
-	// Generate DEK
-	dek := make([]byte, 32)
-	if _, err := rand.Read(dek); err != nil {
-		return nil, fmt.Errorf("failed to generate DEK: %w", err)
-	}
-	defer zeroBytes(dek)
-
-	// Create cipher
-	block, err := aes.NewCipher(dek)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create AES cipher: %w", err)
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create GCM: %w", err)
-	}
-
-	// Generate nonce
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, fmt.Errorf("failed to generate nonce: %w", err)
-	}
-
-	// Create stream cipher writer
-	streamWriter := &cipher.StreamWriter{
-		S: cipher.NewCTR(block, nonce),
-		W: writer,
-	}
-
-	// Copy data through encryption
-	if _, err := io.Copy(streamWriter, reader); err != nil {
-		return nil, fmt.Errorf("failed to encrypt stream: %w", err)
-	}
-
-	// Encrypt DEK with KMS
-	encryptedDEK, err := s.kmsClient.Encrypt(kekKeyID, dek)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encrypt DEK: %w", err)
-	}
-
-	return &EncryptedData{
-		EncryptedDEK: encryptedDEK,
-		Nonce:        nonce,
-		Algorithm:    "AES-256-CTR", // CTR mode for streaming
-		KeyVersion:   1,
-		TenantID:     tenantID,
-		EncryptedAt:  currentUnixTimestamp(),
-	}, nil
-}
-
-// DecryptStream decrypts data from a reader and writes to a writer
-func (s *EncryptionService) DecryptStream(encryptedData *EncryptedData, reader io.Reader, writer io.Writer, kekKeyID string) error {
-	// Decrypt DEK
-	dek, err := s.kmsClient.Decrypt(kekKeyID, encryptedData.EncryptedDEK)
-	if err != nil {
-		return fmt.Errorf("failed to decrypt DEK: %w", err)
-	}
-	defer zeroBytes(dek)
-
-	// Create cipher
-	block, err := aes.NewCipher(dek)
-	if err != nil {
-		return fmt.Errorf("failed to create AES cipher: %w", err)
-	}
-
-	// Create stream cipher reader
-	streamReader := &cipher.StreamReader{
-		S: cipher.NewCTR(block, encryptedData.Nonce),
-		R: reader,
-	}
-
-	// Copy data through decryption
-	if _, err := io.Copy(writer, streamReader); err != nil {
-		return fmt.Errorf("failed to decrypt stream: %w", err)
-	}
-
-	return nil
-}
+// Large artifacts are encrypted with EncryptStreaming / DecryptStreaming
+// (stream.go): authenticated, segmented AES-256-GCM. The earlier
+// EncryptStream/DecryptStream used unauthenticated AES-CTR and were removed.
 
 // DeriveKEK derives a Key Encryption Key from Tenant Master Key
 // Uses HKDF-SHA256 for key derivation

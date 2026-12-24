@@ -1,12 +1,31 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { Modal } from './Modal';
 import { Upload, File, AlertCircle } from 'lucide-react';
 import repositoryAPI from '../../services/api/repositoryAPI';
 import artifactAPI from '../../services/api/artifactAPI';
 import { useToast } from '../../context/ToastContext';
 import realtimeService from '../../services/realtimeService';
+import { useNavigate } from 'react-router-dom';
+import { artifactPath } from '../../routing/dashboardRoutes';
+import { DashboardContext } from '../../context/DashboardContext/DashboardContext';
+import { ARTIFACT_LIMITS, artifactFieldErrors } from '../../utils/artifactFields';
 
-export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
+const inputClass = (error) => `w-full px-4 py-2 border rounded-lg focus:ring-2 focus:border-transparent ${
+  error ? 'border-red-500 focus:ring-red-500' : 'border-gray-300 focus:ring-blue-500'}`;
+
+const FieldError = ({ id, message }) => (message ? <p id={id} role="alert" className="mt-1 break-words text-xs text-red-700">{message}</p> : null);
+
+// errorProps links an input to its FieldError for screen readers.
+const errorProps = (id, message) => ({ 'aria-invalid': Boolean(message), 'aria-describedby': message ? id : undefined });
+
+// DeployArtifactModal uploads one artifact. Opened from a repository, it
+// targets that repository (defaultRepository / defaultRepositoryId). After the
+// upload it opens the new version's page, where the automatic scan's progress
+// shows. The repository list comes from the dashboard, which already holds
+// it, so the dropdown is ready at once; it is fetched only when missing.
+export const DeployArtifactModal = ({ isOpen, onClose, onSubmit, defaultRepositoryId, defaultRepository }) => {
+  const dashboard = useContext(DashboardContext);
+  const navigate = useNavigate();
   const { showSuccess, showError } = useToast();
   const [formData, setFormData] = useState({
     repository: '',
@@ -20,30 +39,53 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
     digest: '' // For blob uploads
   });
   const [dragActive, setDragActive] = useState(false);
-  const [repositories, setRepositories] = useState([]);
+  const [fetchedRepositories, setFetchedRepositories] = useState([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
-  // Fetch repositories when modal opens
-  useEffect(() => {
-    if (isOpen) {
-      fetchRepositories();
+  const sharedRepositories = dashboard?.repositories;
+  const defaultId = defaultRepository?.id ?? defaultRepositoryId;
+  const repositories = useMemo(() => {
+    const list = sharedRepositories?.length ? sharedRepositories : fetchedRepositories;
+    if (defaultRepository && !list.some(r => String(r.id) === String(defaultRepository.id))) {
+      return [defaultRepository, ...list];
     }
+    return list;
+  }, [sharedRepositories, fetchedRepositories, defaultRepository]);
+  const haveRepositories = repositories.length > 0;
+
+  // Preselect the repository it was opened from
+  useEffect(() => {
+    if (isOpen && defaultId) {
+      setFormData(prev => (prev.repository ? prev : { ...prev, repository: String(defaultId) }));
+    }
+  }, [isOpen, defaultId]);
+
+  // Load the list only when nothing holds it yet
+  useEffect(() => {
+    if (!isOpen || sharedRepositories?.length) return undefined;
+    let cancelled = false;
+    setLoading(true);
+    const load = dashboard?.fetchRepositories
+      ? dashboard.fetchRepositories()
+      : repositoryAPI.listRepositories().then(data => data.repositories || []);
+    Promise.resolve(load)
+      .then(repos => { if (!cancelled) setFetchedRepositories(repos || []); })
+      .catch(error => {
+        console.error('Failed to fetch repositories:', error);
+        if (!cancelled) setFetchedRepositories([]);
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+    // fetch once per opening; the dashboard functions are stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  const fetchRepositories = async () => {
-    try {
-      setLoading(true);
-      const data = await repositoryAPI.listRepositories();
-      setRepositories(data.repositories || []);
-    } catch (error) {
-      console.error('Failed to fetch repositories:', error);
-      setRepositories([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const fieldErrors = artifactFieldErrors({
+    name: formData.artifactName, version: formData.version, license: formData.license, tags: formData.tags,
+  });
+  const hasFieldErrors = Object.keys(fieldErrors).length > 0;
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -132,6 +174,9 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
       return;
     }
 
+    // The fields show what is wrong
+    if (hasFieldErrors) return;
+
     setUploading(true);
     setUploadProgress(0);
 
@@ -155,7 +200,7 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
 
     try {
       const response = await artifactAPI.deployArtifact(
-        formData,
+        { ...formData, artifactName, version, license: (formData.license || '').trim() },
         formData.file,
         (progress) => {
           // Cap at 95% during upload, save 5% for processing
@@ -175,7 +220,7 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
       // Use the stored values instead of formData to avoid potential undefined issues
       const displayName = artifactName || 'Artifact';
       const displayVersion = version || 'Unknown';
-      showSuccess(`Artifact "${displayName}:${displayVersion}" deployed successfully!`);
+      showSuccess(`Deployed ${displayName}:${displayVersion}. Security scan started.`);
       
       // Emit real-time event for artifact upload
       realtimeService.send({
@@ -206,6 +251,11 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
       // Close modal and reset form
       onClose();
       resetForm();
+
+      // Open the new version, where the scan's progress and findings appear
+      if (response?.id) {
+        navigate(artifactPath(response.id, response.repository));
+      }
     } catch (error) {
       console.error('Failed to deploy artifact:', error);
       console.error('Error details:', {
@@ -261,13 +311,14 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
             required
             value={formData.repository}
             onChange={handleChange}
-            disabled={loading}
+            disabled={loading && !haveRepositories}
+            aria-busy={loading && !haveRepositories}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed"
           >
             <option value="">
-              {loading ? 'Loading repositories...' : 'Select a repository...'}
+              {loading && !haveRepositories ? 'Loading repositories...' : 'Select a repository...'}
             </option>
-            {repositories?.map(repo => (
+            {repositories.map(repo => (
               <option key={repo.id} value={repo.id}>
                 {repo.name} ({repo.type})
               </option>
@@ -278,18 +329,21 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
         {/* Artifact Details */}
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
+            <label htmlFor="deploy-name" className="block text-sm font-medium text-gray-700 mb-2">
               Artifact Name *
             </label>
             <input
               type="text"
+              id="deploy-name"
               name="artifactName"
               required
               value={formData.artifactName}
               onChange={handleChange}
               placeholder={selectedRepository?.type === 'docker' ? 'e.g., myapp/nginx' : 'e.g., myapp'}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className={inputClass(fieldErrors.name)}
+              {...errorProps('deploy-name-error', fieldErrors.name)}
             />
+            <FieldError id="deploy-name-error" message={fieldErrors.name} />
             {selectedRepository?.type === 'docker' && (
               <p className="text-xs text-gray-500 mt-1">
                 Use namespace/repository format for Docker images
@@ -298,18 +352,21 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
+            <label htmlFor="deploy-version" className="block text-sm font-medium text-gray-700 mb-2">
               Version *
             </label>
             <input
               type="text"
+              id="deploy-version"
               name="version"
               required
               value={formData.version}
               onChange={handleChange}
               placeholder={selectedRepository?.type === 'docker' ? 'e.g., latest, v1.0.0' : 'e.g., 1.0.0'}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className={inputClass(fieldErrors.version)}
+              {...errorProps('deploy-version-error', fieldErrors.version)}
             />
+            <FieldError id="deploy-version-error" message={fieldErrors.version} />
             {selectedRepository?.type === 'docker' && (
               <p className="text-xs text-gray-500 mt-1">
                 Docker tag for the image
@@ -480,6 +537,8 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
                         ? 'JAR, WAR, POM files'
                         : selectedRepository?.type === 'pypi'
                         ? 'Python wheel (.whl) or source distribution'
+                        : selectedRepository?.type === 'nuget'
+                        ? 'NuGet package (.nupkg)'
                         : selectedRepository?.type === 'helm'
                         ? 'Helm chart (.tgz)'
                         : 'JAR, WAR, ZIP, TAR.GZ, or any file type'
@@ -509,32 +568,39 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
 
         {/* Tags */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
+          <label htmlFor="deploy-tags" className="block text-sm font-medium text-gray-700 mb-2">
             Tags
           </label>
           <input
             type="text"
+            id="deploy-tags"
             name="tags"
             value={formData.tags}
             onChange={handleChange}
             placeholder="production, stable, feature-x (comma-separated)"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className={inputClass(fieldErrors.tags)}
+            {...errorProps('deploy-tags-error', fieldErrors.tags)}
           />
+          <FieldError id="deploy-tags-error" message={fieldErrors.tags} />
+          <p className="mt-1 text-xs text-gray-500">Up to {ARTIFACT_LIMITS.tag} characters each</p>
         </div>
 
         {/* License */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
+          <label htmlFor="deploy-license" className="block text-sm font-medium text-gray-700 mb-2">
             License
           </label>
           <input
             type="text"
+            id="deploy-license"
             name="license"
             value={formData.license}
             onChange={handleChange}
             placeholder="e.g., MIT, Apache-2.0, GPL-3.0"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className={inputClass(fieldErrors.license)}
+            {...errorProps('deploy-license-error', fieldErrors.license)}
           />
+          <FieldError id="deploy-license-error" message={fieldErrors.license} />
         </div>
 
         {/* Upload Progress */}
@@ -596,7 +662,7 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit }) => {
           </button>
           <button
             type="submit"
-            disabled={uploading || loading}
+            disabled={uploading || hasFieldErrors || (loading && !haveRepositories)}
             className="px-4 py-2 text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition flex items-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Upload className="w-4 h-4" />

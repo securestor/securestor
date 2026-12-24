@@ -1,0 +1,351 @@
+# ============================================================================
+# SecureStore Helm Values - Production Environment
+# ============================================================================
+# Reference values for a full production design; the chart in charts/securestor
+# uses a smaller schema (see charts/securestor/values.yaml).
+# ============================================================================
+
+global:
+  environment: production
+  domain: securestor.io
+  imageRegistry: registry.securestor.io
+  imagePullSecrets:
+    - name: registry-credentials
+
+# ============================================================================
+# Tenant Management Configuration
+# ============================================================================
+tenants:
+  # Automatic initialization on deployment
+  autoInit: true
+  
+  # Admin email (stored in Vault, referenced here)
+  adminEmail: "admin@securestor.io"  # Use external secrets
+  
+  # Data residency for compliance
+  dataResidency: us  # us, eu, asia, global
+  
+  # UUID generation strategy
+  useFixedUUIDs: false  # ALWAYS false in production
+  
+  # Default tenant settings
+  defaults:
+    plan: enterprise
+    maxUsers: 1000
+    maxRepositories: 10000
+    
+    security:
+      mfaRequired: true
+      passwordMinLength: 16
+      sessionTimeoutMinutes: 60
+      requirePasswordChange: true
+      ipWhitelistEnabled: true
+    
+    compliance:
+      auditRetentionDays: 2555  # 7 years for SOC2/HIPAA
+      gdprEnabled: true
+      soc2Enabled: true
+      hipaaEnabled: true
+      iso27001Enabled: true
+    
+    features:
+      advancedScanning: true
+      mlAnalysis: true
+      customReporting: true
+      apiV2: true
+      betaFeatures: false  # Disabled in production
+    
+    monitoring:
+      metricsEnabled: true
+      performanceMonitoring: true
+      realTimeAlerts: true
+      logLevel: info
+
+# ============================================================================
+# Database Configuration
+# ============================================================================
+postgresql:
+  enabled: true
+  auth:
+    existingSecret: tenant-secrets  # Use external secret
+    secretKeys:
+      adminPasswordKey: db-password
+      userPasswordKey: db-password
+  
+  primary:
+    persistence:
+      enabled: true
+      size: 100Gi
+      storageClass: fast-ssd
+    
+    resources:
+      requests:
+        cpu: 2000m
+        memory: 4Gi
+      limits:
+        cpu: 4000m
+        memory: 8Gi
+    
+    # High availability
+    replicaCount: 3
+    
+    # Backup configuration
+    backup:
+      enabled: true
+      schedule: "0 2 * * *"  # 2 AM daily
+      retention: 90  # days
+      encryptionEnabled: true
+    
+    # Point-in-time recovery
+    pitr:
+      enabled: true
+      retain: 7  # days
+  
+  # Connection pooling
+  pgbouncer:
+    enabled: true
+    poolMode: transaction
+    maxClientConnections: 1000
+
+# ============================================================================
+# API Service Configuration
+# ============================================================================
+api:
+  replicaCount: 3  # HA deployment
+  
+  image:
+    repository: securestor-api
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+  
+  # Horizontal Pod Autoscaling
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  
+  # Health checks
+  livenessProbe:
+    enabled: true
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 30
+    periodSeconds: 10
+  
+  readinessProbe:
+    enabled: true
+    httpGet:
+      path: /ready
+      port: http
+    initialDelaySeconds: 10
+    periodSeconds: 5
+  
+  # Security context
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    fsGroup: 1000
+    capabilities:
+      drop:
+        - ALL
+    readOnlyRootFilesystem: true
+  
+  # Environment variables from secrets/config
+  envFrom:
+    - configMapRef:
+        name: tenant-config
+    - secretRef:
+        name: tenant-secrets
+
+# ============================================================================
+# Secrets Management
+# ============================================================================
+externalSecrets:
+  enabled: true
+  backend: vault  # or aws-secrets-manager, azure-keyvault
+  
+  vault:
+    server: https://vault.securestor.io:8200
+    path: secret/data/securestor/production
+    role: securestor-production
+  
+  # Secrets to sync
+  secrets:
+    - name: tenant-secrets
+      keys:
+        - admin-email
+        - db-password
+        - db-host
+        - environment
+        - domain
+        - data-residency
+
+# ============================================================================
+# Ingress Configuration
+# ============================================================================
+ingress:
+  enabled: true
+  className: nginx
+  
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    
+    # Security headers
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Frame-Options: DENY";
+      more_set_headers "X-Content-Type-Options: nosniff";
+      more_set_headers "X-XSS-Protection: 1; mode=block";
+      more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains";
+  
+  hosts:
+    - host: securestor.io
+      paths:
+        - path: /
+          pathType: Prefix
+    - host: "*.securestor.io"  # Wildcard for tenant subdomains
+      paths:
+        - path: /
+          pathType: Prefix
+  
+  tls:
+    - secretName: securestor-tls
+      hosts:
+        - securestor.io
+        - "*.securestor.io"
+
+# ============================================================================
+# Monitoring & Observability
+# ============================================================================
+monitoring:
+  enabled: true
+  
+  # Prometheus
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      interval: 30s
+  
+  # Grafana dashboards
+  grafana:
+    enabled: true
+    dashboards:
+      - tenant-metrics
+      - compliance-audit
+      - security-events
+  
+  # Alerting
+  alerting:
+    enabled: true
+    receivers:
+      - name: ops-team
+        email: ops@securestor.io
+        slack: "#ops-alerts"
+        pagerduty: "production-oncall"
+    
+    rules:
+      - alert: TenantQuotaExceeded
+        expr: tenant_storage_usage > tenant_storage_quota * 0.9
+        for: 5m
+        severity: warning
+      
+      - alert: DatabaseDown
+        expr: up{job="postgresql"} == 0
+        for: 1m
+        severity: critical
+      
+      - alert: HighAPIErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.05
+        for: 2m
+        severity: warning
+
+# ============================================================================
+# Compliance & Security
+# ============================================================================
+compliance:
+  # SOC 2 Type II
+  soc2:
+    enabled: true
+    auditRetention: 2555  # 7 years
+    encryptionAtRest: true
+    encryptionInTransit: true
+    accessLogging: true
+  
+  # HIPAA
+  hipaa:
+    enabled: true
+    dataEncryption: true
+    auditLogging: true
+    accessControls: true
+    dataBackup: true
+  
+  # GDPR
+  gdpr:
+    enabled: true
+    dataResidency: enforced
+    rightToErasure: true
+    dataPortability: true
+    consentManagement: true
+
+# ============================================================================
+# Backup & Disaster Recovery
+# ============================================================================
+backup:
+  enabled: true
+  provider: velero  # or aws-backup
+  
+  schedule: "0 2 * * *"  # 2 AM daily
+  retention: 90  # days
+  
+  s3:
+    bucket: securestor-backups-production
+    region: us-east-1
+    encryptionEnabled: true
+  
+  # What to backup
+  includedNamespaces:
+    - securestor-production
+  
+  includedResources:
+    - persistentvolumeclaims
+    - persistentvolumes
+    - secrets
+    - configmaps
+
+# ============================================================================
+# Network Policies
+# ============================================================================
+networkPolicy:
+  enabled: true
+  
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+  
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              name: database
+      ports:
+        - protocol: TCP
+          port: 5432

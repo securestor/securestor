@@ -1,15 +1,26 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"github.com/securestor/securestor/internal/metrics"
+	"github.com/securestor/securestor/internal/tenantpolicy"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/auth"
+	"github.com/securestor/securestor/internal/mfa"
 	"github.com/securestor/securestor/internal/middleware"
+	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/service"
+	"github.com/securestor/securestor/internal/tenant"
 )
 
 // AuthBasicHandler handles basic authentication endpoints using Gin framework
@@ -19,6 +30,30 @@ type AuthBasicHandler struct {
 	jwtAuth            *middleware.JWTAuth
 	auditLogService    *service.AuditLogService
 	userSessionService *service.UserSessionService
+	lockoutService     *auth.LockoutService
+	tenantStatus       func(ctx context.Context, tenantID uuid.UUID) (string, error)
+	notifier           *service.Notifier
+	passwordReset      *service.PasswordResetService
+	mfa                *mfa.Service
+	accounts           middleware.AccountLookup // roles for /me; nil leaves them out
+}
+
+// SetAccountLookup lets /me report the caller's roles and capabilities, read
+// the way the API's access check reads them.
+func (h *AuthBasicHandler) SetAccountLookup(l middleware.AccountLookup) { h.accounts = l }
+
+// SetMFA enables two-step verification for password sign-in.
+func (h *AuthBasicHandler) SetMFA(m *mfa.Service) { h.mfa = m }
+
+// SetPasswordReset enables self-service password reset by email.
+func (h *AuthBasicHandler) SetPasswordReset(r *service.PasswordResetService) { h.passwordReset = r }
+
+// SetNotifier emails users about password changes and sign-outs.
+func (h *AuthBasicHandler) SetNotifier(n *service.Notifier) { h.notifier = n }
+
+// SetTenantStatusLookup makes login refuse users of suspended tenants.
+func (h *AuthBasicHandler) SetTenantStatusLookup(f func(ctx context.Context, tenantID uuid.UUID) (string, error)) {
+	h.tenantStatus = f
 }
 
 // NewAuthBasicHandler creates a new basic auth handler for Gin
@@ -28,6 +63,7 @@ func NewAuthBasicHandler(
 	jwtAuth *middleware.JWTAuth,
 	auditLogService *service.AuditLogService,
 	userSessionService *service.UserSessionService,
+	lockoutService *auth.LockoutService,
 ) *AuthBasicHandler {
 	return &AuthBasicHandler{
 		userService:        userService,
@@ -35,6 +71,7 @@ func NewAuthBasicHandler(
 		jwtAuth:            jwtAuth,
 		auditLogService:    auditLogService,
 		userSessionService: userSessionService,
+		lockoutService:     lockoutService,
 	}
 }
 
@@ -67,6 +104,26 @@ type ChangePasswordRequestGin struct {
 // @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Router /gin/auth/login [post]
+var (
+	dummyHashOnce sync.Once
+	dummyHash     string
+)
+
+// burnPasswordCheck spends the time of a real password check, so a sign-in
+// for an unknown user takes as long as one with a wrong password and does
+// not reveal which usernames exist.
+func (h *AuthBasicHandler) burnPasswordCheck(password string) {
+	if h.passwordService == nil {
+		return
+	}
+	dummyHashOnce.Do(func() {
+		dummyHash, _ = h.passwordService.HashPassword("securestor-timing-equaliser")
+	})
+	if dummyHash != "" {
+		_ = h.passwordService.VerifyPassword(password, dummyHash)
+	}
+}
+
 func (h *AuthBasicHandler) Login(c *gin.Context) {
 	var req BasicLoginRequestGin
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -74,10 +131,30 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 		return
 	}
 
-	fmt.Printf("DEBUG: Login attempt for user: %s\n", req.Username)
+	// SECURITY: Check for account lockout BEFORE attempting authentication
+	if h.lockoutService != nil {
+		if err := h.lockoutService.CheckLockout(c.Request.Context(), req.Username); err != nil {
+			var locked *auth.LockedError
+			if errors.As(err, &locked) {
+				c.Header("Retry-After", strconv.Itoa(int(locked.RetryAfter.Seconds())+1))
+			}
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":  err.Error(),
+				"locked": true,
+			})
+			return
+		}
+	}
 
 	// Helper function to log failed login attempts
-	logFailedLogin := func(username, reason string, tenantID *string) {
+	// account is nil when the name is not one of an account
+	logFailedLogin := func(username, reason string, account *models.User) {
+		metrics.Security("login_failed", reason)
+		// Record failed attempt for lockout tracking
+		if h.lockoutService != nil {
+			h.lockoutService.RecordFailedAttempt(c.Request.Context(), username)
+		}
+
 		if h.auditLogService != nil {
 			xForwardedFor := c.GetHeader("X-Forwarded-For")
 			xRealIP := c.GetHeader("X-Real-IP")
@@ -88,12 +165,21 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 			ipAddress := service.ExtractIPFromRequest(remoteIP, xForwardedFor, xRealIP)
 			userAgent := c.GetHeader("User-Agent")
 
-			tid := "00000000-0000-0000-0000-000000000000" // Default tenant
-			if tenantID != nil {
-				tid = *tenantID
+			// The audit log requires an existing tenant. For unknown users, fall back
+			// to the request's resolved tenant; without one, the attempt is still
+			// recorded by lockout tracking and the security log.
+			// An attempt on an account names it by ID (see service.LogEvent).
+			tid, who := "", username
+			if account != nil {
+				tid, who = account.TenantID.String(), account.ID.String()
+			} else if ctxTenant, err := tenant.GetTenantID(c.Request.Context()); err == nil && ctxTenant != uuid.Nil {
+				tid = ctxTenant.String()
+			}
+			if tid == "" {
+				return
 			}
 
-			h.auditLogService.LogUserSession(c.Request.Context(), tid, username, "login", ipAddress, userAgent, "", map[string]interface{}{
+			h.auditLogService.LogUserSession(c.Request.Context(), tid, who, "login", ipAddress, userAgent, "", map[string]interface{}{
 				"login_successful": false,
 				"login_method":     "basic_auth_gin",
 				"failure_reason":   reason,
@@ -105,8 +191,8 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 	// Get user by username
 	user, err := h.userService.GetUserByUsername(c.Request.Context(), req.Username)
 	if err != nil {
-		fmt.Printf("DEBUG: User not found or error: %v\n", err)
 		if strings.Contains(err.Error(), "not found") {
+			h.burnPasswordCheck(req.Password)
 			logFailedLogin(req.Username, "user_not_found", nil)
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
 			return
@@ -116,66 +202,114 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 		return
 	}
 
-	fmt.Printf("DEBUG: User found: %s (ID: %s)\n", user.Username, user.ID.String())
-	tenantIDStr := user.TenantID.String()
-
 	// Verify password
 	if user.PasswordHash == nil {
-		fmt.Printf("DEBUG: No password hash for user\n")
-		logFailedLogin(req.Username, "no_password_configured", &tenantIDStr)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Password authentication not available for this user"})
-		return
-	}
-
-	if err := h.passwordService.VerifyPassword(req.Password, *user.PasswordHash); err != nil {
-		fmt.Printf("DEBUG: Password verification failed: %v\n", err)
-		logFailedLogin(req.Username, "invalid_password", &tenantIDStr)
+		// Same answer and timing as a wrong password: no hint that the account exists
+		h.burnPasswordCheck(req.Password)
+		logFailedLogin(req.Username, "no_password_configured", user)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
 		return
 	}
 
-	fmt.Printf("DEBUG: Password verified successfully\n")
+	if err := h.passwordService.VerifyPassword(req.Password, *user.PasswordHash); err != nil {
+		logFailedLogin(req.Username, "invalid_password", user)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+		return
+	}
 
 	// Check if user is active
 	if !user.IsActive {
-		fmt.Printf("DEBUG: User is not active\n")
-		logFailedLogin(req.Username, "account_disabled", &tenantIDStr)
+		logFailedLogin(req.Username, "account_disabled", user)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Account is disabled"})
 		return
 	}
 
-	fmt.Printf("DEBUG: User is active, generating token. User TenantID: %s\n", user.TenantID.String())
+	// Suspended tenants cannot sign in (platform operators excepted); pending deletion stays readable for export
+	if h.tenantStatus != nil && !user.IsSuperAdmin {
+		if status, err := h.tenantStatus(c.Request.Context(), user.TenantID); err == nil && status == "suspended" {
+			logFailedLogin(req.Username, "tenant_suspended", user)
+			c.JSON(http.StatusForbidden, gin.H{"error": "tenant_suspended", "message": "This tenant is suspended. Contact your platform administrator."})
+			return
+		}
+	}
+
+	// The organization's allowed networks (platform operators excepted)
+	if !user.IsSuperAdmin {
+		policy, err := tenantpolicy.For(c.Request.Context(), user.TenantID)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Authentication failed, try again"})
+			return
+		}
+		if !policy.AllowsIP(c.ClientIP()) {
+			logFailedLogin(req.Username, middleware.ErrNetworkNotAllowed, user)
+			c.JSON(http.StatusForbidden, gin.H{"error": middleware.ErrNetworkNotAllowed,
+				"message": "Your organization only allows sign-in from approved networks."})
+			return
+		}
+	}
+
+	// Two-step verification: a correct password alone does not sign in when
+	// the user has an authenticator, or when policy requires one. Failure
+	// counters are not cleared here, so the password cannot be used to reset
+	// them between code guesses.
+	if h.mfa != nil {
+		if handled := h.beginSecondStep(c, user); handled {
+			return
+		}
+	}
+
+	h.completeLogin(c, user, "basic_auth_gin")
+}
+
+// AuditSignIn opens the session record of a completed sign-in and writes its
+// one audit entry. Password and single sign-on logins both end here.
+func (h *AuthBasicHandler) AuditSignIn(c *gin.Context, tenantID, userID uuid.UUID, method string) {
+	if h.auditLogService == nil || h.userSessionService == nil {
+		return
+	}
+	remoteIP := c.ClientIP()
+	if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
+		remoteIP = host
+	}
+	ctx := c.Request.Context()
+	ipAddress := service.ExtractIPFromRequest(remoteIP, c.GetHeader("X-Forwarded-For"), c.GetHeader("X-Real-IP"))
+	userAgent := c.GetHeader("User-Agent")
+
+	// The sign-in happened even if its session record cannot be stored
+	sessionID := ""
+	session, err := h.userSessionService.CreateSession(ctx, tenantID.String(), userID.String(), ipAddress, userAgent)
+	if err != nil {
+		slog.WarnContext(ctx, "session record not stored", "component", "auth", "user_id", userID, "error", err)
+	} else {
+		sessionID = session.ID
+	}
+	if err := h.auditLogService.LogUserSession(ctx, tenantID.String(), userID.String(), "login", ipAddress, userAgent, sessionID, map[string]interface{}{
+		"login_successful": true,
+		"login_method":     method,
+	}); err != nil {
+		slog.WarnContext(ctx, "sign-in audit entry not written", "component", "auth", "user_id", userID, "error", err)
+	}
+}
+
+// completeLogin issues the session after every required step passed.
+func (h *AuthBasicHandler) completeLogin(c *gin.Context, user *models.User, method string) {
+	// SECURITY: clear failed attempts and remember this location as familiar
+	if h.lockoutService != nil {
+		h.lockoutService.RecordSuccess(c.Request.Context(), user.Username)
+	}
 
 	// Generate JWT token (with tenantID for multi-tenancy)
 	token, err := h.jwtAuth.GenerateToken(user.ID, user.TenantID, user.Username, user.Email, user.IsAdmin())
 	if err != nil {
-		fmt.Printf("DEBUG: Token generation failed: %v\n", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate token"})
 		return
 	}
 
-	// Log user session if audit services are available
-	if h.auditLogService != nil && h.userSessionService != nil {
-		xForwardedFor := c.GetHeader("X-Forwarded-For")
-		xRealIP := c.GetHeader("X-Real-IP")
-
-		remoteIP := c.ClientIP()
-		if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
-			remoteIP = host
-		}
-
-		ipAddress := service.ExtractIPFromRequest(remoteIP, xForwardedFor, xRealIP)
-		userAgent := c.GetHeader("User-Agent")
-
-		userIDStr := user.ID.String()
-		session, err := h.userSessionService.CreateSession(c.Request.Context(), user.TenantID.String(), userIDStr, ipAddress, userAgent)
-		if err == nil && session != nil {
-			h.auditLogService.LogUserSession(c.Request.Context(), user.TenantID.String(), userIDStr, "login", ipAddress, userAgent, session.ID, map[string]interface{}{
-				"login_successful": true,
-				"login_method":     "basic_auth_gin",
-			})
-		}
+	if err := h.userService.RecordSignIn(c.Request.Context(), user.ID); err != nil {
+		slog.WarnContext(c.Request.Context(), "sign-in time not recorded", "component", "auth", "user_id", user.ID, "error", err)
 	}
+
+	h.AuditSignIn(c, user.TenantID, user.ID, method)
 
 	// Prepare user data for response (remove sensitive fields)
 	userResponse := gin.H{
@@ -186,16 +320,27 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 		"last_name":         user.LastName,
 		"is_active":         user.IsActive,
 		"is_email_verified": user.IsEmailVerified,
+		"is_super_admin":    user.IsSuperAdmin,
 		"created_at":        user.CreatedAt,
 		"updated_at":        user.UpdatedAt,
 		"tenant_id":         user.TenantID,
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"token":      token,
-		"user":       userResponse,
-		"expires_at": 0, // TODO: calculate actual expiry time
-	})
+	// Browsers keep the session in the HttpOnly cookie; API clients read the
+	// token from the body as before.
+	middleware.SetSessionCookies(c, token)
+	resp := gin.H{
+		"token": token,
+		"user":  userResponse,
+	}
+	if exp, ok := middleware.TokenExpiry(token); ok {
+		resp["expires_at"] = exp.Unix()
+	}
+	// Set up during this sign-in: the recovery codes are shown once
+	if codes, ok := c.Get("mfa_recovery_codes"); ok {
+		resp["recovery_codes"] = codes
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // Logout handles POST /api/gin/auth/logout
@@ -205,13 +350,47 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 // @Success 200 {object} map[string]string
 // @Router /gin/auth/logout [post]
 func (h *AuthBasicHandler) Logout(c *gin.Context) {
-	// In a stateless JWT implementation, logout is handled client-side
-	// The client should remove the token from storage
-	// For enhanced security, you could implement token blacklisting here
+	// Revoke the presented token on the server: it stops working at once on
+	// this instance and within seconds everywhere, until it would have expired.
+	// The browser's cookies go either way; a header or cookie token is revoked.
+	middleware.ClearSessionCookies(c)
+	if token, _ := middleware.RequestToken(c.Request); token != "" {
+		if claims, err := h.jwtAuth.ValidateToken(token); err == nil {
+			if s := middleware.CurrentSessions(); s != nil {
+				if err := s.Revoke(c.Request.Context(), claims, "logout"); err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Could not sign out, try again"})
+					return
+				}
+			}
+			if h.auditLogService != nil {
+				_ = h.auditLogService.LogUserSession(c.Request.Context(), claims.TenantID, claims.UserID, "logout",
+					c.ClientIP(), c.GetHeader("User-Agent"), claims.ID, nil)
+			}
+		}
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Logged out successfully",
 	})
+}
+
+// LogoutAll handles POST /api/auth/logout-all: signs the user out of every
+// session on every device, including this one.
+func (h *AuthBasicHandler) LogoutAll(c *gin.Context) {
+	userID, ok := c.Get("user_id")
+	uid, isUUID := userID.(uuid.UUID)
+	if !ok || !isUUID {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+		return
+	}
+	if err := h.userService.RevokeSessions(c.Request.Context(), uid); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not sign out everywhere"})
+		return
+	}
+	middleware.CurrentSessions().Forget(uid)
+	h.notifier.SessionsRevoked(c.Request.Context(), uid, false)
+	middleware.ClearSessionCookies(c)
+	c.JSON(http.StatusOK, gin.H{"message": "Signed out of all sessions"})
 }
 
 // GetCurrentUser handles GET /api/gin/auth/me
@@ -246,7 +425,7 @@ func (h *AuthBasicHandler) GetCurrentUser(c *gin.Context) {
 	}
 
 	// Prepare user data for response (remove sensitive fields)
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"id":                user.ID,
 		"username":          user.Username,
 		"email":             user.Email,
@@ -254,10 +433,28 @@ func (h *AuthBasicHandler) GetCurrentUser(c *gin.Context) {
 		"last_name":         user.LastName,
 		"is_active":         user.IsActive,
 		"is_email_verified": user.IsEmailVerified,
+		"is_super_admin":    user.IsSuperAdmin,
 		"created_at":        user.CreatedAt,
 		"updated_at":        user.UpdatedAt,
 		"tenant_id":         user.TenantID,
-	})
+	}
+	// Roles and capabilities let the UI show only what the user can use. When
+	// they cannot be read they are left out, and the UI shows the least.
+	if h.accounts != nil {
+		account, found, err := h.accounts(c.Request.Context(), userID, user.TenantID)
+		switch {
+		case err != nil:
+			slog.WarnContext(c.Request.Context(), "could not read roles for /me", "user_id", userID, "error", err)
+		case found:
+			roles := account.Roles
+			if roles == nil {
+				roles = []string{}
+			}
+			resp["roles"] = roles
+			resp["capabilities"] = account.Capabilities()
+		}
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // ChangePassword handles POST /api/gin/auth/change-password
@@ -312,6 +509,10 @@ func (h *AuthBasicHandler) ChangePassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("New password validation failed: %v", err)})
 		return
 	}
+	if err := checkTenantPassword(c.Request.Context(), user.TenantID, req.NewPassword); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("New password validation failed: %v", err)})
+		return
+	}
 
 	// Hash new password
 	hashedPassword, err := h.passwordService.HashPassword(req.NewPassword)
@@ -322,17 +523,29 @@ func (h *AuthBasicHandler) ChangePassword(c *gin.Context) {
 
 	// Update password in database
 	updates := map[string]interface{}{
-		"password_hash": hashedPassword,
+		"password_hash":         hashedPassword,
+		"force_password_change": false,
 	}
 
-	_, err = h.userService.UpdateUser(c.Request.Context(), userID, updates)
-	if err != nil {
+	_ = updates
+	// Store the new password and sign out every other session (a stolen
+	// session must not survive a password change); this one gets a new token.
+	if err := h.userService.SetPassword(c.Request.Context(), userID, hashedPassword); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update password"})
 		return
 	}
+	middleware.CurrentSessions().Forget(userID)
+	h.notifier.PasswordChanged(c.Request.Context(), userID, c.ClientIP())
+	token, err := h.jwtAuth.GenerateToken(user.ID, user.TenantID, user.Username, user.Email, user.IsAdmin())
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"message": "Password changed successfully; sign in again"})
+		return
+	}
 
+	middleware.SetSessionCookies(c, token)
 	c.JSON(http.StatusOK, gin.H{
-		"message": "Password changed successfully",
+		"message": "Password changed successfully. Other sessions were signed out.",
+		"token":   token,
 	})
 }
 
@@ -341,12 +554,135 @@ func (h *AuthBasicHandler) RegisterRoutes(router *gin.RouterGroup) {
 	// Public routes (no authentication required)
 	router.POST("/login", h.Login)
 	router.POST("/logout", h.Logout)
+	// Self-service password reset (tokens travel in bodies, never URLs)
+	router.POST("/password/forgot", h.ForgotPassword)
+	router.POST("/password/reset/check", h.CheckResetToken)
+	router.POST("/password/reset", h.ResetPassword)
 
 	// Protected routes will be registered separately with auth middleware
 }
+
+// ForgotPassword handles POST /api/auth/password/forgot {identifier}. The
+// answer is the same whether or not the account exists.
+func (h *AuthBasicHandler) ForgotPassword(c *gin.Context) {
+	var req struct {
+		Identifier string `json:"identifier"`
+		Username   string `json:"username"`
+		Email      string `json:"email"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	id := req.Identifier
+	if id == "" {
+		id = req.Username
+	}
+	if id == "" {
+		id = req.Email
+	}
+	if h.passwordReset == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Password reset is not available; contact your administrator"})
+		return
+	}
+	if err := h.passwordReset.Request(c.Request.Context(), id, c.ClientIP()); err != nil {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{
+		"message": "If an account matches, a reset link has been sent to its email address. The link works for 30 minutes.",
+	})
+}
+
+// CheckResetToken handles POST /api/auth/password/reset/check {token}.
+func (h *AuthBasicHandler) CheckResetToken(c *gin.Context) {
+	var req struct {
+		Token string `json:"token"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	if h.passwordReset == nil || req.Token == "" || !h.passwordReset.Valid(c.Request.Context(), req.Token) {
+		c.JSON(http.StatusNotFound, gin.H{"error": service.ErrResetInvalid.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"valid": true})
+}
+
+// ResetPassword handles POST /api/auth/password/reset {token, new_password}.
+func (h *AuthBasicHandler) ResetPassword(c *gin.Context) {
+	var req struct {
+		Token       string `json:"token" binding:"required"`
+		NewPassword string `json:"new_password" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "token and new_password are required"})
+		return
+	}
+	if h.passwordReset == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Password reset is not available"})
+		return
+	}
+	if err := h.passwordService.ValidatePassword(req.NewPassword); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	tenantID, err := h.passwordReset.TenantOf(c.Request.Context(), req.Token)
+	if errors.Is(err, service.ErrResetInvalid) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset the password"})
+		return
+	}
+	if err := checkTenantPassword(c.Request.Context(), tenantID, req.NewPassword); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	hash, err := h.passwordService.HashPassword(req.NewPassword)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process password"})
+		return
+	}
+	userID, err := h.passwordReset.Complete(c.Request.Context(), req.Token, hash, c.ClientIP())
+	if errors.Is(err, service.ErrResetInvalid) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset the password"})
+		return
+	}
+	middleware.CurrentSessions().Forget(userID)
+	if user, err := h.userService.GetUserByID(c.Request.Context(), userID); err == nil {
+		if h.lockoutService != nil {
+			h.lockoutService.ClearAttempts(c.Request.Context(), user.Username)
+		}
+		if h.auditLogService != nil {
+			_ = h.auditLogService.LogEvent(c.Request.Context(), &service.AuditLogEntry{
+				TenantID: user.TenantID.String(), EventType: "user_session", ResourceType: "user",
+				ResourceID: userID.String(), UserID: ptrString(userID.String()), Action: "password_reset",
+				IPAddress: c.ClientIP(), UserAgent: c.GetHeader("User-Agent"), Success: true,
+			})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Password changed. Sign in with your new password; other sessions were signed out."})
+}
+
+func ptrString(s string) *string { return &s }
 
 // RegisterProtectedRoutes registers authentication routes that require authentication
 func (h *AuthBasicHandler) RegisterProtectedRoutes(router *gin.RouterGroup) {
 	router.GET("/me", h.GetCurrentUser)
 	router.POST("/change-password", h.ChangePassword)
+	router.POST("/logout-all", h.LogoutAll)
+	router.POST("/session", h.AdoptSession)
+}
+
+// AdoptSession handles POST /api/auth/session: it moves a token presented as
+// "Authorization: Bearer" (single sign-on hands one over in the URL fragment
+// when the sign-in finished on another host) into the HttpOnly session
+// cookie, so the page can drop it at once.
+func (h *AuthBasicHandler) AdoptSession(c *gin.Context) {
+	token, fromCookie := middleware.RequestToken(c.Request)
+	if !fromCookie {
+		middleware.SetSessionCookies(c, token)
+	}
+	c.Status(http.StatusNoContent)
 }

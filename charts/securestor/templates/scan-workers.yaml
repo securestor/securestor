@@ -1,0 +1,190 @@
+{{- if .Values.scanWorkers.enabled }}
+{{- $fullname := include "securestor.fullname" . -}}
+{{- $w := .Values.scanWorkers }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-scan-worker
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scan-worker
+spec:
+  replicas: {{ $w.replicas }}
+  serviceName: {{ $fullname }}-scan-worker
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "securestor.selector" (dict "root" . "component" "scan-worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "securestor.selector" (dict "root" . "component" "scan-worker") | nindent 8 }}
+    spec:
+      # Nothing here may talk to the cluster or a cloud account
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Running scans finish or go back to the API for another worker
+      terminationGracePeriodSeconds: 60
+      {{- with $w.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: scan-worker
+          image: "{{ .Values.image.api.repository }}:{{ default .Chart.AppVersion .Values.image.api.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/scan-worker"]
+          env:
+            - { name: SCAN_WORKER_SERVER, value: "{{ ternary "https" "http" (not (empty $w.tlsSecret)) }}://{{ $fullname }}-api-workers:8092" }
+            - name: SCAN_WORKER_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ include "securestor.secretName" . }}, key: scan-worker-token } }
+            {{- if $w.tlsSecret }}
+            - { name: SCAN_WORKER_CA, value: /run/securestor/scan-worker-ca/ca.crt }
+            {{- end }}
+            - { name: SCAN_WORKER_SLOTS, value: {{ $w.slots | quote }} }
+            - { name: SCAN_WORKER_DEPSCAN_DB, value: {{ $w.depscanDB | quote }} }
+            - { name: SCAN_WORKER_SANDBOX, value: {{ $w.sandbox | quote }} }
+            - { name: SCAN_VERIFY_SECRETS, value: {{ $w.verifySecrets | quote }} }
+            - { name: PYTHONPATH, value: /opt/python-tools }
+            {{- with $w.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+            {{- if $w.tlsSecret }}
+            - { name: ca, mountPath: /run/securestor/scan-worker-ca, readOnly: true }
+            {{- end }}
+          resources:
+            {{- toYaml $w.resources | nindent 12 }}
+      volumes:
+        - name: work
+          emptyDir: { sizeLimit: {{ $w.workSize }} }
+        - name: tmp
+          emptyDir: { sizeLimit: 1Gi }
+        {{- if not $w.data.persistence }}
+        - name: data
+          emptyDir: { sizeLimit: {{ $w.data.size }} }
+        {{- end }}
+        {{- if $w.tlsSecret }}
+        - name: ca
+          secret:
+            secretName: {{ $w.tlsSecret }}
+            items: # not the API's key
+              - { key: ca.crt, path: ca.crt }
+        {{- end }}
+      {{- with $w.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $w.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $w.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if $w.data.persistence }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with ($w.data.storageClass | default .Values.storage.persistence.storageClass) }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $w.data.size }}
+  {{- end }}
+---
+# Headless: a worker visits every API replica, since each hands out the jobs of
+# its own scans. Never expose it through the ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-api-workers
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  clusterIP: None
+  selector:
+    {{- include "securestor.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    - { name: scan-workers, port: 8092, targetPort: scan-workers }
+{{- if $w.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-scan-worker
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "securestor.selector" (dict "root" . "component" "scan-worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "securestor.selector" (dict "root" . "component" "api") | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8092 }
+    - ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # Vulnerability databases and package lookups; not the cluster, the
+    # internal network or the cloud's metadata service
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 80 }
+    {{- with $w.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-api-workers
+  labels:
+    {{- include "securestor.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "securestor.selector" (dict "root" . "component" "api") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: 8080 }
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "securestor.selector" (dict "root" . "component" "scan-worker") | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8092 }
+{{- end }}
+{{- end }}

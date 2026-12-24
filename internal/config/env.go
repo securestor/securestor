@@ -1,11 +1,9 @@
 package config
 
 import (
-	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/joho/godotenv"
@@ -38,7 +36,7 @@ func loadEnvironment() {
 	for _, path := range envPaths {
 		if _, err := os.Stat(path); err == nil {
 			if err := godotenv.Load(path); err == nil {
-				log.Printf("Environment loaded from: %s", path)
+				slog.Info("environment loaded from file", "path", path)
 				loaded = true
 				break
 			}
@@ -50,9 +48,9 @@ func loadEnvironment() {
 
 	if !loaded {
 		if isContainer {
-			log.Println("Running in container - using environment variables")
+			slog.Info("running in container, using environment variables")
 		} else if isDevelopment() {
-			log.Println("Warning: .env file not found - using environment variables or defaults")
+			slog.Warn(".env file not found, using environment variables or defaults")
 		}
 	}
 
@@ -104,10 +102,6 @@ func isDevelopment() bool {
 func GetEnvWithFallback(key, fallback string) string {
 	LoadEnvOnce() // Ensure env is loaded
 
-	if value, ok := getEnvValueFromFile(key); ok {
-		return value
-	}
-
 	if value := os.Getenv(key); value != "" {
 		return value
 	}
@@ -118,13 +112,10 @@ func GetEnvWithFallback(key, fallback string) string {
 func MustGetEnv(key string) string {
 	LoadEnvOnce() // Ensure env is loaded
 
-	if value, ok := getEnvValueFromFile(key); ok {
-		return value
-	}
-
 	value := os.Getenv(key)
 	if value == "" {
-		log.Fatalf("Required environment variable %s is not set", key)
+		slog.Error("required environment variable is not set", "env_var", key)
+		os.Exit(1)
 	}
 	return value
 }
@@ -132,10 +123,6 @@ func MustGetEnv(key string) string {
 // GetEnvBool gets an environment variable as boolean with fallback
 func GetEnvBool(key string, fallback bool) bool {
 	LoadEnvOnce()
-
-	if value, ok := getEnvValueFromFile(key); ok {
-		return value == "true" || value == "1" || value == "yes" || value == "on"
-	}
 
 	value := os.Getenv(key)
 	if value == "" {
@@ -148,25 +135,4 @@ func GetEnvBool(key string, fallback bool) bool {
 // IsEnvLoaded returns whether the environment has been loaded
 func IsEnvLoaded() bool {
 	return envLoaded
-}
-
-func getEnvValueFromFile(key string) (string, bool) {
-	filePath := os.Getenv(fmt.Sprintf("%s_FILE", key))
-	if filePath == "" {
-		return "", false
-	}
-
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		log.Printf("Warning: unable to read secret file for %s: %v", key, err)
-		return "", false
-	}
-
-	value := strings.TrimSpace(string(content))
-	if value == "" {
-		log.Printf("Warning: secret file for %s is empty: %s", key, filePath)
-		return "", false
-	}
-
-	return value, true
 }

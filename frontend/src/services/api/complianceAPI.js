@@ -7,18 +7,12 @@ class ComplianceAPI {
     this.baseURL = baseOrigin + "/api/v1";
   }
 
-  // Get authentication token
-  getToken() {
-    return localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token') || '';
-  }
-  
   // Get compliance information for an artifact
   async getCompliance(artifactId) {
     try {
       const response = await fetch(`${this.baseURL}/artifacts/${artifactId}/compliance`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json'
         }
       });
@@ -46,7 +40,6 @@ class ComplianceAPI {
       const response = await fetch(`${this.baseURL}/artifacts/${artifactId}/compliance`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
@@ -83,7 +76,6 @@ class ComplianceAPI {
       const response = await fetch(url, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json'
         }
       });
@@ -144,7 +136,6 @@ class ComplianceAPI {
       const response = await fetch(url, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json'
         }
       });
@@ -206,7 +197,6 @@ class ComplianceAPI {
       const response = await fetch(`${this.baseURL}/scanners/health`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json'
         }
       });
@@ -238,36 +228,12 @@ class ComplianceAPI {
   // COMPLIANCE MANAGEMENT API METHODS
   // =============================================
 
-  // Get compliance dashboard data
-  async getDashboardData(timeRange = '7d') {
-    try {
-      const response = await fetch(`${this.baseURL}/admin/compliance/dashboard?timeRange=${timeRange}`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to get dashboard data:', error);
-      throw error;
-    }
-  }
-
   // Get compliance policies
   async getCompliancePolicies() {
     try {
       const response = await fetch(`${this.baseURL}/compliance/policies`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
       });
@@ -290,7 +256,6 @@ class ComplianceAPI {
       const response = await fetch(`${this.baseURL}/compliance/policies`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(policyData),
@@ -314,7 +279,6 @@ class ComplianceAPI {
       const response = await fetch(`${this.baseURL}/compliance/policies/${policyId}`, {
         method: 'PUT',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(policyData),
@@ -338,7 +302,6 @@ class ComplianceAPI {
       const response = await fetch(`${this.baseURL}/compliance/policies/${policyId}`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
       });
@@ -355,118 +318,12 @@ class ComplianceAPI {
     }
   }
 
-  // Apply retention policies
-  async applyRetentionPolicies(options = {}) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/retention/apply`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(options),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to apply retention policies:', error);
-      throw error;
-    }
-  }
-
-  // Get audit logs
-  async getComplianceAuditLogs(filters = {}) {
-    try {
-      const params = new URLSearchParams();
-      
-      if (filters.startDate) params.append('startDate', filters.startDate);
-      if (filters.endDate) params.append('endDate', filters.endDate);
-      if (filters.action) params.append('action', filters.action);
-      if (filters.limit) params.append('limit', filters.limit.toString());
-      if (filters.offset) params.append('offset', filters.offset.toString());
-
-      const queryString = params.toString();
-      const url = `${this.baseURL}/compliance/audit-logs${queryString ? `?${queryString}` : ''}`;
-
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to get audit logs:', error);
-      throw error;
-    }
-  }
-
-  // Create data erasure request
-  async createDataErasureRequest(requestData) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/erase-request`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestData),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to create data erasure request:', error);
-      throw error;
-    }
-  }
-
-  // Get policies by artifact type
-  async getPoliciesByArtifactType(artifactType) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/policies/${artifactType}`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to get policies by artifact type:', error);
-      throw error;
-    }
-  }
-
   // Get compliance statistics
   async getComplianceStats() {
     try {
       const response = await fetch(`${this.baseURL}/compliance/stats`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
       });
@@ -483,225 +340,144 @@ class ComplianceAPI {
     }
   }
 
-  // Legal Holds Management
-  async getLegalHolds() {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/legal-holds`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.warn('Legal holds endpoint not available, using defaults:', error.message);
-      // Return empty legal holds when endpoint is not available
-      return {
-        legal_holds: [],
-        total: 0
-      };
+  // request calls a compliance endpoint and throws an Error with the
+  // server's message and the HTTP status.
+  async request(path, { method = 'GET', body } = {}) {
+    const response = await fetch(`${this.baseURL}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    if (response.status === 204) return null;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(data.message || data.error || `Request failed (HTTP ${response.status})`);
+      err.status = response.status;
+      err.code = data.code;
+      throw err;
     }
+    return data;
   }
 
-  async createLegalHold(legalHoldData) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/legal-holds`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(legalHoldData),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to create legal hold:', error);
-      throw error;
-    }
+  query(params = {}) {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') q.set(k, v);
+    });
+    const s = q.toString();
+    return s ? `?${s}` : '';
   }
 
-  async updateLegalHold(holdId, legalHoldData) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/legal-holds/${holdId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(legalHoldData),
-      });
+  // Retention rules: which artifact versions may be deleted. Report-mode
+  // rules only list; delete-mode rules delete on their daily run.
+  getRetentionRules() { return this.request('/compliance/retention/rules'); }
+  createRetentionRule(rule) { return this.request('/compliance/retention/rules', { method: 'POST', body: rule }); }
+  updateRetentionRule(id, rule) { return this.request(`/compliance/retention/rules/${id}`, { method: 'PUT', body: rule }); }
+  deleteRetentionRule(id) { return this.request(`/compliance/retention/rules/${id}`, { method: 'DELETE' }); }
+  previewRetentionRule(rule) { return this.request('/compliance/retention/rules/preview', { method: 'POST', body: rule }); }
+  runRetentionRule(id, confirm = false) { return this.request(`/compliance/retention/rules/${id}/run`, { method: 'POST', body: { confirm } }); }
+  getRetentionRuns(params = {}) { return this.request(`/compliance/retention/runs${this.query(params)}`); }
+  getRetentionRun(id) { return this.request(`/compliance/retention/runs/${id}`); }
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to update legal hold:', error);
-      throw error;
-    }
+  // Erasure requests (GDPR Art. 17). One person asks, another approves.
+  getErasureRequests(params = {}) { return this.request(`/compliance/erasure-requests${this.query(params)}`); }
+  getErasureRequest(id) { return this.request(`/compliance/erasure-requests/${id}`); }
+  createErasureRequest(req) { return this.request('/compliance/erase-request', { method: 'POST', body: req }); }
+  approveErasureRequest(id, { comments, scheduledFor } = {}) {
+    return this.request(`/compliance/erasure-requests/${id}/approve`, {
+      method: 'POST', body: { comments: comments || '', ...(scheduledFor ? { scheduled_for: scheduledFor } : {}) },
+    });
+  }
+  rejectErasureRequest(id, reason) { return this.request(`/compliance/erasure-requests/${id}/reject`, { method: 'POST', body: { reason } }); }
+  cancelErasureRequest(id, reason) { return this.request(`/compliance/erasure-requests/${id}/cancel`, { method: 'POST', body: { reason } }); }
+  executeErasureRequest(id) { return this.request(`/compliance/erasure-requests/${id}/execute`, { method: 'POST', body: {} }); }
+  extendErasureDeadline(id, dueAt, reason) {
+    return this.request(`/compliance/erasure-requests/${id}/extend`, { method: 'POST', body: { due_at: dueAt, reason } });
+  }
+  downloadErasureCertificate(certificateId) {
+    return this.download(`/compliance/erasure-certificates/${certificateId}/download`, `erasure-certificate-${certificateId}.json`);
   }
 
-  async deleteLegalHold(holdId) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/legal-holds/${holdId}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to delete legal hold:', error);
-      throw error;
-    }
+  // The compliance audit trail (from the hash-chained audit log).
+  getComplianceAuditLogs(params = {}) { return this.request(`/compliance/audit-logs${this.query(params)}`); }
+  getComplianceAuditSummary(days = 30) { return this.request(`/compliance/audit-logs/summary?days=${days}`); }
+  verifyComplianceAuditTrail() { return this.request('/compliance/audit-logs/integrity'); }
+  exportComplianceAuditLogs(params = {}) {
+    const ext = params.format === 'json' ? 'ndjson' : 'csv';
+    return this.download(`/compliance/audit-logs/export${this.query(params)}`, `compliance-audit-${new Date().toISOString().slice(0, 10)}.${ext}`);
   }
 
-  // Data Erasure Management
-  async getDataErasureRequests(filters = {}) {
-    try {
-      const params = new URLSearchParams();
-      
-      if (filters.status) params.append('status', filters.status);
-      if (filters.limit) params.append('limit', filters.limit.toString());
-      if (filters.offset) params.append('offset', filters.offset.toString());
-
-      const queryString = params.toString();
-      const url = `${this.baseURL}/compliance/erasure-requests${queryString ? `?${queryString}` : ''}`;
-
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to get data erasure requests:', error);
-      throw error;
+  // download fetches a file from the API and saves it.
+  async download(path, filename) {
+    const response = await fetch(`${this.baseURL}${path}`);
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      const err = new Error(data.error || `Download failed (HTTP ${response.status})`);
+      err.status = response.status;
+      throw err;
     }
+    const url = window.URL.createObjectURL(await response.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
   }
 
-  async approveDataErasureRequest(requestId) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/erasure-requests/${requestId}/approve`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-      });
+  // Users of the organization, for choosing whose data to erase.
+  searchUsers(search) { return this.request(`/users${this.query({ search, limit: 20 })}`); }
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to approve data erasure request:', error);
-      throw error;
-    }
+  // Legal holds. A hold protects its scope as soon as it is placed; it ends
+  // only when one person asks for its release and a different one confirms.
+  legalHoldRequest(path, options) {
+    return this.request(`/compliance/legal-holds${path}`, options);
   }
 
-  async rejectDataErasureRequest(requestId, reason) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/erasure-requests/${requestId}/reject`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ reason }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to reject data erasure request:', error);
-      throw error;
-    }
+  // { legal_holds, total }; filters: { status, scope_type }
+  getLegalHolds(filters = {}) {
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([k, v]) => v && params.set(k, v));
+    const q = params.toString();
+    return this.legalHoldRequest(q ? `?${q}` : '');
   }
 
-  // Get scheduler status
-  async getSchedulerStatus() {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/scheduler/status`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json'
-        }
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to get scheduler status:', error);
-      throw error;
-    }
+  getLegalHold(holdId) {
+    return this.legalHoldRequest(`/${holdId}`);
   }
 
-  // Trigger scheduler job
-  async triggerSchedulerJob(jobType) {
-    try {
-      const response = await fetch(`${this.baseURL}/compliance/scheduler/trigger`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          job_type: jobType
-        })
-      });
+  createLegalHold(hold) {
+    return this.legalHoldRequest('', { method: 'POST', body: hold });
+  }
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
-      }
+  // { review_date } or { clear_review_date: true } and/or { reason }
+  updateLegalHold(holdId, changes) {
+    return this.legalHoldRequest(`/${holdId}`, { method: 'PUT', body: changes });
+  }
 
-      return await response.json();
-    } catch (error) {
-      console.error(`Failed to trigger scheduler job ${jobType}:`, error);
-      throw error;
-    }
+  requestLegalHoldRelease(holdId, reason) {
+    return this.legalHoldRequest(`/${holdId}/release`, { method: 'POST', body: { release_reason: reason } });
+  }
+
+  confirmLegalHoldRelease(holdId) {
+    return this.legalHoldRequest(`/${holdId}/release/confirm`, { method: 'POST', body: {} });
+  }
+
+  cancelLegalHoldRelease(holdId) {
+    return this.legalHoldRequest(`/${holdId}/release/cancel`, { method: 'POST', body: {} });
+  }
+
+  checkArtifactLegalHold(artifactId) {
+    return this.legalHoldRequest(`/check-artifact/${artifactId}`);
+  }
+
+  // { running, jobs: [{ job, interval_seconds, active, last_run, last_failed, next_run }] }
+  getSchedulerStatus() { return this.request('/compliance/scheduler/status'); }
+
+  // Starts a job now; it does not wait for the job to end.
+  triggerSchedulerJob(jobType) {
+    return this.request('/compliance/scheduler/trigger', { method: 'POST', body: { job_type: jobType } });
   }
 }
 

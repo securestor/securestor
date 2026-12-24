@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { X, Eye, EyeOff, Lock, CheckCircle, AlertCircle } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
 
 /**
  * ChangePasswordDialog - Modern dialog for changing user password
@@ -11,7 +10,6 @@ import { useAuth } from '../context/AuthContext';
  * - Responsive design
  */
 export const ChangePasswordDialog = ({ isOpen, onClose, onSuccess }) => {
-  const { getApiUrl } = useAuth();
   const [formData, setFormData] = useState({
     currentPassword: '',
     newPassword: '',
@@ -81,11 +79,10 @@ export const ChangePasswordDialog = ({ isOpen, onClose, onSuccess }) => {
     }
 
     try {
-      const response = await fetch(getApiUrl('/api/auth/change-password'), {
+      const response = await fetch('/api/auth/change-password', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('auth_token')}`
         },
         body: JSON.stringify({
           current_password: formData.currentPassword,
@@ -93,17 +90,11 @@ export const ChangePasswordDialog = ({ isOpen, onClose, onSuccess }) => {
         })
       });
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const text = await response.text();
-        let errorMessage = 'Failed to change password';
-        try {
-          const data = JSON.parse(text);
-          errorMessage = data.message || data.error || errorMessage;
-        } catch {
-          errorMessage = text || errorMessage;
-        }
-        throw new Error(errorMessage);
+        throw new Error(data.error || data.message || 'Failed to change password');
       }
+      // Other sessions were signed out; the server renewed this one's cookie
 
       setSuccess(true);
       setTimeout(() => {
@@ -171,7 +162,7 @@ export const ChangePasswordDialog = ({ isOpen, onClose, onSuccess }) => {
               <AlertCircle className="h-5 w-5 text-red-600 flex-shrink-0 mt-0.5" />
               <div>
                 <p className="text-sm font-medium text-red-800">Error</p>
-                <p className="text-sm text-red-700 mt-1">{error}</p>
+                <p className="text-sm text-red-700 mt-1">{typeof error === 'string' ? error : (error?.message || String(error))}</p>
               </div>
             </div>
           )}

@@ -1,31 +1,44 @@
 package handlers
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/sha1"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"mime/multipart"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/artifactdata"
+	"github.com/securestor/securestor/internal/artifacttypes"
+	"github.com/securestor/securestor/internal/embedded"
 	"github.com/securestor/securestor/internal/encrypt"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repoaccess"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/storage"
+	"github.com/securestor/securestor/internal/validation"
+	"github.com/securestor/securestor/internal/virtualrepo"
 )
 
-const MaxUploadSize = 10 << 30    // 10 GB
-const StreamBufferSize = 32 << 20 // 32 MB streaming buffer for memory efficiency
+const MaxUploadSize = 10 << 30 // 10 GB
+
+// formMemory is how much of a multipart upload is kept in memory; the file
+// itself is spooled to a temporary file and streamed into storage.
+const formMemory = 1 << 20
 
 type UploadDownloadHandler struct {
 	artifactService   *service.ArtifactService
@@ -35,8 +48,51 @@ type UploadDownloadHandler struct {
 	policyService     interface{} // Generic policy service to avoid circular dependency
 	auditLogService   *service.AuditLogService
 	scanService       *service.ScanService
+	storeSignature    func(ctx context.Context, tenantID, artifactID uuid.UUID, m *embedded.SignatureMaterial) error
 	blobStorage       *storage.BlobStorage
 	config            *UploadDownloadConfig
+
+	// downloadGate, if set, can veto a download (for example an unsigned firmware image).
+	downloadGate func(ctx context.Context, artifact *models.Artifact) error
+
+	// virtual, if set, resolves uploads to virtual repositories.
+	virtual *virtualrepo.Store
+}
+
+// SetVirtualRepositories lets uploads to a virtual repository go to its
+// deploy repository.
+func (h *UploadDownloadHandler) SetVirtualRepositories(store *virtualrepo.Store) {
+	h.virtual = store
+}
+
+// deployRepository resolves a virtual repository's deploy repository; it
+// answers the request when there is none.
+func (h *UploadDownloadHandler) deployRepository(c *gin.Context, repo *models.Repository) (*models.Repository, bool) {
+	if h.virtual == nil {
+		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "Repository " + repo.Name + " is a virtual repository and cannot be uploaded to"})
+		return nil, false
+	}
+	_, deploy, err := h.virtual.Members(c.Request.Context(), repo.TenantID, repo.ID)
+	if err != nil {
+		respondInternal(c, err, "")
+		return nil, false
+	}
+	if deploy == nil {
+		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "Virtual repository " + repo.Name + " has no deploy repository: upload to one of its members"})
+		return nil, false
+	}
+	return deploy, true
+}
+
+// SetSignatureStore lets uploads carry a cosign signature (form files
+// signature_bundle, or signature with an optional certificate).
+func (h *UploadDownloadHandler) SetSignatureStore(fn func(ctx context.Context, tenantID, artifactID uuid.UUID, m *embedded.SignatureMaterial) error) {
+	h.storeSignature = fn
+}
+
+// SetDownloadGate registers a policy check that runs before an artifact is served.
+func (h *UploadDownloadHandler) SetDownloadGate(gate func(ctx context.Context, artifact *models.Artifact) error) {
+	h.downloadGate = gate
 }
 
 type UploadDownloadConfig struct {
@@ -72,10 +128,22 @@ func NewUploadDownloadHandler(
 	}
 }
 
+// store reads and writes artifact content with this handler's encryption settings.
+func (h *UploadDownloadHandler) store() *artifactdata.Store {
+	return &artifactdata.Store{
+		Blobs:      h.blobStorage,
+		Encrypt:    h.config.EncryptionEnabled,
+		Encryption: h.encryptionService,
+		TMK:        h.tmkService,
+		KMSKeyID:   h.config.AWSKMSKeyID,
+	}
+}
+
 // RegisterRoutes registers upload/download routes
 func (h *UploadDownloadHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/artifacts/upload", h.UploadArtifact)
 	rg.GET("/artifacts/:id/download", h.DownloadArtifact)
+	rg.HEAD("/artifacts/:id/download", h.DownloadArtifact)
 }
 
 // UploadArtifact handles artifact upload with streaming and encryption
@@ -92,11 +160,15 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 		return
 	}
 
-	// Parse multipart form with 64MB max memory
-	if err := c.Request.ParseMultipartForm(64 << 20); err != nil {
+	// Parse the form keeping at most 1 MiB in memory: the file part is
+	// spooled to a temporary file and streamed from there, so memory use does
+	// not grow with the upload. The body is capped at MaxUploadSize.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxUploadSize+(1<<20))
+	if err := c.Request.ParseMultipartForm(formMemory); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "File too large or invalid form data"})
 		return
 	}
+	defer c.Request.MultipartForm.RemoveAll()
 
 	// Get file from form
 	file, header, err := c.Request.FormFile("file")
@@ -106,6 +178,49 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 	}
 	defer file.Close()
 
+	// SECURITY: Zip Bomb Protection - Validate archives before processing
+	filename := header.Filename
+	if validation.IsArchiveFile(filename) {
+		// Save to temporary file for validation (archives need file-based validation)
+		tempFile, err := os.CreateTemp("", "upload-validation-*"+filepath.Ext(filename))
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create temporary file for validation"})
+			return
+		}
+		tempPath := tempFile.Name()
+		defer os.Remove(tempPath) // Clean up temp file
+
+		// Copy uploaded file to temp file
+		if _, err := io.Copy(tempFile, file); err != nil {
+			tempFile.Close()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file for validation"})
+			return
+		}
+		tempFile.Close()
+
+		// Validate archive safety (zip bomb, compression ratio, file count, etc.)
+		limits := validation.DefaultDecompressionLimits()
+		if err := validation.ValidateArchiveSafety(tempPath, limits); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":   "Archive validation failed",
+				"details": err.Error(),
+			})
+			return
+		}
+
+		// Reset file pointer by reopening the temp file
+		file.Close()
+		file, err = os.Open(tempPath)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reopen validated file"})
+			return
+		}
+		defer file.Close()
+	} else if err := validation.IsZipBomb(file, header.Size, validation.DefaultDecompressionLimits()); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Archive validation failed", "details": err.Error()})
+		return
+	}
+
 	// Get form data
 	name := c.Request.FormValue("name")
 	version := c.Request.FormValue("version")
@@ -114,6 +229,19 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 	tagsJSON := c.Request.FormValue("tags")
 	metadataJSON := c.Request.FormValue("metadata")
 	artifactType := c.Request.FormValue("artifact_type")
+
+	// An optional signature travels with the file, so the upload's own scan
+	// verifies it against the repository's trust policy: no second call that
+	// needs the new artifact's ID.
+	sigMaterial, err := signatureFromForm(c.Request.MultipartForm)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if sigMaterial != nil && h.storeSignature == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Signatures cannot be attached on this server"})
+		return
+	}
 
 	// Validate required fields
 	if name == "" || version == "" || repositoryID == "" {
@@ -130,8 +258,30 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 
 	// Get repository to determine type and tenant
 	repo, err := h.repositoryService.GetByID(repoID)
-	if err != nil {
+	// SECURITY: only upload into repositories of the caller's own tenant
+	if err != nil || !callerMayAccessTenant(c, repo.TenantID) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Repository not found"})
+		return
+	}
+	// An upload to a virtual repository goes to its deploy repository
+	if virtualrepo.IsVirtual(repo) {
+		if !repoaccess.Require(c, repo.ID, repoaccess.Read) {
+			return
+		}
+		deploy, ok := h.deployRepository(c, repo)
+		if !ok {
+			return
+		}
+		repo = deploy
+		repoID = deploy.ID // the file is stored in, and belongs to, the deploy repository
+	}
+	if strings.EqualFold(repo.RepositoryType, "remote") {
+		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "Repository " + repo.Name + " is a remote repository and cannot be uploaded to"})
+		return
+	}
+	// Per-repository permissions: the form names the repository, so the
+	// route middleware cannot check it
+	if !repoaccess.Require(c, repo.ID, repoaccess.Write) {
 		return
 	}
 
@@ -142,6 +292,11 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tags JSON format"})
 			return
 		}
+	}
+
+	if err := validation.ArtifactFields(name, version, license, tags); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid artifact: " + err.Error()})
+		return
 	}
 
 	// Parse metadata
@@ -157,96 +312,81 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 		}
 	}
 
-	// Stream file with checksum calculation
-	hasher := sha256.New()
-	var fileSize int64
-	var checksum string
-	var fileData []byte
-
 	if repo.Type == "docker" && (artifactType == "manifest" || artifactType == "blob") {
-		// Docker requires full data - use efficient buffered reading
-		fileData, err = io.ReadAll(io.LimitReader(file, MaxUploadSize))
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read file"})
-			return
-		}
-		fileSize = int64(len(fileData))
-		hasher.Write(fileData)
-		checksum = "sha256:" + hex.EncodeToString(hasher.Sum(nil))
-
-		// Handle Docker-specific uploads
-		if artifactType == "manifest" || artifactType == "blob" {
-			c.JSON(http.StatusNotImplemented, gin.H{"error": "Docker manifest/blob uploads not yet implemented in Gin handler"})
-			return
-		}
-	} else {
-		// Streaming optimization for non-Docker artifacts
-		var buf bytes.Buffer
-		multiWriter := io.MultiWriter(&buf, hasher)
-
-		// Read with buffering
-		bufferedReader := bufio.NewReaderSize(file, StreamBufferSize)
-		written, err := io.Copy(multiWriter, bufferedReader)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process file"})
-			return
-		}
-
-		fileSize = written
-		checksum = "sha256:" + hex.EncodeToString(hasher.Sum(nil))
-		fileData = buf.Bytes()
-	}
-
-	// Generate artifact ID
-	artifactID := fmt.Sprintf("%s-%s-%d", name, version, time.Now().Unix())
-
-	ctx := context.Background()
-
-	// Enterprise-Grade Encryption
-	var encryptedData *encrypt.EncryptedData
-	var encryptionEnabled bool
-
-	if h.config.EncryptionEnabled {
-		// Get or create TMK for tenant
-		_, err := h.tmkService.GetActiveTMK(ctx, tenantID)
-		if err != nil {
-			// Create TMK if it doesn't exist
-			// Try to get user ID from context, use nil if not available (system-created)
-			var createdBy uuid.UUID
-			if userIDVal, exists := c.Get("user_id"); exists {
-				if userID, ok := userIDVal.(uuid.UUID); ok {
-					createdBy = userID
-				}
-			}
-			_, err := h.tmkService.CreateTMK(ctx, tenantID, createdBy, h.config.AWSKMSKeyID)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to initialize encryption for tenant: " + err.Error()})
-				return
-			}
-		}
-
-		// Encrypt artifact using envelope encryption
-		encryptedData, err = h.encryptionService.EncryptArtifact(tenantID.String(), fileData, h.config.AWSKMSKeyID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to encrypt artifact: " + err.Error()})
-			return
-		}
-
-		// Replace fileData with encrypted ciphertext
-		fileData = encryptedData.Ciphertext
-		encryptionEnabled = true
-	}
-
-	// Upload to blob storage with erasure coding
-	if err := h.blobStorage.UploadArtifact(ctx, tenantID.String(), repoID.String(), artifactID, bytes.NewReader(fileData), int64(len(fileData))); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to upload artifact: " + err.Error()})
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "Push Docker images with docker push (the /v2/ registry API)"})
 		return
 	}
+
+	// The stored file's ID is unique to this upload, so a refused upload can remove its own
+	// file without touching another's of the same name and version.
+	artifactID := "upload-" + uuid.NewString()
+	ctx := c.Request.Context()
+
+	var createdBy uuid.UUID
+	if userIDVal, exists := c.Get("user_id"); exists {
+		if userID, ok := userIDVal.(uuid.UUID); ok {
+			createdBy = userID
+		}
+	}
+
+	// Stream: file -> SHA-256 -> envelope encryption (if enabled) -> erasure coding
+	var content io.Reader = file
+	npmSHA1, npmSHA512 := sha1.New(), sha512.New()
+	if repo.Type == "npm" {
+		content = io.TeeReader(file, io.MultiWriter(npmSHA1, npmSHA512)) // what npm clients verify
+	}
+	stored, err := h.store().Write(ctx, tenantID, repoID, artifactID, content, createdBy)
+	if err != nil {
+		respondInternal(c, err, "Failed to store artifact")
+		return
+	}
+	fileSize := stored.Size
+	checksum := stored.Checksum()
 
 	// Create artifact record
 	licensePtr := (*string)(nil)
 	if license != "" {
 		licensePtr = &license
+	}
+
+	// Extract authenticated user ID from context (enterprise-grade auth integration)
+	var uploadedByPtr *string
+	if userIDVal, exists := c.Get("user_id"); exists {
+		var userIDStr string
+
+		// Handle multiple authentication token formats
+		switch v := userIDVal.(type) {
+		case uuid.UUID:
+			userIDStr = v.String()
+		case string:
+			// Validate string is a valid UUID
+			if _, err := uuid.Parse(v); err == nil {
+				userIDStr = v
+			} else {
+				// Log invalid user ID format but continue (non-blocking)
+				slog.WarnContext(c.Request.Context(), "invalid user_id format in request context")
+			}
+		case *uuid.UUID:
+			if v != nil {
+				userIDStr = v.String()
+			}
+		default:
+			// Unsupported type - log and continue without user ID
+			slog.WarnContext(c.Request.Context(), "unsupported user_id type in request context", "type", fmt.Sprintf("%T", v))
+		}
+
+		// Set uploadedByPtr if we successfully extracted a user ID
+		if userIDStr != "" {
+			uploadedByPtr = &userIDStr
+			slog.DebugContext(c.Request.Context(), "artifact upload by authenticated user", "uploaded_by", userIDStr)
+		}
+	} else {
+		// No user_id in context - could be:
+		// 1. Anonymous/public upload (if repository allows)
+		// 2. API key authentication without user association
+		// 3. System/service account upload
+		slog.InfoContext(c.Request.Context(), "artifact upload without user context",
+			"tenant_id", tenantID, "artifact_name", name, "artifact_version", version)
 	}
 
 	artifact := &models.Artifact{
@@ -257,61 +397,57 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 		TenantID:     tenantID,
 		Size:         fileSize,
 		Checksum:     checksum,
-		UploadedBy:   nil, // TODO: Get from auth context
+		UploadedBy:   uploadedByPtr,
 		License:      licensePtr,
 		Metadata:     metadata,
 		Tags:         tags,
 	}
 
-	// Add storage metadata
-	if artifact.Metadata == nil {
-		artifact.Metadata = make(map[string]interface{})
-	}
-	artifact.Metadata["storage_type"] = "erasure_coded"
-	artifact.Metadata["storage_id"] = artifactID
+	// Storage and encryption metadata
+	stored.Apply(artifact)
 	artifact.Metadata["original_filename"] = header.Filename
 	artifact.Metadata["file_extension"] = filepath.Ext(header.Filename)
 	artifact.Metadata["data_shards"] = h.config.ErasureDataShards
 	artifact.Metadata["parity_shards"] = h.config.ErasureParityShards
 
-	// Add encryption metadata if enabled
-	if encryptionEnabled && encryptedData != nil {
-		artifact.Encrypted = true
-		artifact.EncryptionVersion = encryptedData.KeyVersion
-		artifact.EncryptedDEK = encryptedData.EncryptedDEK
-		artifact.EncryptionAlgorithm = encryptedData.Algorithm
-
-		// Store encryption-specific metadata in EncryptionMetadata field
-		artifact.EncryptionMetadata = map[string]interface{}{
-			"nonce":        base64.StdEncoding.EncodeToString(encryptedData.Nonce),
-			"encrypted_at": encryptedData.EncryptedAt,
-			"tenant_id":    encryptedData.TenantID,
-			"key_version":  encryptedData.KeyVersion,
-			"algorithm":    encryptedData.Algorithm,
-		}
-
-		// Also add to general Metadata for backward compatibility and display
-		artifact.Metadata["encryption_nonce"] = base64.StdEncoding.EncodeToString(encryptedData.Nonce)
-		artifact.Metadata["encrypted_at"] = encryptedData.EncryptedAt
-		artifact.Metadata["encryption_tenant_id"] = encryptedData.TenantID
+	if repo.Type == "npm" {
+		artifact.Metadata["npm_shasum"] = hex.EncodeToString(npmSHA1.Sum(nil))
+		artifact.Metadata["npm_integrity"] = "sha512-" + base64.StdEncoding.EncodeToString(npmSHA512.Sum(nil))
 	}
-
-	// Log metadata before saving for debugging
-	metadataDebug, _ := json.Marshal(artifact.Metadata)
-	fmt.Printf("[DEBUG] Artifact metadata before save: %s\n", string(metadataDebug))
 
 	// Policy evaluation placeholder - skipped to avoid circular dependency
 	// In production, proper policy integration would be implemented
 	_ = h.policyService
 
-	if err := h.artifactService.Create(artifact); err != nil {
+	create := h.artifactService.Create
+	if artifacttypes.IsImmutable(repo.Type) {
+		create = h.artifactService.CreateNew
+	}
+	if err := create(artifact); err != nil {
 		// Rollback: delete uploaded shards
 		h.blobStorage.DeleteArtifact(ctx, tenantID.String(), repoID.String(), artifactID)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create artifact record: " + err.Error()})
+		if errors.Is(err, repository.ErrArtifactExists) {
+			c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("%s %s is already published in %s. Published %s versions cannot be replaced: upload a new version, or delete this one first.",
+				name, version, repo.Name, repo.Type)})
+			return
+		}
+		respondInternal(c, err, "Failed to create artifact record")
 		return
 	}
 
-	// Trigger automatic security scan for the uploaded artifact
+	signatureState := ""
+	if sigMaterial != nil {
+		if err := h.storeSignature(ctx, tenantID, artifact.ID, sigMaterial); err != nil {
+			// The file is stored either way; say so rather than fail the upload.
+			slog.WarnContext(ctx, "signature not recorded with upload", "artifact_id", artifact.ID, "error", err)
+			signatureState = "failed: " + err.Error()
+		} else {
+			signatureState = "recorded"
+		}
+	}
+
+	// Trigger automatic security scan for the uploaded artifact (it also
+	// verifies a signature recorded above)
 	go h.triggerAutomaticScan(tenantID, artifact)
 
 	// Prepare response
@@ -334,6 +470,9 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 		"storage_type": "erasure_coded",
 		"shard_count":  h.config.ErasureDataShards + h.config.ErasureParityShards,
 		"message":      "Artifact deployed successfully with erasure coding",
+	}
+	if signatureState != "" {
+		response["signature"] = signatureState
 	}
 
 	c.JSON(http.StatusCreated, response)
@@ -374,167 +513,31 @@ func (h *UploadDownloadHandler) DownloadArtifact(c *gin.Context) {
 		}
 	}
 
-	// Get storage ID from metadata
-	storageID, ok := artifact.Metadata["storage_id"].(string)
-	if !ok || storageID == "" {
-		// For legacy artifacts, generate fallback ID
-		storageID = fmt.Sprintf("%s-%s-%d", artifact.Name, artifact.Version, artifact.CreatedAt.Unix())
+	if h.downloadGate != nil {
+		if err := h.downloadGate(c.Request.Context(), artifact); err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "policy_violation"})
+			return
+		}
 	}
 
-	// Download from blob storage
-	ctx := context.Background()
-	data, err := h.blobStorage.DownloadArtifact(ctx, artifact.TenantID.String(), artifact.RepositoryID.String(), storageID)
+	// Open the content (decrypting on the fly); nothing is read until served
+	ctx := c.Request.Context()
+	content, err := h.store().Open(ctx, artifact)
 	if err != nil {
-		if strings.Contains(err.Error(), "failed to read metadata") || strings.Contains(err.Error(), "no such file or directory") {
+		if errors.Is(err, artifactdata.ErrNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Artifact data not found. This artifact may need to be re-uploaded."})
 		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to download artifact: " + err.Error()})
+			respondInternal(c, err, "Failed to open artifact")
 		}
 		return
 	}
+	defer content.Close()
 
-	// Decrypt artifact if encrypted
-	if artifact.Encrypted {
-		// Validate encryption metadata
-		if len(artifact.EncryptedDEK) == 0 {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Artifact encryption metadata is corrupted"})
-			return
-		}
-
-		if artifact.EncryptionMetadata == nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Artifact encryption metadata is missing"})
-			return
-		}
-
-		// Extract nonce from metadata
-		nonceInterface, ok := artifact.EncryptionMetadata["nonce"]
-		if !ok {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Encryption nonce not found"})
-			return
-		}
-
-		// Convert nonce to []byte
-		var nonce []byte
-		switch v := nonceInterface.(type) {
-		case []byte:
-			nonce = v
-		case []interface{}:
-			nonce = make([]byte, len(v))
-			for i, val := range v {
-				if byteVal, ok := val.(float64); ok {
-					nonce[i] = byte(byteVal)
-				} else {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid nonce format"})
-					return
-				}
-			}
-		case string:
-			// Decode base64-encoded nonce string
-			nonce, err = base64.StdEncoding.DecodeString(v)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid nonce encoding"})
-				return
-			}
-		default:
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid nonce data type"})
-			return
-		}
-
-		// Reconstruct EncryptedData for decryption
-		encryptedData := &encrypt.EncryptedData{
-			Ciphertext:   data,
-			EncryptedDEK: artifact.EncryptedDEK,
-			Nonce:        nonce,
-			Algorithm:    artifact.EncryptionAlgorithm,
-			KeyVersion:   artifact.EncryptionVersion,
-			TenantID:     artifact.TenantID.String(),
-		}
-
-		// Decrypt artifact
-		plaintext, err := h.encryptionService.DecryptArtifact(encryptedData, h.config.AWSKMSKeyID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to decrypt artifact: " + err.Error()})
-			return
-		}
-
-		// Replace encrypted data with plaintext
-		data = plaintext
-
-		// Audit log: Track plaintext access
-		if h.auditLogService != nil {
-			userID := c.GetString("user_id")
-			if userID == "" {
-				userID = "anonymous"
-			}
-			sessionID := c.GetString("session_id")
-			ipAddress := c.GetHeader("X-Forwarded-For")
-			if ipAddress == "" {
-				ipAddress = c.GetHeader("X-Real-IP")
-			}
-			if ipAddress == "" {
-				if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
-					ipAddress = host
-				} else {
-					ipAddress = c.Request.RemoteAddr
-				}
-			}
-
-			go func() {
-				auditCtx := context.Background()
-				auditEntry := &service.AuditLogEntry{
-					TenantID:     artifact.TenantID.String(),
-					EventType:    "artifact_decryption",
-					ResourceID:   id.String(),
-					ResourceType: "artifact",
-					UserID:       &userID,
-					Action:       "decrypt_download",
-					IPAddress:    ipAddress,
-					SessionID:    sessionID,
-					Success:      true,
-					Metadata: map[string]interface{}{
-						"artifact_name":      artifact.Name,
-						"artifact_version":   artifact.Version,
-						"encryption_version": artifact.EncryptionVersion,
-						"encryption_algo":    artifact.EncryptionAlgorithm,
-						"plaintext_size":     len(data),
-						"purpose":            "download",
-					},
-					Timestamp: time.Now(),
-				}
-				if err := h.auditLogService.LogEvent(auditCtx, auditEntry); err != nil {
-					// Log error but don't fail the download
-				}
-			}()
-		}
-	}
-
-	// Increment download counter
-	h.artifactService.IncrementDownloads(id)
-
-	// Log download event
-	if h.auditLogService != nil {
-		userID := c.GetString("user_id")
-		if userID == "" {
-			userID = "anonymous"
-		}
-		sessionID := c.GetString("session_id")
-		ipAddress := c.GetHeader("X-Forwarded-For")
-		if ipAddress == "" {
-			ipAddress = c.GetHeader("X-Real-IP")
-		}
-		if ipAddress == "" {
-			if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
-				ipAddress = host
-			} else {
-				ipAddress = c.Request.RemoteAddr
-			}
-		}
-		userAgent := c.GetHeader("User-Agent")
-
-		go func() {
-			ctx := context.Background()
-			h.auditLogService.LogDownload(ctx, artifact.TenantID.String(), id, userID, ipAddress, userAgent, sessionID)
-		}()
+	// Count and audit a download once, not for every range request of it
+	firstRequest := c.Request.Method != http.MethodHead &&
+		(c.GetHeader("Range") == "" || strings.HasPrefix(c.GetHeader("Range"), "bytes=0-"))
+	if firstRequest {
+		h.auditDownload(c, artifact, id, content.Size())
 	}
 
 	// Determine filename
@@ -542,16 +545,12 @@ func (h *UploadDownloadHandler) DownloadArtifact(c *gin.Context) {
 	if originalFilename, ok := artifact.Metadata["original_filename"].(string); ok && originalFilename != "" {
 		filename = originalFilename
 	} else {
-		// Generate filename from artifact name and version
 		filename = fmt.Sprintf("%s-%s", artifact.Name, artifact.Version)
-
-		// Try to get stored file extension
 		if ext, ok := artifact.Metadata["file_extension"].(string); ok && ext != "" {
 			if len(ext) > 1 && ext[0] == '.' && !containsOnlyDigits(ext[1:]) {
 				filename += ext
 			}
 		} else {
-			// Add extension based on artifact type
 			switch artifact.Type {
 			case "npm":
 				filename += ".tgz"
@@ -559,23 +558,25 @@ func (h *UploadDownloadHandler) DownloadArtifact(c *gin.Context) {
 				filename += ".jar"
 			case "pypi":
 				filename += ".whl"
+			case "nuget":
+				filename += ".nupkg"
 			case "docker":
 				filename += ".json"
 			case "helm":
 				filename += ".tgz"
 			default:
-				// Detect file type from magic bytes
-				if len(data) > 4 {
-					if data[0] == 0x1f && data[1] == 0x8b {
-						filename += ".tar.gz"
-					} else if data[0] == 0x50 && data[1] == 0x4b && data[2] == 0x03 && data[3] == 0x04 {
-						filename += ".zip"
-					} else if data[0] == '{' || data[0] == '[' {
-						filename += ".json"
-					} else {
-						filename += ".bin"
-					}
-				} else {
+				// Detect file type from the first bytes
+				head := make([]byte, 4)
+				n, _ := content.ReadAt(head, 0)
+				head = head[:n]
+				switch {
+				case len(head) == 4 && head[0] == 0x1f && head[1] == 0x8b:
+					filename += ".tar.gz"
+				case len(head) == 4 && head[0] == 0x50 && head[1] == 0x4b && head[2] == 0x03 && head[3] == 0x04:
+					filename += ".zip"
+				case len(head) == 4 && (head[0] == '{' || head[0] == '['):
+					filename += ".json"
+				default:
 					filename += ".bin"
 				}
 			}
@@ -596,7 +597,7 @@ func (h *UploadDownloadHandler) DownloadArtifact(c *gin.Context) {
 		contentType = "application/java-archive"
 	case ".war":
 		contentType = "application/x-webarchive"
-	case ".whl":
+	case ".whl", ".nupkg":
 		contentType = "application/zip"
 	case ".exe":
 		contentType = "application/x-msdownload"
@@ -618,14 +619,65 @@ func (h *UploadDownloadHandler) DownloadArtifact(c *gin.Context) {
 		}
 	}
 
-	// Set response headers
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	// Stream the response; ServeContent answers Range, If-Range and HEAD
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 	c.Header("Content-Type", contentType)
-	c.Header("Content-Length", fmt.Sprintf("%d", len(data)))
 	c.Header("X-Checksum", artifact.Checksum)
 	c.Header("X-Artifact-Type", artifact.Type)
+	c.Header("Cache-Control", "private, no-store")
+	http.ServeContent(c.Writer, c.Request, filename, artifact.UpdatedAt, content)
+}
 
-	c.Data(http.StatusOK, contentType, data)
+// auditDownload counts a download and records it in the audit log (with a
+// separate decryption event for encrypted artifacts).
+func (h *UploadDownloadHandler) auditDownload(c *gin.Context, artifact *models.Artifact, id uuid.UUID, size int64) {
+	h.artifactService.IncrementDownloads(id)
+	if h.auditLogService == nil {
+		return
+	}
+	userID := c.GetString("user_id")
+	if userID == "" {
+		userID = "anonymous"
+	}
+	sessionID := c.GetString("session_id")
+	ipAddress := c.GetHeader("X-Forwarded-For")
+	if ipAddress == "" {
+		ipAddress = c.GetHeader("X-Real-IP")
+	}
+	if ipAddress == "" {
+		if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
+			ipAddress = host
+		} else {
+			ipAddress = c.Request.RemoteAddr
+		}
+	}
+	userAgent := c.GetHeader("User-Agent")
+	go func() {
+		auditCtx := context.Background()
+		if artifact.Encrypted {
+			h.auditLogService.LogEvent(auditCtx, &service.AuditLogEntry{
+				TenantID:     artifact.TenantID.String(),
+				EventType:    "artifact_decryption",
+				ResourceID:   id.String(),
+				ResourceType: "artifact",
+				UserID:       &userID,
+				Action:       "decrypt_download",
+				IPAddress:    ipAddress,
+				SessionID:    sessionID,
+				Success:      true,
+				Metadata: map[string]interface{}{
+					"artifact_name":      artifact.Name,
+					"artifact_version":   artifact.Version,
+					"encryption_version": artifact.EncryptionVersion,
+					"encryption_algo":    artifact.EncryptionAlgorithm,
+					"plaintext_size":     size,
+					"purpose":            "download",
+				},
+				Timestamp: time.Now(),
+			})
+		}
+		h.auditLogService.LogDownload(auditCtx, artifact.TenantID.String(), id, userID, ipAddress, userAgent, sessionID)
+	}()
 }
 
 // Helper functions
@@ -653,6 +705,17 @@ func containsOnlyDigits(s string) bool {
 }
 
 // triggerAutomaticScan initiates a security scan for a newly uploaded artifact
+// TriggerScan starts the automatic security scan for a stored artifact in the background.
+func (h *UploadDownloadHandler) TriggerScan(artifact *models.Artifact) {
+	go h.triggerAutomaticScan(artifact.TenantID, artifact)
+}
+
+// ScanImported starts the automatic security scan for an artifact that
+// arrived some other way than an upload (for example an air-gapped bundle).
+func (h *UploadDownloadHandler) ScanImported(tenantID uuid.UUID, artifact *models.Artifact) {
+	go h.triggerAutomaticScan(tenantID, artifact)
+}
+
 func (h *UploadDownloadHandler) triggerAutomaticScan(tenantID uuid.UUID, artifact *models.Artifact) {
 	// Skip scan if scanService is not available
 	if h.scanService == nil {
@@ -661,7 +724,7 @@ func (h *UploadDownloadHandler) triggerAutomaticScan(tenantID uuid.UUID, artifac
 
 	// Check if a scan is already in progress for this artifact
 	if existingScan, err := h.scanService.GetActiveScan(artifact.ID); err == nil && existingScan != nil {
-		fmt.Printf("[INFO] Scan already in progress for artifact %s, skipping automatic scan\n", artifact.ID)
+		slog.Info("scan already in progress, skipping automatic scan", "artifact_id", artifact.ID)
 		return
 	}
 
@@ -682,29 +745,74 @@ func (h *UploadDownloadHandler) triggerAutomaticScan(tenantID uuid.UUID, artifac
 
 	// Create scan record
 	if err := h.scanService.CreateScan(scan); err != nil {
-		fmt.Printf("[ERROR] Failed to create automatic scan for artifact %s: %v\n", artifact.ID, err)
+		slog.Error("failed to create automatic scan", "artifact_id", artifact.ID, "error", err)
 		return
 	}
 
-	fmt.Printf("[INFO] Automatic security scan initiated for artifact %s:%s (scan ID: %s)\n",
-		artifact.Name, artifact.Version, scan.ID)
+	slog.Info("automatic security scan initiated",
+		"tenant_id", tenantID, "artifact_id", artifact.ID, "artifact_name", artifact.Name, "artifact_version", artifact.Version, "scan_id", scan.ID)
 
-	// Start scan asynchronously
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
+	// Queue the scan for the worker pool
+	if err := h.scanService.Submit(context.Background(), artifact, scan); err != nil {
+		slog.Error("automatic scan not scheduled", "artifact_id", artifact.ID, "error", err)
+	}
+}
 
-		if err := h.scanService.ScanArtifact(ctx, artifact, scan); err != nil {
-			fmt.Printf("[ERROR] Automatic scan failed for artifact %s: %v\n", artifact.ID, err)
-			scan.Status = "failed"
-			errMsg := err.Error()
-			scan.ErrorMessage = &errMsg
-			now := time.Now()
-			scan.CompletedAt = &now
-			h.scanService.UpdateScan(scan)
-		} else {
-			fmt.Printf("[INFO] Automatic scan completed successfully for artifact %s:%s\n",
-				artifact.Name, artifact.Version)
+// maxSignaturePart bounds each signature form file.
+const maxSignaturePart = 1 << 20
+
+// signatureFromForm reads the optional signature form files: signature_bundle
+// (cosign sign-blob --bundle), or signature (base64) with an optional
+// certificate (PEM). It returns nil when none is given.
+func signatureFromForm(form *multipart.Form) (*embedded.SignatureMaterial, error) {
+	if form == nil {
+		return nil, nil
+	}
+	read := func(field string) (string, error) {
+		files := form.File[field]
+		if len(files) == 0 {
+			return "", nil
 		}
-	}()
+		if files[0].Size > maxSignaturePart {
+			return "", fmt.Errorf("%s exceeds 1 MiB", field)
+		}
+		f, err := files[0].Open()
+		if err != nil {
+			return "", fmt.Errorf("read %s: %w", field, err)
+		}
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, maxSignaturePart+1))
+		if err != nil {
+			return "", fmt.Errorf("read %s: %w", field, err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	bundle, err := read("signature_bundle")
+	if err != nil {
+		return nil, err
+	}
+	sig, err := read("signature")
+	if err != nil {
+		return nil, err
+	}
+	cert, err := read("certificate")
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case bundle == "" && sig == "" && cert == "":
+		return nil, nil
+	case bundle != "" && sig != "":
+		return nil, errors.New("give signature_bundle or signature, not both")
+	case bundle == "" && sig == "":
+		return nil, errors.New("certificate needs a signature")
+	}
+	m := &embedded.SignatureMaterial{Signature: sig, Certificate: cert}
+	if bundle != "" {
+		m = &embedded.SignatureMaterial{Bundle: json.RawMessage(bundle)}
+	}
+	if err := m.Validate(); err != nil {
+		return nil, fmt.Errorf("signature: %w", err)
+	}
+	return m, nil
 }

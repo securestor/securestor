@@ -1,53 +1,72 @@
 {
   "page": {
     "title": "Cache Management",
-    "description": "View and manage cached artifacts across all cache levels"
+    "description": "Artifacts this organization pulled through the remote proxy, their scan results, and whether the proxy cache still holds them"
   },
   "stats": {
-    "l1Cache": "L1 Cache (Redis)",
-    "l2Cache": "L2 Cache (Disk)",
-    "l3Cache": "L3 Cache (Cloud)",
-    "databaseTracking": "Database Tracking",
-    "enabled": "Enabled",
-    "disabled": "Disabled",
+    "cachedItems": "Cached Items",
     "pendingScans": "Pending Scans",
     "quarantinedItems": "Quarantined Items",
-    "avgHitCount": "Avg Hit Count"
+    "avgHitCount": "Avg Hit Count",
+    "proxyStore": "Proxy Cache (this replica)",
+    "proxyStoreLimit": "{{entries}} entries, limit {{limit}}",
+    "proxyStoreUnbounded": "{{entries}} entries, no size limit",
+    "sharedStore": "Shared Proxy Cache",
+    "sharedStoreDetail": "{{entries}} entries in {{store}}",
+    "sharedStoreNotMeasured": "{{store}}, not measured yet",
+    "cachedItemsDetail": "{{packages}} packages, {{size}}",
+    "scanBreakdown": "{{scanned}} scanned, {{failed}} failed, {{notScannable}} not scannable"
   },
   "filters": {
     "allTypes": "All Types",
     "maven": "Maven",
     "npm": "npm",
     "pypi": "PyPI",
+    "nuget": "NuGet",
     "helm": "Helm",
     "docker": "Docker",
-    "allLevels": "All Levels",
-    "l1Redis": "L1 (Redis)",
-    "l2Disk": "L2 (Disk)",
-    "l3Cloud": "L3 (Cloud)"
+    "sort": "Sort",
+    "sortRecent": "Recently used",
+    "sortLargest": "Largest",
+    "sortMostUsed": "Most used",
+    "sortName": "Name",
+    "kind": "Kind",
+    "allKinds": "All kinds"
   },
   "buttons": {
     "refresh": "Refresh",
-    "evictUnused": "Evict Unused",
-    "cleanupExpired": "Cleanup Expired",
-    "clearAll": "Clear All",
+    "flush": "Flush Proxy Cache",
     "previous": "Previous",
     "next": "Next"
   },
   "table": {
     "artifactPath": "Artifact Path",
     "type": "Type",
-    "cacheLevel": "Cache Level",
+    "inCache": "In Cache",
+    "cached": "Cached",
+    "notCached": "Not cached",
     "size": "Size",
     "hits": "Hits",
     "lastAccessed": "Last Accessed",
     "scanStatus": "Scan Status",
     "actions": "Actions"
   },
+  "status": {
+    "pending": "Pending",
+    "queued": "Queued",
+    "scanning": "Scanning",
+    "completed": "Completed",
+    "quarantined": "Quarantined",
+    "failed": "Failed",
+    "not_applicable": "Not applicable"
+  },
   "actions": {
     "scan": "Scan artifact",
     "download": "Download artifact",
-    "remove": "Remove from cache"
+    "remove": "Remove from cache",
+    "scanNotApplicable": "Nothing to scan: this is an index, metadata file or image layer",
+    "scanNotCached": "No longer in the proxy cache: it is scanned when fetched again",
+    "scanInProgress": "Scan in progress"
   },
   "messages": {
     "loading": "Loading cache items...",
@@ -57,15 +76,29 @@
     "scanFailed": "Failed to scan",
     "downloadFailed": "Failed to download",
     "deleteFailed": "Failed to delete",
-    "confirmDelete": "Delete cached item",
-    "confirmFlush": "Clear ALL cache? This cannot be undone!",
-    "flushSuccess": "Cache cleared successfully",
-    "flushFailed": "Failed to flush cache",
-    "evictPrompt": "Delete items not accessed in how many days?",
-    "evictSuccess": "Successfully removed {{count}} cached items",
-    "evictFailed": "Failed to evict unused cache",
-    "confirmCleanup": "Delete all expired cached items?",
-    "cleanupSuccess": "Successfully removed {{count}} expired items",
-    "cleanupFailed": "Failed to cleanup cache"
+    "confirmDelete": "Remove from the proxy cache",
+    "quarantineKept": "Removed from the cache. The item is quarantined, so its record is kept and it stays blocked if fetched again.",
+    "notCachedHint": "The proxy fetches and checks it again on next use",
+    "confirmFlush": "Flush the proxy cache for ALL tenants? Every artifact is fetched and checked again on next use. Scan and quarantine records are kept.",
+    "flushFailed": "Failed to flush cache"
+  },
+  "kind": {
+    "package": "Packages",
+    "metadata": "Index / metadata",
+    "layer": "Image layer"
+  },
+  "kindHints": {
+    "package": "A package file",
+    "metadata": "An index, package metadata, POM, checksum or manifest: no code to scan",
+    "layer": "A container image layer: images are checked from their stored scan results"
+  },
+  "statusHints": {
+    "pending": "Waiting for a scan: it runs when the package is next downloaded, or scan it now",
+    "queued": "Scan queued",
+    "scanning": "Scan in progress",
+    "completed": "Scanned",
+    "quarantined": "Scanned and quarantined: downloads are blocked",
+    "failed": "The last scan failed: scan it again",
+    "not_applicable": "Indexes, metadata and image layers are not scanned; the packages they list are"
   }
 }

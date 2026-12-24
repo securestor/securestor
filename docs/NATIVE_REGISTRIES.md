@@ -1,0 +1,195 @@
+# Native registries: Docker, npm, PyPI and NuGet
+
+SecureStor serves the standard package-manager protocols directly, so `docker push`,
+`npm publish`, `twine upload` and `dotnet nuget push` work against it with no plugins. Everything stored
+this way is erasure-coded, scanned automatically, and subject to the download policy
+(`DOWNLOAD_GATE_*`): a blocked artifact cannot be pulled.
+
+| Format | Endpoint | Repository type |
+|---|---|---|
+| Docker / OCI | `https://<host>/v2/` — image `<host>/<repository>/<image>:<tag>` | `docker` |
+| npm | `https://<host>/npm/<repository>/` | `npm` |
+| PyPI | index `https://<host>/pypi/<repository>/simple/`, upload `https://<host>/pypi/<repository>/` | `pypi` |
+| NuGet (v3) | service index `https://<host>/nuget/<repository>/v3/index.json` | `nuget` |
+
+`<repository>` is the name of a SecureStor repository of that type in your tenant.
+Create it in the UI first. A **local (hosted)** repository stores what you push; a
+**remote** repository reads from a public registry (see
+[Remote repositories](#remote-repositories)) and cannot be pushed to.
+
+## Credentials
+
+Create an API key in the UI (Settings → API Keys). It is shown once as
+`<key_id>:<secret>`. Give it `artifacts:read` to pull, or `artifacts:write` to push.
+The key's tenant decides which repositories the client sees.
+
+Username/password logins also work for Docker, pip and NuGet. They count against the same
+account lockout as the web login and require Redis (lockout storage).
+**Use API keys for CI.**
+
+### Docker
+
+```bash
+docker login securestor.example.com -u ci -p '<key_id>:<secret>'
+docker tag myapp:1.0 securestor.example.com/containers/team/myapp:1.0
+docker push securestor.example.com/containers/team/myapp:1.0
+docker pull securestor.example.com/containers/team/myapp:1.0
+```
+
+Supported: chunked and monolithic blob uploads, image manifests (Docker v2 and OCI),
+multi-platform indexes, tags list, pull by tag or digest, manifest delete.
+Not supported: cross-repository blob mounts (clients fall back to uploading), blob
+delete / garbage collection, `/v2/_catalog`, schema-1 manifests.
+
+Pushed images are scanned as an OCI image archive (for a multi-platform index, the
+linux/amd64 image). A pull of a manifest that fails policy returns `403 DENIED`.
+
+### npm
+
+```bash
+npm config set @acme:registry https://securestor.example.com/npm/js/
+npm config set //securestor.example.com/npm/js/:_authToken '<key_id>:<secret>'
+npm publish
+npm install @acme/util
+```
+
+`npm login --registry https://securestor.example.com/npm/js/` also works if you enter
+the API key as the password. Published versions are immutable. Publishing an existing
+version is refused, also through the REST upload API and the UI (`409`), and unpublish and `npm dist-tag` edits are disabled. Dist-tags are
+set at publish time (`npm publish --tag next`). Versions must be valid semver, and the
+attachment a tarball with a `package.json`. Tarballs are checked against the
+`shasum` and `integrity` the client sends.
+
+### PyPI
+
+```bash
+twine upload --repository-url https://securestor.example.com/pypi/py/ \
+  -u __token__ -p '<key_id>:<secret>' dist/*
+
+# <key_id>:<secret> is the API key exactly as shown when it was created (it already
+# contains the key ID); in the pip URL, write its ':' as %3A
+pip install --index-url 'https://__token__:<key_id>%3A<secret>@securestor.example.com/pypi/py/simple/' my-package
+```
+
+Each distribution file (wheel, sdist) is stored and scanned separately. In the UI the
+artifact name is the normalized project name and the version is the file name.
+A file must be a real wheel or source archive whose name matches the project and version.
+Re-uploading an existing file returns `409`. `twine upload --skip-existing` does not help:
+twine accepts that option only for hosts it knows, such as pypi.org.
+
+### NuGet
+
+```bash
+dotnet nuget add source https://securestor.example.com/nuget/dotnet/v3/index.json \
+  -n securestor -u ci -p '<key_id>:<secret>' --store-password-in-clear-text
+dotnet pack -c Release
+dotnet nuget push bin/Release/Contoso.Utils.1.2.0.nupkg -s securestor -k '<key_id>:<secret>'
+dotnet add package Contoso.Utils -s securestor
+```
+
+`--store-password-in-clear-text` is needed outside Windows, where dotnet cannot
+encrypt the stored password. The push key goes in `-k` (sent as `X-NuGet-ApiKey`);
+reads use the source's username and password. nuget.exe, Visual Studio, Rider and
+Paket use the same service index.
+
+What the feed serves:
+
+- The NuGet v3 resources clients use: the package base address (flat container:
+  version lists, `.nupkg`, `.nuspec`), registrations (SemVer 2.0 included, every
+  version inline on one page) and search (`q`, `packageid:`, `skip`, `take`,
+  `prerelease`, `semVerLevel`).
+- Push (`PUT api/v2/package`), unlist (`dotnet nuget delete`) and relist (`POST`).
+  Versions are immutable: pushing an existing version returns `409`
+  (`--skip-duplicate` handles it). Unlisting hides a version from search but it still
+  restores, as on nuget.org. To remove a version, delete it in the UI or API, where
+  retention rules and legal holds apply.
+- Every package is checked before it is stored: a zip with exactly one `.nuspec` at its
+  root, no absolute or `..` paths, at most 50,000 entries, a valid ID and version, and
+  no DTD in the manifest.
+
+In the UI the artifact name is the lower-case package ID and the version is the
+lower-case normalized version (`1.02.0` is stored as `1.2.0`), which is how NuGet
+compares them. The original casing, the manifest, the SHA-512 package hash (as in
+`packages.lock.json`), the signature flag and the files that run on install or build
+are kept with the artifact and shown on its page.
+
+Not supported: the v2 (OData) feed for nuget.exe 2.x, symbol packages (`.snupkg`),
+the catalog resource, package signature verification on push, and owner or
+reserved-prefix rules.
+
+**Scanning.** NuGet packages are scanned by the NuGet Package Scanner and TruffleHog.
+The NuGet scanner reports:
+
+| Finding | Severity |
+|---|---|
+| `tools/init.ps1` (runs whenever the solution opens in Visual Studio) | Medium |
+| `tools/install.ps1` / `uninstall.ps1` (packages.config installs) | Low |
+| A script that downloads and runs code, runs encoded commands or changes Microsoft Defender settings | Critical |
+| A script that downloads content or uses `Invoke-Expression` | High |
+| An MSBuild `.props`/`.targets` in `build/`, `buildTransitive/` or `buildMultiTargeting/` whose `Exec` downloads or decodes code | Critical |
+| An inline MSBuild task (`CodeTaskFactory`/`RoslynCodeTaskFactory`) or a `DownloadFile` task in those imports | High |
+| An `Exec` that starts a shell / any other `Exec` | Medium / Low |
+| A package ID one or two edits from a popular package (`Newtonsoft.Jsn`) | Medium |
+| Known vulnerabilities in the package or its dependencies | From the advisory |
+
+The dependency check builds a CycloneDX SBOM of the package and the lowest version
+each dependency range allows (`[13.0.1, )` → 13.0.1, what restore picks when nothing
+else constrains it) and matches it against Grype's offline database, which covers
+the GitHub advisories for NuGet. Without Grype installed it is skipped and the
+result says so. The download policy then decides, as for other formats, whether a
+package with these findings can be pulled.
+
+## Remote repositories
+
+A remote repository serves packages from a public registry through SecureStor's
+proxy, at the same endpoints as a local repository of its format (Maven gets its
+own). The first request for a file fetches it and caches it; later requests are
+served from the cache. Files are integrity-checked and the tenant's download policy
+applies. The repository's Set me up tab shows the commands.
+
+| Format | Remote URL (the only one accepted) | Endpoint |
+|---|---|---|
+| Docker | `https://registry-1.docker.io` | `<host>/<repository>/<image>:<tag>` — `alpine` means `library/alpine` |
+| npm | `https://registry.npmjs.org` | `https://<host>/npm/<repository>/` |
+| PyPI | `https://pypi.org` | `https://<host>/pypi/<repository>/simple/` |
+| Maven | `https://repo1.maven.org/maven2` | `https://<host>/maven/<repository>/` (a `settings.xml` mirror) |
+| NuGet | `https://api.nuget.org/v3/index.json` | `https://<host>/nuget/<repository>/v3/index.json` |
+
+Limits:
+
+- Only these public registries are accepted. Creating a remote repository with any
+  other URL (a private mirror, GHCR, a Helm chart repository) is refused. The
+  allowlist is also what keeps the proxy from being pointed at internal hosts.
+- Upstream credentials are not used, so private upstream packages cannot be read.
+- Helm is not offered: the proxy's Helm upstream (`charts.helm.sh/stable`) is archived.
+- A remote PyPI repository has no project list: `/simple/` returns `404`, and
+  `pip install <name>` works.
+- A remote NuGet repository serves nuget.org's flat container and SemVer 2.0
+  registrations, with links rewritten to the repository, and forwards searches to
+  nuget.org's search service. Packages are fetched over HTTPS; their nuget.org
+  repository signatures are not verified yet. In a virtual repository, a package ID
+  found in a hosted member is answered from there only, so a public package with the
+  same ID cannot replace it (dependency confusion).
+- With the download gate on, the first download of a package waits for its scan
+  (about 20 seconds on a small server); later ones are immediate. A client that
+  gives up and retries, as pip does after 15 seconds, joins the running scan. If
+  installs still time out, raise the limit: `pip install --timeout 120`.
+  Only a few packages are scanned at once and the rest wait
+  (`DOWNLOAD_GATE_SCAN_CONCURRENCY`, by default a quarter of the CPUs, at least
+  2), so the first install of a large project takes minutes.
+- Pushes to a remote repository return `405`.
+- The cache is shared by all remote repositories of a format, in every tenant: a
+  file fetched through one is served from the cache to the others. Each tenant's
+  download policy still applies.
+
+## Limits and configuration
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `REGISTRY_MAX_BLOB_MB` | `1024` | Largest single upload. Uploads are staged on disk under the upload directory and streamed into storage, so this is limited by disk space, not memory. |
+| `PUBLIC_URL` | derived from the request (the compose bundle sets it from `SECURESTOR_DOMAIN` and `HTTPS_PORT`) | Used to build npm tarball URLs and NuGet resource URLs behind a proxy |
+| `ENCRYPTION_ENABLED=true` | | Every stored layer, manifest, tarball and Python file is envelope-encrypted with the tenant's keys (streamed, segmented AES-256-GCM), bound to the tenant, and decrypted only to serve or scan it. Layers can be pulled in byte ranges. Blobs stored before encryption was enabled, and blobs sealed by earlier releases, stay readable. |
+
+Chunked Docker uploads are staged in `<STORAGE_PATH>/registry-uploads`. With several
+replicas, that directory must be on shared storage, or uploads must be pinned to one
+replica (sticky sessions).

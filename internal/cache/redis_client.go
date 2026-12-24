@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -13,7 +14,6 @@ import (
 // RedisClient wraps Redis operations for SecureStor
 type RedisClient struct {
 	client *redis.Client
-	logger *log.Logger
 }
 
 // RedisConfig holds Redis configuration
@@ -23,10 +23,34 @@ type RedisConfig struct {
 	DB         int
 	MaxRetries int
 	PoolSize   int
+
+	// SentinelAddrs, when set, connects through Redis Sentinel for automatic
+	// failover instead of to a single server. Password and DB still come from
+	// URL / Password / DB.
+	SentinelAddrs    []string
+	SentinelMaster   string
+	SentinelPassword string
 }
 
-// NewRedisClient creates a new Redis client
-func NewRedisClient(config RedisConfig, logger *log.Logger) (*RedisClient, error) {
+// ParseSentinelAddrs splits a comma-separated list such as
+// "host-0:26379,redis://host-1:26379" into host:port addresses.
+func ParseSentinelAddrs(list string) []string {
+	var addrs []string
+	for _, a := range strings.Split(list, ",") {
+		a = strings.TrimSpace(a)
+		a = strings.TrimPrefix(a, "redis://")
+		a = strings.TrimPrefix(a, "rediss://")
+		a = strings.TrimSuffix(a, "/")
+		if a != "" {
+			addrs = append(addrs, a)
+		}
+	}
+	return addrs
+}
+
+// buildRedisOptions resolves the single-server options, and the Sentinel
+// options when Sentinel addresses are configured.
+func buildRedisOptions(config RedisConfig) (*redis.Options, *redis.FailoverOptions, error) {
 	opts := &redis.Options{
 		Addr:       config.URL,
 		Password:   config.Password,
@@ -39,7 +63,7 @@ func NewRedisClient(config RedisConfig, logger *log.Logger) (*RedisClient, error
 	if config.URL != "" {
 		parsedOpts, err := redis.ParseURL(config.URL)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse Redis URL: %w", err)
+			return nil, nil, fmt.Errorf("failed to parse Redis URL: %w", err)
 		}
 		opts = parsedOpts
 
@@ -58,21 +82,56 @@ func NewRedisClient(config RedisConfig, logger *log.Logger) (*RedisClient, error
 		}
 	}
 
-	client := redis.NewClient(opts)
+	if len(config.SentinelAddrs) == 0 {
+		return opts, nil, nil
+	}
+
+	master := config.SentinelMaster
+	if master == "" {
+		master = "mymaster"
+	}
+	return opts, &redis.FailoverOptions{
+		MasterName:       master,
+		SentinelAddrs:    config.SentinelAddrs,
+		SentinelPassword: config.SentinelPassword,
+		Username:         opts.Username,
+		Password:         opts.Password,
+		DB:               opts.DB,
+		MaxRetries:       opts.MaxRetries,
+		PoolSize:         opts.PoolSize,
+		TLSConfig:        opts.TLSConfig,
+	}, nil
+}
+
+// NewRedisClient creates a new Redis client, using Sentinel when configured.
+func NewRedisClient(config RedisConfig) (*RedisClient, error) {
+	opts, failover, err := buildRedisOptions(config)
+	if err != nil {
+		return nil, err
+	}
+
+	var client *redis.Client
+	target := opts.Addr
+	if failover != nil {
+		client = redis.NewFailoverClient(failover)
+		target = fmt.Sprintf("master %q via Sentinel %s", failover.MasterName, strings.Join(failover.SentinelAddrs, ","))
+	} else {
+		client = redis.NewClient(opts)
+	}
 
 	// Test connection
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
-		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
+		client.Close()
+		return nil, fmt.Errorf("failed to connect to Redis (%s): %w", target, err)
 	}
 
-	logger.Printf("Successfully connected to Redis at %s", opts.Addr)
+	slog.InfoContext(ctx, "connected to redis", "component", "cache", "target", target)
 
 	return &RedisClient{
 		client: client,
-		logger: logger,
 	}, nil
 }
 
@@ -309,6 +368,11 @@ func (r *RedisClient) unmarshalSlice(data []string, dest interface{}) error {
 	jsonArray += "]"
 
 	return json.Unmarshal([]byte(jsonArray), dest)
+}
+
+// GetClient returns the underlying Redis client for advanced operations
+func (r *RedisClient) GetClient() *redis.Client {
+	return r.client
 }
 
 // Custom errors

@@ -10,8 +10,8 @@ import { api } from '../services/api';
 export const TenantGuard = ({ children }) => {
   const [validating, setValidating] = useState(true);
   const [tenantExists, setTenantExists] = useState(null);
-  const [tenantSlug, setTenantSlug] = useState(null);
-  const [error, setError] = useState(null);
+  const [tenantSlug, setTenantSlug] = useState('');
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const validateTenant = async () => {
@@ -20,9 +20,8 @@ export const TenantGuard = ({ children }) => {
         
         // Get current tenant from subdomain
         const slug = getCurrentTenant();
-        const info = getTenantInfo();
         
-        setTenantSlug(slug);
+        setTenantSlug(slug || 'default');
 
         // Validate slug format
         if (!isValidTenantSlug(slug)) {
@@ -40,29 +39,31 @@ export const TenantGuard = ({ children }) => {
           
           if (response && response.exists === true) {
             setTenantExists(true);
-            setError(null);
+            setError('');
           } else {
             console.warn('[TenantGuard] Tenant does not exist:', slug);
             setTenantExists(false);
             setError(`Tenant "${slug}" not found`);
           }
         } catch (err) {
-          // If endpoint doesn't exist or requires auth, allow through for now
-          // The tenant slug validation is sufficient for initial access
-          // Full tenant verification will happen after authentication
+          // If endpoint doesn't exist yet, log and allow through
+          // TODO: Remove this fallback once backend endpoint is implemented
+          const errorMessage = err?.message || String(err) || 'Unknown error';
           if (err.response?.status === 404 || err.response?.status === 401) {
-            console.warn('[TenantGuard] Validation endpoint not available or requires auth, allowing through with slug validation');
+            console.warn('[TenantGuard] Validation endpoint error, allowing through:', errorMessage);
             setTenantExists(true);
+            setError('');
           } else {
-            console.error('[TenantGuard] Validation failed:', err);
+            console.error('[TenantGuard] Validation failed:', errorMessage);
             setTenantExists(false);
-            setError(`Failed to validate tenant: ${err.message}`);
+            setError(errorMessage);
           }
         }
 
       } catch (err) {
-        console.error('[TenantGuard] Unexpected error during validation:', err);
-        setError(err.message);
+        const errorMessage = err?.message || String(err) || 'Unexpected error';
+        console.error('[TenantGuard] Unexpected error during validation:', errorMessage);
+        setError(errorMessage);
         setTenantExists(false);
       } finally {
         setValidating(false);

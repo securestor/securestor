@@ -1,15 +1,30 @@
 import { getAPIBaseURL } from "../../constants/apiConfig";
 
+// downloadError turns a refused download into an Error that carries the
+// server's reason, its HTTP status and code (policy_violation when the
+// download policy blocks the artifact).
+export async function downloadError(response) {
+  const body = await response.json().catch(() => ({}));
+  const err = new Error(body.error || body.message || `HTTP ${response.status}`);
+  err.status = response.status;
+  err.code = body.code;
+  return err;
+}
+
+// downloadErrorMessage is what to tell the user about a failed download.
+export function downloadErrorMessage(err, fallback) {
+  if (err?.code === 'policy_violation') {
+    const reason = err.message.replace(/^download blocked by security policy:\s*/i, '');
+    return `Download blocked by the security policy: ${reason}`;
+  }
+  return err?.message ? `${fallback}: ${err.message}` : fallback;
+}
+
 class RepositoryArtifactsAPI {
   constructor() {
     // Repository and artifacts endpoints are versioned (/api/v1/repositories/*, /api/v1/artifacts/*, etc.)
     const baseOrigin = process.env.REACT_APP_API_URL || getAPIBaseURL();
     this.baseURL = baseOrigin + "/api/v1";
-  }
-
-  // Get authentication token
-  getToken() {
-    return localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token') || '';
   }
 
   /**
@@ -48,7 +63,6 @@ class RepositoryArtifactsAPI {
       const response = await fetch(url, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
       });
@@ -74,13 +88,10 @@ class RepositoryArtifactsAPI {
     try {
       const response = await fetch(`${this.baseURL}/artifacts/${artifactId}/download`, {
         method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
-        },
       });
 
       if (!response.ok) {
-        throw new Error(`Download failed: ${response.statusText}`);
+        throw await downloadError(response);
       }
 
       return response;
@@ -100,7 +111,6 @@ class RepositoryArtifactsAPI {
       const response = await fetch(`${this.baseURL}/artifacts/${artifactId}/scan/results`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
       });
@@ -127,14 +137,17 @@ class RepositoryArtifactsAPI {
       const response = await fetch(`${this.baseURL}/artifacts/${artifactId}/scan`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
       });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || `HTTP ${response.status}: ${response.statusText}`);
+        // Keep the status: 409 means a scan of this artifact is already running
+        const err = new Error(errorData.error || errorData.message || `HTTP ${response.status}`);
+        err.status = response.status;
+        err.code = errorData.code;
+        throw err;
       }
 
       return await response.json();
@@ -154,7 +167,6 @@ class RepositoryArtifactsAPI {
       const response = await fetch(`${this.baseURL}/artifacts/${artifactId}`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${this.getToken()}`,
           'Content-Type': 'application/json',
         },
       });

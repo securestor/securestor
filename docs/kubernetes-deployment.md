@@ -85,413 +85,44 @@ curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack
 
 ## Quick Start
 
-### Step 1: Create Namespace
+The production Kustomize deployment uses managed PostgreSQL and Vault-backed secrets. Install the External Secrets Operator, configure the Vault Kubernetes role and SecretStore, and provision the managed database with a CA certificate before deploying. Do not create credentials with `kubectl --from-literal` or store them in manifests.
+
+The `tenant-secrets.yaml` ExternalSecrets expect these Vault properties:
+
+| Vault path | Required properties |
+| --- | --- |
+| `securestor/production/database` | `url`, `replica_url`, `ca_crt`, `host`, `port`, `name`, `username`, `password`, `replication_username`, `replication_password` |
+| `securestor/production/redis` | `url`, `password` |
+| `securestor/production/auth` | `jwt_secret` |
+| `securestor/production/encryption` | `mode`, `aws_key_id` |
+| `securestor/production/keycloak` | `admin_username`, `admin_password`, `database_url` |
+| `securestor/production/tenants` | `admin_email`, `admin_username`, `admin_password_hash`, `admin_first_name`, `admin_last_name` |
+
+`url`, `replica_url`, and the Keycloak JDBC `database_url` must enable PostgreSQL certificate and hostname verification with `sslmode=verify-full` and `sslrootcert=/etc/ssl/postgres/ca.crt`. The database certificate must cover the hostname in each URL. Vault must provide the CA certificate as `postgres-ca.crt`. The API validates its configured primary and replica URLs before opening a database connection; put their hostnames in the URL authority, not a `host` query parameter. The optional tenant initialization job mounts the same CA and requires a single TCP host and verified TLS. The API does not validate Keycloak's JDBC configuration; production release remains blocked until all database clients enforce verified TLS.
+
+Apply the production resources after the Vault records are configured:
 
 ```bash
-kubectl create namespace securestor
-
-# Set as default namespace
-kubectl config set-context --current --namespace=securestor
+kubectl apply -k ./k8s
+kubectl rollout status deployment/api -n securestor-production
+kubectl get pods,externalsecrets -n securestor-production
 ```
 
-### Step 2: Create Secrets
-
-```bash
-# Generate secure passwords
-export POSTGRES_PASSWORD=$(openssl rand -base64 32)
-export REDIS_PASSWORD=$(openssl rand -base64 32)
-export JWT_SECRET=$(openssl rand -base64 64)
-export ENCRYPTION_KEY=$(openssl rand -hex 32)
-
-# Create database secret
-kubectl create secret generic postgres-credentials \
-  --from-literal=username=securestor \
-  --from-literal=password=$POSTGRES_PASSWORD \
-  --from-literal=database=securestor \
-  -n securestor
-
-# Create Redis secret
-kubectl create secret generic redis-credentials \
-  --from-literal=password=$REDIS_PASSWORD \
-  -n securestor
-
-# Create application secrets
-kubectl create secret generic securestor-secrets \
-  --from-literal=jwt-secret=$JWT_SECRET \
-  --from-literal=encryption-key=$ENCRYPTION_KEY \
-  -n securestor
-```
-
-### Step 3: Apply Kubernetes Manifests
-
-```bash
-# Clone repository
-git clone https://github.com/securestor/securestor.git
-cd securestor/k8s
-
-# Apply all manifests
-kubectl apply -f namespace.yaml
-kubectl apply -f configmap.yaml
-kubectl apply -f storage.yaml
-kubectl apply -f postgres.yaml
-kubectl apply -f redis.yaml
-kubectl apply -f api.yaml
-kubectl apply -f services.yaml
-kubectl apply -f ingress.yaml
-```
-
-### Step 4: Verify Deployment
-
-```bash
-# Check all pods are running
-kubectl get pods -n securestor
-
-# Check services
-kubectl get svc -n securestor
-
-# Check ingress
-kubectl get ingress -n securestor
-
-# View logs
-kubectl logs -f deployment/securestor-api -n securestor
-```
-
-### Step 5: Access Application
-
-```bash
-# Get LoadBalancer IP (if using LoadBalancer service)
-kubectl get svc securestor-frontend -n securestor
-
-# Or get Ingress address
-kubectl get ingress securestor-ingress -n securestor
-
-# Port forward for local access (testing)
-kubectl port-forward svc/securestor-frontend 3000:80 -n securestor
-```
+The Kustomization intentionally excludes `k8s/postgres.yaml`; that bundled StatefulSet is development-only. Production requires a managed PostgreSQL service with TLS. The Keycloak database URL is also supplied by Vault and must use verified TLS.
 
 ## Production Deployment
 
-### PostgreSQL StatefulSet
+### Managed PostgreSQL
 
-Create `k8s/postgres.yaml`:
-
-```yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: postgres
-  namespace: securestor
-spec:
-  ports:
-  - port: 5432
-    name: postgres
-  clusterIP: None
-  selector:
-    app: postgres
----
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: postgres
-  namespace: securestor
-spec:
-  serviceName: postgres
-  replicas: 3
-  selector:
-    matchLabels:
-      app: postgres
-  template:
-    metadata:
-      labels:
-        app: postgres
-    spec:
-      containers:
-      - name: postgres
-        image: postgres:14
-        ports:
-        - containerPort: 5432
-          name: postgres
-        env:
-        - name: POSTGRES_USER
-          valueFrom:
-            secretKeyRef:
-              name: postgres-credentials
-              key: username
-        - name: POSTGRES_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: postgres-credentials
-              key: password
-        - name: POSTGRES_DB
-          valueFrom:
-            secretKeyRef:
-              name: postgres-credentials
-              key: database
-        - name: PGDATA
-          value: /var/lib/postgresql/data/pgdata
-        volumeMounts:
-        - name: postgres-storage
-          mountPath: /var/lib/postgresql/data
-        resources:
-          requests:
-            memory: "2Gi"
-            cpu: "1000m"
-          limits:
-            memory: "4Gi"
-            cpu: "2000m"
-        livenessProbe:
-          exec:
-            command:
-            - pg_isready
-            - -U
-            - securestor
-          initialDelaySeconds: 30
-          periodSeconds: 10
-        readinessProbe:
-          exec:
-            command:
-            - pg_isready
-            - -U
-            - securestor
-          initialDelaySeconds: 5
-          periodSeconds: 5
-  volumeClaimTemplates:
-  - metadata:
-      name: postgres-storage
-    spec:
-      accessModes: [ "ReadWriteOnce" ]
-      storageClassName: fast-ssd
-      resources:
-        requests:
-          storage: 100Gi
-```
+Production workloads use the managed PostgreSQL service configured in Vault. Do not deploy the bundled `k8s/postgres.yaml` StatefulSets in production; they are not included by the production Kustomization and do not provide the production TLS contract. Database credentials and the CA certificate are mounted or injected from the `securestor-secrets` Secret created by External Secrets.
 
 ### Redis StatefulSet with Sentinel
 
-Create `k8s/redis.yaml`:
-
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: redis-config
-  namespace: securestor
-data:
-  master.conf: |
-    bind 0.0.0.0
-    protected-mode no
-    port 6379
-    tcp-backlog 511
-    timeout 0
-    tcp-keepalive 300
-    daemonize no
-    supervised no
-    pidfile /var/run/redis_6379.pid
-    loglevel notice
-    logfile ""
-  sentinel.conf: |
-    bind 0.0.0.0
-    port 26379
-    sentinel monitor mymaster redis-0.redis.securestor.svc.cluster.local 6379 2
-    sentinel down-after-milliseconds mymaster 5000
-    sentinel parallel-syncs mymaster 1
-    sentinel failover-timeout mymaster 10000
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: redis
-  namespace: securestor
-spec:
-  ports:
-  - port: 6379
-    name: redis
-  - port: 26379
-    name: sentinel
-  clusterIP: None
-  selector:
-    app: redis
----
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: redis
-  namespace: securestor
-spec:
-  serviceName: redis
-  replicas: 3
-  selector:
-    matchLabels:
-      app: redis
-  template:
-    metadata:
-      labels:
-        app: redis
-    spec:
-      containers:
-      - name: redis
-        image: redis:7-alpine
-        ports:
-        - containerPort: 6379
-          name: redis
-        command:
-        - redis-server
-        - /conf/master.conf
-        - --requirepass
-        - $(REDIS_PASSWORD)
-        env:
-        - name: REDIS_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: redis-credentials
-              key: password
-        volumeMounts:
-        - name: redis-config
-          mountPath: /conf
-        - name: redis-storage
-          mountPath: /data
-        resources:
-          requests:
-            memory: "1Gi"
-            cpu: "500m"
-          limits:
-            memory: "2Gi"
-            cpu: "1000m"
-      - name: sentinel
-        image: redis:7-alpine
-        ports:
-        - containerPort: 26379
-          name: sentinel
-        command:
-        - redis-sentinel
-        - /conf/sentinel.conf
-        volumeMounts:
-        - name: redis-config
-          mountPath: /conf
-      volumes:
-      - name: redis-config
-        configMap:
-          name: redis-config
-  volumeClaimTemplates:
-  - metadata:
-      name: redis-storage
-    spec:
-      accessModes: [ "ReadWriteOnce" ]
-      storageClassName: fast-ssd
-      resources:
-        requests:
-          storage: 50Gi
-```
+The production manifest uses the Redis Sentinel deployment in [k8s/redis.yaml](../k8s/redis.yaml). Redis credentials are synchronized from Vault into `securestor-secrets`; the manifest contains no password defaults. Keep Redis endpoints private to the application namespace and use the Vault-provided URL in production.
 
 ### API Deployment
 
-Create `k8s/api.yaml`:
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: securestor-api
-  namespace: securestor
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: securestor-api
-  template:
-    metadata:
-      labels:
-        app: securestor-api
-    spec:
-      containers:
-      - name: api
-        image: securestor/api:latest
-        ports:
-        - containerPort: 8080
-          name: http
-        env:
-        - name: DATABASE_URL
-          value: "postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)?sslmode=disable"
-        - name: POSTGRES_USER
-          valueFrom:
-            secretKeyRef:
-              name: postgres-credentials
-              key: username
-        - name: POSTGRES_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: postgres-credentials
-              key: password
-        - name: POSTGRES_DB
-          valueFrom:
-            secretKeyRef:
-              name: postgres-credentials
-              key: database
-        - name: REDIS_URL
-          value: "redis://:$(REDIS_PASSWORD)@redis:6379/0"
-        - name: REDIS_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: redis-credentials
-              key: password
-        - name: JWT_SECRET
-          valueFrom:
-            secretKeyRef:
-              name: securestor-secrets
-              key: jwt-secret
-        - name: ENCRYPTION_KEY
-          valueFrom:
-            secretKeyRef:
-              name: securestor-secrets
-              key: encryption-key
-        - name: ENVIRONMENT
-          value: "production"
-        - name: LOG_LEVEL
-          value: "info"
-        - name: SCANNER_ENABLED
-          value: "true"
-        - name: SCANNER_ON_UPLOAD
-          value: "true"
-        volumeMounts:
-        - name: artifacts-storage
-          mountPath: /data/artifacts
-        resources:
-          requests:
-            memory: "2Gi"
-            cpu: "1000m"
-          limits:
-            memory: "4Gi"
-            cpu: "2000m"
-        livenessProbe:
-          httpGet:
-            path: /api/v1/health
-            port: 8080
-          initialDelaySeconds: 30
-          periodSeconds: 10
-        readinessProbe:
-          httpGet:
-            path: /api/v1/health
-            port: 8080
-          initialDelaySeconds: 10
-          periodSeconds: 5
-      volumes:
-      - name: artifacts-storage
-        persistentVolumeClaim:
-          claimName: artifacts-pvc
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: securestor-api
-  namespace: securestor
-spec:
-  selector:
-    app: securestor-api
-  ports:
-  - port: 8080
-    targetPort: 8080
-  type: ClusterIP
-```
+The production API manifest is [k8s/api.yaml](../k8s/api.yaml). Database, Redis, JWT, and KMS settings are read from the Vault-synchronized `securestor-secrets` Kubernetes Secret. The database CA is mounted read-only at `/etc/ssl/postgres`; the database URLs must reference that file and use `sslmode=verify-full`. Production startup fails closed if JWT, KMS, or database TLS settings are insecure.
 
 ### Frontend Deployment
 
@@ -661,16 +292,7 @@ spec:
 
 ### Manual Scaling
 
-```bash
-# Scale API deployment
-kubectl scale deployment securestor-api --replicas=5 -n securestor
-
-# Scale frontend
-kubectl scale deployment securestor-frontend --replicas=5 -n securestor
-
-# Scale PostgreSQL (requires careful planning)
-kubectl scale statefulset postgres --replicas=5 -n securestor
-```
+Scale the API and frontend through their Deployments as needed. PostgreSQL is managed externally in production; scale and fail over that service through its provider rather than creating or scaling an in-cluster StatefulSet.
 
 ## Monitoring
 
@@ -743,36 +365,36 @@ velero restore create --from-backup securestor-backup-20260107
 
 ```bash
 # Check pod status
-kubectl get pods -n securestor
+kubectl get pods -n securestor-production
 
 # View pod logs
-kubectl logs -f deployment/securestor-api -n securestor
+kubectl logs -f deployment/securestor-api -n securestor-production
 
 # Describe pod for events
-kubectl describe pod <pod-name> -n securestor
+kubectl describe pod <pod-name> -n securestor-production
 
 # Check resource usage
-kubectl top pods -n securestor
+kubectl top pods -n securestor-production
 kubectl top nodes
 
 # Debug pod
-kubectl exec -it <pod-name> -n securestor -- /bin/sh
+kubectl exec -it <pod-name> -n securestor-production -- /bin/sh
 ```
 
 ### Useful Commands
 
 ```bash
 # Restart deployment
-kubectl rollout restart deployment/securestor-api -n securestor
+kubectl rollout restart deployment/securestor-api -n securestor-production
 
 # Check rollout status
-kubectl rollout status deployment/securestor-api -n securestor
+kubectl rollout status deployment/securestor-api -n securestor-production
 
 # View deployment history
-kubectl rollout history deployment/securestor-api -n securestor
+kubectl rollout history deployment/securestor-api -n securestor-production
 
 # Rollback deployment
-kubectl rollout undo deployment/securestor-api -n securestor
+kubectl rollout undo deployment/securestor-api -n securestor-production
 ```
 
 ---
@@ -780,5 +402,3 @@ kubectl rollout undo deployment/securestor-api -n securestor
 **Next Steps:**
 - [Kubernetes Local Setup](kubernetes-local-setup.md) - Local development with minikube
 - [Production Hardening Guide](production-hardening.md)
-- [Monitoring & Observability](monitoring.md)
-- [Security Best Practices](security.md)

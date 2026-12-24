@@ -1,0 +1,34 @@
+# Build context of the API image (Dockerfile). The build needs the Go sources
+# and scripts/docker-entrypoint.sh. Keep secrets, data and the frontend out of
+# the context and the build cache.
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+secrets/
+certs/
+**/*.pem
+**/*.key
+# License-signing PUBLIC keys, compiled into releases
+!internal/license/trustedkeys/*.pem
+
+# Data, logs and build output
+data/
+logs/
+dist/
+deploy/compose/backups/
+deploy/compose/secrets/
+deploy/compose/certs/
+
+# Not part of the API build
+.git/
+frontend/
+docs/
+charts/
+k8s/
+monitoring/
+keycloak/
+test_vulnerable_artifacts/
+**/node_modules/
+*.md

@@ -3,9 +3,9 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
-	"github.com/securestor/securestor/internal/logger"
 	"github.com/securestor/securestor/internal/replicate"
 )
 
@@ -13,22 +13,20 @@ import (
 // This implements the Mixin pattern to avoid code duplication
 type ReplicationMixin struct {
 	replicator *replicate.UnifiedReplicator
-	logger     *logger.Logger
 }
 
 // NewReplicationMixin creates a new replication mixin
-func NewReplicationMixin(replicator *replicate.UnifiedReplicator, logger *logger.Logger) *ReplicationMixin {
+func NewReplicationMixin(replicator *replicate.UnifiedReplicator) *ReplicationMixin {
 	return &ReplicationMixin{
 		replicator: replicator,
-		logger:     logger,
 	}
 }
 
 // ReplicateAsync performs asynchronous artifact replication
 // This is the recommended method for most use cases to avoid blocking the upload response
 func (rm *ReplicationMixin) ReplicateAsync(req *replicate.ReplicationRequest) {
-	if rm.replicator == nil || rm.logger == nil {
-		rm.safeLog("WARNING: Replicator or logger not configured, skipping replication")
+	if rm.replicator == nil {
+		slog.Warn("replicator not configured, skipping replication", "component", "replication")
 		return
 	}
 
@@ -49,7 +47,7 @@ func (rm *ReplicationMixin) ReplicateSync(ctx context.Context, req *replicate.Re
 func (rm *ReplicationMixin) replicateWithRecovery(req *replicate.ReplicationRequest) {
 	defer func() {
 		if r := recover(); r != nil {
-			rm.safeLog("PANIC: Replication panic recovered for %s:%s - %v", req.ArtifactType, req.ArtifactID, r)
+			slog.Error("replication panic recovered", "component", "replication", "artifact_type", req.ArtifactType, "artifact_id", req.ArtifactID, "panic", r)
 		}
 	}()
 
@@ -59,32 +57,25 @@ func (rm *ReplicationMixin) replicateWithRecovery(req *replicate.ReplicationRequ
 	result, err := rm.replicator.ReplicateArtifact(ctx, req)
 
 	if err != nil {
-		rm.logger.Printf("ERROR: Replication failed for %s artifact %s: %v",
-			req.ArtifactType, req.ArtifactID, err)
+		slog.ErrorContext(ctx, "replication failed", "component", "replication", "artifact_type", req.ArtifactType, "artifact_id", req.ArtifactID, "error", err)
 		return
 	}
 
 	if result != nil && result.Success && result.ActualReplicas > 0 {
-		rm.logger.Printf("✅ Replication successful: type=%s, artifact=%s, replicas=%d/%d, checksum=%s",
-			req.ArtifactType, req.ArtifactID, result.ActualReplicas, result.RequiredReplicas, result.Checksum)
+		slog.InfoContext(ctx, "replication succeeded", "component", "replication",
+			"artifact_type", req.ArtifactType, "artifact_id", req.ArtifactID,
+			"replicas", result.ActualReplicas, "required_replicas", result.RequiredReplicas, "checksum", result.Checksum)
 	} else {
 		replicas := 0
 		if result != nil {
 			replicas = result.ActualReplicas
 		}
-		rm.logger.Printf("⚠️ Replication partial/failed: type=%s, artifact=%s, replicas=%d",
-			req.ArtifactType, req.ArtifactID, replicas)
-	}
-}
-
-// safeLog logs a message safely, handling nil logger
-func (rm *ReplicationMixin) safeLog(format string, v ...interface{}) {
-	if rm.logger != nil {
-		rm.logger.Printf(format, v...)
+		slog.WarnContext(ctx, "replication partial or failed", "component", "replication",
+			"artifact_type", req.ArtifactType, "artifact_id", req.ArtifactID, "replicas", replicas)
 	}
 }
 
 // IsEnabled returns whether replication is enabled
 func (rm *ReplicationMixin) IsEnabled() bool {
-	return rm.replicator != nil && rm.logger != nil
+	return rm.replicator != nil
 }

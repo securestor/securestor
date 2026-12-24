@@ -29,9 +29,28 @@ spec:
       labels:
         app: api
     spec:
+      # Restricted pod security: the image starts as uid 1000 directly when
+      # not run as root (see scripts/docker-entrypoint.sh); fsGroup gives the
+      # volumes to that user.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: api
         image: securestor/api:latest
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          capabilities:
+            drop: ["ALL"]
+          # Scanners write caches outside the mounted volumes
+          readOnlyRootFilesystem: false
         imagePullPolicy: Never
         ports:
         - containerPort: 8080
@@ -39,13 +58,22 @@ spec:
         - name: PORT
           value: "8080"
         - name: DATABASE_URL
-          value: postgresql://securestor:securestor123@postgres-primary-0.postgres-primary.securestor.svc.cluster.local:5432/securestor?sslmode=disable
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: database-url
         - name: DATABASE_REPLICA_URL
-          value: postgresql://securestor:securestor123@postgres-standby-0.postgres-standby.securestor.svc.cluster.local:5432/securestor?sslmode=disable
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: database-replica-url
         - name: REDIS_URL
-          value: redis://:redis123@redis-master-0.redis-master.securestor.svc.cluster.local:6379/0
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: redis-url
         - name: REDIS_SENTINEL_URL
-          value: redis-sentinel-0.redis-sentinel.securestor.svc.cluster.local:26379,redis-sentinel-1.redis-sentinel.securestor.svc.cluster.local:26379,redis-sentinel-2.redis-sentinel.securestor.svc.cluster.local:26379
+          value: redis-sentinel-0.redis-sentinel.securestor-production.svc.cluster.local:26379,redis-sentinel-1.redis-sentinel.securestor-production.svc.cluster.local:26379,redis-sentinel-2.redis-sentinel.securestor-production.svc.cluster.local:26379
         - name: REDIS_SENTINEL_MASTER
           value: mymaster
         - name: JWT_SECRET
@@ -53,8 +81,15 @@ spec:
             secretKeyRef:
               name: securestor-secrets
               key: jwt-secret
+        # Audit checkpoint key (base64 32-byte Ed25519 seed; required in
+        # production): openssl rand -base64 32
+        - name: AUDIT_CHAIN_SIGNING_KEY
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: audit-chain-signing-key
         - name: ENVIRONMENT
-          value: kubernetes-ha
+          value: production
         - name: STORAGE_PATH
           value: /app/storage
         - name: MAX_FILE_SIZE
@@ -70,7 +105,7 @@ spec:
         - name: ENABLE_SECURITY_SCANNING
           value: "true"
         - name: OPA_URL
-          value: http://opa-service.securestor.svc.cluster.local:8181
+          value: http://opa-service.securestor-production.svc.cluster.local:8181
         - name: OPA_ENABLED
           value: "true"
         - name: REDIS_CACHE_TTL
@@ -82,13 +117,19 @@ spec:
         - name: ENCRYPTION_ENFORCED
           value: "true"
         - name: ENCRYPTION_MODE
-          value: mock
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: encryption-mode
         - name: KEY_CACHE_TTL_MINUTES
           value: "5"
         - name: KEY_ROTATION_DAYS
           value: "90"
         - name: AWS_KMS_KEY_ID
-          value: alias/securestor-master-key
+          valueFrom:
+            secretKeyRef:
+              name: securestor-secrets
+              key: aws-kms-key-id
         - name: AWS_REGION
           value: us-east-1
         volumeMounts:
@@ -96,6 +137,12 @@ spec:
           mountPath: /app/storage
         - name: logs
           mountPath: /app/logs
+        - name: postgres-ca
+          mountPath: /etc/ssl/postgres
+          readOnly: true
+        # Grype's vulnerability database, kept across restarts (storage.yaml)
+        - name: grype-db
+          mountPath: /app/cache/grype
         livenessProbe:
           httpGet:
             path: /api/v1/health/live
@@ -125,6 +172,15 @@ spec:
           claimName: api-storage
       - name: logs
         emptyDir: {}
+      - name: grype-db
+        persistentVolumeClaim:
+          claimName: grype-db
+      - name: postgres-ca
+        secret:
+          secretName: securestor-secrets
+          items:
+          - key: postgres-ca.crt
+            path: ca.crt
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

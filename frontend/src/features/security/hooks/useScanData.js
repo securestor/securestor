@@ -11,10 +11,17 @@ export const useScanData = () => {
     setError(null);
     try {
       const scanData = await securityScanService.getAllScans();
-      setScans(scanData);
+      setScans(scanData || []);
+      // Don't show error for empty scans - it's valid for new tenants
     } catch (err) {
-      setError(err.message || 'Failed to load scans');
       console.error('Error loading scans:', err);
+      // Only set error for actual problems, not for empty data
+      if (err.message && !err.message.includes('404')) {
+        setError(err.message);
+      } else {
+        // For new tenants, just set empty array without error
+        setScans([]);
+      }
     } finally {
       setLoading(false);
     }

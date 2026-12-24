@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/securestor/securestor/internal/config"
-	"github.com/securestor/securestor/internal/logger"
 	"github.com/securestor/securestor/internal/replicate"
 )
 
@@ -20,6 +19,7 @@ type HealthStatus struct {
 	Cache            ComponentHealth           `json:"cache"`
 	Storage          ComponentHealth           `json:"storage"`
 	Replication      ComponentHealth           `json:"replication"`
+	TimeSync         ComponentHealth           `json:"time_sync"` // NTP time synchronization
 	ReplicationNodes map[string]NodeHealthInfo `json:"replication_nodes,omitempty"`
 	ReadinessChecks  map[string]bool           `json:"readiness_checks,omitempty"`
 	ResponseTime     string                    `json:"response_time"`
@@ -41,37 +41,31 @@ type NodeHealthInfo struct {
 
 // HealthChecker performs comprehensive health checks
 type HealthChecker struct {
-	db     *sql.DB
-	logger *logger.Logger
-	mutex  sync.RWMutex
-	cache  *HealthStatus
+	db          *sql.DB
+	redisClient interface{} // Generic interface to avoid hard dependency on Redis
+	replication ReplicationStatus
+	mutex       sync.RWMutex
+	cache       *HealthStatus
 }
 
-var (
-	healthChecker *HealthChecker
-	once          sync.Once
-	log           *logger.Logger
-)
-
-// InitHealthChecker initializes the health checker
-func InitHealthChecker(database *sql.DB, l *logger.Logger) *HealthChecker {
-	once.Do(func() {
-		log = l
-		healthChecker = &HealthChecker{
-			db:     database,
-			logger: l,
-		}
-
-		// Start periodic health check
-		go healthChecker.startPeriodicCheck()
-	})
-
-	return healthChecker
+// ReplicationStatus reports the health of the storage replication nodes.
+type ReplicationStatus interface {
+	GetHealthStatus() map[string]replicate.NodeHealth
 }
 
-// GetInstance returns the singleton health checker
-func GetInstance() *HealthChecker {
-	return healthChecker
+// NewHealthChecker returns a checker of the database, cache, clock and, when
+// replication is not nil, the replication nodes. Without replication
+// configured, readiness does not depend on it. Call Run to refresh the
+// cached status in the background.
+func NewHealthChecker(database *sql.DB, replication ReplicationStatus) *HealthChecker {
+	return &HealthChecker{db: database, replication: replication}
+}
+
+// SetRedisClient sets the Redis client for health checks (optional)
+func (hc *HealthChecker) SetRedisClient(client interface{}) {
+	hc.mutex.Lock()
+	defer hc.mutex.Unlock()
+	hc.redisClient = client
 }
 
 // GetHealthStatus returns current health status
@@ -113,6 +107,13 @@ func (hc *HealthChecker) checkHealth(ctx context.Context) *HealthStatus {
 	go func() {
 		defer wg.Done()
 		status.Replication, status.ReplicationNodes = hc.checkReplication(ctx)
+	}()
+
+	// Check time synchronization
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		status.TimeSync = hc.checkTimeSync(ctx)
 	}()
 
 	wg.Wait()
@@ -172,10 +173,98 @@ func (hc *HealthChecker) checkCache(ctx context.Context) ComponentHealth {
 		LastCheck: time.Now(),
 	}
 
-	// TODO: Implement Redis health check when available
-	// For now, assume healthy
+	// Get Redis client safely
+	hc.mutex.RLock()
+	redisClient := hc.redisClient
+	hc.mutex.RUnlock()
+
+	// If no Redis client configured, return not configured status
+	if redisClient == nil {
+		health.Status = "healthy"
+		health.Message = "Cache not configured (optional)"
+		return health
+	}
+
+	// Enterprise-grade Redis health check
+	start := time.Now()
+
+	// Type assert to access Redis methods
+	type RedisPinger interface {
+		Ping(context.Context) error
+	}
+
+	type RedisInfo interface {
+		GetInfo(context.Context) (map[string]string, error)
+	}
+
+	type RedisStats interface {
+		GetStats() map[string]interface{}
+	}
+
+	// Check 1: Ping connectivity
+	if pinger, ok := redisClient.(RedisPinger); ok {
+		if err := pinger.Ping(ctx); err != nil {
+			health.Status = "unhealthy"
+			health.Message = fmt.Sprintf("Redis unreachable: %v", err)
+			return health
+		}
+	} else {
+		// Fallback: try to call Ping() via reflection or generic client
+		// For go-redis/v9 compatibility
+		type RedisClientV9 interface {
+			Ping(context.Context) interface{ Err() error }
+		}
+		if clientV9, ok := redisClient.(RedisClientV9); ok {
+			if err := clientV9.Ping(ctx).Err(); err != nil {
+				health.Status = "unhealthy"
+				health.Message = fmt.Sprintf("Redis unreachable: %v", err)
+				return health
+			}
+		} else {
+			// Unknown client type - assume degraded
+			health.Status = "degraded"
+			health.Message = "Redis client type not recognized for health check"
+			return health
+		}
+	}
+
+	// Measure response time
+	responseTime := time.Since(start)
+
+	// Check 2: Response time threshold (enterprise SLA)
+	const maxResponseTime = 100 * time.Millisecond
+	if responseTime > maxResponseTime {
+		health.Status = "degraded"
+		health.Message = fmt.Sprintf("Redis slow response: %v (threshold: %v)", responseTime.Round(time.Millisecond), maxResponseTime)
+		return health
+	}
+
+	// Check 3: Try to get additional info if available
+	var additionalInfo string
+	if infoGetter, ok := redisClient.(RedisInfo); ok {
+		info, err := infoGetter.GetInfo(ctx)
+		if err == nil {
+			// Check memory usage if available
+			if usedMemory, exists := info["used_memory_human"]; exists {
+				additionalInfo = fmt.Sprintf(" Memory: %s", usedMemory)
+			}
+		}
+	}
+
+	// Check 4: Pool statistics if available
+	if statsGetter, ok := redisClient.(RedisStats); ok {
+		stats := statsGetter.GetStats()
+		if poolSize, exists := stats["pool_size"]; exists {
+			if activeConns, exists2 := stats["active_connections"]; exists2 {
+				additionalInfo += fmt.Sprintf(" Pool: %v/%v", activeConns, poolSize)
+			}
+		}
+	}
+
+	// All checks passed
 	health.Status = "healthy"
-	health.Message = "Cache configured"
+	health.Message = fmt.Sprintf("Redis healthy (response: %v)%s",
+		responseTime.Round(time.Millisecond), additionalInfo)
 
 	return health
 }
@@ -188,15 +277,14 @@ func (hc *HealthChecker) checkReplication(ctx context.Context) (ComponentHealth,
 
 	nodeHealth := make(map[string]NodeHealthInfo)
 
-	rs := replicate.GetInstance()
-	if rs == nil {
-		health.Status = "unhealthy"
-		health.Message = "Replication service not initialized"
+	if hc.replication == nil {
+		health.Status = "healthy"
+		health.Message = "Replication nodes not configured (REPLICATION_BUCKETS)"
 		return health, nodeHealth
 	}
 
 	// Get node health status
-	nodeStatus := rs.GetHealthStatus()
+	nodeStatus := hc.replication.GetHealthStatus()
 
 	healthyCount := 0
 	for nodeID, status := range nodeStatus {
@@ -233,32 +321,77 @@ func (hc *HealthChecker) checkReplication(ctx context.Context) (ComponentHealth,
 	return health, nodeHealth
 }
 
+// checkTimeSync verifies system time is synchronized correctly
+func (hc *HealthChecker) checkTimeSync(ctx context.Context) ComponentHealth {
+	health := ComponentHealth{
+		LastCheck: time.Now(),
+		Status:    "healthy",
+	}
+
+	// Check TZ environment variable
+	tz := time.Now().Location().String()
+	if tz != "UTC" && tz != "" {
+		health.Status = "degraded"
+		health.Message = fmt.Sprintf("Timezone is %s (expected UTC)", tz)
+		return health
+	}
+
+	// Verify database time matches system time (within reasonable drift)
+	var dbTime time.Time
+	err := hc.db.QueryRowContext(ctx, "SELECT NOW()").Scan(&dbTime)
+	if err != nil {
+		health.Status = "degraded"
+		health.Message = fmt.Sprintf("Cannot query database time: %v", err)
+		return health
+	}
+
+	systemTime := time.Now()
+	timeDrift := systemTime.Sub(dbTime).Abs()
+
+	// Allow 5 second drift (generous for container environments)
+	const maxDrift = 5 * time.Second
+	if timeDrift > maxDrift {
+		health.Status = "unhealthy"
+		health.Message = fmt.Sprintf("Time drift detected: %v (max allowed: %v)", timeDrift, maxDrift)
+		return health
+	}
+
+	health.Message = fmt.Sprintf("Time synchronized (drift: %v)", timeDrift.Round(time.Millisecond))
+	return health
+}
+
 // determineOverallStatus determines overall system health
 func (hc *HealthChecker) determineOverallStatus(status *HealthStatus) string {
 	// If any critical component is unhealthy, system is unhealthy
 	if status.Database.Status == "unhealthy" ||
-		status.Replication.Status == "unhealthy" {
+		status.Replication.Status == "unhealthy" ||
+		status.TimeSync.Status == "unhealthy" {
 		return "unhealthy"
 	}
 
 	// If any component is degraded, system is degraded
 	if status.Database.Status == "degraded" ||
 		status.Cache.Status == "degraded" ||
-		status.Replication.Status == "degraded" {
+		status.Replication.Status == "degraded" ||
+		status.TimeSync.Status == "degraded" {
 		return "degraded"
 	}
 
 	return "healthy"
 }
 
-// startPeriodicCheck runs health checks periodically
-func (hc *HealthChecker) startPeriodicCheck() {
+// Run refreshes the cached status every 15 seconds until ctx ends.
+func (hc *HealthChecker) Run(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
-
-	for range ticker.C {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = hc.checkHealth(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = hc.checkHealth(checkCtx)
 		cancel()
 	}
 }
@@ -288,16 +421,16 @@ func (hc *HealthChecker) VerifyReadiness() map[string]bool {
 	cancel()
 	checks["database_ready"] = err == nil
 
-	// Check replication
-	rs := replicate.GetInstance()
-	nodeStatus := rs.GetHealthStatus()
-	healthyNodes := 0
-	for _, status := range nodeStatus {
-		if status.IsHealthy {
-			healthyNodes++
+	// Check replication, when replication nodes are configured
+	if hc.replication != nil {
+		healthyNodes := 0
+		for _, status := range hc.replication.GetHealthStatus() {
+			if status.IsHealthy {
+				healthyNodes++
+			}
 		}
+		checks["replication_ready"] = healthyNodes >= 2
 	}
-	checks["replication_ready"] = healthyNodes >= 2
 
 	// Check config
 	config.LoadEnvOnce()

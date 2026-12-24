@@ -9,19 +9,19 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/securestor/securestor/internal/toolenv"
 )
 
-// NPMPackageScanner implements scanning for npm packages using OWASP dep-scan and Blint
+// NPMPackageScanner implements dependency and npm-specific security checks.
 type NPMPackageScanner struct {
 	depScanPath string
-	blintPath   string
 	pythonPath  string
 }
 
 func NewNPMPackageScanner() *NPMPackageScanner {
 	return &NPMPackageScanner{
 		depScanPath: "depscan",
-		blintPath:   "blint",
 		pythonPath:  "python3",
 	}
 }
@@ -41,18 +41,7 @@ func (s *NPMPackageScanner) IsAvailable() bool {
 	}
 
 	// Check if dep-scan is available via Python module
-	cmd := exec.Command(s.pythonPath, "-c", "import depscan")
-	if err := cmd.Run(); err == nil {
-		return true
-	}
-
-	// Check if blint is available
-	if _, err := exec.LookPath(s.blintPath); err == nil {
-		return true
-	}
-
-	// Check if blint is available via Python module
-	cmd = exec.Command(s.pythonPath, "-c", "import blint")
+	cmd := toolenv.Command(context.Background(), s.pythonPath, "-c", "import depscan")
 	if err := cmd.Run(); err == nil {
 		return true
 	}
@@ -112,20 +101,19 @@ func (s *NPMPackageScanner) Scan(ctx context.Context, artifactPath string, artif
 	var scanErrors []string
 
 	// 1. OWASP dep-scan for dependency vulnerabilities
-	if depScanVulns, err := s.runDepScan(ctx, artifactPath, packageData); err != nil {
-		scanErrors = append(scanErrors, fmt.Sprintf("dep-scan failed: %v", err))
-	} else {
-		allVulnerabilities = append(allVulnerabilities, depScanVulns...)
+	tools := []string{"npm-security-checks"}
+	depScanProblem := ""
+	if _, err := exec.LookPath(depScanProgram); err == nil && !depScanOff() {
+		tools = append(tools, "owasp-dep-scan")
+		if found, _, err := runDepScan(ctx, artifactPath, artifactType, nil); err != nil {
+			depScanProblem = err.Error()
+			scanErrors = append(scanErrors, depScanProblem)
+		} else {
+			allVulnerabilities = append(allVulnerabilities, found...)
+		}
 	}
 
-	// 2. Blint for code quality and security issues
-	if blintVulns, err := s.runBlint(ctx, artifactPath, packageData); err != nil {
-		scanErrors = append(scanErrors, fmt.Sprintf("blint scan failed: %v", err))
-	} else {
-		allVulnerabilities = append(allVulnerabilities, blintVulns...)
-	}
-
-	// 3. NPM-specific security checks
+	// 2. NPM-specific security checks
 	if npmVulns, err := s.runNPMSecurityChecks(packageData); err != nil {
 		scanErrors = append(scanErrors, fmt.Sprintf("npm security checks failed: %v", err))
 	} else {
@@ -157,12 +145,16 @@ func (s *NPMPackageScanner) Scan(ctx context.Context, artifactPath string, artif
 			"dependency_count":     len(packageData.Dependencies),
 			"dev_dependency_count": len(packageData.DevDependencies),
 			"has_package_lock":     packageData.HasPackageLock,
-			"scan_tools_used":      []string{"owasp-dep-scan", "blint", "npm-security-checks"},
-			"scan_approaches":      []string{"dependency_analysis", "code_quality_scan", "npm_specific_checks"},
+			"scan_tools_used":      tools,
+			"scan_approaches":      []string{"dependency_analysis", "npm_specific_checks"},
 			"scan_errors":          scanErrors,
 			"main_file":            packageData.MainFile,
 			"script_count":         len(packageData.Scripts),
 		},
+	}
+	if depScanProblem != "" {
+		// Keeps the other checks' findings, and says that some may be missing
+		result.Metadata[ScanErrorMetadataKey] = depScanProblem
 	}
 
 	return result, nil
@@ -235,80 +227,8 @@ func (s *NPMPackageScanner) extractNPMPackage(tarballPath string) (*NPMPackageDa
 
 // extractTarball extracts a gzipped tarball to a directory
 func (s *NPMPackageScanner) extractTarball(tarballPath, destDir string) error {
-	cmd := exec.Command("tar", "-xzf", tarballPath, "-C", destDir)
+	cmd := toolenv.Command(context.Background(), "tar", "-xzf", tarballPath, "-C", destDir)
 	return cmd.Run()
-}
-
-// runDepScan runs OWASP dep-scan on the npm package
-func (s *NPMPackageScanner) runDepScan(ctx context.Context, artifactPath string, packageData *NPMPackageData) ([]Vulnerability, error) {
-	// Create temporary directory for extraction
-	tempDir, err := os.MkdirTemp("", "depscan-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Extract the package for scanning
-	if err := s.extractTarball(artifactPath, tempDir); err != nil {
-		return nil, err
-	}
-
-	packageDir := filepath.Join(tempDir, "package")
-	outputFile := filepath.Join(tempDir, "depscan-results.json")
-
-	// Try different ways to run dep-scan
-	var cmd *exec.Cmd
-
-	// First try as standalone executable
-	if _, err := exec.LookPath(s.depScanPath); err == nil {
-		cmd = exec.CommandContext(ctx, s.depScanPath, "--src", packageDir, "--reports-dir", tempDir, "--type", "npm")
-	} else {
-		// Try as Python module
-		cmd = exec.CommandContext(ctx, s.pythonPath, "-m", "depscan", "--src", packageDir, "--reports-dir", tempDir, "--type", "npm")
-	}
-
-	if err := cmd.Run(); err != nil {
-		return []Vulnerability{}, nil // Don't fail if dep-scan doesn't work
-	}
-
-	// Parse dep-scan results
-	return s.parseDepScanResults(outputFile)
-}
-
-// runBlint runs Blint static analysis on the npm package
-func (s *NPMPackageScanner) runBlint(ctx context.Context, artifactPath string, packageData *NPMPackageData) ([]Vulnerability, error) {
-	// Create temporary directory for extraction
-	tempDir, err := os.MkdirTemp("", "blint-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Extract the package for scanning
-	if err := s.extractTarball(artifactPath, tempDir); err != nil {
-		return nil, err
-	}
-
-	packageDir := filepath.Join(tempDir, "package")
-	outputFile := filepath.Join(tempDir, "blint-results.json")
-
-	// Try different ways to run blint
-	var cmd *exec.Cmd
-
-	// First try as standalone executable
-	if _, err := exec.LookPath(s.blintPath); err == nil {
-		cmd = exec.CommandContext(ctx, s.blintPath, "check", "--src", packageDir, "--output-file", outputFile)
-	} else {
-		// Try as Python module
-		cmd = exec.CommandContext(ctx, s.pythonPath, "-m", "blint", "check", "--src", packageDir, "--output-file", outputFile)
-	}
-
-	if err := cmd.Run(); err != nil {
-		return []Vulnerability{}, nil // Don't fail if blint doesn't work
-	}
-
-	// Parse blint results
-	return s.parseBlintResults(outputFile)
 }
 
 // runNPMSecurityChecks runs npm-specific security checks
@@ -433,91 +353,6 @@ func (s *NPMPackageScanner) checkSecurityFields(packageJSON *PackageJSON) []stri
 	}
 
 	return issues
-}
-
-// parseDepScanResults parses OWASP dep-scan JSON output
-func (s *NPMPackageScanner) parseDepScanResults(resultsFile string) ([]Vulnerability, error) {
-	data, err := os.ReadFile(resultsFile)
-	if err != nil {
-		return []Vulnerability{}, nil
-	}
-
-	var depScanResult struct {
-		Vulnerabilities []struct {
-			ID          string   `json:"id"`
-			Package     string   `json:"package"`
-			Version     string   `json:"version"`
-			Severity    string   `json:"severity"`
-			Title       string   `json:"title"`
-			Description string   `json:"description"`
-			CVSS        float64  `json:"cvss"`
-			References  []string `json:"references"`
-		} `json:"vulnerabilities"`
-	}
-
-	if err := json.Unmarshal(data, &depScanResult); err != nil {
-		return []Vulnerability{}, nil
-	}
-
-	var vulnerabilities []Vulnerability
-	for _, vuln := range depScanResult.Vulnerabilities {
-		vulnerability := Vulnerability{
-			ID:          vuln.ID,
-			Severity:    strings.ToUpper(vuln.Severity),
-			Title:       vuln.Title,
-			Description: vuln.Description,
-			Package:     vuln.Package,
-			Version:     vuln.Version,
-			CVSS:        vuln.CVSS,
-			References:  vuln.References,
-		}
-		vulnerabilities = append(vulnerabilities, vulnerability)
-	}
-
-	return vulnerabilities, nil
-}
-
-// parseBlintResults parses Blint JSON output
-func (s *NPMPackageScanner) parseBlintResults(resultsFile string) ([]Vulnerability, error) {
-	data, err := os.ReadFile(resultsFile)
-	if err != nil {
-		return []Vulnerability{}, nil
-	}
-
-	var blintResult struct {
-		Issues []struct {
-			RuleID      string `json:"rule_id"`
-			Severity    string `json:"severity"`
-			Title       string `json:"title"`
-			Description string `json:"description"`
-			File        string `json:"file"`
-			Line        int    `json:"line"`
-		} `json:"issues"`
-	}
-
-	if err := json.Unmarshal(data, &blintResult); err != nil {
-		return []Vulnerability{}, nil
-	}
-
-	var vulnerabilities []Vulnerability
-	for _, issue := range blintResult.Issues {
-		severity := strings.ToUpper(issue.Severity)
-		if severity == "" {
-			severity = "LOW"
-		}
-
-		vulnerability := Vulnerability{
-			ID:          issue.RuleID,
-			Severity:    severity,
-			Title:       issue.Title,
-			Description: fmt.Sprintf("%s (File: %s, Line: %d)", issue.Description, issue.File, issue.Line),
-			Package:     "code-quality",
-			Version:     "static-analysis",
-		}
-		vulnerabilities = append(vulnerabilities, vulnerability)
-	}
-
-	return vulnerabilities, nil
 }
 
 func (s *NPMPackageScanner) deduplicateVulnerabilities(vulns []Vulnerability) []Vulnerability {

@@ -2,293 +2,315 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
-	"log"
+	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/securestor/securestor/internal/service"
 )
 
-// ComplianceScheduler manages automated compliance enforcement
-type ComplianceScheduler struct {
-	complianceSvc *service.CompliancePolicyService
-	logger        *log.Logger
-	ticker        *time.Ticker
-	stopChan      chan bool
-	wg            sync.WaitGroup
-	running       bool
-	mu            sync.Mutex
+// The compliance jobs.
+const (
+	JobRetention     = "retention"
+	JobErasure       = "erasure"
+	JobNotifications = "notifications"
+)
 
-	// Configuration
-	retentionInterval    time.Duration
-	erasureInterval      time.Duration
-	integrityInterval    time.Duration
-	auditCleanupInterval time.Duration
+var (
+	// ErrSchedulerNotRunning means this server does not run the jobs: another
+	// replica does, or the scheduler is stopped.
+	ErrSchedulerNotRunning = errors.New("the compliance jobs do not run on this server right now")
+	// ErrUnknownJob means there is no such job.
+	ErrUnknownJob = errors.New("unknown job")
+	// ErrJobRunning means the job is already running.
+	ErrJobRunning = errors.New("this job is already running")
+)
+
+// ComplianceScheduler runs the compliance jobs: retention rules, scheduled
+// erasures and retention notifications.
+type ComplianceScheduler struct {
+	retentionSvc *service.RetentionService
+	notifySvc    *service.NotificationService
+	retention    *service.RetentionEngine
+	erasure      *service.ErasureService
+
+	jobs []*complianceJob
+	now  func() time.Time
+
+	mu       sync.Mutex // guards running and stopChan
+	running  bool
+	stopChan chan struct{}
+	wg       sync.WaitGroup
+}
+
+// complianceJob is one periodic job and what happened when it last ran.
+type complianceJob struct {
+	name     string
+	interval time.Duration
+	atStart  bool // also run when the scheduler starts
+	timeout  time.Duration
+	run      func(ctx context.Context) error
+
+	mu       sync.Mutex
+	active   bool
+	lastRun  time.Time
+	lastTook time.Duration
+	failed   bool
+	nextRun  time.Time
+}
+
+// ComplianceJobStatus is a job's state. It covers every organization's work, so it
+// says only whether a run succeeded, not what it touched.
+type ComplianceJobStatus struct {
+	Job             string     `json:"job"`
+	IntervalSeconds int64      `json:"interval_seconds"`
+	Active          bool       `json:"active"`
+	LastRun         *time.Time `json:"last_run,omitempty"` // since this server took over the jobs
+	LastDurationMs  int64      `json:"last_duration_ms,omitempty"`
+	LastFailed      bool       `json:"last_failed,omitempty"`
+	NextRun         *time.Time `json:"next_run,omitempty"`
+}
+
+// SchedulerStatus is the scheduler's state on this server.
+type SchedulerStatus struct {
+	Running bool                  `json:"running"`
+	Jobs    []ComplianceJobStatus `json:"jobs"`
 }
 
 // SchedulerConfig holds configuration for the compliance scheduler
 type SchedulerConfig struct {
-	RetentionInterval    time.Duration `json:"retention_interval"`     // How often to check retention policies
-	ErasureInterval      time.Duration `json:"erasure_interval"`       // How often to process erasure requests
-	IntegrityInterval    time.Duration `json:"integrity_interval"`     // How often to verify data integrity
-	AuditCleanupInterval time.Duration `json:"audit_cleanup_interval"` // How often to cleanup old audit logs
+	RetentionInterval    time.Duration `json:"retention_interval"`    // How often to look for retention rules that are due
+	ErasureInterval      time.Duration `json:"erasure_interval"`      // How often to run erasure requests that are due
+	NotificationInterval time.Duration `json:"notification_interval"` // How often to send retention notifications
 }
 
 // DefaultSchedulerConfig returns default scheduler configuration
 func DefaultSchedulerConfig() SchedulerConfig {
 	return SchedulerConfig{
-		RetentionInterval:    24 * time.Hour,      // Daily retention enforcement
-		ErasureInterval:      6 * time.Hour,       // Every 6 hours for erasure requests
-		IntegrityInterval:    7 * 24 * time.Hour,  // Weekly integrity checks
-		AuditCleanupInterval: 30 * 24 * time.Hour, // Monthly audit cleanup
+		RetentionInterval:    24 * time.Hour,
+		ErasureInterval:      6 * time.Hour,
+		NotificationInterval: 4 * time.Hour,
 	}
 }
 
 // NewComplianceScheduler creates a new compliance scheduler
-func NewComplianceScheduler(complianceSvc *service.CompliancePolicyService, config SchedulerConfig, logger *log.Logger) *ComplianceScheduler {
-	return &ComplianceScheduler{
-		complianceSvc:        complianceSvc,
-		logger:               logger,
-		stopChan:             make(chan bool, 1),
-		retentionInterval:    config.RetentionInterval,
-		erasureInterval:      config.ErasureInterval,
-		integrityInterval:    config.IntegrityInterval,
-		auditCleanupInterval: config.AuditCleanupInterval,
+func NewComplianceScheduler(retentionSvc *service.RetentionService, notifySvc *service.NotificationService, config SchedulerConfig) *ComplianceScheduler {
+	cs := &ComplianceScheduler{retentionSvc: retentionSvc, notifySvc: notifySvc, now: time.Now}
+	cs.jobs = []*complianceJob{
+		{name: JobRetention, interval: config.RetentionInterval, atStart: true, timeout: 30 * time.Minute, run: cs.enforceRetentionPolicies},
+		{name: JobErasure, interval: config.ErasureInterval, timeout: 30 * time.Minute, run: cs.processErasureRequests},
+		{name: JobNotifications, interval: config.NotificationInterval, atStart: true, timeout: 15 * time.Minute, run: cs.sendRetentionNotifications},
 	}
+	return cs
+}
+
+// SetJobs gives the scheduler the retention engine (enabled rules run once
+// a day) and the erasure service (scheduled requests run when due).
+func (cs *ComplianceScheduler) SetJobs(retention *service.RetentionEngine, erasure *service.ErasureService) {
+	cs.retention, cs.erasure = retention, erasure
 }
 
 // Start begins the compliance scheduler
 func (cs *ComplianceScheduler) Start() error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-
 	if cs.running {
-		return fmt.Errorf("scheduler is already running")
+		return errors.New("scheduler is already running")
 	}
-
 	cs.running = true
-	cs.logger.Printf("🤖 Starting Compliance Scheduler")
-	cs.logger.Printf("   - Retention enforcement: every %v", cs.retentionInterval)
-	cs.logger.Printf("   - Erasure processing: every %v", cs.erasureInterval)
-	cs.logger.Printf("   - Integrity checks: every %v", cs.integrityInterval)
-	cs.logger.Printf("   - Audit cleanup: every %v", cs.auditCleanupInterval)
-
-	// Start individual job schedulers
-	cs.wg.Add(4)
-
-	go cs.retentionEnforcementJob()
-	go cs.erasureProcessingJob()
-	go cs.integrityCheckJob()
-	go cs.auditCleanupJob()
-
-	cs.logger.Printf("✅ Compliance Scheduler started successfully")
+	cs.stopChan = make(chan struct{}) // fresh each start, so the scheduler can run again after Stop
+	for _, j := range cs.jobs {
+		slog.Info("compliance job scheduled", "component", "compliance_scheduler", "job", j.name, "interval", j.interval)
+		cs.wg.Add(1)
+		go cs.loop(j, cs.stopChan)
+	}
 	return nil
 }
 
-// Stop gracefully stops the compliance scheduler
+// Stop stops the scheduler, after the jobs that are running have finished.
 func (cs *ComplianceScheduler) Stop() error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-
 	if !cs.running {
-		return fmt.Errorf("scheduler is not running")
+		return errors.New("scheduler is not running")
 	}
-
-	cs.logger.Printf("🛑 Stopping Compliance Scheduler...")
-
-	// Signal all jobs to stop
 	close(cs.stopChan)
-
-	// Wait for all jobs to finish
 	cs.wg.Wait()
-
 	cs.running = false
-	cs.logger.Printf("✅ Compliance Scheduler stopped successfully")
+	slog.Info("compliance scheduler stopped", "component", "compliance_scheduler")
 	return nil
 }
 
-// IsRunning returns whether the scheduler is currently running
-func (cs *ComplianceScheduler) IsRunning() bool {
-	cs.mu.Lock()
+// Run runs the jobs until ctx ends. Under leader election (internal/leader)
+// only the leading replica runs them; it stops when leadership is lost.
+func (cs *ComplianceScheduler) Run(ctx context.Context) {
+	if err := cs.Start(); err != nil {
+		slog.WarnContext(ctx, "compliance scheduler start failed", "component", "compliance_scheduler", "error", err)
+		return
+	}
+	<-ctx.Done()
+	if err := cs.Stop(); err != nil {
+		slog.WarnContext(ctx, "compliance scheduler stop failed", "component", "compliance_scheduler", "error", err)
+	}
+}
+
+func (cs *ComplianceScheduler) loop(j *complianceJob, stop <-chan struct{}) {
+	defer cs.wg.Done()
+	ticker := time.NewTicker(j.interval)
+	defer ticker.Stop()
+	j.setNext(cs.now().Add(j.interval))
+	if j.atStart && j.begin() {
+		cs.execute(j)
+	}
+	for {
+		select {
+		case <-ticker.C:
+			j.setNext(cs.now().Add(j.interval))
+			if j.begin() {
+				cs.execute(j)
+			}
+		case <-stop:
+			return
+		}
+	}
+}
+
+// begin claims the job; false means it is already running.
+func (j *complianceJob) begin() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.active {
+		return false
+	}
+	j.active = true
+	return true
+}
+
+func (j *complianceJob) setNext(t time.Time) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.nextRun = t
+}
+
+// execute runs a job claimed with begin and records the outcome.
+func (cs *ComplianceScheduler) execute(j *complianceJob) {
+	started := cs.now()
+	err := errors.New("the job stopped unexpectedly")
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("compliance job panicked", "component", "compliance_scheduler", "job", j.name, "panic", r)
+		}
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		j.active, j.lastRun, j.lastTook, j.failed = false, started, cs.now().Sub(started), err != nil
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), j.timeout)
+	defer cancel()
+	err = j.run(ctx)
+}
+
+// enforceRetentionPolicies runs the enabled retention rules that have not
+// run in the last day.
+func (cs *ComplianceScheduler) enforceRetentionPolicies(ctx context.Context) error {
+	if cs.retention == nil {
+		return nil
+	}
+	runs, errs := cs.retention.RunDue(ctx, 23*time.Hour)
+	for _, err := range errs {
+		slog.ErrorContext(ctx, "retention run failed", "component", "compliance_scheduler", "error", err)
+	}
+	if runs > 0 || len(errs) > 0 {
+		slog.InfoContext(ctx, "retention rules run", "component", "compliance_scheduler", "runs", runs, "failed", len(errs))
+	}
+	return errors.Join(errs...)
+}
+
+// processErasureRequests runs scheduled erasure requests whose time has come.
+func (cs *ComplianceScheduler) processErasureRequests(ctx context.Context) error {
+	if cs.erasure == nil {
+		return nil
+	}
+	runs, errs := cs.erasure.RunDue(ctx)
+	for _, err := range errs {
+		slog.ErrorContext(ctx, "scheduled erasure failed", "component", "compliance_scheduler", "error", err)
+	}
+	if runs > 0 {
+		slog.InfoContext(ctx, "scheduled erasures run", "component", "compliance_scheduler", "runs", runs)
+	}
+	return errors.Join(errs...)
+}
+
+// sendRetentionNotifications sends the retention notifications that are
+// pending, including those that failed before.
+func (cs *ComplianceScheduler) sendRetentionNotifications(ctx context.Context) error {
+	if cs.retentionSvc == nil || cs.notifySvc == nil {
+		return nil
+	}
+	err := cs.notifySvc.ProcessPendingNotifications(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "pending retention notifications processing failed", "component", "compliance_scheduler", "error", err)
+	}
+	return err
+}
+
+// Status returns what the scheduler is doing on this server.
+func (cs *ComplianceScheduler) Status() SchedulerStatus {
+	// Not cs.mu: Stop holds it while running jobs finish.
+	st := SchedulerStatus{Running: cs.isRunning(), Jobs: []ComplianceJobStatus{}}
+	for _, j := range cs.jobs {
+		j.mu.Lock()
+		s := ComplianceJobStatus{Job: j.name, IntervalSeconds: int64(j.interval / time.Second), Active: j.active}
+		if !j.lastRun.IsZero() {
+			at := j.lastRun.UTC()
+			s.LastRun, s.LastDurationMs, s.LastFailed = &at, j.lastTook.Milliseconds(), j.failed
+		}
+		if st.Running && !j.nextRun.IsZero() {
+			next := j.nextRun.UTC()
+			s.NextRun = &next
+		}
+		j.mu.Unlock()
+		st.Jobs = append(st.Jobs, s)
+	}
+	return st
+}
+
+// isRunning reports false while the scheduler is stopping.
+func (cs *ComplianceScheduler) isRunning() bool {
+	if !cs.mu.TryLock() {
+		return false
+	}
 	defer cs.mu.Unlock()
 	return cs.running
 }
 
-// retentionEnforcementJob runs periodic retention policy enforcement
-func (cs *ComplianceScheduler) retentionEnforcementJob() {
-	defer cs.wg.Done()
-
-	ticker := time.NewTicker(cs.retentionInterval)
-	defer ticker.Stop()
-
-	cs.logger.Printf("📅 Retention enforcement job started (interval: %v)", cs.retentionInterval)
-
-	// Run immediately on startup
-	cs.enforceRetentionPolicies()
-
-	for {
-		select {
-		case <-ticker.C:
-			cs.enforceRetentionPolicies()
-		case <-cs.stopChan:
-			cs.logger.Printf("📅 Retention enforcement job stopped")
-			return
+// Trigger starts a job now, besides its schedule. Like a scheduled run it
+// only does what is due; it returns before the job ends (see Status).
+func (cs *ComplianceScheduler) Trigger(name string) error {
+	var job *complianceJob
+	for _, j := range cs.jobs {
+		if j.name == name {
+			job = j
 		}
 	}
-}
-
-// erasureProcessingJob runs periodic data erasure request processing
-func (cs *ComplianceScheduler) erasureProcessingJob() {
-	defer cs.wg.Done()
-
-	ticker := time.NewTicker(cs.erasureInterval)
-	defer ticker.Stop()
-
-	cs.logger.Printf("🗑️ Erasure processing job started (interval: %v)", cs.erasureInterval)
-
-	for {
-		select {
-		case <-ticker.C:
-			cs.processErasureRequests()
-		case <-cs.stopChan:
-			cs.logger.Printf("🗑️ Erasure processing job stopped")
-			return
-		}
+	if job == nil {
+		return ErrUnknownJob
 	}
-}
-
-// integrityCheckJob runs periodic data integrity verification
-func (cs *ComplianceScheduler) integrityCheckJob() {
-	defer cs.wg.Done()
-
-	ticker := time.NewTicker(cs.integrityInterval)
-	defer ticker.Stop()
-
-	cs.logger.Printf("🔍 Integrity check job started (interval: %v)", cs.integrityInterval)
-
-	for {
-		select {
-		case <-ticker.C:
-			cs.performIntegrityChecks()
-		case <-cs.stopChan:
-			cs.logger.Printf("🔍 Integrity check job stopped")
-			return
-		}
+	if !cs.mu.TryLock() { // starting or stopping
+		return ErrSchedulerNotRunning
 	}
-}
-
-// auditCleanupJob runs periodic audit log cleanup
-func (cs *ComplianceScheduler) auditCleanupJob() {
-	defer cs.wg.Done()
-
-	ticker := time.NewTicker(cs.auditCleanupInterval)
-	defer ticker.Stop()
-
-	cs.logger.Printf("🧹 Audit cleanup job started (interval: %v)", cs.auditCleanupInterval)
-
-	for {
-		select {
-		case <-ticker.C:
-			cs.cleanupOldAuditLogs()
-		case <-cs.stopChan:
-			cs.logger.Printf("🧹 Audit cleanup job stopped")
-			return
-		}
-	}
-}
-
-// enforceRetentionPolicies executes retention policy enforcement
-func (cs *ComplianceScheduler) enforceRetentionPolicies() {
-	startTime := time.Now()
-	cs.logger.Printf("📅 Starting retention policy enforcement...")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-
-	if err := cs.complianceSvc.EnforceDataRetention(ctx); err != nil {
-		cs.logger.Printf("❌ Retention enforcement failed: %v", err)
-		return
-	}
-
-	duration := time.Since(startTime)
-	cs.logger.Printf("✅ Retention enforcement completed in %v", duration)
-}
-
-// processErasureRequests processes pending data erasure requests
-func (cs *ComplianceScheduler) processErasureRequests() {
-	startTime := time.Now()
-	cs.logger.Printf("🗑️ Processing data erasure requests...")
-
-	// This would call a method to process pending erasure requests
-	// For now, we'll log that the job ran
-	cs.logger.Printf("🗑️ Checked for pending erasure requests")
-
-	duration := time.Since(startTime)
-	cs.logger.Printf("✅ Erasure request processing completed in %v", duration)
-}
-
-// performIntegrityChecks runs data integrity verification
-func (cs *ComplianceScheduler) performIntegrityChecks() {
-	startTime := time.Now()
-	cs.logger.Printf("🔍 Starting data integrity checks...")
-
-	// This would call integrity check methods
-	// For now, we'll simulate the check
-	cs.logger.Printf("🔍 Performed integrity verification on storage backend")
-
-	duration := time.Since(startTime)
-	cs.logger.Printf("✅ Integrity checks completed in %v", duration)
-}
-
-// cleanupOldAuditLogs removes old audit log entries
-func (cs *ComplianceScheduler) cleanupOldAuditLogs() {
-	startTime := time.Now()
-	cs.logger.Printf("🧹 Starting audit log cleanup...")
-
-	// This would call audit log cleanup methods
-	// For now, we'll log that cleanup ran
-	cs.logger.Printf("🧹 Cleaned up old audit log entries")
-
-	duration := time.Since(startTime)
-	cs.logger.Printf("✅ Audit cleanup completed in %v", duration)
-}
-
-// GetStatus returns the current status of the scheduler
-func (cs *ComplianceScheduler) GetStatus() map[string]interface{} {
-	cs.mu.Lock()
 	defer cs.mu.Unlock()
-
-	return map[string]interface{}{
-		"running":                cs.running,
-		"retention_interval":     cs.retentionInterval.String(),
-		"erasure_interval":       cs.erasureInterval.String(),
-		"integrity_interval":     cs.integrityInterval.String(),
-		"audit_cleanup_interval": cs.auditCleanupInterval.String(),
-		"uptime":                 time.Now().Format(time.RFC3339),
-	}
-}
-
-// TriggerJob manually triggers a specific compliance job
-func (cs *ComplianceScheduler) TriggerJob(jobType string) error {
 	if !cs.running {
-		return fmt.Errorf("scheduler is not running")
+		return ErrSchedulerNotRunning
 	}
-
-	cs.logger.Printf("🚀 Manually triggering job: %s", jobType)
-
-	switch jobType {
-	case "retention":
-		go cs.enforceRetentionPolicies()
-	case "erasure":
-		go cs.processErasureRequests()
-	case "integrity":
-		go cs.performIntegrityChecks()
-	case "audit_cleanup":
-		go cs.cleanupOldAuditLogs()
-	default:
-		return fmt.Errorf("unknown job type: %s", jobType)
+	if !job.begin() {
+		return ErrJobRunning
 	}
-
+	slog.Info("compliance job started by hand", "component", "compliance_scheduler", "job", name)
+	cs.wg.Add(1)
+	go func() {
+		defer cs.wg.Done()
+		cs.execute(job)
+	}()
 	return nil
 }

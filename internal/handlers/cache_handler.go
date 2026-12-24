@@ -2,37 +2,57 @@ package handlers
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
+	"path"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/securestor/securestor/internal/cache"
+	"github.com/securestor/securestor/internal/downloadgate"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/scanner"
 )
 
-// CacheHandler handles cache management endpoints
+// CacheHandler serves the cache management screen. The remote proxy's on-disk
+// store holds the cached bytes (shared by every tenant); cached_artifacts holds
+// each tenant's record of what it pulled through the proxy, with scan state.
 type CacheHandler struct {
-	cacheManager   *cache.MultiTierCacheManager
+	proxy          ProxyCache
 	scannerManager *scanner.ScannerManager
-	db             *sql.DB
+	repo           *repository.CacheRepository
+	gate           *downloadgate.Gate // optional vulnerability policy for downloads
 }
 
-// NewCacheHandler creates a new cache handler
-func NewCacheHandler(cacheManager *cache.MultiTierCacheManager, scannerManager *scanner.ScannerManager, db *sql.DB) *CacheHandler {
-	return &CacheHandler{
-		cacheManager:   cacheManager,
-		scannerManager: scannerManager,
-		db:             db,
-	}
+// ProxyCache is the remote proxy's cache: this replica's disk and, when
+// configured, the shared object-storage tier behind it.
+type ProxyCache interface {
+	// CachedObject returns the content, copying it from the shared tier to
+	// this replica first when only the shared tier holds it.
+	CachedObject(cacheKey string) (ProxyCachedObject, bool)
+	// InCache reports whether either tier holds the key, without copying content.
+	InCache(ctx context.Context, cacheKey string) bool
+	InvalidateCacheKey(cacheKey string)
+	PurgeCache() error
+	CacheUsage() ProxyCacheUsage
 }
 
-// RegisterRoutes registers cache management routes
+// SetDownloadGate enables vulnerability checks on cache item downloads.
+func (h *CacheHandler) SetDownloadGate(gate *downloadgate.Gate) { h.gate = gate }
+
+// NewCacheHandler creates a cache handler over the proxy's store.
+func NewCacheHandler(proxy ProxyCache, scannerManager *scanner.ScannerManager, repo *repository.CacheRepository) *CacheHandler {
+	return &CacheHandler{proxy: proxy, scannerManager: scannerManager, repo: repo}
+}
+
+// RegisterRoutes registers cache management routes. Changing routes (other
+// than scan) are for platform admins: the store is shared by every tenant.
 func (h *CacheHandler) RegisterRoutes(r *gin.RouterGroup) {
 	cache := r.Group("/cache")
 	{
@@ -42,485 +62,275 @@ func (h *CacheHandler) RegisterRoutes(r *gin.RouterGroup) {
 		cache.POST("/items/:id/scan", h.ScanCacheItem)
 		cache.GET("/items/:id/download", h.DownloadCacheItem)
 		cache.POST("/flush", h.FlushCache)
-		cache.POST("/evict", h.EvictUnusedCache)
-		cache.POST("/cleanup", h.CleanupExpiredCache)
 	}
 }
 
-// GetCacheStats returns cache statistics from both Redis (L1) and Database tracking
-func (h *CacheHandler) GetCacheStats(c *gin.Context) {
-	// Get tenant ID from Gin context
-	tenantIDVal, exists := c.Get("tenant_id")
+func cacheTenant(c *gin.Context) (uuid.UUID, bool) {
+	v, exists := c.Get("tenant_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-		return
+		return uuid.Nil, false
 	}
-
-	tenantID, ok := tenantIDVal.(uuid.UUID)
+	tenantID, ok := v.(uuid.UUID)
 	if !ok {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid tenant context"})
-		return
+		return uuid.Nil, false
 	}
-
-	// Get Redis/Disk cache stats from multi-tier cache manager
-	l1Stats := h.cacheManager.GetCacheStats(c.Request.Context())
-	if l1Stats == nil {
-		l1Stats = make(map[string]interface{})
-	}
-
-	// Get database-tracked cache statistics
-	var dbStats struct {
-		TotalItems       int
-		TotalSizeBytes   int64
-		L1Items          int
-		L2Items          int
-		L3Items          int
-		PendingScans     int
-		QuarantinedItems int
-		AvgHitCount      float64
-	}
-
-	query := `
-		SELECT 
-			COUNT(*) as total_items,
-			COALESCE(SUM(size_bytes), 0) as total_size_bytes,
-			COUNT(*) FILTER (WHERE cache_level = 'L1') as l1_items,
-			COUNT(*) FILTER (WHERE cache_level = 'L2') as l2_items,
-			COUNT(*) FILTER (WHERE cache_level = 'L3') as l3_items,
-			COUNT(*) FILTER (WHERE scan_status = 'pending' OR scan_status = 'queued') as pending_scans,
-			COUNT(*) FILTER (WHERE is_quarantined = true) as quarantined_items,
-			COALESCE(AVG(hit_count), 0) as avg_hit_count
-		FROM cached_artifacts
-		WHERE tenant_id = $1
-	`
-
-	err := h.db.QueryRowContext(c.Request.Context(), query, tenantID).Scan(
-		&dbStats.TotalItems,
-		&dbStats.TotalSizeBytes,
-		&dbStats.L1Items,
-		&dbStats.L2Items,
-		&dbStats.L3Items,
-		&dbStats.PendingScans,
-		&dbStats.QuarantinedItems,
-		&dbStats.AvgHitCount,
-	)
-
-	if err != nil {
-		log.Printf("[CACHE] Failed to get database cache stats: %v", err)
-		// Continue with L1 stats only
-	}
-
-	// Combine stats from both sources
-	response := gin.H{
-		"l1_cache": gin.H{
-			"redis":       l1Stats,
-			"description": "L1 Cache (Redis) - stores binaries temporarily for fast access",
-		},
-		"database_tracking": gin.H{
-			"total_items":       dbStats.TotalItems,
-			"total_size_bytes":  dbStats.TotalSizeBytes,
-			"l1_items":          dbStats.L1Items,
-			"l2_items":          dbStats.L2Items,
-			"l3_items":          dbStats.L3Items,
-			"pending_scans":     dbStats.PendingScans,
-			"quarantined_items": dbStats.QuarantinedItems,
-			"avg_hit_count":     dbStats.AvgHitCount,
-			"description":       "Database tracks metadata, checksums, and pointers to cached binaries",
-		},
-		"storage_model": gin.H{
-			"l1":       "Redis - In-memory cache for hot data (deduplicated by checksum)",
-			"l2":       "Disk - Local filesystem cache for warm data",
-			"l3":       "Cloud/S3 - Optional cold storage",
-			"database": "PostgreSQL - Metadata, pointers, upstream URLs, and tracking",
-		},
-	}
-
-	c.JSON(http.StatusOK, response)
+	return tenantID, true
 }
 
-// GetCacheItems returns paginated list of cached items from database
+// cacheItem loads the tenant's cached item named by the :id parameter,
+// writing the error response when there is none.
+func (h *CacheHandler) cacheItem(c *gin.Context) (repository.CacheScanTarget, bool) {
+	tenantID, ok := cacheTenant(c)
+	if !ok {
+		return repository.CacheScanTarget{}, false
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid item ID format"})
+		return repository.CacheScanTarget{}, false
+	}
+	item, err := h.repo.GetScanTarget(c.Request.Context(), tenantID, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Cache item not found"})
+		return repository.CacheScanTarget{}, false
+	}
+	if err != nil {
+		respondInternal(c, err, "Failed to retrieve cache item")
+		return repository.CacheScanTarget{}, false
+	}
+	return item, true
+}
+
+// GetCacheStats summarises the tenant's cached items; platform admins also
+// get the size of the shared proxy store.
+func (h *CacheHandler) GetCacheStats(c *gin.Context) {
+	tenantID, ok := cacheTenant(c)
+	if !ok {
+		return
+	}
+	s, err := h.repo.Stats(c.Request.Context(), tenantID)
+	if err != nil {
+		respondInternal(c, err, "Failed to get cache statistics")
+		return
+	}
+	resp := gin.H{
+		"total_items":       s.TotalItems,
+		"total_size_bytes":  s.TotalSizeBytes,
+		"package_items":     s.PackageItems,
+		"pending_scans":     s.PendingScans,
+		"scanning_items":    s.ScanningItems,
+		"scanned_items":     s.ScannedItems,
+		"failed_scans":      s.FailedScans,
+		"not_scannable":     s.NotScannable,
+		"quarantined_items": s.QuarantinedItems,
+		"avg_hit_count":     s.AvgHitCount,
+	}
+	if super, _ := c.Get("is_super_admin"); super == true {
+		resp["proxy_store"] = h.proxy.CacheUsage()
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// GetCacheItems returns a page of the tenant's cached items, each marked with
+// whether the proxy store still holds its bytes.
 func (h *CacheHandler) GetCacheItems(c *gin.Context) {
+	tenantID, ok := cacheTenant(c)
+	if !ok {
+		return
+	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	cacheType := c.Query("type")
-	search := c.Query("search")
-	sort := c.DefaultQuery("sort", "last_accessed")
-	order := c.DefaultQuery("order", "desc")
-
-	// Get tenant ID from Gin context (set by auth middleware)
-	tenantIDVal, exists := c.Get("tenant_id")
-	if !exists {
-		log.Printf("[CACHE] tenant_id not found in Gin context")
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-		return
+	if page < 1 {
+		page = 1
 	}
-
-	tenantID, ok := tenantIDVal.(uuid.UUID)
-	if !ok {
-		log.Printf("[CACHE] tenant_id has wrong type: %T", tenantIDVal)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid tenant context"})
-		return
+	if limit < 1 || limit > 500 {
+		limit = 50
 	}
+	filter := repository.CachedArtifactFilter{
+		Type:   c.Query("type"),
+		Kind:   c.Query("kind"),
+		Search: c.Query("search"),
+		Sort:   c.DefaultQuery("sort", "last_accessed"),
+		Order:  c.DefaultQuery("order", "desc"),
+		Limit:  limit,
+		Offset: (page - 1) * limit,
+	}.Normalized()
 
-	// Calculate offset from page number
-	offset := (page - 1) * limit
-	if offset < 0 {
-		offset = 0
-	}
-
-	// Build query based on filters
-	queryBase := `
-		SELECT 
-			id, artifact_path, artifact_type, artifact_name, artifact_version,
-			cache_level, cache_key, size_bytes, checksum, hit_count,
-			last_accessed, created_at, expiry_at, scan_status, metadata
-		FROM cached_artifacts
-		WHERE tenant_id = $1
-	`
-	countQueryBase := `SELECT COUNT(*) FROM cached_artifacts WHERE tenant_id = $1`
-
-	args := []interface{}{tenantID}
-	argIndex := 2
-
-	// Add type filter
-	if cacheType != "" && cacheType != "all" {
-		queryBase += fmt.Sprintf(" AND artifact_type = $%d", argIndex)
-		countQueryBase += fmt.Sprintf(" AND artifact_type = $%d", argIndex)
-		args = append(args, cacheType)
-		argIndex++
-	}
-
-	// Add search filter
-	if search != "" {
-		queryBase += fmt.Sprintf(" AND (artifact_path ILIKE $%d OR artifact_name ILIKE $%d)", argIndex, argIndex)
-		countQueryBase += fmt.Sprintf(" AND (artifact_path ILIKE $%d OR artifact_name ILIKE $%d)", argIndex, argIndex)
-		args = append(args, "%"+search+"%")
-		argIndex++
-	}
-
-	// Add sorting
-	validSorts := map[string]bool{
-		"last_accessed": true,
-		"created_at":    true,
-		"size_bytes":    true,
-		"hit_count":     true,
-		"artifact_name": true,
-	}
-	if !validSorts[sort] {
-		sort = "last_accessed"
-	}
-
-	validOrders := map[string]bool{"asc": true, "desc": true}
-	if !validOrders[order] {
-		order = "desc"
-	}
-
-	queryBase += fmt.Sprintf(" ORDER BY %s %s LIMIT $%d OFFSET $%d", sort, order, argIndex, argIndex+1)
-
-	// Get total count
-	var total int
-	var err error
-	err = h.db.QueryRowContext(c.Request.Context(), countQueryBase, args...).Scan(&total)
+	cached, total, err := h.repo.List(c.Request.Context(), tenantID, filter)
 	if err != nil {
-		log.Printf("[CACHE] Failed to count cached items: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to count cache items"})
+		respondInternal(c, err, "Failed to list cache items")
 		return
 	}
 
-	// Get paginated items
-	args = append(args, limit, offset)
-	rows, err := h.db.QueryContext(c.Request.Context(), queryBase, args...)
-	if err != nil {
-		log.Printf("[CACHE] Failed to query cached items: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list cache items"})
-		return
+	// Presence may need a shared-tier lookup per item: check them concurrently.
+	present := make([]bool, len(cached))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, a := range cached {
+		i, key := i, a.CacheKey
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			present[i] = h.proxy.InCache(c.Request.Context(), key)
+		}()
 	}
-	defer rows.Close()
+	wg.Wait()
 
-	items := []map[string]interface{}{}
-	for rows.Next() {
-		var (
-			id              string
-			artifactPath    string
-			artifactType    string
-			artifactName    sql.NullString
-			artifactVersion sql.NullString
-			cacheLevel      string
-			cacheKey        string
-			sizeBytes       int64
-			checksum        string
-			hitCount        int
-			lastAccessed    sql.NullTime
-			createdAt       sql.NullTime
-			expiryAt        sql.NullTime
-			scanStatus      string
-			metadata        sql.NullString
-		)
-
-		err := rows.Scan(
-			&id, &artifactPath, &artifactType, &artifactName, &artifactVersion,
-			&cacheLevel, &cacheKey, &sizeBytes, &checksum, &hitCount,
-			&lastAccessed, &createdAt, &expiryAt, &scanStatus, &metadata,
-		)
-		if err != nil {
-			log.Printf("[CACHE] Failed to scan row: %v", err)
-			continue
+	items := make([]gin.H, 0, len(cached))
+	for i, a := range cached {
+		inCache := present[i]
+		item := gin.H{
+			"id":               a.ID,
+			"key":              a.CacheKey,
+			"artifact_path":    a.ArtifactPath,
+			"artifact_type":    a.ArtifactType,
+			"artifact_name":    a.ArtifactName,
+			"artifact_version": a.ArtifactVersion,
+			"size_bytes":       a.SizeBytes,
+			"checksum":         a.Checksum,
+			"hit_count":        a.HitCount,
+			"scan_status":      a.ScanStatus,
+			"content_kind":     a.ContentKind,
+			"in_cache":         inCache,
 		}
-
-		item := map[string]interface{}{
-			"id":               id,
-			"key":              cacheKey,
-			"artifact_path":    artifactPath,
-			"artifact_type":    artifactType,
-			"artifact_name":    artifactName.String,
-			"artifact_version": artifactVersion.String,
-			"cache_level":      cacheLevel,
-			"size_bytes":       sizeBytes,
-			"checksum":         checksum,
-			"hit_count":        hitCount,
-			"scan_status":      scanStatus,
+		if a.LastAccessed != nil {
+			item["last_accessed"] = *a.LastAccessed
 		}
-
-		if lastAccessed.Valid {
-			item["last_accessed"] = lastAccessed.Time
+		if a.CreatedAt != nil {
+			item["cached_at"] = *a.CreatedAt
 		}
-		if createdAt.Valid {
-			item["cached_at"] = createdAt.Time
+		if a.ExpiryAt != nil {
+			item["expiry_at"] = *a.ExpiryAt
 		}
-		if expiryAt.Valid {
-			item["expiry_at"] = expiryAt.Time
+		if a.Metadata != nil {
+			item["metadata"] = *a.Metadata
 		}
-		if metadata.Valid {
-			item["metadata"] = metadata.String
-		}
-
 		items = append(items, item)
 	}
 
-	// Calculate total pages
-	totalPages := (total + limit - 1) / limit
-	if totalPages < 0 {
-		totalPages = 0
-	}
-
-	response := gin.H{
-		"items": items,
-		"total": total,
-		"pagination": gin.H{
-			"page":        page,
-			"limit":       limit,
-			"total":       total,
-			"total_pages": totalPages,
-		},
-		"filters": gin.H{
-			"type":   cacheType,
-			"search": search,
-			"sort":   sort,
-			"order":  order,
-		},
-	}
-
-	c.JSON(http.StatusOK, response)
-}
-
-// DeleteCacheItem deletes a specific cache item
-func (h *CacheHandler) DeleteCacheItem(c *gin.Context) {
-	itemID := c.Param("id")
-
-	// Invalidate cache for this item
-	err := h.cacheManager.Invalidate(c.Request.Context(), itemID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to delete cache item: " + err.Error(),
-		})
-		return
-	}
-
 	c.JSON(http.StatusOK, gin.H{
-		"message": "Cache item deleted successfully",
-		"id":      itemID,
+		"items":       items,
+		"total":       total,
+		"page":        page,
+		"limit":       limit,
+		"total_pages": (total + limit - 1) / limit,
 	})
 }
 
-// ScanCacheItem triggers a security scan for a cached item
-func (h *CacheHandler) ScanCacheItem(c *gin.Context) {
-	itemID := c.Param("id")
-
-	// Extract tenant_id from Gin context (set by auth middleware)
-	tenantIDInterface, exists := c.Get("tenant_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "Tenant ID not found in context",
-		})
-		return
-	}
-
-	tenantID, ok := tenantIDInterface.(uuid.UUID)
+// DeleteCacheItem drops the item's bytes from the proxy store (they are
+// fetched and checked again on next use) and the tenant's record of it. A
+// quarantined item's record is kept so the item stays blocked.
+func (h *CacheHandler) DeleteCacheItem(c *gin.Context) {
+	item, ok := h.cacheItem(c)
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid tenant ID format",
+		return
+	}
+	h.proxy.InvalidateCacheKey(item.CacheKey)
+	deleted, err := h.repo.Delete(c.Request.Context(), item.TenantID, item.ID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		respondInternal(c, err, "Failed to delete cache item")
+		return
+	}
+	resp := gin.H{"id": item.ID, "removed_from_cache": true, "record_deleted": deleted}
+	if !deleted && item.IsQuarantined {
+		resp["message"] = "Removed from the cache; the quarantine record is kept so the artifact stays blocked"
+	} else {
+		resp["message"] = "Cache item deleted"
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// ScanCacheItem queues a security scan of the item's cached bytes.
+func (h *CacheHandler) ScanCacheItem(c *gin.Context) {
+	item, ok := h.cacheItem(c)
+	if !ok {
+		return
+	}
+	if item.ScanStatus == "not_applicable" {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error": "This item is an index, metadata file or image layer; no scanner reads it. The packages it lists are scanned when they are downloaded",
 		})
 		return
 	}
-
-	// Parse item ID as UUID
-	artifactUUID, err := uuid.Parse(itemID)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid item ID format",
-		})
-		return
-	}
-
-	// Query database for cached artifact details
-	var artifact struct {
-		ID           uuid.UUID
-		ArtifactPath string
-		ArtifactType string
-		CacheLevel   string
-		Checksum     string
-		ScanStatus   string
-		TenantID     uuid.UUID
-	}
-
-	query := `
-		SELECT id, artifact_path, artifact_type, cache_level, checksum, scan_status, tenant_id
-		FROM cached_artifacts
-		WHERE id = $1 AND tenant_id = $2
-	`
-	err = h.db.QueryRow(query, artifactUUID, tenantID).Scan(
-		&artifact.ID,
-		&artifact.ArtifactPath,
-		&artifact.ArtifactType,
-		&artifact.CacheLevel,
-		&artifact.Checksum,
-		&artifact.ScanStatus,
-		&artifact.TenantID,
-	)
-	if err == sql.ErrNoRows {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": "Cache item not found or access denied",
-		})
-		return
-	}
-	if err != nil {
-		log.Printf("Error querying cached artifact: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to retrieve cache item",
-		})
-		return
-	}
-
-	// Check if scan is already in progress
-	if artifact.ScanStatus == "scanning" {
+	if _, inCache := h.proxy.CachedObject(item.CacheKey); !inCache {
 		c.JSON(http.StatusConflict, gin.H{
-			"error":   "Scan already in progress",
-			"id":      itemID,
-			"status":  "scanning",
-			"message": "A scan is already running for this artifact",
+			"error": "The artifact is no longer in the proxy cache; it is scanned again when it is next fetched",
 		})
 		return
 	}
 
-	// Create scan queue entry
-	scanQueueID := uuid.New()
-	insertQueueQuery := `
-		INSERT INTO scan_queue (
-			id, cached_artifact_id, artifact_path, artifact_type, 
-			priority, status, tenant_id, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-		RETURNING id
-	`
-	err = h.db.QueryRow(
-		insertQueueQuery,
-		scanQueueID,
-		artifact.ID,
-		artifact.ArtifactPath,
-		artifact.ArtifactType,
-		75, // High priority for manual scans
-		"queued",
-		tenantID,
-	).Scan(&scanQueueID)
-	if err != nil {
-		log.Printf("Error creating scan queue entry: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to queue scan",
-		})
+	ctx := c.Request.Context()
+	// High priority for manual scans; the repository refuses a second scan
+	// while one is running.
+	scanQueueID, err := h.repo.QueueScan(ctx, item, 75)
+	switch {
+	case errors.Is(err, repository.ErrCacheScanInProgress):
+		c.JSON(http.StatusConflict, gin.H{"error": "Scan already in progress", "id": item.ID, "status": "scanning"})
+		return
+	case errors.Is(err, repository.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "Cache item not found"})
+		return
+	case err != nil:
+		respondInternal(c, err, "Failed to queue scan")
 		return
 	}
 
-	// Update cached_artifacts scan_status to 'scanning'
-	updateStatusQuery := `
-		UPDATE cached_artifacts 
-		SET scan_status = 'scanning', 
-		    metadata = jsonb_set(
-		        COALESCE(metadata, '{}'::jsonb), 
-		        '{last_scan_triggered}', 
-		        to_jsonb(NOW()::text)
-		    )
-		WHERE id = $1
-	`
-	_, err = h.db.Exec(updateStatusQuery, artifact.ID)
-	if err != nil {
-		log.Printf("Error updating scan status: %v", err)
-		// Continue anyway - scan queue entry is created
-	}
+	// The context outlives the request but keeps its values: the tenant scope
+	// row-level security needs, and the request ID for the logs.
+	go h.performScan(context.WithoutCancel(ctx), scanQueueID, item)
 
-	// Trigger async scan in background
-	go h.performScan(context.Background(), scanQueueID, artifact.ID, artifact.ArtifactPath, artifact.ArtifactType, tenantID)
-
-	// Return immediate response
 	c.JSON(http.StatusAccepted, gin.H{
 		"message":       "Scan triggered successfully",
-		"id":            itemID,
+		"id":            item.ID,
 		"scan_id":       scanQueueID.String(),
 		"status":        "scanning",
-		"artifact_type": artifact.ArtifactType,
+		"artifact_type": item.ArtifactType,
 	})
 }
 
-// performScan executes the actual security scan asynchronously
-func (h *CacheHandler) performScan(ctx context.Context, scanQueueID, cachedArtifactID uuid.UUID, artifactPath, artifactType string, tenantID uuid.UUID) {
-	log.Printf("[SCAN] Starting scan for cached artifact: %s (type: %s, tenant: %s)", cachedArtifactID, artifactType, tenantID)
+// performScan scans the item's stored bytes and records the outcome.
+func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, target repository.CacheScanTarget) {
+	cachedArtifactID, tenantID := target.ID, target.TenantID
+	artifactPath, artifactType := target.ArtifactPath, target.ArtifactType
+	slog.InfoContext(ctx, "starting scan for cached artifact",
+		"cached_artifact_id", cachedArtifactID, "artifact_type", artifactType, "tenant_id", tenantID)
 
-	// Get artifact_id from cached_artifacts (may be null)
-	var artifactID *uuid.UUID
-	err := h.db.QueryRow(`SELECT artifact_id FROM cached_artifacts WHERE id = $1`, cachedArtifactID).Scan(&artifactID)
-	if err != nil && err != sql.ErrNoRows {
-		log.Printf("[SCAN] Error getting artifact_id: %v", err)
+	if err := h.repo.MarkScanProcessing(ctx, tenantID, scanQueueID); err != nil {
+		slog.WarnContext(ctx, "failed to update scan queue status", "scan_queue_id", scanQueueID, "error", err)
 	}
 
-	// Update scan queue to 'processing'
-	updateQueueQuery := `
-		UPDATE scan_queue 
-		SET status = 'processing', started_at = NOW()
-		WHERE id = $1
-	`
-	_, err = h.db.Exec(updateQueueQuery, scanQueueID)
-	if err != nil {
-		log.Printf("[SCAN] Error updating scan queue status: %v", err)
+	markFailed := func() {
+		if err := h.repo.MarkScanFailed(ctx, tenantID, scanQueueID, cachedArtifactID); err != nil {
+			slog.ErrorContext(ctx, "failed to record failed cache scan", "cached_artifact_id", cachedArtifactID, "error", err)
+		}
 	}
 
 	startTime := time.Now()
 
-	// Execute scan using ScannerManager
-	scanResults, err := h.scannerManager.ScanWithAll(ctx, artifactPath, artifactType)
+	var scanResults []*scanner.ScanResult
+	var err error
+	obj, found := h.proxy.CachedObject(target.CacheKey)
+	if !found {
+		err = fmt.Errorf("artifact is no longer in the cache")
+	} else {
+		// Scanners pick an analyzer by file name, so scan a link named after the artifact.
+		file, cleanup, lerr := linkTempArtifact(artifactPath, obj.Path)
+		if lerr != nil {
+			err = lerr
+		} else {
+			scanResults, err = h.scannerManager.ScanWithAll(ctx, file, artifactType)
+			cleanup()
+			if err == nil && len(scanResults) == 0 {
+				err = fmt.Errorf("no scanner produced a result for %s artifacts", artifactType)
+			}
+		}
+	}
 	if err != nil {
-		log.Printf("[SCAN] Scan failed for cached artifact %s: %v", cachedArtifactID, err)
-
-		// Mark scan as failed in queue
-		h.db.Exec(`
-			UPDATE scan_queue 
-			SET status = 'failed', completed_at = NOW()
-			WHERE id = $1
-		`, scanQueueID)
-
-		// Update cached_artifacts status
-		h.db.Exec(`
-			UPDATE cached_artifacts 
-			SET scan_status = 'failed'
-			WHERE id = $1
-		`, cachedArtifactID)
+		slog.ErrorContext(ctx, "scan failed for cached artifact", "cached_artifact_id", cachedArtifactID, "error", err)
+		markFailed()
 		return
 	}
 
@@ -529,28 +339,11 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID, cachedArtif
 	// Aggregate scan results
 	aggregated := h.scannerManager.AggregateScanResults(scanResults)
 	if aggregated == nil {
-		log.Printf("[SCAN] No scan results for cached artifact %s", cachedArtifactID)
-
+		slog.InfoContext(ctx, "no scan results for cached artifact", "cached_artifact_id", cachedArtifactID)
 		// Mark as completed with no vulnerabilities
-		h.db.Exec(`
-			UPDATE scan_queue 
-			SET status = 'completed', completed_at = NOW()
-			WHERE id = $1
-		`, scanQueueID)
-
-		h.db.Exec(`
-			UPDATE cached_artifacts 
-			SET scan_status = 'completed', 
-			    last_scan_at = NOW(),
-			    next_scan_at = NOW() + INTERVAL '7 days',
-			    vulnerabilities_count = 0,
-			    critical_vulnerabilities = 0,
-			    high_vulnerabilities = 0,
-			    medium_vulnerabilities = 0,
-			    low_vulnerabilities = 0,
-			    is_quarantined = false
-			WHERE id = $1
-		`, cachedArtifactID)
+		if err := h.repo.MarkScanClean(ctx, tenantID, scanQueueID, cachedArtifactID); err != nil {
+			slog.ErrorContext(ctx, "failed to record clean cache scan", "cached_artifact_id", cachedArtifactID, "error", err)
+		}
 		return
 	}
 
@@ -570,35 +363,12 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID, cachedArtif
 		"artifact_name": artifactPath, // Use path as name for cache items
 		"artifact_type": artifactType,
 		"source":        "cache",
-		"cache_key":     fmt.Sprintf("%s:%s", artifactType, artifactPath),
+		"cache_key":     target.CacheKey,
 	}
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {
-		log.Printf("[SCAN] Error marshaling metadata: %v", err)
+		slog.WarnContext(ctx, "failed to marshal scan metadata", "cached_artifact_id", cachedArtifactID, "error", err)
 		metadataJSON = []byte("{}")
-	}
-
-	// Create security_scans entry with metadata
-	securityScanID := uuid.New()
-	insertSecurityScanQuery := `
-		INSERT INTO security_scans (
-			scan_id, tenant_id, artifact_id, status, scan_type, 
-			priority, vulnerability_scan, started_at, completed_at, duration, metadata
-		) VALUES ($1, $2, $3, 'completed', $4, 'high', true, $5, NOW(), $6, $7)
-	`
-	_, err = h.db.Exec(
-		insertSecurityScanQuery,
-		securityScanID,
-		tenantID,
-		artifactID, // May be NULL
-		artifactType,
-		startTime,
-		duration,
-		string(metadataJSON),
-	)
-	if err != nil {
-		log.Printf("[SCAN] Error creating security_scans entry: %v", err)
-		// Continue anyway - try to save results
 	}
 
 	// Determine risk level
@@ -625,18 +395,9 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID, cachedArtif
 	// Marshal to JSON
 	vulnerabilityResultsJSON, err := json.Marshal(vulnerabilityResults)
 	if err != nil {
-		log.Printf("[SCAN] Error marshaling vulnerability results: %v", err)
+		slog.WarnContext(ctx, "failed to marshal vulnerability results", "cached_artifact_id", cachedArtifactID, "error", err)
 		vulnerabilityResultsJSON = []byte("{}")
 	}
-
-	// Insert scan_results entry
-	scanResultID := uuid.New()
-	insertResultQuery := `
-		INSERT INTO scan_results (
-			result_id, tenant_id, scan_id, overall_score, risk_level,
-			summary, vulnerability_results
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
-	`
 
 	// Calculate overall score (0-100, lower is worse)
 	overallScore := 100
@@ -657,238 +418,89 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID, cachedArtif
 		vulnCounts["MEDIUM"],
 		vulnCounts["LOW"])
 
-	_, err = h.db.Exec(
-		insertResultQuery,
-		scanResultID,
-		tenantID,
-		securityScanID,
-		overallScore,
-		riskLevel,
-		summary,
-		string(vulnerabilityResultsJSON),
-	)
+	// Store the scan, its results, the item's counts and quarantine flag and
+	// complete the queue entry together, so a half-saved scan cannot leave
+	// the item pointing at results that were never written.
+	scanResultID, err := h.repo.SaveScanOutcome(ctx, repository.CacheScanOutcome{
+		TenantID:             tenantID,
+		QueueID:              scanQueueID,
+		CachedArtifactID:     cachedArtifactID,
+		ArtifactID:           target.ArtifactID, // may be nil
+		ArtifactType:         artifactType,
+		StartedAt:            startTime,
+		DurationSeconds:      duration,
+		ScanMetadata:         metadataJSON,
+		OverallScore:         overallScore,
+		RiskLevel:            riskLevel,
+		Summary:              summary,
+		VulnerabilityResults: vulnerabilityResultsJSON,
+		Critical:             vulnCounts["CRITICAL"],
+		High:                 vulnCounts["HIGH"],
+		Medium:               vulnCounts["MEDIUM"],
+		Low:                  vulnCounts["LOW"],
+		Total:                len(aggregated.Vulnerabilities),
+		Quarantine:           hasCritical,
+	})
 	if err != nil {
-		log.Printf("[SCAN] Error saving scan results: %v", err)
-	} else {
-		log.Printf("[SCAN] Scan results saved: result_id=%s, risk=%s, score=%d", scanResultID, riskLevel, overallScore)
+		slog.ErrorContext(ctx, "failed to save scan results", "cached_artifact_id", cachedArtifactID, "error", err)
+		markFailed()
+		return
 	}
 
-	// Update cached_artifacts with scan results
-	updateArtifactQuery := `
-		UPDATE cached_artifacts 
-		SET scan_status = 'completed',
-		    scan_results_id = $2,
-		    last_scan_at = NOW(),
-		    next_scan_at = NOW() + INTERVAL '7 days',
-		    vulnerabilities_count = $3,
-		    critical_vulnerabilities = $4,
-		    high_vulnerabilities = $5,
-		    medium_vulnerabilities = $6,
-		    low_vulnerabilities = $7,
-		    is_quarantined = $8
-		WHERE id = $1
-	`
-	_, err = h.db.Exec(
-		updateArtifactQuery,
-		cachedArtifactID,
-		scanResultID,
-		len(aggregated.Vulnerabilities),
-		vulnCounts["CRITICAL"],
-		vulnCounts["HIGH"],
-		vulnCounts["MEDIUM"],
-		vulnCounts["LOW"],
-		hasCritical,
-	)
-	if err != nil {
-		log.Printf("[SCAN] Error updating cached artifact with results: %v", err)
-	}
-
-	// Mark scan queue as completed
-	h.db.Exec(`
-		UPDATE scan_queue 
-		SET status = 'completed', completed_at = NOW()
-		WHERE id = $1
-	`, scanQueueID)
-
-	log.Printf("[SCAN] Scan completed for cached artifact %s: %d vulnerabilities found (quarantined: %v, risk: %s)",
-		cachedArtifactID, len(aggregated.Vulnerabilities), hasCritical, riskLevel)
+	slog.InfoContext(ctx, "scan completed for cached artifact",
+		"cached_artifact_id", cachedArtifactID, "result_id", scanResultID, "vulnerabilities", len(aggregated.Vulnerabilities),
+		"quarantined", hasCritical, "risk_level", riskLevel, "score", overallScore)
 }
 
-// DownloadCacheItem downloads a cached artifact
+// DownloadCacheItem serves the item's cached bytes, subject to the download gate.
 func (h *CacheHandler) DownloadCacheItem(c *gin.Context) {
-	itemID := c.Param("id")
-
-	// Get artifact from cache
-	artifact, source, found := h.cacheManager.Get(c.Request.Context(), itemID)
+	item, ok := h.cacheItem(c)
+	if !ok {
+		return
+	}
+	obj, found := h.proxy.CachedObject(item.CacheKey)
 	if !found {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": "Cache item not found",
-		})
+		c.JSON(http.StatusNotFound, gin.H{"error": "The artifact is no longer in the proxy cache"})
 		return
 	}
 
-	// Set response headers
-	c.Header("Content-Type", artifact.ContentType)
-	c.Header("Content-Length", strconv.FormatInt(artifact.Size, 10))
-	c.Header("X-Cache-Source", string(source))
-	c.Header("X-Cache-Checksum", artifact.Checksum)
-	c.Header("Content-Disposition", "attachment; filename="+itemID)
+	if h.gate != nil && h.gate.Policy().Enabled() {
+		state, _, err := h.gate.CachedState(c.Request.Context(), item.TenantID, item.CacheKey)
+		if err != nil {
+			slog.WarnContext(c.Request.Context(), "download gate could not read scan state", "cache_key", item.CacheKey, "error", err)
+		}
+		if respondToVerdict(c, h.gate.Policy().Evaluate(state)) {
+			return
+		}
+	}
 
-	// Stream the data
-	c.Data(http.StatusOK, artifact.ContentType, artifact.Data)
+	f, err := os.Open(obj.Path)
+	if err != nil {
+		// Evicted between the lookup and the open.
+		c.JSON(http.StatusNotFound, gin.H{"error": "The artifact is no longer in the proxy cache"})
+		return
+	}
+	defer f.Close()
+
+	name := path.Base("/" + item.ArtifactPath)
+	if name == "/" || name == "." {
+		name = "artifact"
+	}
+	c.Header("X-Cache-Checksum", "sha256:"+obj.SHA256)
+	c.DataFromReader(http.StatusOK, obj.Size, obj.ContentType, f, map[string]string{
+		"Content-Disposition": fmt.Sprintf("attachment; filename=%q", name),
+	})
 }
 
-// FlushCache flushes all cache entries
+// FlushCache empties the proxy cache, which every tenant shares: this
+// replica's disk, the shared tier when configured, and through it every other
+// replica's disk within one sync interval. Records stay
+// (with their scan and quarantine state) and show as no longer cached; the
+// proxy fetches and checks each artifact again on next use.
 func (h *CacheHandler) FlushCache(c *gin.Context) {
-	ctx := c.Request.Context()
-
-	// Get optional cache level parameter (l1, l2, l3, or all)
-	level := c.Query("level")
-	if level == "" {
-		level = "all"
-	}
-
-	// Flush based on level
-	var err error
-	switch level {
-	case "l1":
-		err = h.cacheManager.FlushL1(ctx)
-	case "l2":
-		err = h.cacheManager.FlushL2(ctx)
-	case "l3":
-		err = h.cacheManager.FlushL3(ctx)
-	case "all":
-		// Flush all levels
-		if err := h.cacheManager.FlushL1(ctx); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Failed to flush L1 cache: " + err.Error(),
-			})
-			return
-		}
-		if err := h.cacheManager.FlushL2(ctx); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Failed to flush L2 cache: " + err.Error(),
-			})
-			return
-		}
-		// L3 flush is optional, don't fail if not available
-		_ = h.cacheManager.FlushL3(ctx)
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid cache level. Use 'l1', 'l2', 'l3', or 'all'",
-		})
+	if err := h.proxy.PurgeCache(); err != nil {
+		respondInternal(c, err, "Failed to flush the proxy cache")
 		return
 	}
-
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to flush cache: " + err.Error(),
-		})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message": "Cache flushed successfully",
-		"level":   level,
-	})
-}
-
-// EvictUnusedCache removes cached items that haven't been accessed in X days
-func (h *CacheHandler) EvictUnusedCache(c *gin.Context) {
-	// Get tenant ID from Gin context
-	tenantIDVal, exists := c.Get("tenant_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-		return
-	}
-
-	tenantID, ok := tenantIDVal.(uuid.UUID)
-	if !ok {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid tenant context"})
-		return
-	}
-
-	// Get days parameter (default: 30 days)
-	days := 30
-	if daysParam := c.Query("days"); daysParam != "" {
-		if d, err := strconv.Atoi(daysParam); err == nil && d > 0 {
-			days = d
-		}
-	}
-
-	// Get minimum hit count (default: 0 - evict everything unused)
-	minHits := 0
-	if minHitsParam := c.Query("min_hits"); minHitsParam != "" {
-		if h, err := strconv.Atoi(minHitsParam); err == nil && h >= 0 {
-			minHits = h
-		}
-	}
-
-	// Delete from database (which will cascade to related tables)
-	query := `
-		DELETE FROM cached_artifacts
-		WHERE tenant_id = $1
-		AND (
-			last_accessed < NOW() - INTERVAL '1 day' * $2
-			OR (last_accessed IS NULL AND created_at < NOW() - INTERVAL '1 day' * $2)
-		)
-		AND hit_count <= $3
-		AND is_quarantined = false
-	`
-
-	result, err := h.db.ExecContext(c.Request.Context(), query, tenantID, days, minHits)
-	if err != nil {
-		log.Printf("[CACHE] Failed to evict unused cache: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to evict cache"})
-		return
-	}
-
-	rowsAffected, _ := result.RowsAffected()
-
-	c.JSON(http.StatusOK, gin.H{
-		"message":       "Cache eviction completed",
-		"items_removed": rowsAffected,
-		"criteria": gin.H{
-			"unused_days": days,
-			"max_hits":    minHits,
-		},
-	})
-}
-
-// CleanupExpiredCache removes expired cached items based on expiry_at timestamp
-func (h *CacheHandler) CleanupExpiredCache(c *gin.Context) {
-	// Get tenant ID from Gin context
-	tenantIDVal, exists := c.Get("tenant_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-		return
-	}
-
-	tenantID, ok := tenantIDVal.(uuid.UUID)
-	if !ok {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid tenant context"})
-		return
-	}
-
-	// Delete expired items from database
-	query := `
-		DELETE FROM cached_artifacts
-		WHERE tenant_id = $1
-		AND expiry_at < NOW()
-		AND is_quarantined = false
-	`
-
-	result, err := h.db.ExecContext(c.Request.Context(), query, tenantID)
-	if err != nil {
-		log.Printf("[CACHE] Failed to cleanup expired cache: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to cleanup cache"})
-		return
-	}
-
-	rowsAffected, _ := result.RowsAffected()
-
-	c.JSON(http.StatusOK, gin.H{
-		"message":       "Expired cache cleanup completed",
-		"items_removed": rowsAffected,
-	})
+	c.JSON(http.StatusOK, gin.H{"message": "Cache flushed successfully"})
 }

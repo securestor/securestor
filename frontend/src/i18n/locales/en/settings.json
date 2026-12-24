@@ -38,7 +38,9 @@
     "twoFactorAuth": "Two-Factor Authentication",
     "apiKeys": "API Keys",
     "accessControl": "Access Control",
-    "permissions": "Permissions"
+    "permissions": "Permissions",
+    "sso": "Single Sign-On (SSO)",
+    "ssoConfiguration": "SSO Configuration"
   },
   "notifications": {
     "title": "Notification Settings",
@@ -62,5 +64,156 @@
     "resetToDefault": "Reset to Default",
     "exportSettings": "Export Settings",
     "importSettings": "Import Settings"
+  },
+  "policies": {
+    "versionLine": "Version {{version}} · last changed {{date}}",
+    "tabs": {
+      "policies": "Policies",
+      "email": "Email (SMTP)",
+      "history": "History",
+      "data": "Data & lifecycle"
+    },
+    "groups": {
+      "authentication": {
+        "title": "Sign-in and passwords",
+        "description": "How members of this organization sign in."
+      },
+      "network": {
+        "title": "Network access",
+        "description": "Where this organization's data can be reached from."
+      },
+      "api_keys": {
+        "title": "API keys",
+        "description": "Keys used by CI pipelines, build tools and package clients."
+      }
+    },
+    "fields": {
+      "password_min_length": {
+        "label": "Minimum password length",
+        "help": "Passwords must also mix upper and lower case letters, digits and symbols."
+      },
+      "session_max_hours": {
+        "label": "Sign-in lasts at most",
+        "help": "After this, members sign in again. Shorter is safer on shared machines."
+      },
+      "network_allowed_ip_ranges": {
+        "label": "Allowed IP ranges",
+        "help": "When set, sign-in, the API, registries and package clients only work from these addresses. Platform administrators are not restricted."
+      },
+      "api_keys_enabled": {
+        "label": "Allow API keys",
+        "help": "When off, no new keys can be created and existing keys stop working until it is turned on again."
+      },
+      "api_keys_max_lifetime_days": {
+        "label": "Maximum API key lifetime",
+        "help": "New keys must expire within this many days; a key created without an expiry gets the maximum. 0 means no limit."
+      }
+    },
+    "appliesTo": {
+      "new_passwords": "Applies to passwords set from now on",
+      "new_sign_ins": "Applies to sign-ins from now on",
+      "new_api_keys": "Applies to keys created from now on",
+      "immediately": "Applies within 30 seconds of saving"
+    },
+    "units": {
+      "characters_one": "{{count}} character",
+      "characters_other": "{{count}} characters",
+      "hours_one": "{{count}} hour",
+      "hours_other": "{{count}} hours",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days"
+    },
+    "unitNames": {
+      "characters": "characters",
+      "hours": "hours",
+      "days": "days"
+    },
+    "values": {
+      "on": "On",
+      "off": "Off",
+      "anyAddress": "any address",
+      "noLimit": "no limit"
+    },
+    "defaultIs": "Default: {{value}}",
+    "resetToDefault": "Reset to default",
+    "unsaved": "Unsaved change",
+    "network": {
+      "anyAddress": "No ranges set: any address can be used.",
+      "placeholder": "IP address or CIDR range, e.g. 203.0.113.0/24",
+      "add": "Add",
+      "addMine": "Add my address ({{ip}})",
+      "remove": "Remove {{range}}",
+      "lockoutWarning": "Your current address ({{ip}}) is not in these ranges. Saving would lock you out, so it will be refused."
+    },
+    "mfa": {
+      "label": "Two-step verification",
+      "help": "Who must use an authenticator app when signing in. Saved as soon as you apply it.",
+      "options": {
+        "off": "Optional for everyone",
+        "admins": "Required for administrators",
+        "all": "Required for everyone"
+      },
+      "apply": "Apply",
+      "saved": "Two-step verification policy saved",
+      "inForce": "In force: {{policy}}",
+      "minimum": "the platform requires at least: {{policy}}"
+    },
+    "reasonPlaceholder": "Reason for the change (recorded in history)",
+    "discard": "Discard",
+    "save_one": "Save {{count}} change",
+    "save_other": "Save {{count}} changes",
+    "saving": "Saving…",
+    "messages": {
+      "saved": "Settings saved (version {{version}})",
+      "restored": "Settings restored as version {{version}}",
+      "conflict": "Someone else changed the settings. They have been reloaded; make your change again.",
+      "locked": "This organization is locked and cannot be changed."
+    },
+    "errors": {
+      "adminOnly": "Only organization administrators can manage settings.",
+      "invalid": "Some values are not valid:"
+    },
+    "history": {
+      "when": "When",
+      "who": "Changed by",
+      "changes": "Changes",
+      "reason": "Reason",
+      "restore": "Restore",
+      "more": "Show older changes",
+      "empty": "No changes recorded yet.",
+      "confirmRestore": "Restore the settings as they were after the change of {{date}}?",
+      "legacySection": "Earlier settings format: {{section}}",
+      "types": {
+        "update": "Changed",
+        "restore": "Restored"
+      }
+    },
+    "lifecycle": {
+      "pendingBanner": "This organization is scheduled for deletion on {{date}}. It is read-only until a platform administrator cancels the deletion. Export your data on the Data & lifecycle tab.",
+      "suspendedBanner": "This organization is suspended. {{reason}}"
+    },
+    "data": {
+      "statusTitle": "Status",
+      "currentState": "Current state: {{state}}",
+      "states": {
+        "active": "active",
+        "suspended": "suspended",
+        "pending_deletion": "pending deletion",
+        "unknown": "unknown"
+      },
+      "statusHelp": "Suspension and deletion are done by the platform operator. A deleted organization is kept for a grace period before its data is removed for good.",
+      "exportTitle": "Export your data",
+      "exportHelp": "Download the organization's details, settings, users, repositories, artifact metadata and settings history as JSON.",
+      "export": "Download export",
+      "preparing": "Preparing…",
+      "exported": "Export downloaded"
+    },
+    "platform": {
+      "title": "Settings · {{name}}",
+      "readOnly": "Version {{version}} · read-only",
+      "note": "Tenant administrators change these in Administration → Tenant Settings. Plan and quotas are changed with Edit; suspension and deletion with the lifecycle button.",
+      "default": "default",
+      "close": "Close"
+    }
   }
 }

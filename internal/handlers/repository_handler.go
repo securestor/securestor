@@ -1,12 +1,17 @@
 package handlers
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repoaccess"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/validation"
 )
@@ -15,6 +20,33 @@ import (
 type RepositoryHandler struct {
 	repositoryService *service.RepositoryService
 	artifactService   *service.ArtifactService
+	// virtualMembers stores a new virtual repository's members (set by
+	// SetVirtualMembers); without it virtual repositories cannot be created.
+	virtualMembers func(c *gin.Context, repo *models.Repository, members []uuid.UUID, deploy *uuid.UUID) bool
+}
+
+// SetVirtualMembers enables creating virtual repositories with members.
+func (h *RepositoryHandler) SetVirtualMembers(fn func(c *gin.Context, repo *models.Repository, members []uuid.UUID, deploy *uuid.UUID) bool) {
+	h.virtualMembers = fn
+}
+
+// visibleOnly drops repositories the caller may not see (per-repository permissions).
+func visibleOnly[T any](c *gin.Context, items []T, id func(T) uuid.UUID) ([]T, bool) {
+	hidden, err := repoaccess.HiddenFor(c)
+	if err != nil {
+		respondInternal(c, err, "")
+		return nil, false
+	}
+	if len(hidden) == 0 {
+		return items, true
+	}
+	out := make([]T, 0, len(items))
+	for _, it := range items {
+		if !hidden[id(it)] {
+			out = append(out, it)
+		}
+	}
+	return out, true
 }
 
 // NewRepositoryHandler creates a new Gin-based repository handler
@@ -57,7 +89,11 @@ func (h *RepositoryHandler) ListRepositories(c *gin.Context) {
 
 	repositories, err := h.repositoryService.ListByTenant(tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
+		return
+	}
+	repositories, ok = visibleOnly(c, repositories, func(r models.Repository) uuid.UUID { return r.ID })
+	if !ok {
 		return
 	}
 
@@ -74,8 +110,8 @@ func (h *RepositoryHandler) GetRepository(c *gin.Context) {
 	}
 
 	repo, err := h.repositoryService.GetByID(id)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	if err != nil || !callerMayAccessTenant(c, repo.TenantID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Repository not found"})
 		return
 	}
 
@@ -109,6 +145,11 @@ func (h *RepositoryHandler) CreateRepository(c *gin.Context) {
 		return
 	}
 
+	if req.RepositoryType == "virtual" && h.virtualMembers == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "Virtual repositories are not available on this server"})
+		return
+	}
+
 	// Create repository with tenant context
 	repo, err := h.repositoryService.CreateWithTenant(tenantID, &req)
 	if err != nil {
@@ -117,8 +158,21 @@ func (h *RepositoryHandler) CreateRepository(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
+	}
+
+	// A virtual repository's members are stored with it; if they are
+	// refused, the repository is removed again so the request has no effect.
+	if req.RepositoryType == "virtual" && (len(req.Members) > 0 || req.DeployRepositoryID != nil) {
+		created := &models.Repository{ID: repo.ID, TenantID: tenantID, Name: repo.Name, Type: repo.Type, RepositoryType: "virtual"}
+		if !h.virtualMembers(c, created, req.Members, req.DeployRepositoryID) {
+			if derr := h.repositoryService.Delete(tenantID, repo.ID); derr != nil {
+				slog.ErrorContext(c.Request.Context(), "could not remove a virtual repository whose members were refused",
+					"repository_id", repo.ID, "error", derr)
+			}
+			return
+		}
 	}
 
 	c.JSON(http.StatusCreated, gin.H{
@@ -136,8 +190,21 @@ func (h *RepositoryHandler) DeleteRepository(c *gin.Context) {
 		return
 	}
 
-	if err := h.repositoryService.Delete(id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	owner, err := h.repositoryService.GetRepositoryTenantID(id)
+	if err != nil || !callerMayAccessTenant(c, owner) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Repository not found"})
+		return
+	}
+
+	if err := h.repositoryService.Delete(owner, id); err != nil {
+		switch {
+		case errors.Is(err, repository.ErrUnderLegalHold):
+			c.JSON(http.StatusConflict, gin.H{"error": "Repository contains content under an active legal hold"})
+		case strings.Contains(err.Error(), "not found"):
+			c.JSON(http.StatusNotFound, gin.H{"error": "Repository not found"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete repository"})
+		}
 		return
 	}
 
@@ -161,14 +228,18 @@ func (h *RepositoryHandler) ListRepositoriesWithStats(c *gin.Context) {
 
 	repositories, err := h.repositoryService.ListWithStatsByTenant(tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
+		return
+	}
+	repositories, ok = visibleOnly(c, repositories, func(r models.RepositoryResponse) uuid.UUID { return r.ID })
+	if !ok {
 		return
 	}
 
 	// Get stats for this tenant
 	stats, err := h.repositoryService.GetStatsByTenant(tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
 
@@ -221,6 +292,10 @@ func (h *RepositoryHandler) GetRepositoryWithStats(c *gin.Context) {
 		return
 	}
 
+	if owner, err := h.repositoryService.GetRepositoryTenantID(id); err != nil || !callerMayAccessTenant(c, owner) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Repository not found"})
+		return
+	}
 	repo, err := h.repositoryService.GetByIDWithStats(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})

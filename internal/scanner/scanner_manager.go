@@ -3,48 +3,37 @@ package scanner
 import (
 	"context"
 	"fmt"
-	"os"
+	"log/slog"
+	"sort"
+	"time"
 )
 
 // ScannerManager manages multiple vulnerability scanners using unified pipeline
 type ScannerManager struct {
 	registry *ScannerRegistry
 	pipeline *ScanPipeline
-	logger   SimpleLogger
-}
-
-// SimpleLogger implements the Logger interface for ScannerManager
-type SimpleLogger struct{}
-
-func (l SimpleLogger) Printf(format string, args ...interface{}) {
-	fmt.Printf(format+"\n", args...)
-}
-
-func (l SimpleLogger) Debugf(format string, args ...interface{}) {
-	fmt.Printf("[DEBUG] "+format+"\n", args...)
-}
-
-func (l SimpleLogger) Errorf(format string, args ...interface{}) {
-	fmt.Printf("[ERROR] "+format+"\n", args...)
+	// missing lists the scanners this server knows but whose programs are not
+	// installed. Written only while the manager is built.
+	missing []ScannerInfo
 }
 
 // NewScannerManager creates a new scanner manager with unified pipeline
 func NewScannerManager() *ScannerManager {
-	fmt.Fprintf(os.Stderr, "[SCANNER_DEBUG] NewScannerManager called\n")
-
-	logger := SimpleLogger{}
 	registry := NewScannerRegistry()
 
 	sm := &ScannerManager{
 		registry: registry,
-		pipeline: NewScanPipeline(registry, logger),
-		logger:   logger,
+		pipeline: NewScanPipeline(registry),
 	}
-
-	fmt.Fprintf(os.Stderr, "[SCANNER_DEBUG] Starting scanner registration\n")
 
 	// Register all available scanners
 	sm.registerAllScanners()
+
+	// Fetch the Grype vulnerability database now, once, rather than inside the
+	// first scans' timeouts.
+	if remote == nil {
+		WarmGrypeDB()
+	}
 
 	return sm
 }
@@ -67,43 +56,71 @@ func (sm *ScannerManager) registerAllScanners() {
 
 	// Code security analysis
 	sm.RegisterScanner(NewBanditScanner()) // Bandit: Python code security analysis
+	sm.RegisterScanner(NewBlintScanner())  // Blint: binary hardening analysis
 
 	// Package-specific scanners
 	sm.RegisterScanner(NewNPMPackageScanner()) // NPM package vulnerabilities
+	sm.RegisterScanner(NewNuGetScanner())      // NuGet: install scripts, MSBuild imports, typosquats, dependency CVEs
 
 	// Helm chart scanner
 	sm.RegisterScanner(NewHelmChartScanner()) // Helm: Chart security and best practices
+
+	// AI/ML Model Security Scanners
+	sm.RegisterScanner(NewAIModelScanner())         // AI Model: Malware, serialization exploits, integrity, licenses, secrets
+	sm.RegisterScanner(NewAIModelBackdoorScanner()) // AI Model: Enterprise backdoor/trojan detection
+
+	// Embedded & IoT scanners (firmware, sdk, fpga, ota)
+	sm.RegisterScanner(NewEmbeddedIntegrityScanner())
+	sm.RegisterScanner(NewFirmwareAnalysisScanner())
+	sm.RegisterScanner(NewFirmwareSBOMScanner())
+
+	// Dataset Security Scanners
+	sm.RegisterScanner(NewDatasetScanner()) // Dataset: PII detection, format validation, data poisoning, harmful content
 }
 
 // RegisterScanner adds a new scanner to the registry
 func (sm *ScannerManager) RegisterScanner(scanner Scanner) {
-	// Write debug info to stderr and a file
-	fmt.Fprintf(os.Stderr, "[SCANNER_DEBUG] Checking scanner: %s\n", scanner.Name())
-	os.WriteFile("/app/scanner_debug.log", []byte(fmt.Sprintf("Checking scanner: %s\n", scanner.Name())), os.ModeAppend|0644)
-
+	if remote != nil { // known here, installed in the scan workers
+		sm.missing = append(sm.missing, ScannerInfo{Name: scanner.Name(), SupportedTypes: append([]string(nil), scanner.SupportedTypes()...)})
+		return
+	}
 	if !scanner.IsAvailable() {
-		fmt.Fprintf(os.Stderr, "[SCANNER_DEBUG] Scanner %s is NOT AVAILABLE\n", scanner.Name())
-		os.WriteFile("/app/scanner_debug.log", []byte(fmt.Sprintf("Scanner %s is NOT AVAILABLE\n", scanner.Name())), os.ModeAppend|0644)
+		slog.Info("scanner not available, skipping", "scanner", scanner.Name())
+		sm.missing = append(sm.missing, ScannerInfo{Name: scanner.Name(), SupportedTypes: append([]string(nil), scanner.SupportedTypes()...)})
 		return // Skip unavailable scanners
 	}
-
-	fmt.Fprintf(os.Stderr, "[SCANNER_DEBUG] REGISTERING scanner: %s, supported types: %v\n", scanner.Name(), scanner.SupportedTypes())
-	os.WriteFile("/app/scanner_debug.log", []byte(fmt.Sprintf("REGISTERING scanner: %s, supported types: %v\n", scanner.Name(), scanner.SupportedTypes())), os.ModeAppend|0644)
 
 	// Register scanner in the registry
 	err := sm.registry.RegisterScanner(scanner)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[SCANNER_DEBUG] Failed to register scanner %s: %v\n", scanner.Name(), err)
+		slog.Warn("scanner registration failed", "scanner", scanner.Name(), "error", err)
 	}
+}
+
+// RegisteredScanners lists the names of the scanners that are installed and registered.
+func (sm *ScannerManager) RegisteredScanners() []string {
+	if remote != nil {
+		names := []string{}
+		for _, info := range remoteScanners() {
+			names = append(names, info.Name)
+		}
+		return names
+	}
+	sm.registry.mu.RLock()
+	defer sm.registry.mu.RUnlock()
+	names := make([]string, 0, len(sm.registry.scanners))
+	for name := range sm.registry.scanners {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // GetScannersForType returns all scanners that support the given artifact type
 func (sm *ScannerManager) GetScannersForType(artifactType string) []Scanner {
-	fmt.Printf("[DEBUG] GetScannersForType: Looking for scanners for type '%s'\n", artifactType)
-
 	scanners, err := sm.registry.GetScannersByArtifactType(artifactType)
 	if err != nil {
-		fmt.Printf("[DEBUG] Error getting scanners for artifact type %s: %v\n", artifactType, err)
+		slog.Warn("no scanners resolved for artifact type", "artifact_type", artifactType, "error", err)
 		return []Scanner{}
 	}
 
@@ -113,13 +130,20 @@ func (sm *ScannerManager) GetScannersForType(artifactType string) []Scanner {
 		scannerNames[i] = scanner.Name()
 	}
 
-	fmt.Printf("[DEBUG] Found %d matching scanners for type '%s': %v\n", len(scanners), artifactType, scannerNames)
+	slog.Debug("resolved scanners for artifact type", "artifact_type", artifactType, "scanners", scannerNames)
 	return scanners
 }
 
 // ScanWithAll scans artifact with all available scanners using unified pipeline
-func (sm *ScannerManager) ScanWithAll(ctx context.Context, artifactPath string, artifactType string) ([]*ScanResult, error) {
-	fmt.Printf("[SCAN_DEBUG] ScanWithAll called: path=%s, type=%s\n", artifactPath, artifactType)
+func (sm *ScannerManager) ScanWithAll(ctx context.Context, artifactPath string, artifactType string, metadata ...map[string]interface{}) ([]*ScanResult, error) {
+	slog.DebugContext(ctx, "scan with all scanners starting", "artifact_path", artifactPath, "artifact_type", artifactType)
+	if remote != nil {
+		var meta map[string]interface{}
+		if len(metadata) > 0 {
+			meta = metadata[0]
+		}
+		return runRemoteScan(ctx, &Job{Kind: JobScanAll, ArtifactType: artifactType, Needs: sm.workflowNeeds(artifactType)}, artifactPath, meta)
+	}
 
 	// Get the appropriate workflow for this artifact type
 	workflow := sm.registry.GetWorkflowForType(artifactType)
@@ -128,11 +152,35 @@ func (sm *ScannerManager) ScanWithAll(ctx context.Context, artifactPath string, 
 		workflowName = workflow.Name
 	}
 
+	// Extract metadata if provided
+	var artifactMetadata map[string]interface{}
+	var artifactName string
+	if len(metadata) > 0 && metadata[0] != nil {
+		artifactMetadata = metadata[0]
+		// Try to extract original filename from metadata
+		if origName, ok := artifactMetadata["original_filename"].(string); ok && origName != "" {
+			artifactName = origName
+		}
+	}
+
 	// Create scan request for the unified pipeline
 	request := &ScanRequest{
-		ArtifactPath: artifactPath,
-		ArtifactType: artifactType,
-		WorkflowName: workflowName,
+		ArtifactPath:     artifactPath,
+		ArtifactType:     artifactType,
+		ArtifactName:     artifactName,
+		ArtifactMetadata: artifactMetadata,
+		WorkflowName:     workflowName,
+	}
+	// The built-in workflow's timeout bounds the run and each of its scanners: large types
+	// (models, datasets) need longer than the pipeline's 5-minute default.
+	if workflow != nil {
+		if d, err := time.ParseDuration(workflow.Timeout); err == nil && d > 0 {
+			request.Timeout = d
+			request.ScannerTimeouts = make(map[string]time.Duration, len(workflow.Scanners))
+			for _, name := range workflow.Scanners {
+				request.ScannerTimeouts[name] = d
+			}
+		}
 	}
 
 	// Execute unified scanning pipeline
@@ -147,6 +195,118 @@ func (sm *ScannerManager) ScanWithAll(ctx context.Context, artifactPath string, 
 	}
 
 	return []*ScanResult{}, nil
+}
+
+// ScannerInfo describes an installed scanner for workflow authors.
+type ScannerInfo struct {
+	Name           string   `json:"name"`
+	SupportedTypes []string `json:"supported_types"`
+}
+
+// Scanners lists the installed scanners, by name.
+func (sm *ScannerManager) Scanners() []ScannerInfo {
+	if remote != nil {
+		return remoteScanners()
+	}
+	sm.registry.mu.RLock()
+	defer sm.registry.mu.RUnlock()
+	out := make([]ScannerInfo, 0, len(sm.registry.scanners))
+	for name, s := range sm.registry.scanners {
+		out = append(out, ScannerInfo{Name: name, SupportedTypes: append([]string(nil), s.SupportedTypes()...)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Installed reports which scanners are installed, by name.
+func (sm *ScannerManager) Installed() map[string]bool {
+	if remote != nil {
+		out := map[string]bool{}
+		for _, info := range remoteScanners() {
+			out[info.Name] = true
+		}
+		return out
+	}
+	sm.registry.mu.RLock()
+	defer sm.registry.mu.RUnlock()
+	out := make(map[string]bool, len(sm.registry.scanners))
+	for name := range sm.registry.scanners {
+		out[name] = true
+	}
+	return out
+}
+
+// SystemWorkflows returns copies of the built-in workflows, by name.
+func (sm *ScannerManager) SystemWorkflows() []WorkflowConfig {
+	sm.registry.mu.RLock()
+	defer sm.registry.mu.RUnlock()
+	out := make([]WorkflowConfig, 0, len(sm.registry.workflows))
+	for _, w := range sm.registry.workflows {
+		c := *w
+		c.ArtifactTypes = append([]string(nil), w.ArtifactTypes...)
+		c.Scanners = append([]string(nil), w.Scanners...)
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// SystemWorkflowFor returns the name of the built-in workflow that scans an
+// artifact type when no tenant workflow applies.
+func (sm *ScannerManager) SystemWorkflowFor(artifactType string) string {
+	if w := sm.registry.GetWorkflowForType(artifactType); w != nil {
+		return w.Name
+	}
+	return "generic"
+}
+
+// StepRun is an explicit list of scanners to run, from a tenant workflow.
+type StepRun struct {
+	WorkflowName string
+	Scanners     []string
+	Timeouts     map[string]time.Duration
+	Concurrency  int
+	Timeout      time.Duration
+}
+
+// ScanWithSteps runs the named installed scanners. Names that are not
+// installed are left out; the caller has already planned for them.
+func (sm *ScannerManager) ScanWithSteps(ctx context.Context, artifactPath, artifactType string, metadata map[string]interface{}, run StepRun) ([]*ScanResult, error) {
+	if remote != nil {
+		return runRemoteScan(ctx, &Job{Kind: JobScanSteps, ArtifactType: artifactType, Steps: &run, Needs: run.Scanners}, artifactPath, metadata)
+	}
+	sm.registry.mu.RLock()
+	scanners := make([]Scanner, 0, len(run.Scanners))
+	for _, name := range run.Scanners {
+		if s, ok := sm.registry.scanners[name]; ok {
+			scanners = append(scanners, s)
+		}
+	}
+	sm.registry.mu.RUnlock()
+	if len(scanners) == 0 {
+		return nil, fmt.Errorf("workflow %s has no installed scanner to run for this artifact", run.WorkflowName)
+	}
+	request := &ScanRequest{
+		ArtifactPath:     artifactPath,
+		ArtifactType:     artifactType,
+		ArtifactMetadata: metadata,
+		WorkflowName:     run.WorkflowName,
+		Scanners:         scanners,
+		Concurrency:      run.Concurrency,
+		Timeout:          run.Timeout,
+		ScannerTimeouts:  run.Timeouts,
+	}
+	if name, ok := metadata["original_filename"].(string); ok {
+		request.ArtifactName = name
+	}
+	aggregated, err := sm.pipeline.Execute(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("pipeline execution failed: %w", err)
+	}
+	if aggregated == nil {
+		return []*ScanResult{}, nil
+	}
+	return aggregated.ScannerResults, nil
 }
 
 // AggregateScanResults combines results from multiple scanners using unified aggregator

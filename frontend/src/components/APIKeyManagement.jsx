@@ -32,6 +32,8 @@ const APIKeyManagement = () => {
   
   // UI state
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createError, setCreateError] = useState(null);
+  const [creating, setCreating] = useState(false);
   const [selectedKey, setSelectedKey] = useState(null);
   const [showKeyValue, setShowKeyValue] = useState({});
   const [searchTerm, setSearchTerm] = useState('');
@@ -90,8 +92,21 @@ const APIKeyManagement = () => {
     }
   };
 
-  // Create API key
+  const openCreateModal = () => {
+    setCreateError(null);
+    setShowCreateModal(true);
+  };
+
+  const closeCreateModal = () => {
+    setCreateError(null);
+    setShowCreateModal(false);
+  };
+
+  // Create API key. A refusal is shown in the dialog, which stays open so the
+  // user can change the scopes and try again.
   const handleCreateAPIKey = async () => {
+    setCreateError(null);
+    setCreating(true);
     try {
       // Prepare the request data with proper date formatting
       const requestData = {
@@ -132,11 +147,13 @@ const APIKeyManagement = () => {
         setSelectedKey(data);
         setShowKeyValue({ [data.id]: true });
       } else {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to create API key');
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.message || errorData.error || `Failed to create the API key (HTTP ${response.status}).`);
       }
     } catch (err) {
-      setError(err.message);
+      setCreateError(err.message);
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -246,7 +263,7 @@ const APIKeyManagement = () => {
               <h1 className="text-3xl font-bold text-gray-900 dark:text-white">API Key Management</h1>
             </div>
             <button
-              onClick={() => setShowCreateModal(true)}
+              onClick={openCreateModal}
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-700 dark:hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
             >
               <Plus className="w-4 h-4 mr-2" />
@@ -591,13 +608,21 @@ const APIKeyManagement = () => {
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Create New API Key</h3>
                 <button
-                  onClick={() => setShowCreateModal(false)}
+                  onClick={closeCreateModal}
+                  aria-label="Close"
                   className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
               
+              {createError && (
+                <div role="alert" className="mb-4 p-3 bg-red-50 dark:bg-red-900 border border-red-200 dark:border-red-700 rounded-md flex">
+                  <XCircle className="w-5 h-5 flex-shrink-0 text-red-400" aria-hidden="true" />
+                  <p className="ml-2 text-sm text-red-700 dark:text-red-200">{createError}</p>
+                </div>
+              )}
+
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -630,16 +655,21 @@ const APIKeyManagement = () => {
                     Scopes <span className="text-red-500">*</span>
                   </label>
                   <div className="space-y-2 max-h-32 overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-lg p-3">
-                    {scopes.map((scope) => (
+                    {scopes.map((scope) => {
+                      const notAllowed = scope.allowed === false;
+                      return (
                       <label
                         key={scope.name}
-                        className="flex items-center space-x-2 cursor-pointer"
+                        className={`flex items-center space-x-2 ${notAllowed ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+                        title={notAllowed ? scope.not_allowed_reason : undefined}
                       >
                         <input
                           type="checkbox"
                           checked={createForm.scopes.includes(scope.name)}
+                          disabled={notAllowed}
                           onChange={(e) => {
                             const isChecked = e.target.checked;
+                            setCreateError(null);
                             setCreateForm(prev => ({
                               ...prev,
                               scopes: isChecked
@@ -651,10 +681,11 @@ const APIKeyManagement = () => {
                         />
                         <span className="text-sm text-gray-900 dark:text-white">{scope.name}</span>
                         <span className="text-xs text-gray-500 dark:text-gray-400">
-                          {scope.description}
+                          {notAllowed ? 'Not available for your role' : scope.description}
                         </span>
                       </label>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -698,17 +729,17 @@ const APIKeyManagement = () => {
               
               <div className="mt-6 flex justify-end space-x-3">
                 <button
-                  onClick={() => setShowCreateModal(false)}
+                  onClick={closeCreateModal}
                   className="px-4 py-2 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-600"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={handleCreateAPIKey}
-                  disabled={!createForm.name || createForm.scopes.length === 0}
+                  disabled={creating || !createForm.name || createForm.scopes.length === 0}
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white rounded-lg"
                 >
-                  Create API Key
+                  {creating ? 'Creating…' : 'Create API Key'}
                 </button>
               </div>
             </div>

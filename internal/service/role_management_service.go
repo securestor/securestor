@@ -25,6 +25,9 @@ func NewRoleManagementService(db *sql.DB) *RoleManagementService {
 
 // RoleFilter represents filtering options for role queries
 type RoleFilter struct {
+	// TenantID limits the list to one tenant's roles (uuid.Nil: no limit,
+	// for platform callers; row-level security still applies).
+	TenantID      uuid.UUID
 	Search        string
 	IsSystemRole  *bool
 	IncludeSystem bool
@@ -67,6 +70,12 @@ func (s *RoleManagementService) GetRoles(ctx context.Context, filter *RoleFilter
 		args = append(args, searchTerm)
 	}
 
+	if filter.TenantID != uuid.Nil {
+		argCount++
+		whereClause += fmt.Sprintf(" AND tenant_id = $%d", argCount)
+		args = append(args, filter.TenantID)
+	}
+
 	if filter.IsSystemRole != nil {
 		argCount++
 		whereClause += fmt.Sprintf(" AND is_system_role = $%d", argCount)
@@ -86,14 +95,8 @@ func (s *RoleManagementService) GetRoles(ctx context.Context, filter *RoleFilter
 	}
 
 	// Build ORDER BY clause
-	orderBy := "ORDER BY created_at DESC"
-	if filter.SortBy != "" {
-		sortOrder := "ASC"
-		if strings.ToUpper(filter.SortOrder) == "DESC" {
-			sortOrder = "DESC"
-		}
-		orderBy = fmt.Sprintf("ORDER BY %s %s", filter.SortBy, sortOrder)
-	}
+	// sort_by is matched against an allowlist, never inserted as given.
+	orderBy := sortClause(filter.SortBy, filter.SortOrder, roleSortColumns, "ORDER BY created_at DESC")
 
 	// Build LIMIT and OFFSET
 	limit := 50
@@ -235,8 +238,11 @@ func (s *RoleManagementService) UpdateRole(ctx context.Context, roleID uuid.UUID
 	argCount := 0
 
 	for field, value := range updates {
-		if field == "is_system_role" {
-			continue // Don't allow updating system role flag
+		// Field names come from the request: only these columns may change
+		switch field {
+		case "name", "display_name", "description":
+		default:
+			continue
 		}
 		argCount++
 		setParts = append(setParts, fmt.Sprintf("%s = $%d", field, argCount))
@@ -264,6 +270,18 @@ func (s *RoleManagementService) UpdateRole(ctx context.Context, roleID uuid.UUID
 	}
 
 	return s.getRoleByIDSimple(ctx, roleID)
+}
+
+// RoleTenant returns the tenant a role belongs to and whether it is built in.
+func (s *RoleManagementService) RoleTenant(ctx context.Context, roleID uuid.UUID) (uuid.UUID, bool, error) {
+	var tenantID uuid.UUID
+	var system bool
+	err := s.db.QueryRowContext(ctx,
+		`SELECT tenant_id, COALESCE(is_system_role, false) FROM roles WHERE role_id = $1`, roleID).Scan(&tenantID, &system)
+	if err == sql.ErrNoRows {
+		return uuid.Nil, false, fmt.Errorf("role not found")
+	}
+	return tenantID, system, err
 }
 
 // DeleteRole deletes a role
@@ -352,14 +370,8 @@ func (s *RoleManagementService) GetPermissions(ctx context.Context, filter *Perm
 	}
 
 	// Build ORDER BY clause
-	orderBy := "ORDER BY resource, action"
-	if filter.SortBy != "" {
-		sortOrder := "ASC"
-		if strings.ToUpper(filter.SortOrder) == "DESC" {
-			sortOrder = "DESC"
-		}
-		orderBy = fmt.Sprintf("ORDER BY %s %s", filter.SortBy, sortOrder)
-	}
+	// sort_by is matched against an allowlist, never inserted as given.
+	orderBy := sortClause(filter.SortBy, filter.SortOrder, permissionSortColumns, "ORDER BY resource, action")
 
 	// Build LIMIT and OFFSET
 	limit := 100

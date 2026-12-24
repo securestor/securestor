@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,18 +8,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/securestor/securestor/internal/health"
+	"github.com/securestor/securestor/internal/repository"
 )
 
 // MetricsHandler handles metrics and health endpoints using Gin framework
 type MetricsHandler struct {
-	db            *sql.DB
+	repo          *repository.MetricsRepository
 	healthChecker *health.HealthChecker
 }
 
 // NewMetricsHandler creates a new Gin-based metrics handler
-func NewMetricsHandler(db *sql.DB, healthChecker *health.HealthChecker) *MetricsHandler {
+func NewMetricsHandler(repo *repository.MetricsRepository, healthChecker *health.HealthChecker) *MetricsHandler {
 	return &MetricsHandler{
-		db:            db,
+		repo:          repo,
 		healthChecker: healthChecker,
 	}
 }
@@ -34,64 +34,14 @@ func (h *MetricsHandler) GetCacheMetrics(c *gin.Context) {
 	duration := parseMetricsDuration(timeRange)
 	startTime := time.Now().Add(-duration)
 
-	// Query cache statistics
-	query := `
-		SELECT 
-			SUM(l1_hits) as l1_hits,
-			SUM(l1_misses) as l1_misses,
-			SUM(l2_hits) as l2_hits,
-			SUM(l2_misses) as l2_misses,
-			SUM(l3_hits) as l3_hits,
-			SUM(l3_misses) as l3_misses,
-			AVG(l1_size_mb) as l1_avg_size,
-			AVG(l2_size_gb) as l2_avg_size,
-			AVG(l3_size_gb) as l3_avg_size,
-			AVG(l1_latency_ms) as l1_avg_latency,
-			AVG(l2_latency_ms) as l2_avg_latency,
-			AVG(l3_latency_ms) as l3_avg_latency
-		FROM cache_statistics
-		WHERE timestamp >= $1
-	`
-
-	var l1Hits, l1Misses, l2Hits, l2Misses, l3Hits, l3Misses sql.NullInt64
-	var l1Size, l2Size, l3Size, l1Latency, l2Latency, l3Latency sql.NullFloat64
-
-	err := h.db.QueryRow(query, startTime).Scan(
-		&l1Hits, &l1Misses, &l2Hits, &l2Misses, &l3Hits, &l3Misses,
-		&l1Size, &l2Size, &l3Size, &l1Latency, &l2Latency, &l3Latency,
-	)
-
-	if err != nil && err != sql.ErrNoRows {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	cs, err := h.repo.CacheStatsSince(c.Request.Context(), startTime)
+	if err != nil {
+		respondInternal(c, err, "")
 		return
 	}
-
-	// Get values with proper null handling
-	l1H := int64(0)
-	l1M := int64(0)
-	l2H := int64(0)
-	l2M := int64(0)
-	l3H := int64(0)
-	l3M := int64(0)
-
-	if l1Hits.Valid {
-		l1H = l1Hits.Int64
-	}
-	if l1Misses.Valid {
-		l1M = l1Misses.Int64
-	}
-	if l2Hits.Valid {
-		l2H = l2Hits.Int64
-	}
-	if l2Misses.Valid {
-		l2M = l2Misses.Int64
-	}
-	if l3Hits.Valid {
-		l3H = l3Hits.Int64
-	}
-	if l3Misses.Valid {
-		l3M = l3Misses.Int64
-	}
+	l1H, l1M := cs.L1.Hits, cs.L1.Misses
+	l2H, l2M := cs.L2.Hits, cs.L2.Misses
+	l3H, l3M := cs.L3.Hits, cs.L3.Misses
 
 	// Calculate hit rates
 	l1Total := l1H + l1M
@@ -109,19 +59,7 @@ func (h *MetricsHandler) GetCacheMetrics(c *gin.Context) {
 		l3HitRate = float64(l3H) / float64(l3Total)
 	}
 
-	// Get latency values
-	l1Lat := 0.0
-	l2Lat := 0.0
-	l3Lat := 0.0
-	if l1Latency.Valid {
-		l1Lat = l1Latency.Float64
-	}
-	if l2Latency.Valid {
-		l2Lat = l2Latency.Float64
-	}
-	if l3Latency.Valid {
-		l3Lat = l3Latency.Float64
-	}
+	l1Lat, l2Lat, l3Lat := cs.L1.AvgLatencyMs, cs.L2.AvgLatencyMs, cs.L3.AvgLatencyMs
 
 	c.JSON(http.StatusOK, gin.H{
 		"time_range": timeRange,
@@ -151,61 +89,14 @@ func (h *MetricsHandler) GetPerformanceMetrics(c *gin.Context) {
 	duration := parseMetricsDuration(timeRange)
 	startTime := time.Now().Add(-duration)
 
-	// Query performance metrics with proper percentile calculations
-	query := `
-		SELECT 
-			AVG(request_count) as avg_requests,
-			AVG(error_count) as avg_errors,
-			PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY response_time_ms) as p50_response_time,
-			PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY response_time_ms) as p95_response_time,
-			PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY response_time_ms) as p99_response_time,
-			MAX(response_time_ms) as max_response_time,
-			SUM(bandwidth_mb) as total_bandwidth
-		FROM performance_metrics
-		WHERE timestamp >= $1
-	`
-
-	var avgRequests, avgErrors, p50, p95, p99, maxResponseTime, totalBandwidth sql.NullFloat64
-
-	err := h.db.QueryRow(query, startTime).Scan(
-		&avgRequests, &avgErrors, &p50, &p95, &p99, &maxResponseTime, &totalBandwidth,
-	)
-
-	if err != nil && err != sql.ErrNoRows {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	ps, err := h.repo.PerformanceStatsSince(c.Request.Context(), startTime)
+	if err != nil {
+		respondInternal(c, err, "")
 		return
 	}
-
-	// Get values with null handling
-	avgReq := 0.0
-	avgErr := 0.0
-	p50Val := 0.0
-	p95Val := 0.0
-	p99Val := 0.0
-	maxRT := 0.0
-	totalBW := 0.0
-
-	if avgRequests.Valid {
-		avgReq = avgRequests.Float64
-	}
-	if avgErrors.Valid {
-		avgErr = avgErrors.Float64
-	}
-	if p50.Valid {
-		p50Val = p50.Float64
-	}
-	if p95.Valid {
-		p95Val = p95.Float64
-	}
-	if p99.Valid {
-		p99Val = p99.Float64
-	}
-	if maxResponseTime.Valid {
-		maxRT = maxResponseTime.Float64
-	}
-	if totalBandwidth.Valid {
-		totalBW = totalBandwidth.Float64
-	}
+	avgReq, avgErr := ps.AvgRequests, ps.AvgErrors
+	p50Val, p95Val, p99Val, maxRT := ps.P50Ms, ps.P95Ms, ps.P99Ms, ps.MaxMs
+	totalBW := ps.TotalBandwidthMB
 
 	// Calculate error rate
 	var errorRate float64
@@ -232,47 +123,27 @@ func (h *MetricsHandler) GetPerformanceMetrics(c *gin.Context) {
 // GetRepositoryHealth returns health status of all repositories
 // GET /api/v1/gin/health/repositories
 func (h *MetricsHandler) GetRepositoryHealth(c *gin.Context) {
-	query := `
-		SELECT 
-			r.repository_id,
-			r.name,
-			r.type,
-			r.status as status,
-			NOW() as last_check,
-			0 as response_time,
-			0 as error_count
-		FROM repositories r
-		ORDER BY r.name
-		LIMIT 100
-	`
-
-	rows, err := h.db.Query(query)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	tenantID, ok := tenantFromContext(c)
+	if !ok {
 		return
 	}
-	defer rows.Close()
+	rows, err := h.repo.RepositoryHealth(c.Request.Context(), tenantID)
+	if err != nil {
+		respondInternal(c, err, "")
+		return
+	}
 
-	var repositories []gin.H
-	for rows.Next() {
-		var id, name, repoType, status string
-		var lastCheck time.Time
-		var responseTime, errorCount int
-
-		err := rows.Scan(&id, &name, &repoType, &status, &lastCheck, &responseTime, &errorCount)
-		if err != nil {
-			continue
-		}
-
+	repositories := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
 		repositories = append(repositories, gin.H{
-			"id":            id,
-			"name":          name,
-			"type":          repoType,
-			"status":        status,
+			"id":            r.ID,
+			"name":          r.Name,
+			"type":          r.Type,
+			"status":        r.Status,
 			"url":           "", // Will be populated if needed
-			"response_time": responseTime,
-			"last_check":    lastCheck,
-			"error_count":   errorCount,
+			"response_time": r.ResponseTime,
+			"last_check":    r.LastCheck,
+			"error_count":   r.ErrorCount,
 		})
 	}
 
@@ -287,41 +158,16 @@ func (h *MetricsHandler) GetRepositoryHealth(c *gin.Context) {
 func (h *MetricsHandler) GetAlerts(c *gin.Context) {
 	status := c.DefaultQuery("status", "active")
 
-	query := `
-		SELECT 
-			id,
-			alert_type,
-			severity,
-			message,
-			repository_id,
-			created_at,
-			resolved_at,
-			metadata
-		FROM system_alerts
-		WHERE status = $1
-		ORDER BY created_at DESC
-		LIMIT 100
-	`
-
-	rows, err := h.db.Query(query, status)
+	rows, err := h.repo.SystemAlertsByStatus(c.Request.Context(), status)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err, "")
 		return
 	}
-	defer rows.Close()
 
-	var alerts []gin.H
-	for rows.Next() {
-		var id, alertType, severity, message string
-		var repositoryID sql.NullString
-		var createdAt time.Time
-		var resolvedAt sql.NullTime
-		var metadata sql.NullString
-
-		err := rows.Scan(&id, &alertType, &severity, &message, &repositoryID, &createdAt, &resolvedAt, &metadata)
-		if err != nil {
-			continue
-		}
+	alerts := make([]gin.H, 0, len(rows))
+	for _, row := range rows {
+		id, alertType, severity, message := row.ID, row.AlertType, row.Severity, row.Message
+		repositoryID, createdAt, resolvedAt, metadata := row.RepositoryID, row.CreatedAt, row.ResolvedAt, row.Metadata
 
 		// Default values
 		metricValue := "N/A"
@@ -339,7 +185,7 @@ func (h *MetricsHandler) GetAlerts(c *gin.Context) {
 				}
 				// Add unit if present
 				if unit, ok := meta["unit"]; ok {
-					unitStr := unit.(string)
+					unitStr, _ := unit.(string)
 					if metricValue != "N/A" {
 						metricValue = fmt.Sprintf("%s %s", metricValue, unitStr)
 					}

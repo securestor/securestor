@@ -3,13 +3,13 @@ package scanner
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 )
 
 // ParallelExecutor executes scanners in parallel with proper error handling
 type ParallelExecutor struct {
-	logger Logger
 }
 
 // ExecutionResult represents the result of executing a single scanner
@@ -22,11 +22,12 @@ type ExecutionResult struct {
 	EndTime   time.Time
 }
 
+// DefaultScannerTimeout bounds one scanner when the request names no timeout for it.
+const DefaultScannerTimeout = 5 * time.Minute
+
 // NewParallelExecutor creates a new parallel executor
-func NewParallelExecutor(logger Logger) *ParallelExecutor {
-	return &ParallelExecutor{
-		logger: logger,
-	}
+func NewParallelExecutor() *ParallelExecutor {
+	return &ParallelExecutor{}
 }
 
 // Execute runs scanners in parallel with proper synchronization
@@ -35,7 +36,7 @@ func (e *ParallelExecutor) Execute(ctx context.Context, request *ScanRequest, sc
 		return nil, fmt.Errorf("no scanners provided")
 	}
 
-	e.logger.Printf("[EXECUTOR] Starting parallel execution of %d scanners", len(scanners))
+	slog.DebugContext(ctx, "starting parallel scanner execution", "component", "executor", "scanner_count", len(scanners))
 
 	// Create context with timeout
 	execCtx, cancel := context.WithTimeout(ctx, request.Timeout)
@@ -44,12 +45,25 @@ func (e *ParallelExecutor) Execute(ctx context.Context, request *ScanRequest, sc
 	// Create channels for results and errors
 	resultChan := make(chan *ExecutionResult, len(scanners))
 
-	// Start scanners in parallel
+	// Start scanners in parallel, at most request.Concurrency at a time
+	limit := request.Concurrency
+	if limit <= 0 || limit > len(scanners) {
+		limit = len(scanners)
+	}
+	slots := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for i, scanner := range scanners {
 		wg.Add(1)
 		go func(idx int, s Scanner) {
 			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-execCtx.Done():
+				resultChan <- &ExecutionResult{Scanner: s, Error: fmt.Errorf("scanner %s did not start: %w", s.Name(), execCtx.Err()),
+					StartTime: time.Now(), EndTime: time.Now()}
+				return
+			}
 			e.executeSingleScanner(execCtx, idx, s, request, resultChan)
 		}(i, scanner)
 	}
@@ -69,7 +83,7 @@ func (e *ParallelExecutor) Execute(ctx context.Context, request *ScanRequest, sc
 		executionResults = append(executionResults, execResult)
 
 		if execResult.Error != nil {
-			e.logger.Printf("[EXECUTOR] Scanner %s failed: %v", execResult.Scanner.Name(), execResult.Error)
+			slog.WarnContext(ctx, "scanner failed", "component", "executor", "scanner", execResult.Scanner.Name(), "error", execResult.Error)
 			errors = append(errors, execResult.Error)
 
 			// If FailFast is enabled, cancel remaining scanners
@@ -78,8 +92,8 @@ func (e *ParallelExecutor) Execute(ctx context.Context, request *ScanRequest, sc
 				break
 			}
 		} else {
-			e.logger.Printf("[EXECUTOR] Scanner %s completed successfully: %d vulnerabilities in %v",
-				execResult.Scanner.Name(), len(execResult.Result.Vulnerabilities), execResult.Duration)
+			slog.DebugContext(ctx, "scanner completed", "component", "executor", "scanner", execResult.Scanner.Name(),
+				"vulnerability_count", len(execResult.Result.Vulnerabilities), "duration", execResult.Duration)
 			results = append(results, execResult.Result)
 		}
 	}
@@ -94,6 +108,19 @@ func (e *ParallelExecutor) Execute(ctx context.Context, request *ScanRequest, sc
 		}
 	}
 
+	// Keep a marker for failed scanners so partial failures are not reported as clean scans
+	if len(results) > 0 {
+		for _, execResult := range executionResults {
+			if execResult.Error != nil {
+				results = append(results, &ScanResult{
+					ScannerName:  execResult.Scanner.Name(),
+					ArtifactType: request.ArtifactType,
+					Metadata:     map[string]interface{}{ScanErrorMetadataKey: execResult.Error.Error()},
+				})
+			}
+		}
+	}
+
 	return results, nil
 }
 
@@ -101,7 +128,7 @@ func (e *ParallelExecutor) Execute(ctx context.Context, request *ScanRequest, sc
 func (e *ParallelExecutor) executeSingleScanner(ctx context.Context, index int, scanner Scanner, request *ScanRequest, resultChan chan<- *ExecutionResult) {
 	startTime := time.Now()
 
-	e.logger.Printf("[EXECUTOR] Starting scanner %d: %s for %s", index, scanner.Name(), request.ArtifactPath)
+	slog.DebugContext(ctx, "starting scanner", "component", "executor", "index", index, "scanner", scanner.Name(), "artifact_type", request.ArtifactType)
 
 	execResult := &ExecutionResult{
 		Scanner:   scanner,
@@ -126,13 +153,31 @@ func (e *ParallelExecutor) executeSingleScanner(ctx context.Context, index int, 
 	var lastError error
 	for attempt := 1; attempt <= maxRetries; attempt++ {
 		if attempt > 1 {
-			e.logger.Printf("[EXECUTOR] Retrying scanner %s (attempt %d/%d)", scanner.Name(), attempt, maxRetries)
+			slog.InfoContext(ctx, "retrying scanner", "component", "executor", "scanner", scanner.Name(), "attempt", attempt, "max_retries", maxRetries)
 		}
 
 		// Create a timeout context for this specific scanner
-		scanCtx, scanCancel := context.WithTimeout(ctx, 2*time.Minute)
+		timeout := DefaultScannerTimeout
+		if t, ok := request.ScannerTimeouts[scanner.Name()]; ok && t > 0 {
+			timeout = t
+		}
+		scanCtx, scanCancel := context.WithTimeout(ctx, timeout)
 
-		result, err := scanner.Scan(scanCtx, request.ArtifactPath, request.ArtifactType)
+		var result *ScanResult
+		var err error
+
+		// Try ScanWithMetadata if the scanner supports it
+		if metadataScanner, ok := scanner.(interface {
+			ScanWithMetadata(context.Context, string, string, map[string]interface{}) (*ScanResult, error)
+		}); ok && request.ArtifactMetadata != nil {
+			slog.DebugContext(ctx, "scanning with metadata", "component", "executor", "scanner", scanner.Name())
+			result, err = metadataScanner.ScanWithMetadata(scanCtx, request.ArtifactPath, request.ArtifactType, request.ArtifactMetadata)
+		} else {
+			if request.ArtifactMetadata != nil {
+				slog.DebugContext(ctx, "scanner does not accept metadata, scanning without it", "component", "executor", "scanner", scanner.Name())
+			}
+			result, err = scanner.Scan(scanCtx, request.ArtifactPath, request.ArtifactType)
+		}
 		scanCancel()
 
 		if err == nil {
@@ -188,22 +233,21 @@ func (e *ParallelExecutor) logExecutionSummary(results []*ExecutionResult) {
 		totalDuration += result.Duration
 	}
 
-	e.logger.Printf("[EXECUTOR] Execution Summary: %d successful, %d failed, %d total vulnerabilities, %v total time",
-		successful, failed, totalVulns, totalDuration)
+	slog.Info("scanner execution summary", "component", "executor", "successful", successful, "failed", failed,
+		"vulnerability_count", totalVulns, "total_duration", totalDuration)
 
 	// Log individual scanner performance
 	for _, result := range results {
-		status := "SUCCESS"
-		details := "0 vulnerabilities" // default
-
 		if result.Error != nil {
-			status = "FAILED"
-			details = result.Error.Error()
-		} else if result.Result != nil {
-			details = fmt.Sprintf("%d vulnerabilities", len(result.Result.Vulnerabilities))
+			slog.Debug("scanner result", "component", "executor", "scanner", result.Scanner.Name(), "status", "failed",
+				"duration", result.Duration, "error", result.Error)
+			continue
 		}
-
-		e.logger.Printf("[EXECUTOR] Scanner %s: %s in %v - %s",
-			result.Scanner.Name(), status, result.Duration, details)
+		vulns := 0
+		if result.Result != nil {
+			vulns = len(result.Result.Vulnerabilities)
+		}
+		slog.Debug("scanner result", "component", "executor", "scanner", result.Scanner.Name(), "status", "success",
+			"duration", result.Duration, "vulnerability_count", vulns)
 	}
 }

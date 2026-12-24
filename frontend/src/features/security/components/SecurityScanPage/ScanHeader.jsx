@@ -12,18 +12,18 @@ export const ScanHeader = ({ onCreateScan, onRefresh, scanCount }) => {
   
   return (
     <div className="mb-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center space-x-3">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center gap-3 min-w-0">
           <div className="bg-blue-100 p-2 rounded-lg">
             <Shield className="h-6 w-6 text-blue-600" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">{t('header.title')}</h1>
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900">{t('header.title')}</h1>
             <p className="text-gray-600">{t('header.description')}</p>
           </div>
         </div>
         
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="bg-white rounded-lg p-3 shadow-sm border">
             <div className="flex items-center space-x-2">
               <BarChart3 className="h-5 w-5 text-gray-500" />

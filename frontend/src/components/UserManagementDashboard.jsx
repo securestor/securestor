@@ -12,10 +12,19 @@ import {
   UserX,
   X,
   AlertCircle,
+  AlertTriangle,
   Check
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../constants';
+import PendingInvites from '../features/access/components/PendingInvites';
+import GroupsPanel from '../features/access/components/GroupsPanel';
+
+const TABS = [
+  { id: 'users', label: 'Users' },
+  { id: 'invites', label: 'Invitations' },
+  { id: 'groups', label: 'Groups' },
+];
 
 const UserManagementDashboard = () => {
   const { getAuthHeaders, user } = useAuth();
@@ -25,6 +34,11 @@ const UserManagementDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  // warning stays until dismissed (e.g. an invitation whose email failed)
+  const [warning, setWarning] = useState(null);
+  const [activeTab, setActiveTab] = useState('users');
+  const [invitesVersion, setInvitesVersion] = useState(0);
+  const [rolesError, setRolesError] = useState(null);
 
   // Pagination and filtering
   const [page, setPage] = useState(0);
@@ -99,7 +113,8 @@ const UserManagementDashboard = () => {
   // Fetch roles
   const fetchRoles = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/roles`, {
+      // Built-in roles (admin, developer, viewer, ...) are system roles; list them too.
+      const response = await fetch(`${API_BASE_URL}/api/v1/roles?include_system=true&limit=100&sort_by=name&sort_order=asc`, {
         headers: {
           'Content-Type': 'application/json',
           ...getAuthHeaders()
@@ -112,14 +127,16 @@ const UserManagementDashboard = () => {
         const mappedRoles = (data.roles || []).map(role => ({
           id: role.role_id || role.id,
           name: role.name,
-          displayName: role.display_name || role.name
+          displayName: role.display_name || role.name,
+          description: role.description || ''
         }));
         setRoles(mappedRoles);
+        setRolesError(mappedRoles.length ? null : 'This organisation has no roles yet.');
       } else {
-        console.error('Failed to fetch roles:', data.message);
+        setRolesError(data.error || data.message || 'Could not load roles.');
       }
     } catch (err) {
-      console.error('Error fetching roles:', err);
+      setRolesError('Could not load roles.');
     }
   };
 
@@ -162,7 +179,15 @@ const UserManagementDashboard = () => {
       });
       
       if (response.ok) {
-        setSuccess('User invitation sent successfully');
+        const data = await response.json().catch(() => ({}));
+        // The invitation is saved even when its email could not be sent.
+        if (data.email_sent === false) {
+          setWarning(`${data.message || 'Invitation saved, but the email was not sent'}. ${data.email_problem || ''}`.trim());
+          setActiveTab('invites');
+        } else {
+          setSuccess(data.message || 'Invitation sent');
+        }
+        setInvitesVersion((v) => v + 1);
         setInviteDialogOpen(false);
         setInviteForm({ email: '', firstName: '', lastName: '', roleIds: [] });
         fetchUsers();
@@ -389,6 +414,50 @@ const UserManagementDashboard = () => {
         </div>
       )}
 
+      {warning && (
+        <div role="alert" className="bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800 rounded-lg p-4 flex items-start justify-between">
+          <div className="flex items-start">
+            <AlertTriangle className="w-5 h-5 text-amber-600 mr-3 mt-0.5 flex-shrink-0" />
+            <span className="text-amber-900 dark:text-amber-200">{warning}</span>
+          </div>
+          <button onClick={() => setWarning(null)} className="text-amber-700 hover:text-amber-900" aria-label="Dismiss">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+      )}
+
+      <div role="tablist" aria-label="User management sections" className="flex gap-1 border-b border-gray-200 dark:border-gray-700">
+        {TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition ${
+              activeTab === tab.id ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-600 hover:text-gray-900 dark:text-gray-400'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'invites' && (
+        <div role="tabpanel" aria-label="Invitations">
+          <PendingInvites
+            refreshKey={invitesVersion}
+            onMessage={(m) => (m.type === 'error' ? setError(m.text) : setSuccess(m.text))}
+          />
+        </div>
+      )}
+      {activeTab === 'groups' && (
+        <div role="tabpanel" aria-label="Groups">
+          <GroupsPanel onMessage={(m) => (m.type === 'error' ? setError(m.text) : setSuccess(m.text))} />
+        </div>
+      )}
+
+      {activeTab === 'users' && (<>
       {/* Filters */}
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
@@ -618,6 +687,8 @@ const UserManagementDashboard = () => {
         </div>
       </div>
 
+      </>)}
+
       {/* Action Menu */}
       {actionMenu.anchorEl && (
         <div className="fixed inset-0 z-50" onClick={() => setActionMenu({ anchorEl: null, user: null })}>
@@ -674,10 +745,11 @@ const UserManagementDashboard = () => {
             
             <div className="px-6 py-4 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label htmlFor="invite-email" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                   Email *
                 </label>
                 <input
+                  id="invite-email"
                   type="email"
                   required
                   value={inviteForm.email}
@@ -717,6 +789,9 @@ const UserManagementDashboard = () => {
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                   Roles <span className="text-red-500">*</span>
                 </label>
+                {rolesError && (
+                  <p role="alert" className="mb-2 text-sm text-red-700">{rolesError}</p>
+                )}
                 <div className="space-y-2 max-h-48 overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-lg p-3 bg-gray-50 dark:bg-gray-800">
                   {roles.map((role) => (
                     <label
@@ -754,35 +829,8 @@ const UserManagementDashboard = () => {
                             {role.name}
                           </span>
                         </div>
-                        {role.name === 'admin' && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            Full system access and administration
-                          </p>
-                        )}
-                        {role.name === 'developer' && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            Read/write access to artifacts and repositories
-                          </p>
-                        )}
-                        {role.name === 'auditor' && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            Read-only access for compliance and auditing
-                          </p>
-                        )}
-                        {role.name === 'viewer' && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            Read-only access to resources
-                          </p>
-                        )}
-                        {role.name === 'user_manager' && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            Can manage users and roles within tenant
-                          </p>
-                        )}
-                        {role.name === 'user' && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            Basic user access
-                          </p>
+                        {role.description && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{role.description}</p>
                         )}
                       </div>
                     </label>
