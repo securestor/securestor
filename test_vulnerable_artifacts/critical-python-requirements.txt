@@ -41,7 +41,7 @@ requests==2.28.0
 Jinja2==2.11.3
 
 # CVE-2021-25292 - Pillow Buffer Overflow - CVSS 9.8 CRITICAL
-Pillow==8.1.0
+Pillow==13.0.0
 
 # CVE-2022-42800 - lxml XXE - CVSS 7.1 HIGH
 lxml==4.9.0
