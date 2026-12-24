@@ -655,7 +655,7 @@ func (s *Service) nugetPush(c *gin.Context, repoName string) {
 	if lic := m.LicenseExpression; lic != "" {
 		meta["license"] = lic
 	}
-	a := newArtifact(p, repo, name, version, fh.Size, "sha256:"+hex.EncodeToString(h256.Sum(nil)), storageID, meta)
+	a := s.newArtifact(p, repo, name, version, fh.Size, "sha256:"+hex.EncodeToString(h256.Sum(nil)), storageID, meta)
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			nugetError(c, http.StatusConflict, "package "+m.ID+" "+norm+" already exists; versions are immutable")

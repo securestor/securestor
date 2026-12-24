@@ -86,7 +86,7 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	}
 
 	// Initialize encryption admin handler (status, encrypted backups)
-	encryptionAdminHandler := handlers.NewEncryptionAdminHandler(cfg.EncryptionMode, encryptedBackupService)
+	encryptionAdminHandler := handlers.NewEncryptionAdminHandler(cfg.EncryptionMode, cfg.EncryptionEnabled, encryptedBackupService)
 	slog.Debug("encryption admin handler initialized")
 
 	// Installed scanners, how often scans used them, and the settings in use

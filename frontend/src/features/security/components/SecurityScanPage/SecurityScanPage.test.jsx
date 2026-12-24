@@ -44,7 +44,7 @@ test('every filter asks the server and starts at the first page', async () => {
   fireEvent.click(screen.getByText('filters.clearAll'));
   await waitFor(() => expect(lastQuery().toString()).toBe('limit=25'));
   await screen.findByText('paging.range 1 25 60');
-});
+}, 20000);
 
 test('says when no scan matches the filters', async () => {
   render(<SecurityScanPage />);

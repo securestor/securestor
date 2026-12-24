@@ -150,11 +150,11 @@ export const Sidebar = () => {
                       expandedMenus[item.id]
                         ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white'
                         : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'
-                    } ${item.breakGlass ? 'border-2 border-red-500 bg-red-50 dark:bg-red-900/20' : ''}`}
+                    }`}
                   >
                     <div className="flex items-center space-x-3 min-w-0">
-                      <item.icon className={`w-5 h-5 flex-shrink-0 ${item.breakGlass ? 'text-red-600' : ''}`} />
-                      <span title={getTranslatedLabel(item.id, item.label)} className={`font-medium truncate ${item.breakGlass ? 'text-red-600' : ''}`}>
+                      <item.icon className="w-5 h-5 flex-shrink-0" />
+                      <span title={getTranslatedLabel(item.id, item.label)} className="font-medium truncate">
                         {getTranslatedLabel(item.id, item.label)}
                       </span>
                     </div>

@@ -45,6 +45,8 @@ type PlatformSources struct {
 	Storage func(ctx context.Context) PlatformStorage
 	// Jobs lists the background jobs that run on one server at a time.
 	Jobs func(ctx context.Context) ([]PlatformJob, error)
+	// Backups reports whether backups succeed (healthy, degraded, not_configured).
+	Backups func(ctx context.Context) (status, message string, err error)
 	// ScanWorkers lists the scan workers; nil: scans run in the API servers.
 	ScanWorkers func() []PlatformScanWorker
 	// RLS reports the database's tenant isolation.
@@ -182,7 +184,11 @@ func (h *PlatformHandler) Overview(c *gin.Context) {
 			if comp.Status == "unhealthy" {
 				severity = "critical"
 			}
-			add(severity, "health_"+comp.Name, "super-admin-infrastructure", "%s: %s", comp.Label, comp.Message)
+			screen := "super-admin-infrastructure"
+			if comp.Name == "backups" {
+				screen = "encryption-policies"
+			}
+			add(severity, "health_"+comp.Name, screen, "%s: %s", comp.Label, comp.Message)
 		}
 	}
 	active, noMFA := 0, 0
@@ -339,6 +345,15 @@ func (h *PlatformHandler) infrastructure(parent context.Context) *infrastructure
 		out.Storage = &st
 		status, msg := storageStatus(st)
 		add("storage", "Artifact storage", status, msg)
+	}
+
+	if h.sources.Backups != nil {
+		status, msg, err := h.sources.Backups(ctx)
+		if err != nil {
+			slog.ErrorContext(ctx, "backup check failed", "component", "platform", "error", err)
+			status, msg = "degraded", "Whether backups succeed could not be checked."
+		}
+		add("backups", "Backups", status, msg)
 	}
 
 	if h.health != nil {

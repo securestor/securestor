@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -42,9 +44,8 @@ type Root struct {
 
 // Config describes what to back up and where.
 type Config struct {
-	// DatabaseURL is a postgres:// URL of a role that can read every row:
-	// the schema owner or a BYPASSRLS role (pg_dump refuses to dump a table
-	// that row-level security would filter). Empty skips the database.
+	// DatabaseURL is a postgres:// URL of the schema owner or of a BYPASSRLS
+	// role that may read every table. Empty skips the database.
 	DatabaseURL string
 	// Roots are the blob store directories. Empty skips blobs.
 	Roots []Root
@@ -62,6 +63,8 @@ type Config struct {
 	// PgDump and PgRestore default to the binaries on PATH.
 	PgDump    string
 	PgRestore string
+	// Psql defaults to the binary on PATH. It runs what pg_restore prints.
+	Psql string
 }
 
 // Part is one encrypted file of a backup.
@@ -99,6 +102,8 @@ func (m *Manifest) Size() int64 {
 // Engine creates, verifies and restores backups.
 type Engine struct {
 	cfg Config
+	// bound is boundByRLS, except in tests without a database
+	bound func(ctx context.Context, dbURL string) (bool, error)
 }
 
 // New checks cfg and returns an engine.
@@ -119,6 +124,9 @@ func New(cfg Config) (*Engine, error) {
 	}
 	if cfg.PgRestore == "" {
 		cfg.PgRestore = "pg_restore"
+	}
+	if cfg.Psql == "" {
+		cfg.Psql = "psql"
 	}
 	if cfg.KeepMin <= 0 {
 		cfg.KeepMin = 3
@@ -142,7 +150,22 @@ func New(cfg Config) (*Engine, error) {
 		cfg.Dir = abs
 		cfg.Exclude = append(cfg.Exclude, abs)
 	}
-	return &Engine{cfg: cfg}, nil
+	return &Engine{cfg: cfg, bound: boundByRLS}, nil
+}
+
+// KeepMin is how many backups are kept past the retention period.
+func (e *Engine) KeepMin() int { return e.cfg.KeepMin }
+
+// Contents names the parts of the backups made now.
+func (e *Engine) Contents() []string {
+	out := []string{}
+	if e.cfg.DatabaseURL != "" {
+		out = append(out, "database")
+	}
+	if len(e.cfg.Roots) > 0 {
+		out = append(out, "blobs")
+	}
+	return out
 }
 
 // Create makes a backup: the database first, then the blobs, so every blob
@@ -248,8 +271,19 @@ func partLabel(id uuid.UUID, name string) string { return id.String() + "/" + na
 
 func (e *Engine) dumpDatabase(ctx context.Context, w io.Writer) error {
 	env, _ := pgEnv(e.cfg.DatabaseURL)
-	// Custom format: compressed, and pg_restore can pick objects and run in parallel
-	cmd := exec.CommandContext(ctx, e.cfg.PgDump, "--format=custom", "--no-password")
+	// Custom format: compressed, and pg_restore can pick objects
+	args := []string{"--format=custom", "--no-password"}
+	bound, err := e.bound(ctx, e.cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	if bound {
+		// The policies let every row through with this setting, so the dump is
+		// complete although the role is bound by them
+		args = append(args, "--enable-row-security")
+		env = append(env, "PGOPTIONS=-c app.bypass_rls=on")
+	}
+	cmd := exec.CommandContext(ctx, e.cfg.PgDump, args...)
 	cmd.Env = toolenv.For("postgres", env...)
 	cmd.Stdout = w
 	var stderr bytes.Buffer
@@ -258,6 +292,39 @@ func (e *Engine) dumpDatabase(ctx context.Context, w io.Writer) error {
 		return fmt.Errorf("%s: %w: %s", e.cfg.PgDump, err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
+}
+
+// boundByRLS reports whether row-level security applies to the role of a
+// database URL, as it does to a schema owner that is neither a superuser nor
+// BYPASSRLS (a managed PostgreSQL's usual owner). It fails if a policy other
+// than the tenant one could then hide rows from the dump.
+func boundByRLS(ctx context.Context, dbURL string) (bool, error) {
+	// The driver ends a stuck TLS handshake by this setting only, not by ctx
+	if u, err := url.Parse(dbURL); err == nil && !u.Query().Has("connect_timeout") {
+		q := u.Query()
+		q.Set("connect_timeout", "15")
+		u.RawQuery = q.Encode()
+		dbURL = u.String()
+	}
+	db, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		return false, nil // pg_dump reports it
+	}
+	defer db.Close()
+	qctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var bound bool
+	var other sql.NullString
+	if err := db.QueryRowContext(qctx, `SELECT NOT (rolsuper OR rolbypassrls),
+		(SELECT string_agg(schemaname || '.' || tablename, ', ') FROM pg_policies WHERE qual IS DISTINCT FROM 'app_rls_allows(tenant_id)')
+		FROM pg_roles WHERE rolname = current_user`).Scan(&bound, &other); err != nil {
+		slog.WarnContext(ctx, "could not check the backup role", "component", "backup", "error", err)
+		return false, nil // pg_dump refuses to dump a table it cannot read in full
+	}
+	if bound && other.Valid {
+		return false, fmt.Errorf("the backup role is bound by row-level security policies on %s; set BACKUP_DATABASE_URL to a BYPASSRLS role", other.String)
+	}
+	return bound, nil
 }
 
 func (e *Engine) excluded(path string) bool {
@@ -471,21 +538,31 @@ func (e *Engine) Verify(ctx context.Context, id uuid.UUID) (*VerifyReport, error
 }
 
 func (e *Engine) listDump(ctx context.Context, r io.Reader) (int, error) {
-	cmd := exec.CommandContext(ctx, e.cfg.PgRestore, "--list")
-	cmd.Stdin = r
-	var out, stderr bytes.Buffer
-	cmd.Stdout = &limitedBuffer{buf: &out, max: 64 << 20}
-	cmd.Stderr = &limitedBuffer{buf: &stderr, max: 8 << 10}
-	if err := cmd.Run(); err != nil {
-		return 0, fmt.Errorf("%s --list: %w: %s", e.cfg.PgRestore, err, strings.TrimSpace(stderr.String()))
+	toc, err := e.dumpContents(ctx, r)
+	if err != nil {
+		return 0, err
 	}
 	n := 0
-	for _, line := range strings.Split(out.String(), "\n") {
+	for _, line := range strings.Split(toc, "\n") {
 		if line != "" && !strings.HasPrefix(line, ";") {
 			n++
 		}
 	}
 	return n, nil
+}
+
+// dumpContents is a database archive's table of contents.
+func (e *Engine) dumpContents(ctx context.Context, r io.Reader) (string, error) {
+	cmd := exec.CommandContext(ctx, e.cfg.PgRestore, "--list")
+	cmd.Env = toolenv.For("postgres")
+	cmd.Stdin = r
+	var out, stderr bytes.Buffer
+	cmd.Stdout = &limitedBuffer{buf: &out, max: 64 << 20}
+	cmd.Stderr = &limitedBuffer{buf: &stderr, max: 8 << 10}
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("%s --list: %w: %s", e.cfg.PgRestore, err, strings.TrimSpace(stderr.String()))
+	}
+	return out.String(), nil
 }
 
 // walkArchive reads every entry; with extract set it writes each one.
@@ -517,7 +594,7 @@ func walkArchive(r io.Reader, extract func(*tar.Header, io.Reader) error) (int, 
 // RestoreOptions selects what to restore and where.
 type RestoreOptions struct {
 	// DatabaseURL is the database to restore into; empty skips the database.
-	// Its objects are replaced (pg_restore --clean) in one transaction.
+	// Its objects are replaced in one transaction.
 	DatabaseURL string
 	// Blobs restores the blob archive into the configured roots.
 	Blobs bool
@@ -539,7 +616,10 @@ func (e *Engine) Restore(ctx context.Context, id uuid.UUID, opt RestoreOptions) 
 	for _, p := range m.Parts {
 		switch {
 		case p.Name == "database" && opt.DatabaseURL != "":
-			err = e.restorePart(m, p, func(r io.Reader) error { return e.restoreDatabase(ctx, r, opt.DatabaseURL) })
+			var toc string
+			if err = e.restorePart(m, p, func(r io.Reader) (err error) { toc, err = e.dumpContents(ctx, r); return err }); err == nil {
+				err = e.restorePart(m, p, func(r io.Reader) error { return e.restoreDatabase(ctx, r, toc, opt.DatabaseURL) })
+			}
 		case p.Name == "blobs" && opt.Blobs:
 			err = e.restorePart(m, p, func(r io.Reader) error { _, err := walkArchive(r, e.extract); return err })
 		default:
@@ -568,29 +648,114 @@ func (e *Engine) restorePart(m *Manifest, p Part, fn func(io.Reader) error) erro
 	return err
 }
 
-func (e *Engine) restoreDatabase(ctx context.Context, r io.Reader, target string) error {
+// restorePreamble creates the group role the dump grants its tables to. Roles
+// belong to a server, not to a database, so a dump never holds them and a new
+// server lacks this one. The application's own login role is made at start.
+const restorePreamble = `DO $$
+BEGIN
+	IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'securestor_app') THEN
+		CREATE ROLE securestor_app NOLOGIN NOSUPERUSER NOBYPASSRLS;
+	END IF;
+END $$;
+`
+
+// defaultACL matches the default privileges in a table of contents. They name
+// the role that owned the schema, which the target may not have, and the
+// server sets them again when it starts.
+var defaultACL = regexp.MustCompile(`(?m)^\d+; \d+ \d+ DEFAULT ACL .*\n?`)
+
+// restoreDatabase replaces the target's objects in one transaction. pg_restore
+// writes the statements and psql runs them, because pg_restore 17 and later
+// also send "SET transaction_timeout", which older servers refuse.
+func (e *Engine) restoreDatabase(ctx context.Context, r io.Reader, toc, target string) error {
 	env, err := pgEnv(target)
 	if err != nil {
 		return err
 	}
-	dbname := ""
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "PGDATABASE=") {
-			dbname = strings.TrimPrefix(kv, "PGDATABASE=")
+	list, err := os.CreateTemp("", "securestor-restore-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(list.Name())
+	_, err = list.WriteString(defaultACL.ReplaceAllString(toc, ""))
+	if cerr := list.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+
+	// Cancelling ends psql before it can commit
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var dumpErr, sqlErr bytes.Buffer
+	read := exec.CommandContext(ctx, e.cfg.PgRestore,
+		"--clean", "--if-exists", "--no-owner", "--exit-on-error", "--use-list", list.Name(), "--file=-")
+	read.Env = toolenv.For("postgres")
+	read.Stdin = r
+	read.Stderr = &limitedBuffer{buf: &dumpErr, max: 8 << 10}
+	statements, err := read.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	run := exec.CommandContext(ctx, e.cfg.Psql,
+		"--no-psqlrc", "--quiet", "--no-password", "--single-transaction", "--set=ON_ERROR_STOP=1", "--file=-")
+	run.Env = toolenv.For("postgres", append(env, "PGOPTIONS=-c client_min_messages=warning")...)
+	run.WaitDelay = time.Second // once ended, do not wait for its pipes
+	run.Stdout = io.Discard
+	run.Stderr = &limitedBuffer{buf: &sqlErr, max: 8 << 10}
+	input, err := run.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := run.Start(); err != nil {
+		return err
+	}
+	if err := read.Start(); err != nil {
+		cancel()
+		_ = run.Wait()
+		return err
+	}
+	_, copyErr := io.WriteString(input, restorePreamble)
+	if copyErr == nil {
+		copyErr = copyStatements(input, statements)
+	}
+	if copyErr != nil {
+		// psql stopped reading: its own error says why. Unblock pg_restore.
+		_, _ = io.Copy(io.Discard, statements)
+	}
+	if err := read.Wait(); err != nil {
+		cancel() // the statements are incomplete: psql must not see their end
+		_ = run.Wait()
+		return fmt.Errorf("%s: %w: %s", e.cfg.PgRestore, err, strings.TrimSpace(dumpErr.String()))
+	}
+	input.Close()
+	if err := run.Wait(); err != nil {
+		return fmt.Errorf("%s: %w: %s", e.cfg.Psql, err, strings.TrimSpace(sqlErr.String()))
+	}
+	return copyErr
+}
+
+// copyStatements copies pg_restore's output, leaving out the setting in its
+// first lines that PostgreSQL 16 and earlier do not know.
+func copyStatements(w io.Writer, r io.Reader) error {
+	br := bufio.NewReaderSize(r, 64<<10)
+	for i := 0; i < 100; i++ {
+		line, err := br.ReadString('\n')
+		if strings.TrimSpace(line) != "SET transaction_timeout = 0;" {
+			if _, werr := io.WriteString(w, line); werr != nil {
+				return werr
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.PgRestore,
-		"--clean", "--if-exists", "--no-owner", "--single-transaction", "--exit-on-error", "--no-password",
-		"--dbname", dbname)
-	cmd.Env = toolenv.For("postgres", env...)
-	cmd.Stdin = r
-	var stderr bytes.Buffer
-	cmd.Stdout = io.Discard
-	cmd.Stderr = &limitedBuffer{buf: &stderr, max: 8 << 10}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s: %w: %s", e.cfg.PgRestore, err, strings.TrimSpace(stderr.String()))
-	}
-	return nil
+	_, err := io.Copy(w, br)
+	return err
 }
 
 // extract writes one archived file under its root, refusing any path that
@@ -698,95 +863,6 @@ func pgEnv(raw string) ([]string, error) {
 		add(envName, q.Get(param))
 	}
 	return env, nil
-}
-
-// Scheduler runs Create on one replica per interval: replicas compete for a
-// PostgreSQL advisory lock, and the winner skips the run when a backup
-// already succeeded within the interval (recorded in backup_runs).
-type Scheduler struct {
-	Engine   *Engine
-	DB       *sql.DB
-	Interval time.Duration
-}
-
-const scheduleLockKey = 0x5ec0b4c7 // arbitrary, fixed
-
-// Run blocks until ctx is cancelled.
-func (s *Scheduler) Run(ctx context.Context) {
-	check := s.Interval / 24
-	if check < time.Minute {
-		check = time.Minute
-	}
-	if check > time.Hour {
-		check = time.Hour
-	}
-	t := time.NewTicker(check)
-	defer t.Stop()
-	for {
-		if err := s.RunOnce(ctx); err != nil && ctx.Err() == nil {
-			slog.ErrorContext(ctx, "scheduled backup failed", "component", "backup", "error", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
-}
-
-// RunOnce makes a backup if this replica holds the lock and one is due.
-func (s *Scheduler) RunOnce(ctx context.Context) error {
-	conn, err := s.DB.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	var got bool
-	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, scheduleLockKey).Scan(&got); err != nil {
-		return err
-	}
-	if !got {
-		return nil // another replica is running it
-	}
-	defer conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, scheduleLockKey) //nolint:errcheck
-
-	var last sql.NullTime
-	if err := conn.QueryRowContext(ctx, `SELECT max(finished_at) FROM backup_runs WHERE status = 'succeeded'`).Scan(&last); err != nil {
-		return err
-	}
-	if last.Valid && time.Since(last.Time) < s.Interval {
-		return nil
-	}
-	runID := uuid.New()
-	host, _ := os.Hostname()
-	if _, err := conn.ExecContext(ctx, `INSERT INTO backup_runs (run_id, started_at, status, host) VALUES ($1, NOW(), 'running', $2)`, runID, host); err != nil {
-		return err
-	}
-	m, berr := s.Engine.Create(ctx)
-	status, msg := "succeeded", ""
-	var backupID interface{}
-	var size int64
-	if berr != nil {
-		status, msg = "failed", berr.Error()
-	} else {
-		backupID, size = m.ID, m.Size()
-	}
-	if _, err := conn.ExecContext(context.WithoutCancel(ctx),
-		`UPDATE backup_runs SET finished_at = NOW(), status = $2, error = NULLIF($3, ''), backup_id = $4, size_bytes = $5 WHERE run_id = $1`,
-		runID, status, msg, backupID, size); err != nil {
-		return err
-	}
-	return berr
-}
-
-// LastRun reports the newest scheduled run, for health checks.
-func LastRun(ctx context.Context, db *sql.DB) (status string, finished time.Time, err error) {
-	var ft sql.NullTime
-	err = db.QueryRowContext(ctx, `SELECT status, finished_at FROM backup_runs ORDER BY started_at DESC LIMIT 1`).Scan(&status, &ft)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", time.Time{}, nil
-	}
-	return status, ft.Time, err
 }
 
 type countWriter struct {

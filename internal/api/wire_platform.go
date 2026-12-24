@@ -144,11 +144,13 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 	// Real backups: pg_dump and the blob store, encrypted under the KMS
 	if engine, err := newBackupEngine(cfg, kmsClient); err != nil {
 		slog.Error("backups disabled", "component", "backup", "error", err)
+		encryptedBackupService.SetOff(service.BackupsOffInvalid)
 	} else if engine != nil {
-		encryptedBackupService.SetEngine(engine)
-		sched := &backup.Scheduler{Engine: engine, DB: db, Interval: time.Duration(cfg.BackupIntervalHours) * time.Hour}
-		backupScheduler = sched
+		backupScheduler = backup.NewScheduler(engine, db, time.Duration(cfg.BackupIntervalHours)*time.Hour)
+		encryptedBackupService.SetScheduler(backupScheduler)
 		slog.Info("backups scheduled; one replica runs each", "component", "backup", "interval_hours", cfg.BackupIntervalHours, "dir", cfg.BackupDir, "retention_days", cfg.BackupRetentionDays)
+	} else if strings.EqualFold(cfg.EncryptionMode, "mock") {
+		encryptedBackupService.SetOff(service.BackupsOffTestKey)
 	}
 
 	return &platformStage{

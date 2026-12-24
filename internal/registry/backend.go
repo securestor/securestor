@@ -229,7 +229,7 @@ func (s *Service) scan(a *models.Artifact) {
 }
 
 // newArtifact builds an artifact record for registry content.
-func newArtifact(p *Principal, repo *models.Repository, name, version string, size int64, checksum, storageID string, meta map[string]interface{}) *models.Artifact {
+func (s *Service) newArtifact(p *Principal, repo *models.Repository, name, version string, size int64, checksum, storageID string, meta map[string]interface{}) *models.Artifact {
 	uploader := p.UserID.String()
 	if meta == nil {
 		meta = map[string]interface{}{}
@@ -237,6 +237,7 @@ func newArtifact(p *Principal, repo *models.Repository, name, version string, si
 	meta["storage_type"] = "erasure_coded"
 	meta["storage_id"] = storageID
 	meta["registry"] = "native"
+	meta[contentEncrypted] = s.Sealer != nil
 	return &models.Artifact{
 		Name:         name,
 		Version:      version,

@@ -340,7 +340,7 @@ func (s *Service) npmPublish(c *gin.Context, repoName, pkg string) {
 	}
 	sort.Strings(newTags)
 
-	a := newArtifact(p, repo, pkg, version, int64(len(tarball)), "sha256:"+hex.EncodeToString(sha256sum[:]), storageID, map[string]interface{}{
+	a := s.newArtifact(p, repo, pkg, version, int64(len(tarball)), "sha256:"+hex.EncodeToString(sha256sum[:]), storageID, map[string]interface{}{
 		"npm_manifest":      manifest,
 		"npm_shasum":        shasum,
 		"npm_integrity":     integrity,

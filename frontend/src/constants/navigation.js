@@ -124,7 +124,6 @@ export const NAV_ITEMS = [
     label: "Platform Admin",
     isParent: true,
     requiresSuperAdmin: true, // Only shown to super admins
-    breakGlass: true, // Indicates break-glass access
     children: [
       { id: "super-admin-overview", icon: LayoutDashboard, label: "Platform Overview" },
       { id: "super-admin-tenants", icon: Building2, label: "Tenants" },

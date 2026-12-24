@@ -881,6 +881,15 @@ func (s *Server) startBackgroundLoops() {
 	if s.backupScheduler != nil {
 		go s.backupScheduler.Run(database.WithSystemScope(ctx))
 	}
+	if s.registryService != nil {
+		go func() {
+			if n, err := s.registryService.RecordEncryption(database.WithSystemScope(ctx)); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "could not record which pushed files are encrypted", "component", "registry", "error", err)
+			} else if n > 0 {
+				slog.InfoContext(ctx, "recorded which pushed files are encrypted", "component", "registry", "files", n)
+			}
+		}()
+	}
 }
 
 // Stop gracefully shuts down the server
@@ -1082,7 +1091,7 @@ func (s *Server) rateLimits() middleware.RateLimits {
 func newBackupEngine(cfg *config.Config, kms encrypt.KMSClient) (*backup.Engine, error) {
 	if !cfg.BackupEnabled {
 		if strings.EqualFold(cfg.EncryptionMode, "mock") {
-			slog.Info("backups off; ENCRYPTION_MODE=mock loses its key on restart, so backups could never be restored (set BACKUP_ENABLED=true to override)", "component", "backup")
+			slog.Info("backups off; the key of ENCRYPTION_MODE=mock is public, so backups would not be protected (set BACKUP_ENABLED=true to override)", "component", "backup")
 		} else {
 			slog.Info("backups off (BACKUP_ENABLED=false)", "component", "backup")
 		}
@@ -1105,6 +1114,8 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient) backup.Config {
 		KEKID:       cfg.BackupKEKID,
 		Retention:   time.Duration(cfg.BackupRetentionDays) * 24 * time.Hour,
 	}
+	// Unfinished uploads and scans' working copies: of no use after a restore
+	bc.Exclude = append(bc.Exclude, filepath.Join(cfg.StoragePath, "temp"), filepath.Join(cfg.StoragePath, "registry-uploads"))
 	if cfg.LocalKMSKeyFile != "" {
 		bc.Exclude = append(bc.Exclude, cfg.LocalKMSKeyFile)
 	}

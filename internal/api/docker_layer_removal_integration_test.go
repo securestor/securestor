@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/securestor/securestor/internal/database"
+	"github.com/securestor/securestor/internal/encrypt"
 	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
@@ -312,5 +314,47 @@ func TestPushesDuringRemovals(t *testing.T) {
 	f.run()
 	if n := f.on(f.base, repo.String()); n != 0 || f.queued() != 0 {
 		t.Errorf("%d files left, %d queued", n, f.queued())
+	}
+}
+
+// What package clients pushed before it was recorded is looked at once.
+func TestRecordEncryptionOfPushedFiles(t *testing.T) {
+	f := newRemovalFixture(t)
+	t.Setenv("REPLICATION_BUCKETS", "")
+	f.blobs.SetDatabase(nil)
+	repo := f.repo()
+	sealer := &registry.EnvelopeSealer{Encryption: encrypt.NewEncryptionService(encrypt.NewMockKMSClient())}
+	put := func(name string, sealed bool, metadata string) uuid.UUID {
+		t.Helper()
+		var r io.Reader = strings.NewReader(strings.Repeat(name, 2000))
+		if sealed {
+			var err error
+			if r, err = sealer.SealStream(f.ctx, f.tenant, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := f.blobs.Put(f.ctx, f.tenant.String(), repo.String(), name, r); err != nil {
+			t.Fatal(err)
+		}
+		var id uuid.UUID
+		f.scan(&id, `INSERT INTO artifacts (tenant_id, repository_id, name, version, type, size, checksum, metadata)
+			VALUES ($1, $2, $3, '1', 'docker', 1, 'c', $4) RETURNING artifact_id`, f.tenant, repo, name, metadata)
+		return id
+	}
+	sealed := put("sealed", true, `{"registry":"native","storage_id":"sealed","keep":"me"}`)
+	plain := put("plain", false, `{"registry":"native","storage_id":"plain"}`)
+	upload := put("upload", false, `{"storage_id":"upload"}`)
+	gone := put("gone", false, `{"registry":"native","storage_id":"lost"}`)
+
+	svc := &registry.Service{Backend: &registry.SQLBackend{DB: f.db, Blobs: f.blobs}}
+	if n, err := svc.RecordEncryption(database.WithSystemScope(context.Background())); err != nil || n < 2 {
+		t.Fatalf("%d %v", n, err)
+	}
+	for id, want := range map[uuid.UUID]string{sealed: "true/me", plain: "false/", upload: "/", gone: "/"} {
+		var got string
+		f.scan(&got, `SELECT COALESCE(metadata->>'content_encrypted', '') || '/' || COALESCE(metadata->>'keep', '') FROM artifacts WHERE artifact_id = $1`, id)
+		if got != want {
+			t.Errorf("%s: %q, want %q", id, got, want)
+		}
 	}
 }

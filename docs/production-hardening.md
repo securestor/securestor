@@ -653,17 +653,22 @@ wrapped by the KMS (`ENCRYPTION_MODE`). Nothing is written in clear text, and
 memory use does not grow with the backup's size. The database is dumped
 before the blobs, so every blob the rows point at is in the archive.
 
-One replica runs each scheduled backup. Replicas compete for a Postgres
-advisory lock, and each run is recorded in `backup_runs`.
+One backup or check runs at a time across all replicas: they compete for a
+Postgres advisory lock, and each run is recorded in `backup_runs`. Platform
+administrators see the backups under **Encryption & Backups**, where they can
+also start one or check one; both go on when the page is closed. The Platform
+Overview warns when the last backup failed or backups are late.
+
+Unfinished uploads and scans' working files are left out.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `BACKUP_ENABLED` | `true`, except with `ENCRYPTION_MODE=mock` | Scheduled backups. The mock KMS loses its key on restart, so its backups could never be restored. |
+| `BACKUP_ENABLED` | `true`, except with `ENCRYPTION_MODE=mock` | Scheduled backups. The key of the mock KMS is public, so its backups would not be protected. |
 | `BACKUP_INTERVAL_HOURS` | `24` | How often |
 | `BACKUP_RETENTION_DAYS` | `30` | Older backups are deleted. The newest 3 are always kept. |
 | `BACKUP_DIR` | `<STORAGE_PATH>/backups` | Put it on another volume, or sync it to object storage with versioning or object lock. |
-| `BACKUP_DATABASE_URL` | `DATABASE_MIGRATION_URL`, then `DATABASE_URL` | Must read every row: the owner or a `BYPASSRLS` role. `pg_dump` refuses tables that RLS would filter. |
-| `BACKUP_KEK_ID` | `backup-kek-v1` | KMS key that wraps backup data keys. With AWS KMS, a key ARN or alias. |
+| `BACKUP_DATABASE_URL` | `DATABASE_MIGRATION_URL`, then `DATABASE_URL` | The schema owner, or a `BYPASSRLS` role that may read every table. An owner without superuser rights (managed PostgreSQL) works too. |
+| `BACKUP_KEK_ID` | `AWS_KMS_KEY_ID` with AWS KMS, else `backup-kek-v1` | KMS key that wraps backup data keys. With AWS KMS, a key ARN or alias. |
 | `BACKUP_INCLUDE_BLOBS` | `true` | `false` when blobs live on storage with its own replication |
 
 The local KMS master key file (`LOCAL_KMS_KEY_FILE`) is never put in a
@@ -681,6 +686,21 @@ decrypted without it.
 ./main backup restore --id <backup-id> --yes
 ./main backup restore --id <backup-id> --database-url postgres://owner@drill-db/securestor --no-blobs --yes
 ```
+
+With the Compose bundle, run the command in a new API container while the API
+is stopped:
+
+```bash
+docker compose stop api
+docker compose run --rm api /app/main backup restore --id <backup-id> --yes
+docker compose up -d
+```
+
+To recover on a new server, start it with the same master key and copy the
+backup's folder into its `BACKUP_DIR`. The restore creates the database role
+`securestor_app` if it is missing; the application's own login is made when
+the server starts. The server's PostgreSQL may be older than the client tools
+in the image, but not older than the one the backup came from.
 
 Restore is not available over the API: it replaces the live database. Run a
 restore drill into a separate database at least quarterly. The `verify`

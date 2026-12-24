@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -295,11 +296,29 @@ func TestPeopleChangeOnlyTheirOwnName(t *testing.T) {
 func TestEncryptionStatusCountsFiles(t *testing.T) {
 	f := newRemovalFixture(t)
 	svc := service.NewEncryptedBackupService(f.db, 30)
-	total, encrypted, err := svc.EncryptedFiles(f.ctx)
-	if err != nil || encrypted > total {
-		t.Errorf("%d %d %v", total, encrypted, err)
+	before, err := svc.EncryptedFiles(f.ctx)
+	if err != nil || before.Encrypted > before.Total {
+		t.Errorf("%+v %v", before, err)
 	}
-	if list, err := svc.ListBackups(); err != nil || list == nil || len(list) != 0 {
+	var repoID uuid.UUID
+	f.scan(&repoID, `INSERT INTO repositories (tenant_id, name, type) VALUES ($1, 'count', 'docker') RETURNING repository_id`, f.tenant)
+	for i, row := range []struct {
+		encrypted bool
+		metadata  string
+	}{
+		{true, `{}`}, {false, `{}`}, // uploads
+		{false, `{"registry":"native","content_encrypted":true}`}, {false, `{"registry":"native","content_encrypted":false}`},
+		{false, `{"registry":"native"}`}, // pushed before it was recorded
+	} {
+		var id uuid.UUID
+		f.scan(&id, `INSERT INTO artifacts (tenant_id, repository_id, name, version, type, size, checksum, encrypted, metadata)
+			VALUES ($1, $2, 'c', $3, 'docker', 1, 'c', $4, $5) RETURNING artifact_id`, f.tenant, repoID, strconv.Itoa(i), row.encrypted, row.metadata)
+	}
+	after, err := svc.EncryptedFiles(f.ctx)
+	if err != nil || after.Total-before.Total != 5 || after.Encrypted-before.Encrypted != 2 || after.Unknown-before.Unknown != 1 {
+		t.Errorf("before %+v after %+v %v", before, after, err)
+	}
+	if list, err := svc.ListBackups(f.ctx); err != nil || list == nil || len(list) != 0 {
 		t.Errorf("without a backup directory: %v %v", list, err)
 	}
 }

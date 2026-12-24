@@ -8606,15 +8606,17 @@ func baselineStatements() []string {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_product_release_artifacts_artifact ON product_release_artifacts(tenant_id, artifact_id)`,
 
-		`CREATE OR REPLACE FUNCTION app_rls_allows(row_tenant uuid) RETURNS boolean AS $$
+		// The table is named with its schema: pg_dump runs this with an empty search path
+		`DO $do$ BEGIN EXECUTE format($sql$
+		CREATE OR REPLACE FUNCTION app_rls_allows(row_tenant uuid) RETURNS boolean AS $$
 			SELECT CASE
 				WHEN current_setting('app.bypass_rls', true) = 'on' THEN true
 				WHEN row_tenant IS NULL THEN true
 				WHEN nullif(current_setting('app.tenant_id', true), '') IS NOT NULL
 					THEN row_tenant = nullif(current_setting('app.tenant_id', true), '')::uuid
-				ELSE NOT COALESCE((SELECT strict FROM tenant_rls_config WHERE id = 1), false)
+				ELSE NOT COALESCE((SELECT strict FROM %I.tenant_rls_config WHERE id = 1), false)
 			END
-		$$ LANGUAGE sql STABLE`,
+		$$ LANGUAGE sql STABLE $sql$, current_schema()); END $do$`,
 		`DO $$
 		DECLARE r record;
 		BEGIN
