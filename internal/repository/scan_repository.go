@@ -148,7 +148,7 @@ func (r *ScanRepository) GetByUUID(scanID uuid.UUID) (*models.SecurityScan, erro
 	}
 
 	// Load scan results if available
-	if scan.Status == "completed" || scan.Status == "completed_with_errors" {
+	if scan.Status == "completed" || scan.Status == "completed_with_errors" || scan.Status == "superseded" {
 		results, err := r.GetResultsByScanID(scan.ID)
 		if err == nil {
 			scan.Results = results
@@ -333,7 +333,7 @@ func (r *ScanRepository) SaveResults(results *models.ScanResults) error {
 // GetResultsByScanID retrieves scan results by scan ID
 func (r *ScanRepository) GetResultsByScanID(scanID uuid.UUID) (*models.ScanResults, error) {
 	query := `
-		SELECT result_id, scan_id, tenant_id, overall_score, risk_level, summary, recommendations,
+		SELECT result_id, scan_id, tenant_id, COALESCE(overall_score, 0), risk_level, COALESCE(summary, ''), recommendations,
 			   vulnerability_results, malware_results, license_results, dependency_results,
 			   created_at, updated_at
 		FROM scan_results
