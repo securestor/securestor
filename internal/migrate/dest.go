@@ -161,10 +161,14 @@ func (d *Dest) UploadPyPI(ctx context.Context, file string, data []byte) error {
 		return fmt.Errorf("%s: not a wheel or sdist file name", file)
 	}
 	sum := sha256.Sum256(data)
+	// The index page tells pip the required Python version, so it is sent
+	// along as twine does
+	meta := ReadPythonMetadata(file, data)
 	body, ctype, err := multipartBody(map[string]string{
 		":action": "file_upload", "protocol_version": "1", "metadata_version": "2.1",
 		"name": name, "version": version, "filetype": filetype,
-		"sha256_digest": hex.EncodeToString(sum[:]),
+		"sha256_digest":   hex.EncodeToString(sum[:]),
+		"requires_python": meta.Get("Requires-Python"), "summary": meta.Get("Summary"),
 	}, "content", file, data)
 	if err != nil {
 		return err
@@ -194,7 +198,8 @@ func GenericCoordinates(p string) (name, version string) {
 	parts := strings.Split(strings.Trim(dir, "/"), "/")
 	if len(parts) >= 3 {
 		artifact, ver := parts[len(parts)-2], parts[len(parts)-1]
-		if strings.HasPrefix(file, artifact+"-"+ver) {
+		// Snapshot files carry a timestamp instead of "SNAPSHOT"
+		if strings.HasPrefix(file, artifact+"-"+strings.TrimSuffix(ver, "SNAPSHOT")) {
 			return p, ver
 		}
 	}

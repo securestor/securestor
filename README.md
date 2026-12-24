@@ -184,7 +184,7 @@ Datadog or Elastic agent, CloudWatch, Cloud Logging).
 
 ## Moving from Artifactory or Nexus
 
-`securestor-migrate` copies repositories, checks every checksum and can resume. See [Migration](docs/MIGRATION.md).
+`securestor-migrate` (beta) copies repositories, checks every checksum and can resume. See [Migration](docs/MIGRATION.md).
 
 This tool and `securestor-cli`, for build pipelines, run on Linux, macOS and Windows: [Command line tools](docs/TOOLS.md).
 

@@ -234,7 +234,9 @@
       "install": "நிறுவு",
       "upload": "பதிவேற்று",
       "download": "பதிவிறக்கு",
-      "configureMaven": "Maven இன் settings.xml இல் ஒரு mirror ஐச் சேர்க்கவும்"
+      "configureMaven": "Maven இன் settings.xml இல் ஒரு mirror ஐச் சேர்க்கவும்",
+      "configureMavenServer": "Maven இன் settings.xml இல் API key ஐச் சேர்க்கவும்",
+      "configureMavenProject": "உங்கள் project இல் repository ஐச் சேர்க்கவும்"
     },
     "proxyTitle": "தொலை களஞ்சியம்",
     "proxyBody": "தொகுப்புகள் {{source}} இலிருந்து SecureStor வழியாக வருகின்றன. முதல் பதிவிறக்கம் ஒவ்வொரு கோப்பையும் பெற்று cache செய்கிறது, பின்னர் cache இலிருந்து வழங்கப்படுகிறது, ஒவ்வொரு கோப்பின் ஒருமைப்பாடும் சரிபார்க்கப்படுகிறது, உங்கள் பதிவிறக்கக் கொள்கை பொருந்தும். இங்கே எதையும் push செய்ய முடியாது.",

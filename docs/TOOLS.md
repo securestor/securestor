@@ -3,7 +3,7 @@
 | Tool | What it is for | Guide |
 |---|---|---|
 | `securestor-cli` | Publish artifacts from a build pipeline and check them against your policy | [CI/CD integration](CI_CD_INTEGRATION.md) |
-| `securestor-migrate` | Copy repositories from Artifactory or Nexus into SecureStor | [Migration](MIGRATION.md) |
+| `securestor-migrate` (beta) | Copy repositories from Artifactory or Nexus into SecureStor | [Migration](MIGRATION.md) |
 
 They run on your computer or build server, not on the SecureStor server.
 

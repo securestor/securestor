@@ -1,6 +1,10 @@
 package migrate
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,6 +34,9 @@ func TestFileNameParsing(t *testing.T) {
 	}
 	if n, v := GenericCoordinates("com/acme/lib/1.4.2/lib-1.4.2-sources.jar"); n != "com/acme/lib/1.4.2/lib-1.4.2-sources.jar" || v != "1.4.2" {
 		t.Errorf("maven coordinates: %s %s", n, v)
+	}
+	if _, v := GenericCoordinates("com/acme/lib/2.0-SNAPSHOT/lib-2.0-20260101.120000-3.jar"); v != "2.0-SNAPSHOT" {
+		t.Errorf("snapshot version %s", v)
 	}
 	if _, v := GenericCoordinates("tools/installer.sh"); v != "0" {
 		t.Errorf("generic version %s", v)
@@ -164,5 +171,36 @@ func TestRetriesServerErrorsOnly(t *testing.T) {
 	calls = 0
 	if _, err := c.get(context.Background(), srv.URL+"/missing"); !IsStatus(err, 404) || calls != 1 {
 		t.Fatalf("404 retried %d times (%v)", calls, err)
+	}
+}
+
+func TestReadPythonMetadata(t *testing.T) {
+	const doc = "Metadata-Version: 2.1\nName: lib\nRequires-Python: >=3.8,<4\nSummary: a lib\n\nRequires-Python: in the description\n"
+	var tgz, zipped bytes.Buffer
+	gz := gzip.NewWriter(&tgz)
+	tw := tar.NewWriter(gz)
+	for _, n := range []string{"lib-1.0/src/lib.egg-info/PKG-INFO", "lib-1.0/PKG-INFO"} {
+		body := doc
+		if strings.Contains(n, "egg-info") {
+			body = "Requires-Python: wrong file\n\n"
+		}
+		tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		tw.Write([]byte(body))
+	}
+	tw.Close()
+	gz.Close()
+	zw := zip.NewWriter(&zipped)
+	w, _ := zw.Create("lib-1.0.dist-info/METADATA")
+	w.Write([]byte(doc))
+	zw.Close()
+	for file, data := range map[string][]byte{"lib-1.0.tar.gz": tgz.Bytes(), "lib-1.0-py3-none-any.whl": zipped.Bytes()} {
+		if got := ReadPythonMetadata(file, data).Get("Requires-Python"); got != ">=3.8,<4" {
+			t.Errorf("%s: %q", file, got)
+		}
+	}
+	for _, file := range []string{"lib-1.0.tar.gz", "lib-1.0-py3-none-any.whl", "lib-1.0.tar.bz2"} {
+		if got := ReadPythonMetadata(file, []byte("not an archive")); len(got) != 0 {
+			t.Errorf("%s: %v from a broken file", file, got)
+		}
 	}
 }

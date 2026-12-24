@@ -141,7 +141,7 @@ func (s *Service) pypiIndex(c *gin.Context, repoName string) {
 		pypiError(c, status, msg)
 		return
 	}
-	names, err := s.Backend.ListNames(c.Request.Context(), repo)
+	names, err := s.Backend.ListNames(c.Request.Context(), repo, "")
 	if err != nil {
 		pypiError(c, http.StatusInternalServerError, "failed to list projects")
 		return

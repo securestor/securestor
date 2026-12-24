@@ -42,7 +42,8 @@ type Backend interface {
 	FindArtifact(ctx context.Context, repo *models.Repository, name, version string) (*models.Artifact, error)
 	// ListArtifacts lists artifacts named name in repo, oldest first (all when name is "").
 	ListArtifacts(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error)
-	ListNames(ctx context.Context, repo *models.Repository) ([]string, error)
+	// ListNames lists the distinct artifact names in repo that start with prefix.
+	ListNames(ctx context.Context, repo *models.Repository, prefix string) ([]string, error)
 	// ImagesUsingBlob lists the image manifests in repo whose config or
 	// layers include the blob with this digest.
 	ImagesUsingBlob(ctx context.Context, repo *models.Repository, digest string) ([]*models.Artifact, error)
@@ -87,6 +88,9 @@ type Service struct {
 	Uploads UploadStore
 	// Sealer, if set, encrypts every stored blob at rest with the tenant's keys.
 	Sealer Sealer
+	// OpenUpload, if set, opens artifacts that the REST upload API encrypted:
+	// it keeps the key with the artifact, not with the blob as Sealer does.
+	OpenUpload func(ctx context.Context, a *models.Artifact) (Blob, error)
 	// RefuseWrites, if non-empty, rejects pushes with this message
 	// (for example when per-artifact encryption is enforced).
 	RefuseWrites string
@@ -261,8 +265,15 @@ func (s *Service) publish(ctx context.Context, repo *models.Repository, a *model
 
 // openArtifact opens an artifact's stored content for streaming.
 func (s *Service) openArtifact(ctx context.Context, repo *models.Repository, a *models.Artifact) (*plainBlob, error) {
-	if a.Encrypted {
-		return nil, errors.New("encrypted artifacts are not served by the native registry")
+	if a.Encrypted { // uploaded through the REST API
+		if s.OpenUpload == nil {
+			return nil, errors.New("encrypted uploads are not served by the native registry")
+		}
+		b, err := s.OpenUpload(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		return &plainBlob{ReaderAt: b, size: b.Size(), closer: b}, nil
 	}
 	id, _ := a.Metadata["storage_id"].(string)
 	if id == "" {
@@ -408,10 +419,11 @@ func (b *SQLBackend) ImagesUsingBlob(ctx context.Context, repo *models.Repositor
 }
 
 // ListNames implements Backend.
-func (b *SQLBackend) ListNames(ctx context.Context, repo *models.Repository) ([]string, error) {
+func (b *SQLBackend) ListNames(ctx context.Context, repo *models.Repository, prefix string) ([]string, error) {
 	rows, err := b.DB.QueryContext(ctx, `
 		SELECT DISTINCT name FROM artifacts
-		WHERE repository_id = $1 AND tenant_id = $2 ORDER BY name`, repo.ID, repo.TenantID)
+		WHERE repository_id = $1 AND tenant_id = $2 AND starts_with(name, $3)
+		ORDER BY name`, repo.ID, repo.TenantID, prefix)
 	if err != nil {
 		return nil, err
 	}

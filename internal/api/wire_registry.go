@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 
 	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/artifactdata"
 	authctx "github.com/securestor/securestor/internal/auth"
 	"github.com/securestor/securestor/internal/config"
 	"github.com/securestor/securestor/internal/downloadgate"
 	"github.com/securestor/securestor/internal/handlers"
 	"github.com/securestor/securestor/internal/mfa"
 	"github.com/securestor/securestor/internal/middleware"
+	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/promotion"
 	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/service"
@@ -65,6 +67,7 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 		p.SuperAdmin = account.SuperAdmin
 		return p, nil
 	}
+	uploads := &artifactdata.Store{Blobs: blobStorage, Encryption: encryptionService, KMSKeyID: cfg.AWSKMSKeyID}
 	registryService := &registry.Service{
 		StageViews: stageViewSource{g.promotionEngine.Store},
 		Backend:    &registry.SQLBackend{DB: db, Repositories: repositoryService, Artifacts: artifactService, Blobs: blobStorage},
@@ -141,8 +144,11 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 				return withRole(ctx, &registry.Principal{UserID: user.ID, TenantID: user.TenantID, Username: user.Username}, nil)
 			},
 		},
-		Gate:         downloadgate.Chain(embeddedService.CheckDownload, downloadGate.CheckArtifact, g.workflowEnforcer.CheckDownload),
-		Scan:         uploadDownloadHandler.TriggerScan,
+		Gate: downloadgate.Chain(embeddedService.CheckDownload, downloadGate.CheckArtifact, g.workflowEnforcer.CheckDownload),
+		Scan: uploadDownloadHandler.TriggerScan,
+		OpenUpload: func(ctx context.Context, a *models.Artifact) (registry.Blob, error) {
+			return uploads.Open(ctx, a)
+		},
 		MaxBlobBytes: int64(registryMaxBlobMB()) << 20,
 		UploadDir:    filepath.Join(cfg.StoragePath, "registry-uploads"),
 	}

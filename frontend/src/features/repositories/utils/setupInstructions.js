@@ -1,7 +1,7 @@
 // Client setup instructions for a repository, as shown on its "Set me up"
 // tab. The commands follow docs/NATIVE_REGISTRIES.md: Docker, npm, PyPI and
 // NuGet are served natively for local repositories, Helm charts through /helm,
-// and every other format through the REST upload API.
+// Maven can read from /maven, and every other format through the REST upload API.
 //
 // Each step has a translation key for its title and a command. <API_KEY>
 // stands for the whole API key exactly as shown when it was created: it
@@ -109,6 +109,42 @@ const restSteps = (origin, repo) => [
   },
 ];
 
+// Maven reads local repositories by path, so files are uploaded under their
+// path in the Maven layout. There is no `mvn deploy` yet.
+const mavenSteps = (origin, repo) => [
+  {
+    titleKey: 'upload',
+    code: [
+      'for f in core-1.0.0.jar core-1.0.0.pom; do',
+      `  curl -X POST ${origin}/api/v1/artifacts/upload \\`,
+      `    -H "Authorization: Bearer ${API_KEY_PLACEHOLDER}" \\`,
+      '    -F "file=@$f" -F "name=com/acme/core/1.0.0/$f" -F "version=1.0.0" \\',
+      `    -F "repository_id=${repo.id}"`,
+      'done',
+    ].join('\n'),
+  },
+  {
+    titleKey: 'configureMavenServer',
+    code: [
+      '<!-- ~/.m2/settings.xml -->',
+      '<settings>',
+      '  <servers>',
+      `    <server><id>securestor-${repo.name}</id><username>ci</username><password>${API_KEY_PLACEHOLDER}</password></server>`,
+      '  </servers>',
+      '</settings>',
+    ].join('\n'),
+  },
+  {
+    titleKey: 'configureMavenProject',
+    code: [
+      '<!-- pom.xml -->',
+      '<repositories>',
+      `  <repository><id>securestor-${repo.name}</id><url>${origin}/maven/${repo.name}/</url></repository>`,
+      '</repositories>',
+    ].join('\n'),
+  },
+];
+
 const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps };
 
 // Pull-only commands for remote (proxy) repositories. Packages come from the
@@ -183,5 +219,6 @@ export const buildSetupInstructions = (repo, origin) => {
   if (isRemoteRepository(repo)) return { kind: 'remote', steps: [] };
   const native = NATIVE[String(repo.type || '').toLowerCase()];
   if (native) return { kind: 'native', steps: native(origin, repo.name) };
+  if (String(repo.type || '').toLowerCase() === 'maven') return { kind: 'rest', steps: mavenSteps(origin, repo) };
   return { kind: 'rest', steps: restSteps(origin, repo) };
 };

@@ -151,7 +151,7 @@ func TestMigratePyPIFromNexus(t *testing.T) {
 	dst := httptest.NewServer(f.router)
 	defer dst.Close()
 
-	wheel, sdist := testWheel("wheel-bytes"), testTGZ("sdist-bytes")
+	wheel, sdist := testWheelRequiring(">=3.8"), testTGZ("sdist-bytes")
 	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -182,7 +182,8 @@ func TestMigratePyPIFromNexus(t *testing.T) {
 		t.Fatalf("stats %v, err %v", stats, err)
 	}
 	page := f.expect(f.do("GET", "/pypi/py/simple/my-pkg/", "key-a:ro", nil), http.StatusOK).Body.String()
-	for _, want := range []string{"my_pkg-1.0-py3-none-any.whl#sha256=" + sum(wheel), "my-pkg-1.0.tar.gz#sha256=" + sum(sdist)} {
+	for _, want := range []string{"my_pkg-1.0-py3-none-any.whl#sha256=" + sum(wheel), "my-pkg-1.0.tar.gz#sha256=" + sum(sdist),
+		sum(wheel) + `" data-requires-python="&gt;=3.8"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("project page missing %s:\n%s", want, page)
 		}
