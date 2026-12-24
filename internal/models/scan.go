@@ -63,14 +63,23 @@ type ScanFilter struct {
 
 // ScanSummary is what a scan found, in counts.
 type ScanSummary struct {
-	Critical          int  `json:"critical"`
-	High              int  `json:"high"`
-	Medium            int  `json:"medium"`
-	Low               int  `json:"low"`
-	Total             int  `json:"total"`
-	Malware           int  `json:"malware"`
-	LicenseViolations int  `json:"license_violations"`
-	Incomplete        bool `json:"incomplete"` // a requested check did not (fully) run, so no findings does not mean clean
+	Critical          int    `json:"critical"`
+	High              int    `json:"high"`
+	Medium            int    `json:"medium"`
+	Low               int    `json:"low"`
+	Total             int    `json:"total"`
+	Malware           int    `json:"malware"`
+	LicenseViolations int    `json:"license_violations"`
+	OverallScore      int    `json:"overall_score"` // 0-100
+	RiskLevel         string `json:"risk_level"`    // low, medium, high, critical
+	Incomplete        bool   `json:"incomplete"`    // a requested check did not (fully) run, so no findings does not mean clean
+}
+
+// ArtifactFindings is what the latest completed scan of an artifact found.
+type ArtifactFindings struct {
+	ArtifactID uuid.UUID
+	Name       string
+	ScanSummary
 }
 
 // ScanResults contains the detailed results of a security scan

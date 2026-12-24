@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/auth"
 	"github.com/securestor/securestor/internal/embedded"
 	"github.com/securestor/securestor/internal/encrypt"
 	"github.com/securestor/securestor/internal/findings"
@@ -409,14 +410,103 @@ func TestScanListFiltersAndSummaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[uuid.UUID]*models.ScanSummary{
-		found:     {Critical: 1, High: 2, Medium: 3, Low: 4, Total: 10, Malware: 1, LicenseViolations: 2},
-		partial:   {LicenseViolations: 2, Incomplete: true},
-		noMalware: {LicenseViolations: 2, Incomplete: true},
-		whole:     {High: 1, Total: 1, LicenseViolations: 2},
+		found:     {RiskLevel: "low", Critical: 1, High: 2, Medium: 3, Low: 4, Total: 10, Malware: 1, LicenseViolations: 2},
+		partial:   {RiskLevel: "low", LicenseViolations: 2, Incomplete: true},
+		noMalware: {RiskLevel: "low", LicenseViolations: 2, Incomplete: true},
+		whole:     {RiskLevel: "low", High: 1, Total: 1, LicenseViolations: 2},
 	}
 	for _, s := range scans {
 		if !reflect.DeepEqual(s.ResultSummary, want[s.ID]) {
 			t.Errorf("summary of %s %s: %+v", s.Status, s.ScanType, s.ResultSummary)
 		}
+	}
+}
+
+// The dashboard counts each artifact once, by its latest completed scan, and
+// calls nothing clean whose checks did not all run.
+func TestScanDashboardCountsLatestFindings(t *testing.T) {
+	f := newRemovalFixture(t)
+	repos := map[string]uuid.UUID{}
+	for _, name := range []string{"open", "secret"} {
+		var id uuid.UUID
+		f.scan(&id, `INSERT INTO repositories (tenant_id, name, type) VALUES ($1, $2, 'generic') RETURNING repository_id`, f.tenant, name)
+		repos[name] = id
+	}
+	artifact := func(repo, name string) uuid.UUID {
+		var id uuid.UUID
+		f.scan(&id, `INSERT INTO artifacts (tenant_id, repository_id, name, version, type, size, checksum) VALUES ($1, $2, $3, '1', 'generic', 1, 'c') RETURNING artifact_id`, f.tenant, repos[repo], name)
+		return id
+	}
+	now := time.Now().UTC()
+	scan := func(artifact uuid.UUID, status string, age time.Duration, vulns, malware string) {
+		var id uuid.UUID
+		f.scan(&id, `INSERT INTO security_scans (tenant_id, artifact_id, status, scan_type, priority, started_at, completed_at) VALUES ($1, $2, $3, 'full', 'normal', $4, $4) RETURNING scan_id`, f.tenant, artifact, status, now.Add(-age))
+		if vulns != "" {
+			f.exec(`INSERT INTO scan_results (tenant_id, scan_id, overall_score, risk_level, vulnerability_results, malware_results) VALUES ($1, $2, 40, 'high', $3, $4)`, f.tenant, id, vulns, malware)
+		}
+	}
+	none, noMalware := `{"status":"completed","total_found":0}`, `{"status":"completed","threats_found":0}`
+	vulns := artifact("open", `=evil"name`)
+	scan(vulns, "superseded", 9*time.Hour, `{"status":"completed","critical":50,"total_found":50}`, noMalware)
+	scan(vulns, "completed", 8*time.Hour, `{"status":"completed","critical":9,"total_found":9}`, noMalware)
+	scan(vulns, "completed", 7*time.Hour, `{"status":"completed","critical":1,"high":2,"total_found":3}`, noMalware)
+	scan(vulns, "failed", 6*time.Hour, "", "")
+	scan(artifact("open", "clean"), "completed", 5*time.Hour, none, noMalware)
+	scan(artifact("open", "unchecked"), "completed", 4*time.Hour, none, `{"status":"unavailable"}`)
+	scan(artifact("open", "virus"), "completed", 3*time.Hour, none, `{"status":"completed","threats_found":1}`)
+	scan(artifact("open", "broken"), "failed", 2*time.Hour, "", "")
+	scan(artifact("secret", "hidden"), "completed", time.Hour, `{"status":"completed","critical":5,"total_found":5}`, noMalware)
+
+	svc := service.NewScanService(nil, nil, repository.NewScanRepository(f.db), repository.NewArtifactRepository(f.db), nil, nil, t.TempDir())
+	stats, err := svc.GetSecurityDashboard(f.tenant, repos["secret"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]int{
+		"total_artifacts_scanned": 5, "artifacts_with_vulnerabilities": 1, "artifacts_with_critical": 1, "artifacts_with_high": 1,
+		"artifacts_with_malware": 1, "artifacts_incomplete": 3, "artifacts_clean": 1,
+		"total_vulnerabilities": 3, "critical_vulnerabilities": 1, "high_vulnerabilities": 2,
+	} {
+		if stats[key] != want {
+			t.Errorf("%s = %v, want %d", key, stats[key], want)
+		}
+	}
+	if rate := stats["scan_completion_rate"].(float64); rate < 71 || rate > 72 { // 5 of 7
+		t.Errorf("completion rate %v", rate)
+	}
+	top := stats["top_vulnerable_artifacts"].([]map[string]interface{})
+	if len(top) != 2 || top[0]["artifact_name"] != "virus" || top[1]["artifact_id"] != vulns || top[1]["security_score"] != 40 {
+		t.Errorf("top: %v", top)
+	}
+	if recent := stats["recent_scans"].([]map[string]interface{}); len(recent) != 8 || recent[1]["artifact_name"] != "virus" {
+		t.Errorf("recent: %v", recent)
+	}
+	for _, format := range []string{"json", "csv", "pdf"} {
+		report, err := svc.GenerateSecurityReport(f.tenant, format, repos["secret"])
+		if err != nil || len(report) == 0 || strings.Contains(string(report), "hidden") {
+			t.Errorf("%s report: %v", format, err)
+		}
+		if format == "csv" && (!strings.Contains(string(report), `"'=evil""name",3,1,2`) || !strings.Contains(string(report), "Artifacts with Malware,1")) {
+			t.Errorf("csv: %s", report)
+		}
+	}
+}
+
+// Using an API key is recorded, with the caller's address when it is known.
+func TestAPIKeyUseIsRecorded(t *testing.T) {
+	f := newRemovalFixture(t)
+	var id uuid.UUID
+	f.scan(&id, `INSERT INTO api_keys (tenant_id, user_id, name, key_hash, key_prefix) VALUES ($1, $2, 'k', $3, 'p') RETURNING key_id`, f.tenant, f.user, uuid.NewString())
+	keys := service.NewAPIKeyManagementService(f.db)
+	recordAPIKeyUse(auth.WithClientIP(f.ctx, "192.0.2.7"), keys, id.String())
+	var used string
+	f.scan(&used, `SELECT usage_count || ' ' || host(last_used_ip) || ' ' || (last_used_at IS NOT NULL) FROM api_keys WHERE key_id = $1`, id)
+	if used != "1 192.0.2.7 true" {
+		t.Errorf("after one use: %s", used)
+	}
+	recordAPIKeyUse(f.ctx, keys, id.String())
+	f.scan(&used, `SELECT usage_count || ' ' || COALESCE(host(last_used_ip), 'unknown') FROM api_keys WHERE key_id = $1`, id)
+	if used != "2 unknown" {
+		t.Errorf("after a use without an address: %s", used)
 	}
 }

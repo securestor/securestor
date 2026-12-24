@@ -76,8 +76,9 @@ func (h *SMTPConfigurationHandler) GetConfiguration(c *gin.Context) {
 	}
 
 	if config == nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"message":      "No SMTP configuration found",
+		// The normal state of an organization that uses the server's settings
+		c.JSON(http.StatusOK, gin.H{
+			"configured":   false,
 			"using_global": true,
 		})
 		return

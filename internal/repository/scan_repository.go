@@ -549,6 +549,71 @@ func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, f models.
 	return scans, total, nil
 }
 
+// scanSummaryColumns reads a models.ScanSummary from a scan ss, its results sr
+// and v, their vulnerability section. A section without a status predates
+// coverage: its vulnerability results are real, its malware result was a
+// placeholder. Scans of cached packages only look for vulnerabilities; older
+// ones kept their count in total.
+const scanSummaryColumns = `COALESCE((v->>'critical')::int, 0), COALESCE((v->>'high')::int, 0),
+	COALESCE((v->>'medium')::int, 0), COALESCE((v->>'low')::int, 0),
+	COALESCE((v->>'total_found')::int, (v->>'total')::int, 0),
+	COALESCE((sr.malware_results->>'threats_found')::int, 0),
+	COALESCE((sr.license_results->>'non_compliant_licenses')::int, 0),
+	COALESCE(sr.overall_score, 0), COALESCE(sr.risk_level, ''),
+	(ss.vulnerability_scan AND (COALESCE(v->>'status', '') IN ('failed', 'unavailable')
+		OR COALESCE(v->>'total_found', v->>'total') IS NULL
+		OR COALESCE(v->'failed_engines', '[]') NOT IN ('[]', 'null')))
+	OR (ss.malware_scan AND COALESCE(ss.metadata->>'source', '') <> 'cache' AND COALESCE(sr.malware_results->>'status', '') NOT IN ('completed', 'skipped'))
+	OR (ss.license_scan AND COALESCE(sr.license_results->>'status', '') IN ('failed', 'unavailable'))
+	OR (ss.dependency_scan AND COALESCE(sr.dependency_results->>'status', '') IN ('failed', 'unavailable'))`
+
+// LatestFindings returns what the latest completed scan of each artifact found.
+// A failed rescan does not hide earlier findings; it, and an artifact whose
+// scans all failed, count as incomplete.
+func (r *ScanRepository) LatestFindings(tenantID uuid.UUID, hidden []uuid.UUID) ([]models.ArtifactFindings, error) {
+	rows, err := r.db.Query(`
+		SELECT a.artifact_id, a.name, `+scanSummaryColumns+`
+			OR ss.status = 'failed' OR ss.newest_status = 'failed'
+		FROM (
+			SELECT DISTINCT ON (artifact_id) *,
+				FIRST_VALUE(status) OVER (PARTITION BY artifact_id ORDER BY COALESCE(completed_at, created_at) DESC) AS newest_status
+			FROM security_scans
+			WHERE tenant_id = $1 AND status IN ('completed', 'failed')
+			ORDER BY artifact_id, status = 'completed' DESC, COALESCE(completed_at, created_at) DESC
+		) ss
+		JOIN artifacts a ON a.artifact_id = ss.artifact_id
+		LEFT JOIN LATERAL (
+			SELECT * FROM scan_results WHERE scan_id = ss.scan_id ORDER BY created_at DESC LIMIT 1
+		) sr ON true
+		CROSS JOIN LATERAL (SELECT sr.vulnerability_results AS v) x
+		WHERE a.repository_id <> ALL($2::uuid[])`, tenantID, pq.Array(append([]uuid.UUID{}, hidden...)))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read latest findings: %w", err)
+	}
+	defer rows.Close()
+	var all []models.ArtifactFindings
+	for rows.Next() {
+		var f models.ArtifactFindings
+		if err := rows.Scan(&f.ArtifactID, &f.Name, &f.Critical, &f.High, &f.Medium, &f.Low, &f.Total, &f.Malware, &f.LicenseViolations, &f.OverallScore, &f.RiskLevel, &f.Incomplete); err != nil {
+			return nil, fmt.Errorf("failed to read findings: %w", err)
+		}
+		all = append(all, f)
+	}
+	return all, rows.Err()
+}
+
+// CompletionRate returns the percentage of the tenant's finished scans that
+// completed rather than failed or were cancelled.
+func (r *ScanRepository) CompletionRate(tenantID uuid.UUID, hidden []uuid.UUID) (rate float64, err error) {
+	err = r.db.QueryRow(`
+		SELECT COALESCE(100.0 * COUNT(*) FILTER (WHERE ss.status = 'completed') / NULLIF(COUNT(*), 0), 0)::float8
+		FROM security_scans ss
+		LEFT JOIN artifacts a ON a.artifact_id = ss.artifact_id
+		WHERE ss.tenant_id = $1 AND ss.status IN ('completed', 'failed', 'cancelled')
+		  AND COALESCE(a.repository_id <> ALL($2::uuid[]), true)`, tenantID, pq.Array(append([]uuid.UUID{}, hidden...))).Scan(&rate)
+	return rate, err
+}
+
 // AddSummaries fills in ResultSummary of the scans that have results.
 func (r *ScanRepository) AddSummaries(tenantID uuid.UUID, scans []*models.SecurityScan) error {
 	byID := make(map[uuid.UUID]*models.SecurityScan, len(scans))
@@ -560,22 +625,9 @@ func (r *ScanRepository) AddSummaries(tenantID uuid.UUID, scans []*models.Securi
 	if len(ids) == 0 {
 		return nil
 	}
-	// A section without a status predates coverage: its vulnerability results
-	// are real, its malware result was a placeholder. Scans of cached packages
-	// only look for vulnerabilities; older ones kept their count in total.
 	rows, err := r.db.Query(`
 		SELECT DISTINCT ON (sr.scan_id) sr.scan_id,
-			COALESCE((v->>'critical')::int, 0), COALESCE((v->>'high')::int, 0),
-			COALESCE((v->>'medium')::int, 0), COALESCE((v->>'low')::int, 0),
-			COALESCE((v->>'total_found')::int, (v->>'total')::int, 0),
-			COALESCE((sr.malware_results->>'threats_found')::int, 0),
-			COALESCE((sr.license_results->>'non_compliant_licenses')::int, 0),
-			(ss.vulnerability_scan AND (COALESCE(v->>'status', '') IN ('failed', 'unavailable')
-				OR COALESCE(v->>'total_found', v->>'total') IS NULL
-				OR COALESCE(v->'failed_engines', '[]') NOT IN ('[]', 'null')))
-			OR (ss.malware_scan AND COALESCE(ss.metadata->>'source', '') <> 'cache' AND COALESCE(sr.malware_results->>'status', '') NOT IN ('completed', 'skipped'))
-			OR (ss.license_scan AND COALESCE(sr.license_results->>'status', '') IN ('failed', 'unavailable'))
-			OR (ss.dependency_scan AND COALESCE(sr.dependency_results->>'status', '') IN ('failed', 'unavailable'))
+			`+scanSummaryColumns+`
 		FROM scan_results sr
 		JOIN security_scans ss ON ss.scan_id = sr.scan_id
 		CROSS JOIN LATERAL (SELECT sr.vulnerability_results AS v) x
@@ -588,7 +640,7 @@ func (r *ScanRepository) AddSummaries(tenantID uuid.UUID, scans []*models.Securi
 	for rows.Next() {
 		var id uuid.UUID
 		var s models.ScanSummary
-		if err := rows.Scan(&id, &s.Critical, &s.High, &s.Medium, &s.Low, &s.Total, &s.Malware, &s.LicenseViolations, &s.Incomplete); err != nil {
+		if err := rows.Scan(&id, &s.Critical, &s.High, &s.Medium, &s.Low, &s.Total, &s.Malware, &s.LicenseViolations, &s.OverallScore, &s.RiskLevel, &s.Incomplete); err != nil {
 			return fmt.Errorf("failed to read scan summary: %w", err)
 		}
 		byID[id].ResultSummary = &s

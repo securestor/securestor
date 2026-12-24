@@ -2344,6 +2344,8 @@
           "total": {"type": "integer"},
           "malware": {"type": "integer"},
           "license_violations": {"type": "integer"},
+          "overall_score": {"type": "integer", "minimum": 0, "maximum": 100},
+          "risk_level": {"type": "string"},
           "incomplete": {"type": "boolean", "description": "A requested check did not fully run, so no findings does not mean clean."}
         }
       },
