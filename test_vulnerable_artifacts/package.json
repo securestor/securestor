@@ -6,7 +6,7 @@
     "lodash": "4.17.19",
     "minimist": "1.2.5",
     "express": "4.17.0",
-    "axios": "0.21.0",
+    "axios": "0.36.0",
     "jquery": "3.4.1"
   },
   "devDependencies": {
