@@ -401,7 +401,7 @@ func (r *ScanRepository) GetResultsByScanID(scanID uuid.UUID) (*models.ScanResul
 
 // Tenant-aware methods for multi-tenant isolation
 
-func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, status, scanType, priority string, limit, offset int, hidden ...uuid.UUID) ([]*models.SecurityScan, int, error) {
+func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, f models.ScanFilter) ([]*models.SecurityScan, int, error) {
 	baseQuery := `
 		FROM security_scans ss
 		LEFT JOIN artifacts a ON ss.artifact_id = a.artifact_id
@@ -410,28 +410,36 @@ func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, status, s
 	args := []interface{}{tenantID}
 	argIndex := 2
 
-	if len(hidden) > 0 { // repositories the caller may not see
+	if len(f.ExcludeRepositories) > 0 {
 		baseQuery += ` AND COALESCE(a.repository_id <> ALL($2::uuid[]), true)`
-		args = append(args, pq.Array(hidden))
+		args = append(args, pq.Array(f.ExcludeRepositories))
 		argIndex++
 	}
 
 	// Add filters
-	if status != "" && status != "all" {
+	if f.Status != "" && f.Status != "all" {
 		baseQuery += ` AND ss.status = $` + fmt.Sprintf("%d", argIndex)
-		args = append(args, status)
+		args = append(args, f.Status)
 		argIndex++
 	}
 
-	if scanType != "" && scanType != "all" {
+	if f.Type == "cache" {
+		baseQuery += ` AND ss.metadata->>'source' = 'cache'`
+	} else if f.Type != "" && f.Type != "all" {
 		baseQuery += ` AND ss.scan_type = $` + fmt.Sprintf("%d", argIndex)
-		args = append(args, scanType)
+		args = append(args, f.Type)
 		argIndex++
 	}
 
-	if priority != "" && priority != "all" {
+	if f.Priority != "" && f.Priority != "all" {
 		baseQuery += ` AND ss.priority = $` + fmt.Sprintf("%d", argIndex)
-		args = append(args, priority)
+		args = append(args, f.Priority)
+		argIndex++
+	}
+
+	if !f.Since.IsZero() {
+		baseQuery += ` AND ss.started_at >= $` + fmt.Sprintf("%d", argIndex)
+		args = append(args, f.Since)
 		argIndex++
 	}
 
@@ -451,10 +459,10 @@ func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, status, s
 		ss.metadata, ss.created_at, ss.updated_at,
 		a.name, a.version
 		` + baseQuery + `
-		ORDER BY ss.started_at DESC
+		ORDER BY ss.started_at DESC, ss.scan_id
 		LIMIT $` + fmt.Sprintf("%d", argIndex) + ` OFFSET $` + fmt.Sprintf("%d", argIndex+1)
 
-	args = append(args, limit, offset)
+	args = append(args, f.Limit, f.Offset)
 
 	rows, err := r.db.Query(query, args...)
 	if err != nil {
@@ -464,7 +472,7 @@ func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, status, s
 
 	scans := make([]*models.SecurityScan, 0)
 	for rows.Next() {
-		scan := &models.SecurityScan{}
+		scan := &models.SecurityScan{TenantID: tenantID}
 		var metadataJSON sql.NullString
 		var artifactName, version sql.NullString
 		var completedAt sql.NullTime
@@ -539,6 +547,53 @@ func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, status, s
 	}
 
 	return scans, total, nil
+}
+
+// AddSummaries fills in ResultSummary of the scans that have results.
+func (r *ScanRepository) AddSummaries(tenantID uuid.UUID, scans []*models.SecurityScan) error {
+	byID := make(map[uuid.UUID]*models.SecurityScan, len(scans))
+	ids := make([]uuid.UUID, 0, len(scans))
+	for _, s := range scans {
+		byID[s.ID] = s
+		ids = append(ids, s.ID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	// A section without a status predates coverage: its vulnerability results
+	// are real, its malware result was a placeholder. Scans of cached packages
+	// only look for vulnerabilities; older ones kept their count in total.
+	rows, err := r.db.Query(`
+		SELECT DISTINCT ON (sr.scan_id) sr.scan_id,
+			COALESCE((v->>'critical')::int, 0), COALESCE((v->>'high')::int, 0),
+			COALESCE((v->>'medium')::int, 0), COALESCE((v->>'low')::int, 0),
+			COALESCE((v->>'total_found')::int, (v->>'total')::int, 0),
+			COALESCE((sr.malware_results->>'threats_found')::int, 0),
+			COALESCE((sr.license_results->>'non_compliant_licenses')::int, 0),
+			(ss.vulnerability_scan AND (COALESCE(v->>'status', '') IN ('failed', 'unavailable')
+				OR COALESCE(v->>'total_found', v->>'total') IS NULL
+				OR COALESCE(v->'failed_engines', '[]') NOT IN ('[]', 'null')))
+			OR (ss.malware_scan AND COALESCE(ss.metadata->>'source', '') <> 'cache' AND COALESCE(sr.malware_results->>'status', '') NOT IN ('completed', 'skipped'))
+			OR (ss.license_scan AND COALESCE(sr.license_results->>'status', '') IN ('failed', 'unavailable'))
+			OR (ss.dependency_scan AND COALESCE(sr.dependency_results->>'status', '') IN ('failed', 'unavailable'))
+		FROM scan_results sr
+		JOIN security_scans ss ON ss.scan_id = sr.scan_id
+		CROSS JOIN LATERAL (SELECT sr.vulnerability_results AS v) x
+		WHERE sr.tenant_id = $1 AND sr.scan_id = ANY($2::uuid[])
+		ORDER BY sr.scan_id, sr.created_at DESC`, tenantID, pq.Array(ids))
+	if err != nil {
+		return fmt.Errorf("failed to summarize scan results: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var s models.ScanSummary
+		if err := rows.Scan(&id, &s.Critical, &s.High, &s.Medium, &s.Low, &s.Total, &s.Malware, &s.LicenseViolations, &s.Incomplete); err != nil {
+			return fmt.Errorf("failed to read scan summary: %w", err)
+		}
+		byID[id].ResultSummary = &s
+	}
+	return rows.Err()
 }
 
 func (r *ScanRepository) GetLatestResultByTenant(artifactID, tenantID uuid.UUID) (*models.SecurityScan, error) {

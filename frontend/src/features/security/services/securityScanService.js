@@ -39,17 +39,17 @@ export const withArtifactInfo = (scan) => {
 };
 
 export const securityScanService = {
-  // Get all scans with artifact details
-  async getAllScans() {
+  // One page of scans, newest first: { scans, total }. Filters left out or
+  // "all" match everything.
+  async getScans({ status, type, priority, since, limit, offset } = {}) {
     try {
-      const response = await api.get('/scanning');
-      const scans = response.scans || [];
-      
-      // The list endpoint joins the artifacts table, so the artifact's name
-      // is already in each scan; no per-scan request is needed.
-      const scansWithArtifacts = scans.map(withArtifactInfo);
-      
-      return scansWithArtifacts;
+      const params = new URLSearchParams();
+      Object.entries({ status, type, priority, since, limit, offset }).forEach(([key, value]) => {
+        if (value && value !== 'all') params.set(key, value);
+      });
+      const query = params.toString();
+      const response = await api.get(`/scanning${query ? `?${query}` : ''}`);
+      return { scans: (response.scans || []).map(withArtifactInfo), total: response.total_count || 0 };
     } catch (error) {
       logger.error('Error fetching scans:', error);
       // Handle specific error cases
@@ -58,7 +58,7 @@ export const securityScanService = {
       }
       if (error.message && error.message.includes('404')) {
         // No scans yet - return empty array
-        return [];
+        return { scans: [], total: 0 };
       }
       throw new Error(error.message || 'Unable to load security scans. Please check your connection.');
     }

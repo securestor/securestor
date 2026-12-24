@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { ScanHeader } from './ScanHeader';
 import { ScanFilters } from './ScanFilters';
 import { ScanTable } from './ScanTable';
@@ -10,44 +10,56 @@ import { useTranslation } from '../../../../hooks/useTranslation';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// withinDateRange keeps scans started today (local time), in the last 7 days
-// or in the last 30 days.
-export const withinDateRange = (startedAt, range, now = new Date()) => {
-  if (!range || range === 'all') return true;
-  const started = new Date(startedAt);
-  if (Number.isNaN(started.getTime())) return false;
-  if (range === 'today') {
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    return started >= startOfDay;
-  }
-  const days = range === 'week' ? 7 : range === 'month' ? 30 : null;
-  return days === null || now - started <= days * DAY_MS;
+const PAGE_SIZE = 25;
+const NO_FILTERS = { status: 'all', type: 'all', priority: 'all', dateRange: 'all' };
+
+// sinceOf turns a date filter into the time scans must have started after:
+// today (local time), the last 7 days or the last 30 days.
+export const sinceOf = (range, now = new Date()) => {
+  if (range === 'today') return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+  const days = { week: 7, month: 30 }[range];
+  return days ? new Date(now.getTime() - days * DAY_MS).toISOString() : undefined;
 };
 
 export const SecurityScanPage = () => {
   const { t } = useTranslation('security');
   const [isCreateScanModalOpen, setIsCreateScanModalOpen] = useState(false);
   const [selectedScan, setSelectedScan] = useState(null);
-  const [filters, setFilters] = useState({
-    status: 'all',
-    type: 'all',
-    priority: 'all',
-    dateRange: 'all'
-  });
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [offset, setOffset] = useState(0);
 
   const { 
     scans, 
+    total,
     loading, 
     error, 
     createScan, 
-    refreshScans,
+    refreshScans: loadScans,
     getScanDetails 
   } = useScanData();
   const { showSuccess, showError } = useToast();
 
+  const refreshScans = useCallback(() => loadScans({
+    status: filters.status,
+    type: filters.type,
+    priority: filters.priority,
+    since: sinceOf(filters.dateRange),
+    limit: PAGE_SIZE,
+    offset,
+  }), [loadScans, filters, offset]);
+
+  useEffect(() => { refreshScans(); }, [refreshScans]);
+
+  // The last page can empty out while it is open.
   useEffect(() => {
-    refreshScans();
-  }, []);
+    if (!loading && offset > 0 && total <= offset) setOffset(Math.max(0, Math.ceil(total / PAGE_SIZE) - 1) * PAGE_SIZE);
+  }, [loading, offset, total]);
+
+  const changeFilters = (next) => {
+    setFilters(next);
+    setOffset(0);
+  };
+  const filtered = Object.values(filters).some((value) => value !== 'all');
 
   const handleCreateScan = async (scanData) => {
     try {
@@ -69,14 +81,6 @@ export const SecurityScanPage = () => {
       showError(t('messages.detailsFailed') + ': ' + error.message);
     }
   };
-
-  const filteredScans = scans.filter(scan => {
-    if (filters.status !== 'all' && scan.status !== filters.status) return false;
-    if (filters.type !== 'all' && scan.scan_type !== filters.type) return false;
-    if (filters.priority !== 'all' && scan.priority !== filters.priority) return false;
-    if (!withinDateRange(scan.started_at, filters.dateRange)) return false;
-    return true;
-  });
 
   if (error) {
     const isAccessDenied = error.includes('Access denied') || error.includes('403');
@@ -117,20 +121,47 @@ export const SecurityScanPage = () => {
       <ScanHeader 
         onCreateScan={() => setIsCreateScanModalOpen(true)}
         onRefresh={refreshScans}
-        scanCount={scans.length}
+        scanCount={total}
+        filtered={filtered}
       />
       
       <ScanFilters 
         filters={filters}
-        onFiltersChange={setFilters}
+        onFiltersChange={changeFilters}
+        onClear={() => changeFilters(NO_FILTERS)}
       />
       
       <ScanTable 
-        scans={filteredScans}
+        scans={scans}
+        filtered={filtered}
         loading={loading}
         onViewDetails={handleViewScanDetails}
         onRefresh={refreshScans}
       />
+
+      {!loading && total > PAGE_SIZE && (
+        <nav className="mt-4 flex items-center justify-between text-sm text-gray-600" aria-label={t('paging.label')}>
+          <span>{t('paging.range', { from: offset + 1, to: offset + scans.length, total })}</span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={offset === 0}
+              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+              className="rounded-md border border-gray-300 bg-white px-3 py-1 hover:bg-gray-50 disabled:opacity-50"
+            >
+              {t('paging.previous')}
+            </button>
+            <button
+              type="button"
+              disabled={offset + scans.length >= total}
+              onClick={() => setOffset(offset + PAGE_SIZE)}
+              className="rounded-md border border-gray-300 bg-white px-3 py-1 hover:bg-gray-50 disabled:opacity-50"
+            >
+              {t('paging.next')}
+            </button>
+          </div>
+        </nav>
+      )}
 
       {isCreateScanModalOpen && (
         <ScanModal

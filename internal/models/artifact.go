@@ -32,9 +32,9 @@ type Artifact struct {
 	Indexing            *ArtifactIndexing      `json:"indexing,omitempty"`
 	Encrypted           bool                   `json:"encrypted"`
 	EncryptionVersion   int                    `json:"encryption_version,omitempty"`
-	EncryptedDEK        []byte                 `json:"encrypted_dek,omitempty"`
+	EncryptedDEK        []byte                 `json:"-"` // the wrapped file key stays on the server
 	EncryptionAlgorithm string                 `json:"encryption_algorithm,omitempty"`
-	EncryptionMetadata  map[string]interface{} `json:"encryption_metadata,omitempty"`
+	EncryptionMetadata  map[string]interface{} `json:"-"`
 
 	// Integrity and signing fields
 	SHA256Hash     string `json:"sha256_hash,omitempty"`

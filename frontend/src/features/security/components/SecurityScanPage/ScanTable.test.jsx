@@ -32,3 +32,20 @@ test('shortens long names and versions, and never shows an ID instead', () => {
   expect(container).not.toHaveTextContent('c1d2e3f4');
   expect(screen.getAllByText('table.unknownArtifact').length).toBeGreaterThan(0);
 });
+
+test('shows what each scan found, and never calls an incomplete scan clean', () => {
+  const base = { artifact_name: 'a', status: 'completed', scan_type: 'full', priority: 'normal', started_at: '2026-12-22T10:00:00Z' };
+  const none = { critical: 0, high: 0, medium: 0, low: 0, total: 0, malware: 0, license_violations: 0, incomplete: false };
+  const { container } = render(<ScanTable loading={false} onViewDetails={() => {}} onRefresh={() => {}} scans={[
+    { ...base, id: '1', result_summary: { ...none, critical: 2, total: 2, malware: 1 } },
+    { ...base, id: '2', result_summary: none },
+    { ...base, id: '3', result_summary: { ...none, incomplete: true } },
+    { ...base, id: '4', status: 'failed', error_message: 'no space' },
+  ]} />);
+  const cells = [...container.querySelectorAll('tbody tr')].map((row) => row.children[6]);
+  expect(cells[0]).toHaveTextContent('table.findings.malwaretable.findings.critical');
+  expect(cells[1]).toHaveTextContent('table.findings.none');
+  expect(cells[2]).toHaveTextContent('table.findings.incomplete');
+  expect(cells[2]).not.toHaveTextContent('table.findings.none');
+  expect(cells[3].querySelector('[title="no space"]')).toHaveTextContent('-');
+});

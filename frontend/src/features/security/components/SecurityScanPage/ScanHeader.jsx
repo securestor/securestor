@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from '../../../../hooks/useTranslation';
 
-export const ScanHeader = ({ onCreateScan, onRefresh, scanCount }) => {
+export const ScanHeader = ({ onCreateScan, onRefresh, scanCount, filtered }) => {
   const { t } = useTranslation('security');
   
   return (
@@ -27,7 +27,7 @@ export const ScanHeader = ({ onCreateScan, onRefresh, scanCount }) => {
           <div className="bg-white rounded-lg p-3 shadow-sm border">
             <div className="flex items-center space-x-2">
               <BarChart3 className="h-5 w-5 text-gray-500" />
-              <span className="text-sm text-gray-600">{t('header.totalScans')}:</span>
+              <span className="text-sm text-gray-600">{t(filtered ? 'header.matchingScans' : 'header.totalScans')}:</span>
               <span className="font-semibold text-gray-900">{scanCount}</span>
             </div>
           </div>

@@ -45,9 +45,32 @@ type SecurityScan struct {
 	Duration          *int64                 `json:"duration,omitempty"` // seconds
 	ErrorMessage      *string                `json:"error_message,omitempty"`
 	Results           *ScanResults           `json:"results,omitempty"`
+	ResultSummary     *ScanSummary           `json:"result_summary,omitempty"` // in lists, instead of the full results
 	Metadata          map[string]interface{} `json:"metadata,omitempty"`
 	CreatedAt         time.Time              `json:"created_at"`
 	UpdatedAt         time.Time              `json:"updated_at"`
+}
+
+// ScanFilter selects scans of a tenant. Empty fields match everything.
+type ScanFilter struct {
+	Status              string
+	Type                string // a scan type, or "cache" for scans of cached packages
+	Priority            string
+	Since               time.Time // started at or after
+	Limit, Offset       int
+	ExcludeRepositories []uuid.UUID // repositories the caller may not see
+}
+
+// ScanSummary is what a scan found, in counts.
+type ScanSummary struct {
+	Critical          int  `json:"critical"`
+	High              int  `json:"high"`
+	Medium            int  `json:"medium"`
+	Low               int  `json:"low"`
+	Total             int  `json:"total"`
+	Malware           int  `json:"malware"`
+	LicenseViolations int  `json:"license_violations"`
+	Incomplete        bool `json:"incomplete"` // a requested check did not (fully) run, so no findings does not mean clean
 }
 
 // ScanResults contains the detailed results of a security scan

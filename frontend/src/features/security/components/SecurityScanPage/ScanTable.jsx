@@ -37,7 +37,36 @@ const versionLabel = (scan) => {
   return scan.is_cache_scan ? `${scan.artifact_type || scan.scan_type} package` : '';
 };
 
-export const ScanTable = ({ scans, loading, onViewDetails, onRefresh }) => {
+const FINDING_STYLES = [
+  ['critical', 'bg-red-100 text-red-800'],
+  ['high', 'bg-orange-100 text-orange-800'],
+  ['medium', 'bg-yellow-100 text-yellow-800'],
+  ['low', 'bg-blue-100 text-blue-800'],
+];
+
+// ScanFindings says in counts what a scan found. A scan whose checks did not
+// all run is never shown as clean.
+const ScanFindings = ({ scan }) => {
+  const { t } = useTranslation('security');
+  const s = scan.result_summary;
+  if (!s) return <span className="text-gray-500" title={scan.error_message || undefined}>-</span>;
+  const chip = (key, style, text) => (
+    <span key={key} className={`px-2 py-0.5 rounded text-xs font-medium ${style}`}>{text}</span>
+  );
+  const chips = [];
+  if (s.malware > 0) chips.push(chip('malware', 'bg-red-600 text-white', t('table.findings.malware')));
+  FINDING_STYLES.forEach(([key, style]) => {
+    if (s[key] > 0) chips.push(chip(key, style, t(`table.findings.${key}`, { count: s[key] })));
+  });
+  const other = s.total - s.critical - s.high - s.medium - s.low;
+  if (other > 0) chips.push(chip('other', 'bg-gray-100 text-gray-700', t('table.findings.other', { count: other })));
+  if (s.license_violations > 0) chips.push(chip('license', 'bg-purple-100 text-purple-800', t('table.findings.license', { count: s.license_violations })));
+  if (s.incomplete) chips.push(chip('incomplete', 'bg-amber-50 text-amber-800 border border-amber-200', t('table.findings.incomplete')));
+  if (chips.length === 0) chips.push(chip('none', 'bg-green-100 text-green-800', t('table.findings.none')));
+  return <div className="flex max-w-[18rem] flex-wrap gap-1">{chips}</div>;
+};
+
+export const ScanTable = ({ scans, loading, filtered, onViewDetails, onRefresh }) => {
   const { t } = useTranslation('security');
   const { openArtifact } = useDashboard();
   const getStatusIcon = (status) => {
@@ -114,9 +143,9 @@ export const ScanTable = ({ scans, loading, onViewDetails, onRefresh }) => {
       <div className="bg-white rounded-lg shadow-sm border">
         <div className="p-8 text-center">
           <Clock className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-gray-900 mb-2">No Security Scans Yet</h3>
+          <h3 className="text-lg font-medium text-gray-900 mb-2">{t(filtered ? 'table.noMatch' : 'table.noScans')}</h3>
           <p className="text-gray-600 mb-4">
-            Security scans will appear here once you upload artifacts and run vulnerability scans.
+            {t(filtered ? 'table.noMatchDescription' : 'table.noScansDescription')}
           </p>
           <button
             onClick={onRefresh}
@@ -152,11 +181,7 @@ export const ScanTable = ({ scans, loading, onViewDetails, onRefresh }) => {
             <span>{formatDate(scan.started_at)}</span>
             <span>{formatDuration(scan.duration)}</span>
           </div>
-          {scan.results && (
-            <div className="mt-2 text-sm text-gray-900">
-              {t('table.score')}: {scan.results.overall_score}/100 ({scan.results.risk_level})
-            </div>
-          )}
+          <div className="mt-2"><ScanFindings scan={scan} /></div>
           <button
             onClick={() => onViewDetails(scan)}
             className="mt-3 text-blue-600 hover:text-blue-900 flex items-center space-x-1 text-sm font-medium"
@@ -191,7 +216,7 @@ export const ScanTable = ({ scans, loading, onViewDetails, onRefresh }) => {
                 {t('table.duration')}
               </th>
               <th className="px-3 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                {t('table.results')}
+                {t('table.findings.title')}
               </th>
               <th className="px-3 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 {t('table.actions')}
@@ -244,23 +269,7 @@ export const ScanTable = ({ scans, loading, onViewDetails, onRefresh }) => {
                   {formatDuration(scan.duration)}
                 </td>
                 <td className="px-3 lg:px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                  {scan.results ? (
-                    <div className="flex items-center space-x-2">
-                      <span className="text-green-600 font-medium">
-                        {t('table.score')}: {scan.results.overall_score}/100
-                      </span>
-                      <span className={`px-2 py-1 rounded text-xs ${
-                        scan.results.risk_level === 'critical' ? 'bg-red-100 text-red-800' :
-                        scan.results.risk_level === 'high' ? 'bg-orange-100 text-orange-800' :
-                        scan.results.risk_level === 'medium' ? 'bg-yellow-100 text-yellow-800' :
-                        'bg-green-100 text-green-800'
-                      }`}>
-                        {scan.results.risk_level}
-                      </span>
-                    </div>
-                  ) : (
-                    <span className="text-gray-500">-</span>
-                  )}
+                  <ScanFindings scan={scan} />
                 </td>
                 <td className="px-3 lg:px-6 py-4 whitespace-nowrap text-sm font-medium">
                   <button
