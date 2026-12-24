@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/securestor/securestor/internal/repoaccess"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
@@ -121,7 +123,12 @@ func (h *ScanningHandler) GetAllScans(c *gin.Context) {
 		}
 	}
 
-	scans, total, err := h.scanService.GetAllScansByTenant(tenantID, status, scanType, priority, limit, offset)
+	hidden, err := repoaccess.HiddenIDs(c)
+	if err != nil {
+		respondInternal(c, err, "Failed to check repository access")
+		return
+	}
+	scans, total, err := h.scanService.GetAllScansByTenant(tenantID, status, scanType, priority, limit, offset, hidden...)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "scan list failed", "tenant_id", tenantID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve scans"})
@@ -167,6 +174,10 @@ func (h *ScanningHandler) CreateScan(c *gin.Context) {
 	emptyUUID := uuid.UUID{}
 	if request.ArtifactID == emptyUUID {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid artifact ID"})
+		return
+	}
+
+	if !repoaccess.RequireArtifact(c, request.ArtifactID, repoaccess.Write) {
 		return
 	}
 
@@ -288,6 +299,12 @@ func (h *ScanningHandler) BulkScan(c *gin.Context) {
 		return
 	}
 
+	for _, id := range request.ArtifactIDs {
+		if !repoaccess.RequireArtifact(c, id, repoaccess.Write) {
+			return
+		}
+	}
+
 	results := make([]map[string]interface{}, 0, len(request.ArtifactIDs))
 
 	for _, artifactID := range request.ArtifactIDs {
@@ -406,6 +423,9 @@ func (h *ScanningHandler) GetScanByID(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Scan not found"})
 		return
 	}
+	if !repoaccess.RequireArtifact(c, scan.ArtifactID, repoaccess.Read) {
+		return
+	}
 
 	c.JSON(http.StatusOK, scan)
 }
@@ -427,8 +447,12 @@ func (h *ScanningHandler) CancelScan(c *gin.Context) {
 		return
 	}
 
-	if scan, err := h.scanService.GetScanByUUID(scanID); err != nil || !scanInCallerTenant(c, scan) {
+	scan, err := h.scanService.GetScanByUUID(scanID)
+	if err != nil || !scanInCallerTenant(c, scan) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Scan not found"})
+		return
+	}
+	if !repoaccess.RequireArtifact(c, scan.ArtifactID, repoaccess.Write) {
 		return
 	}
 
@@ -779,7 +803,12 @@ func (h *ScanningHandler) GetSecurityDashboard(c *gin.Context) {
 	if !ok {
 		return
 	}
-	stats, err := h.scanService.GetSecurityDashboard(tenantID)
+	hidden, err := repoaccess.HiddenIDs(c)
+	if err != nil {
+		respondInternal(c, err, "Failed to check repository access")
+		return
+	}
+	stats, err := h.scanService.GetSecurityDashboard(tenantID, hidden...)
 	if err != nil {
 		respondInternal(c, err, "")
 		return
@@ -797,7 +826,12 @@ func (h *ScanningHandler) ListVulnerableArtifacts(c *gin.Context) {
 	if !ok {
 		return
 	}
-	artifacts, err := h.scanService.ListVulnerableArtifacts(tenantID, severity, minCVSS)
+	hidden, err := repoaccess.HiddenIDs(c)
+	if err != nil {
+		respondInternal(c, err, "Failed to check repository access")
+		return
+	}
+	artifacts, err := h.scanService.ListVulnerableArtifacts(tenantID, severity, minCVSS, hidden...)
 	if err != nil {
 		respondInternal(c, err, "")
 		return
@@ -824,7 +858,12 @@ func (h *ScanningHandler) ExportSecurityReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "format must be json, csv or pdf"})
 		return
 	}
-	report, err := h.scanService.GenerateSecurityReport(tenantID, format)
+	hidden, err := repoaccess.HiddenIDs(c)
+	if err != nil {
+		respondInternal(c, err, "Failed to check repository access")
+		return
+	}
+	report, err := h.scanService.GenerateSecurityReport(tenantID, format, hidden...)
 	if err != nil {
 		respondInternal(c, err, "")
 		return

@@ -1,12 +1,9 @@
 package scanner
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -297,87 +294,15 @@ func (s *BanditScanner) extractPythonPackage(packagePath string) (string, error)
 	// Handle .whl files (which are ZIP archives) or files with ZIP magic
 	if strings.HasSuffix(packagePath, ".whl") || isZip {
 		slog.Debug("bandit extracting package as zip", "package_path", packagePath)
-		return s.extractZipPackage(packagePath, tempDir)
+		return tempDir, unpackZip(packagePath, tempDir)
 	}
 
 	// Handle .tar.gz files or files with gzip magic
 	if strings.HasSuffix(packagePath, ".tar.gz") || isGzip {
 		slog.Debug("bandit extracting package as tar.gz", "package_path", packagePath)
-		return s.extractTarGzPackage(packagePath, tempDir)
+		return tempDir, unpackTarGz(packagePath, tempDir)
 	}
 
 	slog.Warn("bandit found no extraction method for package, it is neither gzip nor zip", "package_path", packagePath)
 	return tempDir, nil
-}
-
-// extractTarGzPackage extracts a .tar.gz file to the specified directory
-func (s *BanditScanner) extractTarGzPackage(packagePath, destDir string) (string, error) {
-	file, err := os.Open(packagePath)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-
-	gzReader, err := gzip.NewReader(file)
-	if err != nil {
-		return "", err
-	}
-	defer gzReader.Close()
-
-	tarReader := tar.NewReader(gzReader)
-	extractedFiles := 0
-
-	for {
-		header, err := tarReader.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", err
-		}
-
-		targetPath := filepath.Join(destDir, header.Name)
-
-		// Ensure we don't extract outside the destination directory (path traversal protection)
-		if !strings.HasPrefix(targetPath, filepath.Clean(destDir)+string(os.PathSeparator)) {
-			continue
-		}
-
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(targetPath, 0755); err != nil {
-				return "", err
-			}
-		case tar.TypeReg:
-			// Ensure parent directory exists
-			if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
-				return "", err
-			}
-
-			file, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY, os.FileMode(header.Mode))
-			if err != nil {
-				return "", err
-			}
-
-			_, err = io.Copy(file, tarReader)
-			file.Close()
-			if err != nil {
-				return "", err
-			}
-			extractedFiles++
-		}
-	}
-
-	slog.Debug("bandit tar.gz extraction complete", "files_extracted", extractedFiles)
-	return destDir, nil
-}
-
-// extractZipPackage extracts a .whl (ZIP) file to the specified directory
-func (s *BanditScanner) extractZipPackage(packagePath, destDir string) (string, error) {
-	// For now, use unzip command if available
-	cmd := toolenv.Command(context.Background(), "unzip", "-q", packagePath, "-d", destDir)
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("failed to extract wheel file: %w", err)
-	}
-	return destDir, nil
 }

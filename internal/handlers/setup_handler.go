@@ -123,7 +123,7 @@ func (h *SetupHandler) GetSetupStatus(c *gin.Context) {
 		Description: "Your account still uses the password issued during setup. Please change it to secure your account.",
 		Completed:   !isDefaultPassword,
 		Priority:    "critical",
-		ActionURL:   "#/profile/security",
+		ActionURL:   "profile",
 		ActionLabel: "Change Password",
 	})
 
@@ -142,7 +142,7 @@ func (h *SetupHandler) GetSetupStatus(c *gin.Context) {
 		Description: "Set up a repository to start managing your artifacts.",
 		Completed:   repoCount > 0,
 		Priority:    "recommended",
-		ActionURL:   "#/repositories",
+		ActionURL:   "repositories",
 		ActionLabel: "Create Repository",
 	})
 

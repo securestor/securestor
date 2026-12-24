@@ -126,8 +126,10 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 				if err := lockoutService.CheckLockout(ctx, username); err != nil {
 					return nil, err
 				}
-				user, err := userManagementService.GetUserByUsername(ctx, username)
-				if err != nil || user.PasswordHash == nil || !user.IsActive || passwordService.VerifyPassword(password, *user.PasswordHash) != nil {
+				user, err := userManagementService.SignIn(ctx, username, func(hash string) bool {
+					return passwordService.VerifyPassword(password, hash) == nil
+				})
+				if err != nil {
 					lockoutService.RecordFailedAttempt(ctx, username)
 					return nil, errors.New("invalid credentials")
 				}

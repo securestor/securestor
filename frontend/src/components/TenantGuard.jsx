@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getCurrentTenant, getTenantInfo, isValidTenantSlug } from '../utils/tenant';
 import { api } from '../services/api';
+import logger from '../utils/logger';
 
 /**
  * TenantGuard - Validates tenant existence before rendering children
@@ -25,7 +26,7 @@ export const TenantGuard = ({ children }) => {
 
         // Validate slug format
         if (!isValidTenantSlug(slug)) {
-          console.error('[TenantGuard] Invalid tenant slug format:', slug);
+          logger.error('[TenantGuard] Invalid tenant slug format:', slug);
           setTenantExists(false);
           setError(`Invalid tenant name format: "${slug}"`);
           setValidating(false);
@@ -41,7 +42,7 @@ export const TenantGuard = ({ children }) => {
             setTenantExists(true);
             setError('');
           } else {
-            console.warn('[TenantGuard] Tenant does not exist:', slug);
+            logger.warn('[TenantGuard] Tenant does not exist:', slug);
             setTenantExists(false);
             setError(`Tenant "${slug}" not found`);
           }
@@ -50,11 +51,11 @@ export const TenantGuard = ({ children }) => {
           // TODO: Remove this fallback once backend endpoint is implemented
           const errorMessage = err?.message || String(err) || 'Unknown error';
           if (err.response?.status === 404 || err.response?.status === 401) {
-            console.warn('[TenantGuard] Validation endpoint error, allowing through:', errorMessage);
+            logger.warn('[TenantGuard] Validation endpoint error, allowing through:', errorMessage);
             setTenantExists(true);
             setError('');
           } else {
-            console.error('[TenantGuard] Validation failed:', errorMessage);
+            logger.error('[TenantGuard] Validation failed:', errorMessage);
             setTenantExists(false);
             setError(errorMessage);
           }
@@ -62,7 +63,7 @@ export const TenantGuard = ({ children }) => {
 
       } catch (err) {
         const errorMessage = err?.message || String(err) || 'Unexpected error';
-        console.error('[TenantGuard] Unexpected error during validation:', errorMessage);
+        logger.error('[TenantGuard] Unexpected error during validation:', errorMessage);
         setError(errorMessage);
         setTenantExists(false);
       } finally {

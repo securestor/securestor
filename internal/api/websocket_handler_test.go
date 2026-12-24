@@ -271,3 +271,51 @@ func TestWebSocketDeliversLocallyWhenRedisIsDown(t *testing.T) {
 		t.Fatalf("local client missed the event with Redis down: %v %q", err, msg)
 	}
 }
+
+// A client that floods pings without reading is dropped while its reader is
+// still answering it: that must not bring the server down.
+func TestWebSocketSlowClientIsDropped(t *testing.T) {
+	hub := NewHub(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go hub.Run(ctx)
+	tenant := uuid.New()
+	connected := make(chan *Client, 1)
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		c := &Client{hub: hub, conn: conn, send: make(chan []byte, 1), done: make(chan struct{}), tenantID: tenant}
+		hub.register <- c
+		go c.readPump() // no writePump: the client reads nothing
+		connected <- c
+	}))
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	client := <-connected
+	ping := []byte(`{"type":"ping"}`)
+	for i := 0; i < 50; i++ {
+		_ = conn.WriteMessage(websocket.TextMessage, ping)
+	}
+	hub.Broadcast(tenant, "x", "y", nil)
+	hub.Broadcast(tenant, "x", "y", nil)
+	select {
+	case <-client.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client was not dropped")
+	}
+	for i := 0; i < 50; i++ {
+		_ = conn.WriteMessage(websocket.TextMessage, ping)
+	}
+	conn.Close()
+	time.Sleep(100 * time.Millisecond) // a panic would end the test binary
+	if hub.GetClientCount() != 0 {
+		t.Error("still connected")
+	}
+}

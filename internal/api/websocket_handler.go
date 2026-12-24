@@ -31,6 +31,7 @@ type Client struct {
 	hub      *Hub
 	conn     *websocket.Conn
 	send     chan []byte
+	done     chan struct{} // closed by the hub when it drops the client; send never is
 	id       string
 	tenantID uuid.UUID
 }
@@ -106,7 +107,7 @@ func (h *Hub) Run(ctx context.Context) {
 			h.mu.Lock()
 			if _, ok := h.clients[client]; ok {
 				delete(h.clients, client)
-				close(client.send)
+				close(client.done)
 				slog.InfoContext(ctx, "websocket client disconnected", "user_id", client.id, "tenant_id", client.tenantID, "clients", len(h.clients))
 			}
 			h.mu.Unlock()
@@ -122,7 +123,7 @@ func (h *Hub) Run(ctx context.Context) {
 				default:
 					// A client that cannot keep up is dropped; it reconnects and reloads.
 					metrics.RealtimeEvents.WithLabelValues("dropped").Inc()
-					close(client.send)
+					close(client.done)
 					delete(h.clients, client)
 				}
 			}
@@ -252,7 +253,10 @@ func (c *Client) readPump() {
 				// Respond with pong
 				pong := map[string]string{"type": "pong"}
 				if pongJSON, err := json.Marshal(pong); err == nil {
-					c.send <- pongJSON
+					select {
+					case c.send <- pongJSON:
+					default: // it sends faster than it reads
+					}
 				}
 			}
 		}
@@ -269,28 +273,15 @@ func (c *Client) writePump() {
 
 	for {
 		select {
-		case message, ok := <-c.send:
+		case <-c.done:
 			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if !ok {
-				// Hub closed the channel
-				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
-				return
-			}
+			c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+			return
 
-			w, err := c.conn.NextWriter(websocket.TextMessage)
-			if err != nil {
-				return
-			}
-			w.Write(message)
-
-			// Add queued messages to current WebSocket message
-			n := len(c.send)
-			for i := 0; i < n; i++ {
-				w.Write([]byte{'\n'})
-				w.Write(<-c.send)
-			}
-
-			if err := w.Close(); err != nil {
+		case message := <-c.send:
+			// One event per message: the browser parses each as one JSON value
+			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := c.conn.WriteMessage(websocket.TextMessage, message); err != nil {
 				return
 			}
 
@@ -363,6 +354,7 @@ func (s *Server) handleWebSocket(c *gin.Context) {
 		hub:      s.wsHub,
 		conn:     conn,
 		send:     make(chan []byte, 256),
+		done:     make(chan struct{}),
 		id:       auth.UserID.String(),
 		tenantID: auth.TenantID,
 	}

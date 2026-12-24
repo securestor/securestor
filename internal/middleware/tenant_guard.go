@@ -54,6 +54,9 @@ func classify(method, fullPath string) guardPolicy {
 		// Key rotation, export, re-wrap jobs and key backups act on whole
 		// tenants and on job IDs that span tenants: platform admins only.
 		return policySuperAdmin
+	case strings.HasPrefix(p, "/settings/replication/nodes") && method != http.MethodGet:
+		// A node is a folder on the server or a bucket the server signs in to
+		return policySuperAdmin
 	case p == "/tenants":
 		if method == http.MethodPost {
 			return policySuperAdmin

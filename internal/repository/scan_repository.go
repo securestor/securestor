@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/securestor/securestor/internal/models"
 )
 
@@ -400,7 +401,7 @@ func (r *ScanRepository) GetResultsByScanID(scanID uuid.UUID) (*models.ScanResul
 
 // Tenant-aware methods for multi-tenant isolation
 
-func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, status, scanType, priority string, limit, offset int) ([]*models.SecurityScan, int, error) {
+func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, status, scanType, priority string, limit, offset int, hidden ...uuid.UUID) ([]*models.SecurityScan, int, error) {
 	baseQuery := `
 		FROM security_scans ss
 		LEFT JOIN artifacts a ON ss.artifact_id = a.artifact_id
@@ -408,6 +409,12 @@ func (r *ScanRepository) GetAllWithFiltersByTenant(tenantID uuid.UUID, status, s
 
 	args := []interface{}{tenantID}
 	argIndex := 2
+
+	if len(hidden) > 0 { // repositories the caller may not see
+		baseQuery += ` AND COALESCE(a.repository_id <> ALL($2::uuid[]), true)`
+		args = append(args, pq.Array(hidden))
+		argIndex++
+	}
 
 	// Add filters
 	if status != "" && status != "all" {

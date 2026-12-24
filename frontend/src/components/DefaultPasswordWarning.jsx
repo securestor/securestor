@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import logger from '../utils/logger';
 
 /**
  * DefaultPasswordWarning - Shows a prominent warning banner when the user is using default credentials
@@ -18,12 +19,12 @@ export const DefaultPasswordWarning = () => {
   useEffect(() => {
     // Check if user is using default credentials
     const checkDefaultPassword = async () => {
-      console.log('[DefaultPasswordWarning] Checking default password...');
-      console.log('[DefaultPasswordWarning] User:', user);
+      logger.debug('[DefaultPasswordWarning] Checking default password...');
+      logger.debug('[DefaultPasswordWarning] User:', user);
       
       try {
         const url = '/api/v1/auth/check-default-password';
-        console.log('[DefaultPasswordWarning] Fetching:', url);
+        logger.debug('[DefaultPasswordWarning] Fetching:', url);
         
         const response = await fetch(url, {
           headers: {
@@ -31,24 +32,24 @@ export const DefaultPasswordWarning = () => {
           }
         });
         
-        console.log('[DefaultPasswordWarning] Response status:', response.status);
-        console.log('[DefaultPasswordWarning] Response headers:', response.headers);
+        logger.debug('[DefaultPasswordWarning] Response status:', response.status);
+        logger.debug('[DefaultPasswordWarning] Response headers:', response.headers);
         
         if (response.ok) {
           const text = await response.text();
-          console.log('[DefaultPasswordWarning] Response text:', text);
+          logger.debug('[DefaultPasswordWarning] Response text:', text);
           const data = JSON.parse(text);
-          console.log('[DefaultPasswordWarning] Response data:', data);
-          console.log('[DefaultPasswordWarning] isDismissed:', isDismissed);
+          logger.debug('[DefaultPasswordWarning] Response data:', data);
+          logger.debug('[DefaultPasswordWarning] isDismissed:', isDismissed);
           setIsVisible(data.is_default_password && !isDismissed);
         } else {
-          console.error('[DefaultPasswordWarning] Response not OK:', response.status);
+          logger.error('[DefaultPasswordWarning] Response not OK:', response.status);
           const errorText = await response.text();
-          console.error('[DefaultPasswordWarning] Error response:', errorText);
+          logger.error('[DefaultPasswordWarning] Error response:', errorText);
         }
       } catch (error) {
-        console.error('[DefaultPasswordWarning] Failed to check default password status:', error);
-        console.error('[DefaultPasswordWarning] Error details:', error.message, error.stack);
+        logger.error('[DefaultPasswordWarning] Failed to check default password status:', error);
+        logger.error('[DefaultPasswordWarning] Error details:', error.message, error.stack);
       }
     };
 

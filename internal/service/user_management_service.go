@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/tenant"
 )
 
 // UserManagementService handles user CRUD operations and management
@@ -36,7 +37,7 @@ func NewUserManagementService(db *sql.DB, emailService *EmailService) *UserManag
 type UserFilter struct {
 	Search    string
 	IsActive  *bool
-	RoleID    *int64
+	RoleID    *uuid.UUID
 	TenantID  *uuid.UUID
 	Limit     int
 	Offset    int
@@ -98,6 +99,13 @@ func (s *UserManagementService) GetUsers(ctx context.Context, filter *UserFilter
 		argCount++
 		whereClause += fmt.Sprintf(" AND tenant_id = $%d", argCount)
 		args = append(args, *filter.TenantID)
+	}
+
+	if filter.RoleID != nil {
+		argCount++
+		whereClause += fmt.Sprintf(` AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = users.user_id
+			AND ur.role_id = $%d AND (ur.expires_at IS NULL OR ur.expires_at > NOW()))`, argCount)
+		args = append(args, *filter.RoleID)
 	}
 
 	// Get total count
@@ -177,46 +185,56 @@ func (s *UserManagementService) RecordSignIn(ctx context.Context, userID uuid.UU
 	return nil
 }
 
-// GetUserByUsername retrieves a user by username
-func (s *UserManagementService) GetUserByUsername(ctx context.Context, username string) (*models.User, error) {
-	query := `
-		SELECT user_id, sub, username, email, password_hash, first_name, last_name, display_name,
-		       is_active, is_email_verified, is_super_admin, last_login_at, created_at, updated_at, tenant_id
-		FROM users 
+// ErrWrongPassword is the answer of SignIn for an unknown name, too.
+var ErrWrongPassword = errors.New("invalid credentials")
+
+// maxSignInAccounts bounds the password checks of one sign-in attempt.
+const maxSignInAccounts = 5
+
+// SignIn finds the active account a username or email address and password
+// belong to. Names are unique per tenant only, so another tenant's account
+// with the same name must not stand in the way: every match is tried, those
+// of the request's own tenant first. Without a match it returns
+// ErrWrongPassword and the likeliest account, if any, for the audit log.
+func (s *UserManagementService) SignIn(ctx context.Context, name string, passwordFits func(hash string) bool) (*models.User, error) {
+	requestTenant, err := tenant.GetTenantID(ctx)
+	if err != nil {
+		requestTenant = uuid.Nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT user_id FROM users
 		WHERE (username = $1 OR LOWER(email) = LOWER($1)) AND is_active = true
-		ORDER BY (username = $1) DESC
-		LIMIT 1
-	`
-
-	user := &models.User{}
-	err := s.db.QueryRowContext(ctx, query, username).Scan(
-		&user.ID, &user.Sub, &user.Username, &user.Email, &user.PasswordHash,
-		&user.FirstName, &user.LastName, &user.DisplayName,
-		&user.IsActive, &user.IsEmailVerified, &user.IsSuperAdmin,
-		&user.LastLoginAt, &user.CreatedAt, &user.UpdatedAt, &user.TenantID,
-	)
-
+		ORDER BY (tenant_id = $2) DESC, (username = $1) DESC, created_at
+		LIMIT $3`, name, requestTenant, maxSignInAccounts)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("user not found")
+		return nil, fmt.Errorf("failed to find account: %w", err)
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("failed to find account: %w", err)
 		}
-		return nil, fmt.Errorf("failed to get user: %w", err)
+		ids = append(ids, id)
 	}
-
-	// Load roles and permissions
-	roles, err := s.getUserRoles(ctx, user.ID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get user roles: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to find account: %w", err)
 	}
-	user.Roles = roles
-
-	permissions, err := s.getUserPermissions(ctx, user.ID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get user permissions: %w", err)
+	var first *models.User
+	for _, id := range ids {
+		user, err := s.GetUserByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if user.PasswordHash != nil && passwordFits(*user.PasswordHash) {
+			return user, nil
+		}
+		if first == nil {
+			first = user
+		}
 	}
-	user.Permissions = permissions
-
-	return user, nil
+	return first, ErrWrongPassword
 }
 
 // GetUserByID retrieves a user by ID with roles and permissions

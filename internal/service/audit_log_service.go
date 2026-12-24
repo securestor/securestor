@@ -388,7 +388,7 @@ func (s *AuditLogService) GetAuditLogs(ctx context.Context, filters *AuditLogFil
 			   COALESCE(al.user_agent, '') as user_agent,
 			   COALESCE(al.success, true) as success,
 			   COALESCE(al.error_msg, '') as error_msg,
-			   COALESCE((` + database.VisibleAuditMetadata + `)::text, '{}') as metadata, 
+			   COALESCE((`+database.VisibleAuditMetadata+`)::text, '{}') as metadata, 
 			   al.timestamp
 		FROM audit_logs al
 		LEFT JOIN users u ON al.user_id = u.user_id
@@ -497,34 +497,6 @@ func (s *AuditLogService) GetUserActivity(ctx context.Context, userID string, da
 		"page_views":    pageViews,
 		"last_updated":  time.Now(),
 	}, nil
-}
-
-// Helper function to extract IP from request
-func ExtractIPFromRequest(remoteAddr, xForwardedFor, xRealIP string) string {
-	// Check X-Forwarded-For header
-	if xForwardedFor != "" {
-		ips := []string{}
-		for _, ip := range []string{xForwardedFor} {
-			if net.ParseIP(ip) != nil {
-				ips = append(ips, ip)
-			}
-		}
-		if len(ips) > 0 {
-			return ips[0]
-		}
-	}
-
-	// Check X-Real-IP header
-	if xRealIP != "" && net.ParseIP(xRealIP) != nil {
-		return xRealIP
-	}
-
-	// Fall back to RemoteAddr
-	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
-		return host
-	}
-
-	return remoteAddr
 }
 
 // GetAuditLogByID retrieves a single audit log entry by ID

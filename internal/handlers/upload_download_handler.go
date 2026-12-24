@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -144,6 +145,15 @@ func (h *UploadDownloadHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/artifacts/upload", h.UploadArtifact)
 	rg.GET("/artifacts/:id/download", h.DownloadArtifact)
 	rg.HEAD("/artifacts/:id/download", h.DownloadArtifact)
+}
+
+// serverMetadata are the fields registries and scans rely on. An uploader who
+// could set them could pass one file off as another.
+var serverMetadata = map[string]bool{
+	"registry": true, "artifact_type": true, "media_type": true, "manifest_digest": true, "layer_digests": true,
+	"child_digests": true, "image": true, "npm_manifest": true, "npm_shasum": true, "npm_integrity": true,
+	"npm_dist_tags": true, "nuget_id": true, "nuget_version": true, "nuget_manifest": true, "nuget_listed": true,
+	"storage_id": true, "storage_type": true, "file_path": true,
 }
 
 // UploadArtifact handles artifact upload with streaming and encryption
@@ -308,6 +318,13 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 				"details":       err.Error(),
 				"received_json": metadataJSON,
 			})
+			return
+		}
+	}
+
+	for key := range metadata {
+		if serverMetadata[key] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "The metadata field " + strconv.Quote(key) + " is set by the server. Choose another name."})
 			return
 		}
 	}

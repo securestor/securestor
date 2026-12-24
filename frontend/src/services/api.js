@@ -1,4 +1,5 @@
 import { getAPIBaseURL, getTenantAwareHeaders, getCurrentTenantSlug } from '../constants/apiConfig';
+import logger from '../utils/logger';
 
 /**
  * Enterprise SaaS Multi-Tenant API Client
@@ -20,7 +21,7 @@ class APIClient {
    * @deprecated Use tenant context from subdomain instead
    */
   setTenantId(tenantId) {
-    console.warn('[API] setTenantId is deprecated. Tenant is now detected from subdomain.');
+    logger.warn('[API] setTenantId is deprecated. Tenant is now detected from subdomain.');
     this.tenantId = tenantId;
   }
 
@@ -107,7 +108,7 @@ class APIClient {
       
       return await response.text();
     } catch (error) {
-      console.error('[API] Request failed:', {
+      logger.error('[API] Request failed:', {
         endpoint,
         tenant: this.getCurrentTenantSlug(),
         error: error.message,

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../constants';
+import logger from '../utils/logger';
 
 const APIKeyManagement = () => {
   const { getAuthHeaders } = useAuth();
@@ -88,7 +89,7 @@ const APIKeyManagement = () => {
         setScopes(data.scopes || []);
       }
     } catch (err) {
-      console.error('Failed to fetch scopes:', err);
+      logger.error('Failed to fetch scopes:', err);
     }
   };
 
@@ -190,7 +191,7 @@ const APIKeyManagement = () => {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
     } catch (err) {
-      console.error('Failed to copy API key:', err);
+      logger.error('Failed to copy API key:', err);
     }
   };
 

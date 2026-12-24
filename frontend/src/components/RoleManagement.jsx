@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Shield, Users, Plus, Edit, Trash2, Check, X, Search, Settings, Lock, Eye } from 'lucide-react';
 import roleManagementAPI from '../services/roleManagementAPI';
+import logger from '../utils/logger';
 
 const RoleManagement = () => {
   const [roles, setRoles] = useState([]);
@@ -218,7 +219,7 @@ const RoleManagement = () => {
           await roleManagementAPI.assignUserRole(userId, selectedRole.id);
           successCount++;
         } catch (err) {
-          console.error(`Failed to assign user ${userId}:`, err);
+          logger.error(`Failed to assign user ${userId}:`, err);
           errorCount++;
         }
       }
@@ -229,7 +230,7 @@ const RoleManagement = () => {
           await roleManagementAPI.removeUserRole(userId, selectedRole.id);
           successCount++;
         } catch (err) {
-          console.error(`Failed to remove user ${userId}:`, err);
+          logger.error(`Failed to remove user ${userId}:`, err);
           errorCount++;
         }
       }

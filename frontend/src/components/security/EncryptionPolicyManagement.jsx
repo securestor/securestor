@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Shield, Key, RefreshCw, Lock, Download, Upload, CheckCircle, XCircle, AlertTriangle, Database, Clock, Archive } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
+import logger from '../../utils/logger';
 
 export const EncryptionPolicyManagement = () => {
   const { showSuccess, showError } = useToast();
@@ -39,7 +40,7 @@ export const EncryptionPolicyManagement = () => {
         setTmkStatus(data);
       }
     } catch (error) {
-      console.error('Failed to load TMK status:', error);
+      logger.error('Failed to load TMK status:', error);
     }
   };
 
@@ -56,10 +57,10 @@ export const EncryptionPolicyManagement = () => {
         const active = data.jobs?.find(j => j.status === 'in_progress');
         setActiveRewrap(active);
       } else {
-        console.error('Failed to load rewrap jobs:', response.status);
+        logger.error('Failed to load rewrap jobs:', response.status);
       }
     } catch (error) {
-      console.error('Failed to load rewrap jobs:', error);
+      logger.error('Failed to load rewrap jobs:', error);
     }
   };
 
@@ -74,10 +75,10 @@ export const EncryptionPolicyManagement = () => {
         const data = await response.json();
         setBackups(data.backups || []);
       } else {
-        console.error('Failed to load backups:', response.status);
+        logger.error('Failed to load backups:', response.status);
       }
     } catch (error) {
-      console.error('Failed to load backups:', error);
+      logger.error('Failed to load backups:', error);
     }
   };
 

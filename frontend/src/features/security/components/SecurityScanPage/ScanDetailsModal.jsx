@@ -8,6 +8,7 @@ import {
   LICENSE_CATEGORY_LABELS, LICENSE_CATEGORY_ORDER,
 } from './scanResultsModel';
 import { shortName, shortVersion } from '../../../../utils/shorten';
+import { safeUrl } from '../../../../utils/safeUrl';
 
 const TYPE_META = {
   vulnerability: { label: 'Vulnerability Scan', icon: Bug },
@@ -194,7 +195,7 @@ const VulnerabilityPanel = ({ data }) => {
                     <tr key={`${id}-${x.component}-${i}`} className="align-top">
                       <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
                         {url ? (
-                          <a href={url} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-1">
+                          <a href={safeUrl(url)} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-1">
                             {id}<ExternalLink className="h-3 w-3" />
                           </a>
                         ) : id}

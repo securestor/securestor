@@ -41,7 +41,8 @@ type ReplicationNode struct {
 	S3Region     string    `json:"s3_region,omitempty"`
 	S3Bucket     string    `json:"s3_bucket,omitempty"`
 	S3AccessKey  string    `json:"s3_access_key,omitempty"`
-	S3SecretKey  string    `json:"s3_secret_key,omitempty"`
+	S3SecretKey  string    `json:"-"` // never leaves the server
+	HasS3Secret  bool      `json:"has_s3_secret_key"`
 	S3UseSSL     bool      `json:"s3_use_ssl"`
 	S3PathPrefix string    `json:"s3_path_prefix,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -114,39 +115,4 @@ type ReplicationNodeHealthResponse struct {
 	StorageTotalGB     int64      `json:"storage_total_gb,omitempty"`
 	ErrorCount         int        `json:"error_count"`
 	ResponseTimeMs     int        `json:"response_time_ms"`
-}
-
-// EffectiveReplicationConfig represents the final replication config for a repository
-type EffectiveReplicationConfig struct {
-	EnableReplication     bool              `json:"enable_replication"`
-	Nodes                 []ReplicationNode `json:"nodes"`
-	QuorumSize            int               `json:"quorum_size"`
-	SyncFrequency         string            `json:"sync_frequency"`
-	IsUsingGlobalDefaults bool              `json:"is_using_global_defaults"`
-	LastSync              *time.Time        `json:"last_sync,omitempty"`
-	SyncStatus            string            `json:"sync_status"`
-	ReplicaCount          int               `json:"replica_count"`
-	RequiredReplicas      int               `json:"required_replicas"`
-}
-
-// RepositoryReplicationSettings represents replication config for a specific repository
-type RepositoryReplicationSettings struct {
-	RepositoryID           uuid.UUID                   `json:"repository_id"`
-	EnableReplication      bool                        `json:"enable_replication"`
-	ReplicationNodeIDs     []uuid.UUID                 `json:"replication_node_ids"`
-	SyncFrequency          string                      `json:"sync_frequency"`
-	OverrideGlobalSettings bool                        `json:"override_global_replication"`
-	CustomQuorumSize       *int                        `json:"custom_quorum_size,omitempty"`
-	LastReplicationSync    *time.Time                  `json:"last_replication_sync,omitempty"`
-	ReplicationStatus      string                      `json:"replication_status"`
-	EffectiveConfig        *EffectiveReplicationConfig `json:"effective_config,omitempty"`
-}
-
-// UpdateRepositoryReplicationRequest is the request body for updating repo replication settings
-type UpdateRepositoryReplicationRequest struct {
-	EnableReplication      bool        `json:"enable_replication"`
-	ReplicationNodeIDs     []uuid.UUID `json:"replication_node_ids"`
-	SyncFrequency          string      `json:"sync_frequency" validate:"oneof=realtime hourly daily weekly"`
-	OverrideGlobalSettings bool        `json:"override_global_replication"`
-	CustomQuorumSize       *int        `json:"custom_quorum_size" validate:"omitempty,min=1,max=5"`
 }

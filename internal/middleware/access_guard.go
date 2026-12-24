@@ -311,6 +311,20 @@ func CallerIsAdmin(c *gin.Context) bool {
 	return ok && l == levelAdmin
 }
 
+// CallerActsAsAdmin is CallerIsAdmin for what an administrator's API key may
+// do only with an administration scope. CI tokens never may.
+func CallerActsAsAdmin(c *gin.Context) bool {
+	if _, ci := c.Get(ContextCIIdentity); ci {
+		return false
+	}
+	if v, ok := c.Get(ContextAPIKeyCeiling); ok {
+		if ceiling, _ := v.(string); !ceilingAllows(ceiling, levelAdmin) {
+			return false
+		}
+	}
+	return CallerIsAdmin(c)
+}
+
 type accessRule struct {
 	methods string // "" = any write method, otherwise e.g. "POST"
 	path    string // exact gin route pattern after /api/v1, or a prefix ending in "*"
@@ -332,6 +346,8 @@ var readRules = []accessRule{
 	{path: "/compliance/erasure-requests*", level: levelAudit},
 	{path: "/compliance/erasure-certificates/*", level: levelAudit},
 	{path: "/compliance/retention/runs*", level: levelAudit},
+	// Retention records name artifacts of every repository
+	{path: "/retention/*", level: levelAudit},
 	{path: "/encryption/*", level: levelAdmin},
 	{path: "/smtp/*", level: levelAdmin},
 	// Notification deliveries and pending invitations list people's addresses
@@ -339,6 +355,11 @@ var readRules = []accessRule{
 	{path: "/users/invites", level: levelAdmin},
 	{path: "/users/invites/*", level: levelAdmin},
 	{path: "/users/invite-statistics", level: levelAdmin},
+	// Storage nodes: server paths and bucket addresses
+	{path: "/settings/replication*", level: levelAdmin},
+	{path: "/alerts", level: levelAdmin},
+	// Who has a role lists people's addresses
+	{path: "/roles/:id/users", level: levelAdmin},
 	// How strict the server's download gate and scan limits are
 	{path: "/security-tools/settings", level: levelSecurity},
 	{path: "/security-tools/*", level: levelRead},

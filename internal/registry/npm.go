@@ -222,6 +222,10 @@ func (s *Service) npmPackument(c *gin.Context, repoName, pkg string) {
 	c.JSON(http.StatusOK, gin.H{"_id": pkg, "name": pkg, "dist-tags": tags, "versions": versions, "time": times})
 }
 
+// maxNPM caps an npm tarball: npm sends it inside a JSON document, which has to
+// be held in memory.
+func (s *Service) maxNPM() int64 { return min(s.maxBlob(), 256<<20) }
+
 func (s *Service) npmPublish(c *gin.Context, repoName, pkg string) {
 	p, repo, status, msg := s.access(c, repoName, "npm", true)
 	if status != 0 {
@@ -229,7 +233,7 @@ func (s *Service) npmPublish(c *gin.Context, repoName, pkg string) {
 		return
 	}
 	ctx := c.Request.Context()
-	raw, err := readLimited(c.Request.Body, s.maxBlob()*4/3+(1<<20))
+	raw, err := readLimited(c.Request.Body, s.maxNPM()*4/3+(1<<20))
 	if err != nil {
 		npmError(c, http.StatusRequestEntityTooLarge, err.Error())
 		return
@@ -291,7 +295,7 @@ func (s *Service) npmPublish(c *gin.Context, repoName, pkg string) {
 			return
 		}
 	}
-	if len(tarball) == 0 || int64(len(tarball)) > s.maxBlob() {
+	if len(tarball) == 0 || int64(len(tarball)) > s.maxNPM() {
 		npmError(c, http.StatusBadRequest, "tarball is empty or too large")
 		return
 	}

@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../../services/api';
+import logger from '../../../utils/logger';
 
 const ReplicationSettings = () => {
   const { t } = useTranslation('replication');
@@ -68,7 +69,7 @@ const ReplicationSettings = () => {
         });
       }
     } catch (err) {
-      console.error('Error loading replication settings:', err);
+      logger.error('Error loading replication settings:', err);
       setError(t('messages.loadError'));
     } finally {
       setLoading(false);
@@ -133,7 +134,7 @@ const ReplicationSettings = () => {
             s3Region: node.s3_region || '',
             s3Bucket: node.s3_bucket || '',
             s3AccessKey: node.s3_access_key || '',
-            s3SecretKey: node.s3_secret_key || '',
+            hasS3Secret: node.has_s3_secret_key === true,
             s3UseSSL: node.s3_use_ssl || false,
             s3PathPrefix: node.s3_path_prefix || '',
           };
@@ -144,7 +145,7 @@ const ReplicationSettings = () => {
         setStorageNodes([]);
       }
     } catch (err) {
-      console.error('Error loading storage nodes:', err);
+      logger.error('Error loading storage nodes:', err);
       // Don't show error for empty list - just set to empty
       if (err.response?.status === 404 || err.message.includes('404')) {
         setStorageNodes([]);
@@ -164,7 +165,7 @@ const ReplicationSettings = () => {
       // Trigger health check for all nodes in parallel
       const healthChecks = storageNodes.map(node => 
         api.get(`/settings/replication/nodes/${node.id}/health`)
-          .catch(err => console.error(`Failed to check node ${node.name}:`, err))
+          .catch(err => logger.error(`Failed to check node ${node.name}:`, err))
       );
       
       await Promise.all(healthChecks);
@@ -175,7 +176,7 @@ const ReplicationSettings = () => {
       setSuccess(t('messages.syncSuccess'));
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
-      console.error('Error refreshing nodes:', err);
+      logger.error('Error refreshing nodes:', err);
       setError(`Failed to refresh nodes: ${err.response?.data?.error || err.message}`);
     } finally {
       setLoading(false);
@@ -199,7 +200,7 @@ const ReplicationSettings = () => {
       setSuccess(t('messages.saveSuccess'));
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
-      console.error('Error saving replication settings:', err);
+      logger.error('Error saving replication settings:', err);
       setError(err.response?.data?.error || t('messages.saveFailed'));
     } finally {
       setSaving(false);
@@ -226,7 +227,7 @@ const ReplicationSettings = () => {
         s3Region: node.s3Region || 'us-east-1',
         s3Bucket: node.s3Bucket || '',
         s3AccessKey: node.s3AccessKey || '',
-        s3SecretKey: node.s3SecretKey || '',
+        s3SecretKey: '',
         s3UseSSL: node.s3UseSSL || false,
         s3PathPrefix: node.s3PathPrefix || '',
       });
@@ -366,7 +367,7 @@ const ReplicationSettings = () => {
       
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
-      console.error('Error saving storage node:', err);
+      logger.error('Error saving storage node:', err);
       const errorMessage = err.response?.data?.error || err.response?.data?.message || err.message || t('messages.nodeSaveFailed');
       setError(errorMessage);
     } finally {
@@ -386,7 +387,7 @@ const ReplicationSettings = () => {
       loadStorageNodes();
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
-      console.error('Error deleting storage node:', err);
+      logger.error('Error deleting storage node:', err);
       setError(err.response?.data?.error || t('messages.nodeDeleteFailed'));
     } finally {
       setSaving(false);
@@ -401,7 +402,7 @@ const ReplicationSettings = () => {
       loadStorageNodes();
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
-      console.error('Error syncing node:', err);
+      logger.error('Error syncing node:', err);
       setError(err.response?.data?.error || t('messages.syncFailed'));
     } finally {
       setSaving(false);
@@ -969,7 +970,8 @@ const ReplicationSettings = () => {
                       value={nodeForm.s3SecretKey}
                       onChange={(e) => setNodeForm({ ...nodeForm, s3SecretKey: e.target.value })}
                       className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                      placeholder={t('dialog.secretKey.placeholder')}
+                      placeholder={editingNode?.hasS3Secret ? t('dialog.secretKey.keep') : t('dialog.secretKey.placeholder')}
+                      autoComplete="new-password"
                     />
                   </div>
 

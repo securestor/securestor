@@ -7,6 +7,7 @@ import {
   switchToTenant as switchToTenantUrl,
   isValidTenantSlug 
 } from '../utils/tenant';
+import logger from '../utils/logger';
 
 const TenantContext = createContext();
 
@@ -68,7 +69,7 @@ export const TenantProvider = ({ children }) => {
       
       return null;
     } catch (err) {
-      console.error('[Tenant] Failed to fetch tenant data:', err);
+      logger.error('[Tenant] Failed to fetch tenant data:', err);
       throw err;
     }
   }, [signedIn]);
@@ -93,7 +94,7 @@ export const TenantProvider = ({ children }) => {
 
         // Validate slug format
         if (!isValidTenantSlug(currentSlug)) {
-          console.warn('[Tenant] Invalid tenant slug format:', currentSlug);
+          logger.warn('[Tenant] Invalid tenant slug format:', currentSlug);
         }
 
         // If user is authenticated, fetch full tenant data
@@ -107,7 +108,7 @@ export const TenantProvider = ({ children }) => {
             }
           } catch (err) {
             // Non-fatal: we can still work with slug-only
-            console.warn('[Tenant] Could not load full tenant data, using slug only');
+            logger.warn('[Tenant] Could not load full tenant data, using slug only');
             setError('Could not load tenant details');
           }
         } else {
@@ -115,7 +116,7 @@ export const TenantProvider = ({ children }) => {
         }
 
       } catch (err) {
-        console.error('[Tenant] Initialization failed:', err);
+        logger.error('[Tenant] Initialization failed:', err);
         setError(err.message);
       } finally {
         setLoading(false);
@@ -156,7 +157,7 @@ export const TenantProvider = ({ children }) => {
    */
   const switchTenant = useCallback((newTenantSlug, preservePath = true) => {
     if (!isValidTenantSlug(newTenantSlug)) {
-      console.error('[Tenant] Invalid tenant slug:', newTenantSlug);
+      logger.error('[Tenant] Invalid tenant slug:', newTenantSlug);
       return;
     }
     
@@ -169,7 +170,7 @@ export const TenantProvider = ({ children }) => {
    */
   const refetchTenant = useCallback(async () => {
     if (!tenantSlug || !signedIn) {
-      console.warn('[Tenant] Cannot refetch: missing slug or session');
+      logger.warn('[Tenant] Cannot refetch: missing slug or session');
       return;
     }
 
@@ -182,7 +183,7 @@ export const TenantProvider = ({ children }) => {
         setTenantId(tenantData.tenant_id || tenantData.id);
       }
     } catch (err) {
-      console.error('[Tenant] Refetch failed:', err);
+      logger.error('[Tenant] Refetch failed:', err);
       setError(err.message);
     } finally {
       setLoading(false);

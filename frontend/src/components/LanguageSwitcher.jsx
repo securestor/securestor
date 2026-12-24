@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useTranslation, useLanguages } from '../hooks/useTranslation';
+import logger from '../utils/logger';
 
 /**
  * LanguageSwitcher Component
@@ -35,7 +36,7 @@ const LanguageSwitcher = ({ className = '' }) => {
       await changeLanguage(langCode);
       setIsOpen(false);
     } catch (error) {
-      console.error('Failed to change language:', error);
+      logger.error('Failed to change language:', error);
     }
   };
 

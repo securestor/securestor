@@ -119,7 +119,8 @@
     },
     "secretKey": {
       "label": "Hemmelig nøgle",
-      "placeholder": "Indtast hemmelig nøgle"
+      "placeholder": "Indtast hemmelig nøgle",
+      "keep": "Gemt. Lad feltet være tomt for at beholde den"
     },
     "pathPrefix": {
       "label": "Stipræfiks (valgfrit)",

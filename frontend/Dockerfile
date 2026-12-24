@@ -33,7 +33,8 @@ RUN for try in 1 2 3 4 5; do npm ci --legacy-peer-deps && exit 0; echo "interrup
 # Copy source code
 COPY . .
 
-# Build the application
+# Build the application, without the source maps that would publish its source
+ENV GENERATE_SOURCEMAP=false
 RUN npm run build
 
 # Stage 2: Serve with nginx

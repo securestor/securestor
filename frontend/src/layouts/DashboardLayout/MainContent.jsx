@@ -257,7 +257,6 @@ const ScreenContent = () => {
 
   // Show security tools management when security-tools tab is active
   if (activeTab === 'security-tools') {
-    console.log('[MainContent] Rendering SecurityToolsManagement component');
     return (
       <main className="flex-1 w-full min-w-0">
         <SecurityToolsManagement />

@@ -1,4 +1,5 @@
 import { getAPIBaseURL } from '../../constants/apiConfig';
+import logger from '../../utils/logger';
 
 class ComplianceAPI {
   constructor() {
@@ -24,7 +25,7 @@ class ComplianceAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get compliance:', error);
+      logger.error('Failed to get compliance:', error);
       throw error;
     }
   }
@@ -52,7 +53,7 @@ class ComplianceAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to create compliance:', error);
+      logger.error('Failed to create compliance:', error);
       throw error;
     }
   }
@@ -114,7 +115,7 @@ class ComplianceAPI {
         };
       }
     } catch (error) {
-      console.error('Failed to get vulnerabilities:', error);
+      logger.error('Failed to get vulnerabilities:', error);
       throw error;
     }
   }
@@ -147,7 +148,7 @@ class ComplianceAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get compliance report:', error);
+      logger.error('Failed to get compliance report:', error);
       throw error;
     }
   }
@@ -219,7 +220,7 @@ class ComplianceAPI {
         priority: 'normal'
       });
     } catch (error) {
-      console.error('Failed to trigger compliance scan:', error);
+      logger.error('Failed to trigger compliance scan:', error);
       throw error;
     }
   }
@@ -245,7 +246,7 @@ class ComplianceAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get compliance policies:', error);
+      logger.error('Failed to get compliance policies:', error);
       throw error;
     }
   }
@@ -268,7 +269,7 @@ class ComplianceAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to create compliance policy:', error);
+      logger.error('Failed to create compliance policy:', error);
       throw error;
     }
   }
@@ -291,7 +292,7 @@ class ComplianceAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to update compliance policy:', error);
+      logger.error('Failed to update compliance policy:', error);
       throw error;
     }
   }
@@ -313,7 +314,7 @@ class ComplianceAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to delete compliance policy:', error);
+      logger.error('Failed to delete compliance policy:', error);
       throw error;
     }
   }
@@ -335,7 +336,7 @@ class ComplianceAPI {
 
       return await response.json();
     } catch (error) {
-      console.error('Failed to get compliance statistics:', error);
+      logger.error('Failed to get compliance statistics:', error);
       throw error;
     }
   }

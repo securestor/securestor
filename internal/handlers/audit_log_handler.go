@@ -57,8 +57,19 @@ func (h *AuditLogHandler) GetAuditLogs(c *gin.Context) {
 	}
 	action := c.Query("action")
 	resourceType := c.Query("resource_type")
-	startDateStr := c.Query("start_date")
-	endDateStr := c.Query("end_date")
+	startDate, endDate, ok := auditPeriod(c)
+	if !ok {
+		return
+	}
+	var success *bool
+	if v := c.Query("success"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "success must be true or false"})
+			return
+		}
+		success = &b
+	}
 
 	// Validate pagination
 	if page < 1 {
@@ -71,19 +82,6 @@ func (h *AuditLogHandler) GetAuditLogs(c *gin.Context) {
 	// Calculate offset
 	offset := (page - 1) * limit
 
-	// Parse date filters
-	var startDate, endDate time.Time
-	if startDateStr != "" {
-		if t, err := time.Parse(time.RFC3339, startDateStr); err == nil {
-			startDate = t
-		}
-	}
-	if endDateStr != "" {
-		if t, err := time.Parse(time.RFC3339, endDateStr); err == nil {
-			endDate = t
-		}
-	}
-
 	// Build filters
 	filters := &service.AuditLogFilters{
 		TenantID:     tenantID.String(),
@@ -93,6 +91,7 @@ func (h *AuditLogHandler) GetAuditLogs(c *gin.Context) {
 		ResourceType: resourceType,
 		StartTime:    startDate,
 		EndTime:      endDate,
+		Success:      success,
 		Limit:        limit,
 		Offset:       offset,
 	}
@@ -135,6 +134,17 @@ func (h *AuditLogHandler) GetAuditStats(c *gin.Context) {
 	// Calculate time range
 	endTime := time.Now()
 	startTime := endTime.AddDate(0, 0, -days)
+	from, to, ok := auditPeriod(c)
+	if !ok {
+		return
+	}
+	if !to.IsZero() {
+		endTime = to
+		startTime = to.AddDate(0, 0, -days)
+	}
+	if !from.IsZero() {
+		startTime = from
+	}
 
 	// Get audit stats from service with tenant filtering
 	stats, err := h.auditLogService.GetAuditStats(c.Request.Context(), startTime, endTime, tenantID.String())
@@ -144,4 +154,29 @@ func (h *AuditLogHandler) GetAuditStats(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, stats)
+}
+
+// auditPeriod reads start_time and end_time (start_date and end_date also
+// work). A time it cannot read is refused: ignoring it would show the wrong
+// period as if it were the one asked for.
+func auditPeriod(c *gin.Context) (from, to time.Time, ok bool) {
+	for _, p := range []struct {
+		names [2]string
+		dst   *time.Time
+	}{{[2]string{"start_time", "start_date"}, &from}, {[2]string{"end_time", "end_date"}, &to}} {
+		v := c.Query(p.names[0])
+		if v == "" {
+			v = c.Query(p.names[1])
+		}
+		if v == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": p.names[0] + " must be a time such as 2026-01-31T00:00:00Z"})
+			return from, to, false
+		}
+		*p.dst = t
+	}
+	return from, to, true
 }

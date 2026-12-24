@@ -33,6 +33,7 @@ module.exports = function(app) {
         
       },
       onError: (err, req, res) => {
+        // eslint-disable-next-line no-console
         console.error('[Proxy Error]', err.message);
         res.writeHead(502, {
           'Content-Type': 'application/json',

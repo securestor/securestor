@@ -23,6 +23,7 @@ import { API_BASE_URL } from '../constants';
 import { useAuth } from '../context/AuthContext';
 import APIKeyManagement from './APIKeyManagement';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import logger from '../utils/logger';
 
 const UserProfile = () => {
   const { user, getAuthHeaders } = useAuth();
@@ -80,7 +81,7 @@ const UserProfile = () => {
         });
       }
     } catch (err) {
-      console.error('Failed to load profile:', err);
+      logger.error('Failed to load profile:', err);
       setError('Failed to load profile data');
     } finally {
       setLoading(false);

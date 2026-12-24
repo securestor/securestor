@@ -57,8 +57,8 @@ const latestFindingsQuery = `
 	  AND COALESCE(lower(v->>'status'), '') NOT IN ('fixed', 'false_positive')`
 
 // Findings returns the tenant's current findings grouped by vulnerability.
-func (s *Store) Findings(ctx context.Context, tenantID uuid.UUID) ([]Finding, error) {
-	list, err := s.rows(ctx, latestFindingsQuery, tenantID)
+func (s *Store) Findings(ctx context.Context, tenantID uuid.UUID, hidden ...uuid.UUID) ([]Finding, error) {
+	list, err := s.rows(ctx, latestFindingsQuery+" AND a.repository_id <> ALL(COALESCE($2::uuid[], '{}'))", tenantID, pq.Array(hidden))
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,8 @@ type WaiverFilter struct {
 	Status          string     // active, expired, revoked or "" for all
 	AppliesTo       *uuid.UUID // only waivers that can cover this artifact
 	VulnerabilityID string
-	Limit           int // negative: no limit
+	Hidden          []uuid.UUID // repositories the reader may not see
+	Limit           int         // negative: no limit
 	Offset          int
 }
 
@@ -220,6 +221,11 @@ func (s *Store) ListWaivers(ctx context.Context, tenantID uuid.UUID, f WaiverFil
 	}
 	if id := NormalizeID(f.VulnerabilityID); id != "" {
 		where = append(where, "w.vulnerability_id = "+arg(id))
+	}
+	if len(f.Hidden) > 0 {
+		p := arg(pq.Array(f.Hidden))
+		where = append(where, fmt.Sprintf(`COALESCE(w.repository_id <> ALL(%[1]s::uuid[]), true)
+			AND NOT EXISTS (SELECT 1 FROM artifacts ha WHERE ha.artifact_id = w.artifact_id AND ha.repository_id = ANY(%[1]s::uuid[]))`, p))
 	}
 	cond := " WHERE " + strings.Join(where, " AND ")
 

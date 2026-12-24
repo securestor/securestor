@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/securestor/securestor/internal/artifactdata"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +16,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/securestor/securestor/internal/artifactdata"
+	"github.com/securestor/securestor/internal/repoaccess"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -179,8 +181,11 @@ func (h *HelmHandler) RegisterRoutes(r *gin.RouterGroup) {
 	r.DELETE("/api/charts/:name/:version", h.ginHandleDeleteChart)
 }
 
-// maxHelmChartBytes caps one chart upload; charts are small packages.
-const maxHelmChartBytes = 64 << 20
+const (
+	maxHelmChartBytes    = 64 << 20  // one chart upload; charts are small packages
+	maxHelmChartUnpacked = 512 << 20 // read while looking for Chart.yaml
+	maxChartYAML         = 1 << 20
+)
 
 // helmNamePattern limits chart names and versions to characters that can
 // never form a path: they become the stored file name.
@@ -212,7 +217,8 @@ func (h *HelmHandler) tenantHelmRepo(c *gin.Context, tenantID uuid.UUID, repoNam
 	}
 	for i := range repos {
 		if repos[i].Type == "helm" && repos[i].TenantID == tenantID && (repos[i].Name == repoName || repoName == "default") {
-			return &repos[i], true
+			// The path may name no repository, so repoaccess.Middleware cannot check it
+			return &repos[i], repoaccess.Require(c, repos[i].ID, repoaccess.NeededLevel(c.Request.Method, c.FullPath()))
 		}
 	}
 	c.JSON(http.StatusNotFound, gin.H{"error": "Helm repository not found"})
@@ -553,6 +559,10 @@ func (h *HelmHandler) ginHandleDeleteChart(c *gin.Context) {
 		return
 	}
 
+	if !repoaccess.Require(c, target.RepositoryID, repoaccess.Write) {
+		return
+	}
+
 	// Delete the record first: it refuses while a legal hold covers the chart
 	if err := h.artifactRepo.Delete(target.ID); err != nil {
 		if errors.Is(err, repository.ErrUnderLegalHold) {
@@ -591,7 +601,7 @@ func (h *HelmHandler) extractChartMetadata(chartData []byte) (*HelmChartMetadata
 	defer gzReader.Close()
 
 	// Open tar reader
-	tarReader := tar.NewReader(gzReader)
+	tarReader := tar.NewReader(io.LimitReader(gzReader, maxHelmChartUnpacked))
 
 	// Find Chart.yaml
 	for {
@@ -605,7 +615,10 @@ func (h *HelmHandler) extractChartMetadata(chartData []byte) (*HelmChartMetadata
 
 		// Chart.yaml is typically at <chart-name>/Chart.yaml
 		if strings.HasSuffix(header.Name, "/Chart.yaml") || header.Name == "Chart.yaml" {
-			chartYaml, err := io.ReadAll(tarReader)
+			if header.Size > maxChartYAML {
+				return nil, errors.New("Chart.yaml is too large")
+			}
+			chartYaml, err := io.ReadAll(io.LimitReader(tarReader, maxChartYAML))
 			if err != nil {
 				return nil, fmt.Errorf("failed to read Chart.yaml: %w", err)
 			}

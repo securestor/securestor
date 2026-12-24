@@ -743,11 +743,13 @@ func mergeFinding(dst *models.VulnerabilityItem, src models.VulnerabilityItem) {
 }
 
 // ListVulnerableArtifacts returns artifacts with vulnerabilities
-func (s *ScanService) ListVulnerableArtifacts(tenantID uuid.UUID, severity string, minCVSS string) ([]map[string]interface{}, error) {
+func (s *ScanService) ListVulnerableArtifacts(tenantID uuid.UUID, severity string, minCVSS string, hidden ...uuid.UUID) ([]map[string]interface{}, error) {
 	// Artifacts of this tenant with vulnerabilities
 	filter := &models.ArtifactFilter{
 		Vulnerabilities: "has_vulnerabilities",
 		Limit:           1000,
+
+		ExcludeRepositories: hidden,
 	}
 
 	artifacts, _, err := s.artifactRepo.ListByTenant(tenantID, filter)
@@ -793,7 +795,7 @@ func (s *ScanService) ListVulnerableArtifacts(tenantID uuid.UUID, severity strin
 }
 
 // GetSecurityDashboard returns security statistics
-func (s *ScanService) GetSecurityDashboard(tenantID uuid.UUID) (map[string]interface{}, error) {
+func (s *ScanService) GetSecurityDashboard(tenantID uuid.UUID, hidden ...uuid.UUID) (map[string]interface{}, error) {
 	slog.Debug("security dashboard generation started", "component", "dashboard", "tenant_id", tenantID)
 	startTime := time.Now()
 
@@ -815,7 +817,7 @@ func (s *ScanService) GetSecurityDashboard(tenantID uuid.UUID) (map[string]inter
 	}
 
 	// Get all scans with a reasonable limit for statistics
-	allScans, totalScans, err := s.GetAllScansByTenant(tenantID, "", "", "", 10000, 0)
+	allScans, totalScans, err := s.GetAllScansByTenant(tenantID, "", "", "", 10000, 0, hidden...)
 	if err != nil {
 		slog.Error("dashboard scan retrieval failed", "component", "dashboard", "tenant_id", tenantID, "error", err)
 		return stats, fmt.Errorf("failed to retrieve scan data: %w", err)
@@ -1064,8 +1066,8 @@ func (s *ScanService) Rescan(ctx context.Context, artifactID uuid.UUID, metadata
 }
 
 // GenerateSecurityReport generates a security report in specified format
-func (s *ScanService) GenerateSecurityReport(tenantID uuid.UUID, format string) ([]byte, error) {
-	stats, err := s.GetSecurityDashboard(tenantID)
+func (s *ScanService) GenerateSecurityReport(tenantID uuid.UUID, format string, hidden ...uuid.UUID) ([]byte, error) {
+	stats, err := s.GetSecurityDashboard(tenantID, hidden...)
 	if err != nil {
 		return nil, err
 	}
@@ -1615,8 +1617,8 @@ func (s *ScanService) calculateScore(vulnResults *models.VulnerabilityResults) i
 
 // Tenant-aware methods for multi-tenant isolation
 
-func (s *ScanService) GetAllScansByTenant(tenantID uuid.UUID, status, scanType, priority string, limit, offset int) ([]*models.SecurityScan, int, error) {
-	return s.scanRepo.GetAllWithFiltersByTenant(tenantID, status, scanType, priority, limit, offset)
+func (s *ScanService) GetAllScansByTenant(tenantID uuid.UUID, status, scanType, priority string, limit, offset int, hidden ...uuid.UUID) ([]*models.SecurityScan, int, error) {
+	return s.scanRepo.GetAllWithFiltersByTenant(tenantID, status, scanType, priority, limit, offset, hidden...)
 }
 
 func (s *ScanService) GetLatestScanResultByTenant(artifactID, tenantID uuid.UUID) (*models.SecurityScan, error) {

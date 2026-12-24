@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { CheckCircle2, Circle, AlertCircle, ChevronRight, ExternalLink } from 'lucide-react';
+import { useDashboard } from '../context/DashboardContext';
+import logger from '../utils/logger';
 
 /**
  * SetupChecklist - Shows initial setup tasks that need to be completed
  * Displays on the dashboard until all critical tasks are done
  */
 export const SetupChecklist = () => {
+  const { setActiveTab } = useDashboard(); // action_url names a page
   const [setupStatus, setSetupStatus] = useState(null);
   const [isExpanded, setIsExpanded] = useState(true);
   const [isHidden, setIsHidden] = useState(false);
@@ -31,7 +34,7 @@ export const SetupChecklist = () => {
           }
         }
       } catch (error) {
-        console.error('Failed to fetch setup status:', error);
+        logger.error('Failed to fetch setup status:', error);
       }
     };
 
@@ -108,7 +111,7 @@ export const SetupChecklist = () => {
       {isExpanded && (
         <div className="border-t border-gray-200 p-4 space-y-3">
           {setupStatus.tasks?.map((task, index) => (
-            <SetupTask key={index} task={task} />
+            <SetupTask key={index} task={task} onOpen={setActiveTab} />
           ))}
 
           <div className="mt-4 pt-4 border-t border-gray-100">
@@ -128,7 +131,7 @@ export const SetupChecklist = () => {
   );
 };
 
-const SetupTask = ({ task }) => {
+const SetupTask = ({ task, onOpen }) => {
   const Icon = task.completed ? CheckCircle2 : Circle;
   const priorityColors = {
     critical: 'text-red-600',
@@ -166,13 +169,14 @@ const SetupTask = ({ task }) => {
           )}
         </div>
         {!task.completed && task.action_url && (
-          <a
-            href={task.action_url}
+          <button
+            type="button"
+            onClick={() => onOpen(task.action_url)}
             className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700 font-medium mt-2"
           >
             {task.action_label || 'Take Action'}
             <ChevronRight className="h-4 w-4" />
-          </a>
+          </button>
         )}
       </div>
     </div>

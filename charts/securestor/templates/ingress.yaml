@@ -23,8 +23,8 @@ spec:
     - host: {{ .Values.ingress.host | quote }}
       http:
         paths:
-          # API and native registry protocols go straight to the API
-          {{- range list "/api" "/v2" "/npm" "/pypi" "/maven" "/nuget" "/helm" }}
+          # API, live updates, user sync and native registry protocols go straight to the API
+          {{- range list "/api" "/ws" "/scim" "/v2" "/npm" "/pypi" "/maven" "/nuget" "/helm" }}
           - path: {{ . }}
             pathType: Prefix
             backend:

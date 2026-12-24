@@ -76,10 +76,11 @@ func (s *PasswordResetService) allowIP(ip string) bool {
 }
 
 type resetTarget struct {
-	userID    uuid.UUID
-	tenantID  uuid.UUID
-	email     string
-	firstName string
+	userID        uuid.UUID
+	tenantID      uuid.UUID
+	email         string
+	firstName     string
+	platformAdmin bool
 }
 
 // Request starts a reset for the accounts matching identifier (username or
@@ -119,7 +120,7 @@ func (s *PasswordResetService) request(ctx context.Context, identifier, ip strin
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT user_id, tenant_id, email, COALESCE(first_name, username)
+		SELECT user_id, tenant_id, email, COALESCE(first_name, username), is_super_admin
 		FROM users
 		WHERE (username = $1 OR lower(email) = lower($1)) AND is_active = true
 		  AND COALESCE(password_hash, '') <> ''`, identifier)
@@ -129,7 +130,7 @@ func (s *PasswordResetService) request(ctx context.Context, identifier, ip strin
 	var targets []resetTarget
 	for rows.Next() {
 		var t resetTarget
-		if err := rows.Scan(&t.userID, &t.tenantID, &t.email, &t.firstName); err != nil {
+		if err := rows.Scan(&t.userID, &t.tenantID, &t.email, &t.firstName, &t.platformAdmin); err != nil {
 			rows.Close()
 			return err
 		}
@@ -149,7 +150,13 @@ func (s *PasswordResetService) request(ctx context.Context, identifier, ip strin
 		if token == "" {
 			continue
 		}
-		if err := s.email.SendPasswordResetWithTenant(t.tenantID, t.email, t.firstName, token); err != nil {
+		// The tenant's own mail server belongs to its administrators, who must
+		// not receive a platform administrator's link
+		mailTenant := t.tenantID
+		if t.platformAdmin {
+			mailTenant = uuid.Nil
+		}
+		if err := s.email.SendPasswordResetWithTenant(mailTenant, t.email, t.firstName, token); err != nil {
 			slog.ErrorContext(ctx, "password reset email not sent", "component", "password-reset", "user_id", t.userID, "tenant_id", t.tenantID, "error", err)
 		}
 	}

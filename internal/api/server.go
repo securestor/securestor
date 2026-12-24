@@ -327,6 +327,7 @@ func (s *Server) setupRoutes() {
 	// panics are logged through slog with the request's IDs; no internal error
 	// detail in 5xx JSON bodies (logged instead).
 	s.ginRouter.Use(middleware.RequestID())
+	s.ginRouter.Use(middleware.SafeContent())
 	s.ginRouter.Use(middleware.AccessLog())
 	s.ginRouter.Use(gin.CustomRecoveryWithWriter(io.Discard, middleware.LogPanic))
 	s.ginRouter.Use(middleware.ScrubServerErrors())

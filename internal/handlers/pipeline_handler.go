@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/securestor/securestor/internal/repoaccess"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
@@ -92,7 +94,7 @@ func (h *PipelineHandler) resolveArtifact(c *gin.Context, tenantID uuid.UUID) (*
 		if err != nil || a == nil || a.TenantID != tenantID {
 			return notFound()
 		}
-		return a, true
+		return a, repoaccess.Require(c, a.RepositoryID, repoaccess.Read)
 	}
 	repo, name, version := strings.TrimSpace(c.Query("repository")), strings.TrimSpace(c.Query("name")), strings.TrimSpace(c.Query("version"))
 	if repo == "" || name == "" || version == "" {
@@ -114,7 +116,7 @@ func (h *PipelineHandler) resolveArtifact(c *gin.Context, tenantID uuid.UUID) (*
 	if err != nil || a == nil || a.TenantID != tenantID {
 		return notFound()
 	}
-	return a, true
+	return a, repoaccess.Require(c, a.RepositoryID, repoaccess.Read)
 }
 
 // CheckResponse is the answer of GET /policy/check.
@@ -305,6 +307,9 @@ func (h *PipelineHandler) GetAttestation(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load the attestation"})
 		return
 	}
+	if !repoaccess.RequireArtifact(c, att.ArtifactID, repoaccess.Read) {
+		return
+	}
 	c.JSON(http.StatusOK, att)
 }
 
@@ -318,6 +323,10 @@ func (h *PipelineHandler) VerifyAttestation(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil || h.d.Attestations == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Not found"})
+		return
+	}
+	if known, err := h.d.Attestations.Get(c.Request.Context(), tenantID, id, false); err == nil &&
+		!repoaccess.RequireArtifact(c, known.ArtifactID, repoaccess.Read) {
 		return
 	}
 	att, err := h.d.Attestations.Verify(c.Request.Context(), tenantID, id)
