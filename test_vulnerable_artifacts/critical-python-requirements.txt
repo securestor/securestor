@@ -20,7 +20,7 @@ mistune==0.8.4
 wheel==0.37.1
 
 # CVE-2021-33503 - urllib3 CRLF Injection - CVSS 6.5 MEDIUM
-urllib3==1.26.4
+urllib3==2.8.0
 
 # CVE-2022-42969 - py Path Traversal - CVSS 7.5 HIGH
 py==1.11.0
@@ -29,7 +29,7 @@ py==1.11.0
 cookiecutter==1.7.3
 
 # CVE-2019-11324 - urllib3 CRLF Injection - CVSS 6.1 MEDIUM
-urllib3==1.24.1
+urllib3==2.8.0
 
 # CVE-2022-23491 - Certifi Certificate Validation - CVSS 9.8 CRITICAL
 certifi==2022.9.14
