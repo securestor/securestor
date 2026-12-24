@@ -186,6 +186,8 @@ Datadog or Elastic agent, CloudWatch, Cloud Logging).
 
 `securestor-migrate` copies repositories, checks every checksum and can resume. See [Migration](docs/MIGRATION.md).
 
+This tool and `securestor-cli`, for build pipelines, run on Linux, macOS and Windows: [Command line tools](docs/TOOLS.md).
+
 ## Contributing and support
 
 - Bugs: [issues](https://github.com/securestor/securestor/issues). Questions and ideas: [discussions](https://github.com/securestor/securestor/discussions).

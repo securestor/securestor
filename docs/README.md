@@ -34,6 +34,7 @@
 ## Cyber Resilience Act
 
 - [CI/CD security gate, CLI and provenance](CI_CD_INTEGRATION.md)
+- [Command line tools: download and install](TOOLS.md)
 - [Testing build promotion with the CLI and CI systems](PROMOTION_TESTING_GUIDE.md)
 - [Testing AI model and dataset repositories](AI_MODEL_TESTING.md)
 - [Products, VEX, CSAF and the technical file](CRA_PRODUCTS_AND_TECHNICAL_FILE.md)

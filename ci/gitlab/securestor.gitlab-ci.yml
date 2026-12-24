@@ -42,7 +42,7 @@
     SECURESTOR_WAIT: 15m
   script:
     - set -euo pipefail
-    - GOBIN=/usr/local/bin go install "github.com/securestor/securestor/cmd/cli@${SECURESTOR_CLI_VERSION}" && mv /usr/local/bin/cli /usr/local/bin/securestor-cli
+    - GOBIN=/usr/local/bin go install "github.com/securestor/securestor/cmd/securestor-cli@${SECURESTOR_CLI_VERSION}"
     - |
       id="$SECURESTOR_ARTIFACT_ID"
       if [ -n "$SECURESTOR_FILE" ]; then

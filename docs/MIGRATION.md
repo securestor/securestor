@@ -4,9 +4,7 @@
 Nexus Repository 3 into SecureStor. Every copied package is scanned on arrival,
 like any other upload.
 
-```bash
-go build -o securestor-migrate ./cmd/securestor-migrate
-```
+Download it, or build it from this repository: see [Command line tools](TOOLS.md).
 
 | Format | SecureStor side | Authentication |
 |---|---|---|

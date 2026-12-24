@@ -52,6 +52,10 @@ jobs:
       - name: Vet
         run: go vet ./cmd/... ./internal/... ./k8s/...
 
+      # The files a release offers for download (release-tools.yml)
+      - name: Command line tools build on every platform
+        run: ./scripts/build_tools.sh 0.0.0-ci
+
       - name: Known vulnerabilities in dependencies
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/... ./internal/...
 
