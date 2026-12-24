@@ -69,15 +69,27 @@
     "priority": "Priority",
     "started": "Started",
     "duration": "Duration",
-    "results": "Results",
+    "findings": {
+      "title": "Findings",
+      "malware": "Malware",
+      "critical": "{{count}} critical",
+      "high": "{{count}} high",
+      "medium": "{{count}} medium",
+      "low": "{{count}} low",
+      "other": "{{count}} other",
+      "license": "{{count}} license",
+      "incomplete": "Incomplete",
+      "none": "None found"
+    },
     "actions": "Actions",
-    "score": "Score",
     "view": "View",
     "cache": "Cache",
     "deleted": "Deleted",
     "loading": "Loading scans...",
     "noScans": "No scans found",
     "noScansDescription": "Get started by creating your first security scan.",
+    "noMatch": "No scans match",
+    "noMatchDescription": "Change or clear the filters to see more scans.",
     "refresh": "Refresh"
   },
   "filters": {
@@ -91,22 +103,30 @@
     "allPriorities": "All Priorities",
     "allTime": "All Time",
     "today": "Today",
-    "lastWeek": "Last Week",
-    "lastMonth": "Last Month",
+    "lastWeek": "Last 7 days",
+    "lastMonth": "Last 30 days",
     "clearAll": "Clear All"
   },
   "scanTypes": {
     "full": "Full Scan",
     "quick": "Quick Scan",
     "custom": "Custom Scan",
-    "bulk": "Bulk Scan"
+    "bulk": "Bulk Scan",
+    "cache": "Cached packages"
   },
   "statuses": {
     "initiated": "Initiated",
     "running": "Running",
     "completed": "Completed",
     "failed": "Failed",
-    "cancelled": "Cancelled"
+    "cancelled": "Cancelled",
+    "superseded": "Superseded"
+  },
+  "paging": {
+    "label": "Scan pages",
+    "range": "{{from}}–{{to}} of {{total}}",
+    "previous": "Previous",
+    "next": "Next"
   },
   "priorities": {
     "low": "Low",
@@ -134,6 +154,7 @@
   "header": {
     "title": "Security Scans",
     "description": "Monitor and manage vulnerability scans",
+    "matchingScans": "Matching scans",
     "totalScans": "Total Scans",
     "refresh": "Refresh",
     "newScan": "New Scan"

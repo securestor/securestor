@@ -390,8 +390,8 @@ func (r *CacheRepository) SaveScanOutcome(ctx context.Context, o CacheScanOutcom
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO security_scans (
 				scan_id, tenant_id, artifact_id, status, scan_type,
-				priority, vulnerability_scan, started_at, completed_at, duration, metadata
-			) VALUES ($1, $2, $3, 'completed', $4, 'high', true, $5, NOW(), $6, $7)
+				priority, vulnerability_scan, malware_scan, license_scan, dependency_scan, started_at, completed_at, duration, metadata
+			) VALUES ($1, $2, $3, 'completed', $4, 'high', true, false, false, false, $5, NOW(), $6, $7)
 		`, securityScanID, o.TenantID, o.ArtifactID, o.ArtifactType, o.StartedAt,
 			o.DurationSeconds, string(o.ScanMetadata)); err != nil {
 			return fmt.Errorf("insert security scan: %w", err)

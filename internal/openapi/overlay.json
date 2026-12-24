@@ -1201,13 +1201,15 @@
         "operationId": "listScans",
         "parameters": [
           {"name": "status", "in": "query", "schema": {"$ref": "#/components/schemas/ScanStatus"}},
-          {"name": "type", "in": "query", "description": "Scan type.", "schema": {"type": "string"}},
+          {"name": "type", "in": "query", "description": "Scan type, or cache for scans of cached packages.", "schema": {"type": "string"}},
           {"name": "priority", "in": "query", "schema": {"$ref": "#/components/schemas/ScanPriority"}},
+          {"name": "since", "in": "query", "description": "Only scans started at or after this time.", "schema": {"type": "string", "format": "date-time"}},
           {"name": "limit", "in": "query", "description": "1-100.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
           {"$ref": "#/components/parameters/Offset"}
         ],
         "responses": {
-          "200": {"description": "Scans.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanList"}}}},
+          "200": {"description": "Scans, newest first, each with a result_summary instead of its results.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanList"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "500": {"$ref": "#/components/responses/InternalError"}
@@ -2140,9 +2142,7 @@
           "indexing": {"$ref": "#/components/schemas/ArtifactIndexing"},
           "encrypted": {"type": "boolean"},
           "encryption_version": {"type": "integer"},
-          "encrypted_dek": {"type": "string", "contentEncoding": "base64", "description": "Wrapped data-encryption key (useless without the tenant master key)."},
           "encryption_algorithm": {"type": "string"},
-          "encryption_metadata": {"type": "object", "additionalProperties": true},
           "sha256_hash": {"type": "string"},
           "sha512_hash": {"type": "string"},
           "hash_algorithm": {"type": "string"},
@@ -2305,7 +2305,7 @@
         }
       },
 
-      "ScanStatus": {"type": "string", "enum": ["initiated", "running", "completed", "failed", "cancelled"]},
+      "ScanStatus": {"type": "string", "enum": ["initiated", "running", "completed", "failed", "cancelled", "superseded"], "description": "superseded: the content was replaced after the scan."},
       "ScanPriority": {"type": "string", "enum": ["low", "normal", "high", "critical"]},
       "SecurityScan": {
         "type": "object",
@@ -2327,9 +2327,24 @@
           "duration": {"type": ["integer", "null"], "description": "Seconds."},
           "error_message": {"type": ["string", "null"]},
           "results": {"$ref": "#/components/schemas/ScanResults"},
+          "result_summary": {"$ref": "#/components/schemas/ScanSummary"},
           "metadata": {"type": "object", "additionalProperties": true},
           "created_at": {"type": "string", "format": "date-time"},
           "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "ScanSummary": {
+        "type": "object",
+        "description": "What a scan found, in counts.",
+        "properties": {
+          "critical": {"type": "integer"},
+          "high": {"type": "integer"},
+          "medium": {"type": "integer"},
+          "low": {"type": "integer"},
+          "total": {"type": "integer"},
+          "malware": {"type": "integer"},
+          "license_violations": {"type": "integer"},
+          "incomplete": {"type": "boolean", "description": "A requested check did not fully run, so no findings does not mean clean."}
         }
       },
       "ScanResults": {

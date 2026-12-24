@@ -232,21 +232,30 @@ func marshalMetadata(m map[string]interface{}) ([]byte, error) {
 }
 
 func (r *ArtifactRepository) GetByID(id uuid.UUID) (*models.Artifact, error) {
+	return r.get(id, uuid.NullUUID{})
+}
+
+// GetByIDAndTenant is GetByID for an artifact of the given tenant.
+func (r *ArtifactRepository) GetByIDAndTenant(id, tenantID uuid.UUID) (*models.Artifact, error) {
+	return r.get(id, uuid.NullUUID{UUID: tenantID, Valid: true})
+}
+
+func (r *ArtifactRepository) get(id uuid.UUID, tenantID uuid.NullUUID) (*models.Artifact, error) {
 	query := `
         SELECT a.artifact_id, a.tenant_id, a.name, a.version, a.type, a.repository_id, r.name as repository,
                a.size, a.checksum, a.uploaded_by, a.uploaded_at, a.downloads,
                a.license, a.metadata, a.created_at, a.updated_at,
-               a.encrypted, a.encryption_version, a.encrypted_dek, a.encryption_algorithm, a.encryption_metadata
+               COALESCE(a.encrypted, false), COALESCE(a.encryption_version, 0), a.encrypted_dek, COALESCE(a.encryption_algorithm, ''), a.encryption_metadata
         FROM artifacts a
         JOIN repositories r ON a.repository_id = r.repository_id
-        WHERE a.artifact_id = $1
+        WHERE a.artifact_id = $1 AND ($2::uuid IS NULL OR a.tenant_id = $2::uuid)
     `
 
 	artifact := &models.Artifact{}
 	var metadataJSON []byte
 	var encryptionMetadataJSON []byte
 
-	err := r.db.QueryRow(query, id).Scan(
+	err := r.db.QueryRow(query, id, tenantID).Scan(
 		&artifact.ID,
 		&artifact.TenantID,
 		&artifact.Name,
@@ -277,8 +286,10 @@ func (r *ArtifactRepository) GetByID(id uuid.UUID) (*models.Artifact, error) {
 		return nil, fmt.Errorf("failed to get artifact: %w", err)
 	}
 
-	if err := json.Unmarshal(metadataJSON, &artifact.Metadata); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal metadata: %w", err)
+	if len(metadataJSON) > 0 {
+		if err := json.Unmarshal(metadataJSON, &artifact.Metadata); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal metadata: %w", err)
+		}
 	}
 
 	// Unmarshal encryption metadata if present
@@ -463,7 +474,8 @@ func (r *ArtifactRepository) List(filter *models.ArtifactFilter) ([]models.Artif
 	query := fmt.Sprintf(`
         SELECT a.artifact_id, a.tenant_id, a.name, a.version, a.type, a.repository_id, r.name as repository,
                a.size, a.checksum, a.uploaded_by, a.uploaded_at, a.downloads,
-               a.license, a.metadata, a.created_at, a.updated_at
+               a.license, a.metadata, a.created_at, a.updated_at,
+               COALESCE(a.encrypted, false), COALESCE(a.encryption_algorithm, '')
         FROM artifacts a
         JOIN repositories r ON a.repository_id = r.repository_id
         %s
@@ -499,6 +511,8 @@ func (r *ArtifactRepository) List(filter *models.ArtifactFilter) ([]models.Artif
 			&metadataJSON,
 			&artifact.CreatedAt,
 			&artifact.UpdatedAt,
+			&artifact.Encrypted,
+			&artifact.EncryptionAlgorithm,
 		)
 
 		if err != nil {
@@ -814,59 +828,6 @@ func (r *ArtifactRepository) deleteWithContent(id, tenantID uuid.UUID) (int64, e
 }
 
 // Tenant-aware methods for multi-tenant isolation
-
-func (r *ArtifactRepository) GetByIDAndTenant(id, tenantID uuid.UUID) (*models.Artifact, error) {
-	query := `
-        SELECT a.artifact_id, a.tenant_id, a.name, a.version, a.type, a.repository_id, r.name as repository,
-               a.size, a.checksum, a.uploaded_by, a.uploaded_at, a.downloads,
-               a.license, a.metadata, a.created_at, a.updated_at
-        FROM artifacts a
-        JOIN repositories r ON a.repository_id = r.repository_id
-        WHERE a.artifact_id = $1 AND a.tenant_id = $2
-    `
-
-	artifact := &models.Artifact{}
-	var metadataJSON []byte
-
-	err := r.db.QueryRow(query, id, tenantID).Scan(
-		&artifact.ID,
-		&artifact.TenantID,
-		&artifact.Name,
-		&artifact.Version,
-		&artifact.Type,
-		&artifact.RepositoryID,
-		&artifact.Repository,
-		&artifact.Size,
-		&artifact.Checksum,
-		&artifact.UploadedBy,
-		&artifact.UploadedAt,
-		&artifact.Downloads,
-		&artifact.License,
-		&metadataJSON,
-		&artifact.CreatedAt,
-		&artifact.UpdatedAt,
-	)
-
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("artifact not found or access denied")
-		}
-		return nil, fmt.Errorf("failed to get artifact: %w", err)
-	}
-
-	if len(metadataJSON) > 0 {
-		if err := json.Unmarshal(metadataJSON, &artifact.Metadata); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal metadata: %w", err)
-		}
-	}
-
-	// Load associated data
-	artifact.Tags, _ = r.getTags(id)
-	artifact.Compliance, _ = r.getCompliance(id)
-	artifact.Vulnerabilities, _ = r.getVulnerabilities(id)
-
-	return artifact, nil
-}
 
 // DeleteByTenant removes an artifact of the tenant unless a legal hold
 // covers it (ErrUnderLegalHold).

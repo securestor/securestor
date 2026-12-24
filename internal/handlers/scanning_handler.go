@@ -105,9 +105,15 @@ func (h *ScanningHandler) GetAllScans(c *gin.Context) {
 	}
 
 	// Parse query parameters
-	status := c.Query("status")
-	scanType := c.Query("type")
-	priority := c.Query("priority")
+	filter := models.ScanFilter{Status: c.Query("status"), Type: c.Query("type"), Priority: c.Query("priority")}
+	if s := c.Query("since"); s != "" {
+		since, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "since must be a date and time such as 2026-01-31T00:00:00Z"})
+			return
+		}
+		filter.Since = since.UTC()
+	}
 
 	limit := 50
 	if l := c.Query("limit"); l != "" {
@@ -128,7 +134,8 @@ func (h *ScanningHandler) GetAllScans(c *gin.Context) {
 		respondInternal(c, err, "Failed to check repository access")
 		return
 	}
-	scans, total, err := h.scanService.GetAllScansByTenant(tenantID, status, scanType, priority, limit, offset, hidden...)
+	filter.Limit, filter.Offset, filter.ExcludeRepositories = limit, offset, hidden
+	scans, total, err := h.scanService.ListScans(tenantID, filter)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "scan list failed", "tenant_id", tenantID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve scans"})

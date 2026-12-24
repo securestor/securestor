@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -162,7 +165,7 @@ func TestListsLeaveOutHiddenRepositories(t *testing.T) {
 		f.exec(`INSERT INTO artifact_sbom_components (sbom_id, tenant_id, artifact_id, name, version) VALUES ($3, $1, $2, 'openssl', '1')`, f.tenant, artifact, sbom)
 		scanFor[repo] = scan
 	}
-	scans, total, err := repository.NewScanRepository(f.db).GetAllWithFiltersByTenant(f.tenant, "", "", "", 10, 0, secret)
+	scans, total, err := repository.NewScanRepository(f.db).GetAllWithFiltersByTenant(f.tenant, models.ScanFilter{Limit: 10, ExcludeRepositories: []uuid.UUID{secret}})
 	if err != nil || total != 1 || len(scans) != 1 || scans[0].ID != scanFor[open] {
 		t.Errorf("scans: %d %v", total, err)
 	}
@@ -297,5 +300,123 @@ func TestEncryptionStatusCountsFiles(t *testing.T) {
 	}
 	if list, err := svc.ListBackups(); err != nil || list == nil || len(list) != 0 {
 		t.Errorf("without a backup directory: %v %v", list, err)
+	}
+}
+
+// Every way of reading an artifact says truthfully whether it is encrypted,
+// and none hands out its wrapped key.
+func TestArtifactEncryptionFields(t *testing.T) {
+	f := newRemovalFixture(t)
+	var repoID, id uuid.UUID
+	f.scan(&repoID, `INSERT INTO repositories (tenant_id, name, type) VALUES ($1, 'enc', 'generic') RETURNING repository_id`, f.tenant)
+	f.scan(&id, `INSERT INTO artifacts (tenant_id, repository_id, name, version, type, size, checksum, metadata, encrypted, encryption_version, encrypted_dek, encryption_algorithm, encryption_metadata)
+		VALUES ($1, $2, 'a', '1', 'generic', 1, 'c', '{}', true, 1, 'WRAPPED', 'AES-256-GCM-STREAM', '{"nonce":"NONCE"}') RETURNING artifact_id`, f.tenant, repoID)
+	repo := repository.NewArtifactRepository(f.db)
+	check := func(how string, a *models.Artifact, err error, whole bool) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", how, err)
+		}
+		raw, _ := json.Marshal(a)
+		if !a.Encrypted || a.EncryptionAlgorithm != "AES-256-GCM-STREAM" || (whole && string(a.EncryptedDEK) != "WRAPPED") {
+			t.Errorf("%s: %+v", how, a)
+		}
+		if s := string(raw); !strings.Contains(s, `"encrypted":true`) || strings.Contains(s, "dek") || strings.Contains(s, "NONCE") {
+			t.Errorf("%s as JSON: %s", how, s)
+		}
+	}
+	a, err := repo.GetByID(id)
+	check("by ID", a, err, true)
+	a, err = repo.GetByIDAndTenant(id, f.tenant)
+	check("by ID and tenant", a, err, true)
+	if _, err := repo.GetByIDAndTenant(id, uuid.New()); err == nil {
+		t.Error("another tenant can read it")
+	}
+	var old uuid.UUID // a row with none of these fields set can still be read
+	f.scan(&old, `INSERT INTO artifacts (tenant_id, repository_id, name, version, type, size, checksum, encrypted, encryption_version, encryption_algorithm)
+		VALUES ($1, $2, 'old', '1', 'generic', 1, 'c', NULL, NULL, NULL) RETURNING artifact_id`, f.tenant, repoID)
+	if a, err := repo.GetByIDAndTenant(old, f.tenant); err != nil || a.Encrypted {
+		t.Errorf("old row: %+v %v", a, err)
+	}
+	f.exec(`DELETE FROM artifacts WHERE artifact_id = $1`, old)
+	list, _, err := repo.ListByTenant(f.tenant, &models.ArtifactFilter{Limit: 5})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %d %v", len(list), err)
+	}
+	check("tenant list", &list[0], nil, false)
+	list, _, err = repo.List(&models.ArtifactFilter{RepositoryID: &repoID})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("plain list: %d %v", len(list), err)
+	}
+	check("plain list", &list[0], nil, false)
+	err = repo.StreamByTenant(f.ctx, f.tenant, nil, 0, func(a *models.Artifact) error { check("export", a, nil, false); return nil })
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// The scan list filters on the server and summarizes what each scan found.
+func TestScanListFiltersAndSummaries(t *testing.T) {
+	f := newRemovalFixture(t)
+	now := time.Now().UTC()
+	add := func(status, typ, priority, meta string, age time.Duration, vulns, malware string) uuid.UUID {
+		var id uuid.UUID
+		f.scan(&id, `INSERT INTO security_scans (tenant_id, status, scan_type, priority, metadata, started_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING scan_id`,
+			f.tenant, status, typ, priority, meta, now.Add(-age))
+		if vulns != "" {
+			f.exec(`INSERT INTO scan_results (tenant_id, scan_id, risk_level, vulnerability_results, malware_results, license_results) VALUES ($1, $2, 'low', $3, $4, '{"status":"completed","non_compliant_licenses":2}')`, f.tenant, id, vulns, malware)
+		}
+		return id
+	}
+	clean := `{"status":"completed","threats_found":0}`
+	found := add("completed", "full", "high", `{}`, time.Hour, `{"status":"completed","critical":1,"high":2,"medium":3,"low":4,"total_found":10}`, `{"status":"completed","threats_found":1}`)
+	partial := add("completed", "quick", "normal", `{}`, 48*time.Hour, `{"status":"completed","total_found":0,"failed_engines":["grype"]}`, clean)
+	noMalware := add("superseded", "full", "low", `{}`, 72*time.Hour, `{"status":"completed","total_found":0,"failed_engines":null}`, `null`)
+	whole := add("completed", "npm", "normal", `{"source":"cache"}`, 96*time.Hour, `{"high":1,"total":1}`, `{}`)
+	failed := add("failed", "bulk", "critical", `{}`, 240*time.Hour, "", "")
+
+	repo := repository.NewScanRepository(f.db)
+	for _, tc := range []struct {
+		name   string
+		filter models.ScanFilter
+		want   []uuid.UUID
+		total  int
+	}{
+		{"all", models.ScanFilter{Limit: 10}, []uuid.UUID{found, partial, noMalware, whole, failed}, 5},
+		{"page", models.ScanFilter{Limit: 2, Offset: 1}, []uuid.UUID{partial, noMalware}, 5},
+		{"status", models.ScanFilter{Limit: 10, Status: "superseded"}, []uuid.UUID{noMalware}, 1},
+		{"type", models.ScanFilter{Limit: 10, Type: "bulk"}, []uuid.UUID{failed}, 1},
+		{"cached packages", models.ScanFilter{Limit: 10, Type: "cache"}, []uuid.UUID{whole}, 1},
+		{"priority", models.ScanFilter{Limit: 10, Priority: "high"}, []uuid.UUID{found}, 1},
+		{"since", models.ScanFilter{Limit: 10, Since: now.Add(-80 * time.Hour)}, []uuid.UUID{found, partial, noMalware}, 3},
+		{"together", models.ScanFilter{Limit: 10, Status: "completed", Priority: "normal", Since: now.Add(-80 * time.Hour)}, []uuid.UUID{partial}, 1},
+	} {
+		scans, total, err := repo.GetAllWithFiltersByTenant(f.tenant, tc.filter)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var got []uuid.UUID
+		for _, s := range scans {
+			got = append(got, s.ID)
+		}
+		if total != tc.total || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %v of %d, want %v of %d", tc.name, got, total, tc.want, tc.total)
+		}
+	}
+
+	scans, _, _ := repo.GetAllWithFiltersByTenant(f.tenant, models.ScanFilter{Limit: 10})
+	if err := repo.AddSummaries(f.tenant, scans); err != nil {
+		t.Fatal(err)
+	}
+	want := map[uuid.UUID]*models.ScanSummary{
+		found:     {Critical: 1, High: 2, Medium: 3, Low: 4, Total: 10, Malware: 1, LicenseViolations: 2},
+		partial:   {LicenseViolations: 2, Incomplete: true},
+		noMalware: {LicenseViolations: 2, Incomplete: true},
+		whole:     {High: 1, Total: 1, LicenseViolations: 2},
+	}
+	for _, s := range scans {
+		if !reflect.DeepEqual(s.ResultSummary, want[s.ID]) {
+			t.Errorf("summary of %s %s: %+v", s.Status, s.ScanType, s.ResultSummary)
+		}
 	}
 }

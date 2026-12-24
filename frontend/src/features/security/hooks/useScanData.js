@@ -1,20 +1,27 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { securityScanService } from '../services/securityScanService';
 import logger from '../../../utils/logger';
 
 export const useScanData = () => {
   const [scans, setScans] = useState([]);
+  const [total, setTotal] = useState(0);
+  const latest = useRef(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const refreshScans = useCallback(async () => {
+  const refreshScans = useCallback(async (query) => {
+    // Only the answer to the newest question is shown.
+    const request = ++latest.current;
     setLoading(true);
     setError(null);
     try {
-      const scanData = await securityScanService.getAllScans();
-      setScans(scanData || []);
+      const page = await securityScanService.getScans(query);
+      if (request !== latest.current) return;
+      setScans(page.scans);
+      setTotal(page.total);
       // Don't show error for empty scans - it's valid for new tenants
     } catch (err) {
+      if (request !== latest.current) return;
       logger.error('Error loading scans:', err);
       // Only set error for actual problems, not for empty data
       if (err.message && !err.message.includes('404')) {
@@ -22,18 +29,17 @@ export const useScanData = () => {
       } else {
         // For new tenants, just set empty array without error
         setScans([]);
+        setTotal(0);
       }
     } finally {
-      setLoading(false);
+      if (request === latest.current) setLoading(false);
     }
   }, []);
 
   const createScan = useCallback(async (scanData) => {
     setError(null);
     try {
-      const newScan = await securityScanService.createScan(scanData);
-      setScans(prev => [newScan, ...prev]);
-      return newScan;
+      return await securityScanService.createScan(scanData);
     } catch (err) {
       setError(err.message || 'Failed to create scan');
       throw err;
@@ -66,6 +72,7 @@ export const useScanData = () => {
 
   return {
     scans,
+    total,
     loading,
     error,
     refreshScans,

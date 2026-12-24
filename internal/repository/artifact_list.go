@@ -253,7 +253,7 @@ func (r *ArtifactRepository) ListByTenantContext(ctx context.Context, tenantID u
 
 	query := `SELECT a.artifact_id, a.tenant_id, a.name, a.version, a.type, a.repository_id, r.name,
 		a.size, a.checksum, a.uploaded_by, a.uploaded_at, a.downloads, a.license, a.metadata,
-		a.created_at, a.updated_at,
+		a.created_at, a.updated_at, COALESCE(a.encrypted, false), COALESCE(a.encryption_algorithm, ''),
 		COALESCE((SELECT array_agg(t.tag ORDER BY t.tag) FROM artifact_tags t WHERE t.artifact_id = a.artifact_id), '{}'),
 		ca.audit_id, ca.status, ca.score, ca.auditor, ca.license_compliance, ca.security_scan,
 		ca.code_quality, ca.data_privacy, ca.audited_at, ca.created_at, ca.updated_at,
@@ -305,7 +305,7 @@ func (r *ArtifactRepository) StreamByTenant(ctx context.Context, tenantID uuid.U
 	}
 	query := `SELECT a.artifact_id, a.tenant_id, a.name, a.version, a.type, a.repository_id, r.name,
 		a.size, a.checksum, a.uploaded_by, a.uploaded_at, a.downloads, a.license, a.metadata,
-		a.created_at, a.updated_at,
+		a.created_at, a.updated_at, COALESCE(a.encrypted, false), COALESCE(a.encryption_algorithm, ''),
 		COALESCE((SELECT array_agg(t.tag ORDER BY t.tag) FROM artifact_tags t WHERE t.artifact_id = a.artifact_id), '{}'),
 		ca.audit_id, ca.status, ca.score, ca.auditor, ca.license_compliance, ca.security_scan,
 		ca.code_quality, ca.data_privacy, ca.audited_at, ca.created_at, ca.updated_at,
@@ -354,7 +354,7 @@ func scanListedArtifact(rows *sql.Rows) (*models.Artifact, error) {
 	if err := rows.Scan(
 		&a.ID, &a.TenantID, &a.Name, &a.Version, &a.Type, &a.RepositoryID, &a.Repository,
 		&a.Size, &a.Checksum, &a.UploadedBy, &a.UploadedAt, &a.Downloads, &a.License, &metadata,
-		&a.CreatedAt, &a.UpdatedAt, &tags,
+		&a.CreatedAt, &a.UpdatedAt, &a.Encrypted, &a.EncryptionAlgorithm, &tags,
 		&auditID, &cStatus, &cScore, &cAuditor, &cLicense, &cSecurity, &cQuality, &cPrivacy,
 		&cAuditedAt, &cCreatedAt, &cUpdatedAt,
 		&scanID, &sStatus, &sFinished, &crit, &high, &med, &low, &total, &malware,

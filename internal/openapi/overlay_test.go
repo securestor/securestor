@@ -154,6 +154,7 @@ func TestOverlaySchemasMatchModels(t *testing.T) {
 		"UploadResponse":          models.DeployArtifactResponse{},
 		"SecurityScan":            models.SecurityScan{},
 		"ScanResults":             models.ScanResults{},
+		"ScanSummary":             models.ScanSummary{},
 		"PolicyDecision":          models.PolicyDecision{},
 		"VulnerabilityResults":    models.VulnerabilityResults{},
 		"VulnerabilityItem":       models.VulnerabilityItem{},

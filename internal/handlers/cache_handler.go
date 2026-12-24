@@ -383,13 +383,13 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 
 	// Prepare vulnerability results JSONB
 	vulnerabilityResults := map[string]interface{}{
-		"total":    len(aggregated.Vulnerabilities),
-		"critical": vulnCounts["CRITICAL"],
-		"high":     vulnCounts["HIGH"],
-		"medium":   vulnCounts["MEDIUM"],
-		"low":      vulnCounts["LOW"],
-		"scanners": aggregated.Metadata,
-		"details":  aggregated.Vulnerabilities,
+		"total_found": len(aggregated.Vulnerabilities),
+		"critical":    vulnCounts["CRITICAL"],
+		"high":        vulnCounts["HIGH"],
+		"medium":      vulnCounts["MEDIUM"],
+		"low":         vulnCounts["LOW"],
+		"scanners":    aggregated.Metadata,
+		"details":     aggregated.Vulnerabilities,
 	}
 
 	// Marshal to JSON
