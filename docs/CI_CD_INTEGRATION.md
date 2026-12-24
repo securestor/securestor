@@ -387,9 +387,11 @@ securestor-cli build promote qa --wait 2h     # exits 0 only if the build entere
 securestor-cli build promote release --override --reason "CVE-2026-1234 is not reachable, see VEX"   # administrators
 ```
 
-A promotion is **promoted**, **pending** (waiting for approvals, soak time or checks still running, finished by the server in the background, and expired after 14 days) or **failed** with the checks that failed. Approvers are notified (category *Promotions to approve*) and find the request under **Lifecycles → Awaiting your approval**. An override still needs the stage's approvals and is recorded with its reason.
+A promotion is **promoted**, **pending** (waiting for approvals, soak time or checks still running, finished by the server in the background, and expired 14 days after the soak time) or **failed** with the checks that failed. Approvers are notified (category *Promotions to approve*) and find the request under **Lifecycles → Awaiting your approval**. An override still needs the stage's approvals and is recorded with its reason.
 
 **Rollback** makes an earlier build current again at once, without gates (it passed them before): `POST /api/v1/lifecycles/{lifecycle}/stages/{stage}/rollback {"reason"}`, or **Roll back** on the board, for artifact admins and the stage's promoter group. The build that was current leaves the stage and every stage after it, so it cannot be released without passing the gates again.
+
+**The content cannot change after promotion.** A build records the checksum of each artifact when it is linked. While the build is in a stage, uploading other content under the same name and version is refused: `HTTP 409` with code `promoted_build`, or `DENIED` for a container tag. Uploading the same content again still works. If the content was replaced before the promotion, the gate fails with a `content` check that even an override does not pass. So give every build its own version or tag, and do not link moving tags such as `latest`.
 
 Promotions, overrides and rollbacks are append-only: the database refuses to change a decided promotion or delete one.
 

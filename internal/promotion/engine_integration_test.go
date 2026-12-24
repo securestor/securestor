@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +16,9 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/securestor/securestor/internal/builds"
 	"github.com/securestor/securestor/internal/database"
+	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/pipelinegate"
+	"github.com/securestor/securestor/internal/repository"
 )
 
 var migrateOnce sync.Once
@@ -212,6 +215,195 @@ func TestPromotionLifecycle(t *testing.T) {
 		t.Fatalf("removing used stages: %v", err)
 	}
 }
+
+// What was approved is what is served: a promoted artifact cannot be replaced, and
+// a build whose artifact was replaced before cannot be promoted, even by override.
+func TestPromotedContentCannotChange(t *testing.T) {
+	db := testDB(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	slug := "content-" + uuid.NewString()[:8]
+	var tenant, dev, repo uuid.UUID
+	must(db.QueryRow(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING tenant_id`, slug).Scan(&tenant))
+	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM tenants WHERE tenant_id = $1`, tenant) })
+	must(db.QueryRow(`INSERT INTO users (tenant_id, username, email) VALUES ($1, $2, $2::varchar || '@example.test') RETURNING user_id`,
+		tenant, slug).Scan(&dev))
+	must(db.QueryRow(`INSERT INTO repositories (tenant_id, name, type) VALUES ($1, $2, 'generic') RETURNING repository_id`, tenant, slug).Scan(&repo))
+	ctx := database.WithTenantScope(context.Background(), tenant)
+	store, bs := NewStore(db), builds.NewStore(db)
+	e := NewEngine(store, func(context.Context, uuid.UUID, uuid.UUID, pipelinegate.Requirements) (pipelinegate.Result, error) {
+		return pipelinegate.Result{Decision: pipelinegate.DecisionPass, Allowed: true}, nil
+	})
+	_, err := store.Create(ctx, tenant, dev, LifecycleInput{Name: "fw", Stages: []StageInput{{Name: "qa"}}})
+	must(err)
+
+	artifacts := repository.NewArtifactRepository(db)
+	upload := func(version, checksum string) (uuid.UUID, error) {
+		by := dev.String()
+		a := &models.Artifact{TenantID: tenant, RepositoryID: repo, Name: "fw.bin", Version: version, Type: "generic",
+			Size: int64(len(checksum)), Checksum: checksum, UploadedBy: &by, Metadata: map[string]interface{}{}}
+		err := artifacts.Create(a)
+		return a.ID, err
+	}
+	actor := builds.Actor{UserID: dev}
+	build := func(number string, artifact uuid.UUID) uuid.UUID {
+		b, _, err := bs.Start(ctx, tenant, actor, builds.StartInput{Name: "fw", Number: number, Lifecycle: "fw"})
+		must(err)
+		_, err = bs.Link(ctx, tenant, b.ID, actor, []uuid.UUID{artifact}, nil)
+		must(err)
+		_, err = bs.Finish(ctx, tenant, b.ID, actor, builds.FinishInput{Status: builds.StatusPassed})
+		must(err)
+		return b.ID
+	}
+	admin := Actor{UserID: dev, Admin: true, Manager: true}
+
+	a1, err := upload("1", "sha256:one")
+	must(err)
+	b1 := build("1", a1)
+	p, _, err := e.Request(ctx, tenant, admin, b1, RequestInput{Stage: "qa"})
+	must(err)
+	if p.Status != StatusPromoted {
+		t.Fatalf("promotion: %+v", p)
+	}
+	if _, err := upload("1", "sha256:two"); !errors.Is(err, repository.ErrPromoted) {
+		t.Fatalf("replacing a promoted artifact: %v", err)
+	}
+	if id, err := upload("1", "sha256:one"); err != nil || id != a1 {
+		t.Fatalf("uploading the same content again: %v %v", id, err)
+	}
+
+	// Replaced after the build finished, before the promotion.
+	a2, err := upload("2", "sha256:one")
+	must(err)
+	b2 := build("2", a2)
+	_, err = upload("2", "sha256:two")
+	must(err)
+	for _, in := range []RequestInput{{Stage: "qa"}, {Stage: "qa", Override: true, Reason: "hotfix"}} {
+		p, _, err := e.Request(ctx, tenant, admin, b2, in)
+		must(err)
+		if last := p.Checks[len(p.Checks)-1]; p.Status != StatusFailed || last.Name != "content: fw.bin 2" || last.Status != CheckFail {
+			t.Fatalf("promoting replaced content: %+v", p)
+		}
+	}
+	d, err := bs.Detail(ctx, tenant, b2, nil)
+	must(err)
+	if a := d.Artifacts[0]; !a.Replaced || a.Checksum != "sha256:one" {
+		t.Fatalf("the build shows what it produced: %+v", a)
+	}
+	// Uploading the original content again repairs the build.
+	_, err = upload("2", "sha256:one")
+	must(err)
+	if p, _, err := e.Request(ctx, tenant, admin, b2, RequestInput{Stage: "qa"}); err != nil || p.Status != StatusPromoted {
+		t.Fatalf("promoting the restored content: %+v %v", p, err)
+	}
+
+	// An upload racing with the promotion: never both.
+	for i := 0; i < 20; i++ {
+		v := "race-" + strconv.Itoa(i)
+		a, err := upload(v, "sha256:one")
+		must(err)
+		b := build(v, a)
+		var wg sync.WaitGroup
+		var status string
+		var uerr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if p, _, err := e.Request(ctx, tenant, admin, b, RequestInput{Stage: "qa"}); err == nil {
+				status = p.Status
+			}
+		}()
+		go func() { defer wg.Done(); _, uerr = upload(v, "sha256:two") }()
+		wg.Wait()
+		if (status == StatusPromoted) == (uerr == nil) {
+			t.Fatalf("race %d: promotion %q, upload %v", i, status, uerr)
+		}
+	}
+}
+
+// A soak time longer than the expiry of pending promotions completes, and a build
+// that soaked for long still goes on to the next automatic stage.
+func TestLongSoakCompletes(t *testing.T) {
+	db := testDB(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	slug := "soak-" + uuid.NewString()[:8]
+	var tenant, dev, repo, art uuid.UUID
+	must(db.QueryRow(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING tenant_id`, slug).Scan(&tenant))
+	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM tenants WHERE tenant_id = $1`, tenant) })
+	must(db.QueryRow(`INSERT INTO users (tenant_id, username, email) VALUES ($1, $2, $2::varchar || '@example.test') RETURNING user_id`,
+		tenant, slug).Scan(&dev))
+	must(db.QueryRow(`INSERT INTO repositories (tenant_id, name, type) VALUES ($1, $2, 'generic') RETURNING repository_id`, tenant, slug).Scan(&repo))
+	must(db.QueryRow(`INSERT INTO artifacts (tenant_id, repository_id, name, version, type, size, checksum, uploaded_by)
+		VALUES ($1, $2, 'fw.bin', '1', 'generic', 1, 'sha256:x', $3) RETURNING artifact_id`, tenant, repo, dev).Scan(&art))
+	ctx := database.WithTenantScope(context.Background(), tenant)
+	store, bs := NewStore(db), builds.NewStore(db)
+	e := NewEngine(store, func(context.Context, uuid.UUID, uuid.UUID, pipelinegate.Requirements) (pipelinegate.Result, error) {
+		return pipelinegate.Result{Decision: pipelinegate.DecisionPass, Allowed: true}, nil
+	})
+	const day = 24 * time.Hour
+	_, err := store.Create(ctx, tenant, dev, LifecycleInput{Name: "fw", Stages: []StageInput{
+		{Name: "beta", AutoPromote: true, MinSoakSeconds: int(60 * day / time.Second)},
+		{Name: "stable", Upstream: []string{"beta"}, AutoPromote: true},
+		{Name: "signed", Upstream: []string{"beta"}, Approvals: 1},
+	}})
+	must(err)
+	actor := builds.Actor{UserID: dev}
+	b, _, err := bs.Start(ctx, tenant, actor, builds.StartInput{Name: "fw", Number: "1", Lifecycle: "fw"})
+	must(err)
+	_, err = bs.Link(ctx, tenant, b.ID, actor, []uuid.UUID{art}, nil)
+	must(err)
+	_, err = bs.Finish(ctx, tenant, b.ID, actor, builds.FinishInput{Status: builds.StatusPassed})
+	must(err)
+	statuses := func() map[string]string {
+		t.Helper()
+		must(e.Tick(context.Background()))
+		list, err := store.Promotions(ctx, tenant, PromotionFilter{BuildID: &b.ID})
+		must(err)
+		out := map[string]string{}
+		for _, p := range list {
+			out[p.Stage] = p.Status
+		}
+		return out
+	}
+	if s := statuses(); s["beta"] != StatusPending {
+		t.Fatalf("soaking: %v", s)
+	}
+	e.Now = func() time.Time { return time.Now().Add(20 * day) }
+	if s := statuses(); s["beta"] != StatusPending {
+		t.Fatalf("after 20 of 60 days: %v", s)
+	}
+	// 61 days later; the database's own clock decides on candidates, so age the build.
+	e.Now = time.Now
+	_, err = db.Exec(`UPDATE builds SET started_at = started_at - interval '61 days', finished_at = finished_at - interval '61 days' WHERE build_id = $1`, b.ID)
+	must(err)
+	_, err = db.Exec(`ALTER TABLE promotions DISABLE TRIGGER promotions_append_only`)
+	must(err)
+	_, err = db.Exec(`UPDATE promotions SET created_at = created_at - interval '61 days' WHERE build_id = $1`, b.ID)
+	must(err)
+	_, err = db.Exec(`ALTER TABLE promotions ENABLE TRIGGER promotions_append_only`)
+	must(err)
+	if s := statuses(); s["beta"] != StatusPromoted || s["stable"] != StatusPromoted {
+		t.Fatalf("after 61 days: %v", s)
+	}
+	// Without a soak time, waiting for an approval still ends after 14 days.
+	_, _, err = e.Request(ctx, tenant, actorOf(dev), b.ID, RequestInput{Stage: "signed"})
+	must(err)
+	e.Now = func() time.Time { return time.Now().Add(15 * day) }
+	if s := statuses(); s["signed"] != StatusCancelled {
+		t.Fatalf("expiry: %v", s)
+	}
+}
+
+func actorOf(id uuid.UUID) Actor { return Actor{UserID: id} }
 
 // Automatic promotion takes the newest build whose gate passes: a refused one does not
 // block the build before it, a waiting one goes first, and a rollback revives nothing.

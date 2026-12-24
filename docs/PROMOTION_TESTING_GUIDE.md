@@ -313,7 +313,9 @@ The **Roll back** button on the board does the same.
 | No artifacts | A build with no `upload --build current` | `failed`: `artifacts: no artifacts are linked to the build` |
 | Soak time | Set `"min_soak_seconds": 600` on `qa` (PUT the lifecycle) | `pending`, waiting for `soak` until 10 minutes after the build entered `nightly` |
 | Cancel | `ss "$DEV_KEY" POST /promotions/<pending id>/cancel` | `cancelled`; `qa` cannot cancel someone else's promotion (403) |
-| Expiry | A pending promotion older than 14 days | Becomes `cancelled` with an `expired` check (set `created_at` back in psql to try it) |
+| Replacing a promoted file | Upload other content as the same name and version | `HTTP 409`, code `promoted_build`; the same content is accepted |
+| Replacing a file before promotion | Upload other content after `build finish`, then promote | `failed`: `content: … other content was uploaded`, also with an override |
+| Expiry | A pending promotion older than 14 days, plus the stage's soak time | Becomes `cancelled` with an `expired` check (set `created_at` back in psql to try it) |
 | Removing a used stage | PUT the lifecycle without `qa` | `HTTP 409` |
 | Records are append-only | `UPDATE promotions SET status='failed' WHERE status='promoted'` in psql | The database refuses |
 

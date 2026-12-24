@@ -588,6 +588,10 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 			dockerError(c, http.StatusForbidden, "DENIED", "tag "+d.ref+" is under a legal hold and cannot be pointed at other content")
 			return
 		}
+		if errors.Is(err, repository.ErrPromoted) {
+			dockerError(c, http.StatusForbidden, "DENIED", "tag "+d.ref+" belongs to a promoted build and cannot be pointed at other content; push the image under a new tag")
+			return
+		}
 		slog.ErrorContext(ctx, "docker manifest save failed", "component", "registry", "repository_id", repo.ID, "image", d.image, "reference", d.ref, "error", err)
 		dockerError(c, http.StatusInternalServerError, "UNKNOWN", "failed to record manifest")
 		return

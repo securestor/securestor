@@ -1760,7 +1760,8 @@
           "name": {"type": "string"},
           "version": {"type": "string"},
           "type": {"type": "string"},
-          "checksum": {"type": "string"},
+          "checksum": {"type": "string", "description": "Of the content the build produced."},
+          "replaced": {"type": "boolean", "description": "Other content was uploaded under this version since; the build cannot be promoted."},
           "repository_id": {"type": "string", "format": "uuid"},
           "repository": {"type": "string"},
           "added_at": {"type": "string", "format": "date-time"}

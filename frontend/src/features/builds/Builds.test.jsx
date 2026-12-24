@@ -128,6 +128,15 @@ describe('ArtifactBuilds', () => {
     expect(location.pathname + location.search).toBe('/builds?build=b-1');
   });
 
+  it('marks an artifact whose content was replaced after the build', async () => {
+    buildsService.forArtifact.mockResolvedValue([byId['b-1']]);
+    buildsService.get.mockResolvedValue({ ...byId['b-1'], artifacts: [artifacts[0], { ...artifacts[1], replaced: true }] });
+    renderAt('/artifacts/a-1?tab=build', <ArtifactBuilds artifactId="a-1" />);
+    const marks = await screen.findAllByText('replaced since');
+    expect(marks).toHaveLength(1);
+    expect(marks[0].closest('li')).toHaveTextContent('fw.sbom');
+  });
+
   it('starts with the newest of several builds', async () => {
     buildsService.forArtifact.mockResolvedValue([byId['b-1'], byId['b-3']]); // the server puts verified ones first
     renderAt('/artifacts/a-1?tab=build', <ArtifactBuilds artifactId="a-1" />);

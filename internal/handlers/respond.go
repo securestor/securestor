@@ -25,6 +25,11 @@ func respondInternal(c *gin.Context, err error, message string) {
 		c.JSON(http.StatusConflict, gin.H{"error": LegalHoldMessage, "code": "legal_hold"})
 		return
 	}
+	if repository.IsPromotedViolation(err) {
+		_ = c.Error(err)
+		c.JSON(http.StatusConflict, gin.H{"error": PromotedMessage, "code": "promoted_build"})
+		return
+	}
 	// A value the database cannot take is the caller's mistake.
 	if msg, ok := badInput(err); ok {
 		_ = c.Error(err)
@@ -54,6 +59,9 @@ func badInput(err error) (string, bool) {
 	}
 	return "", false
 }
+
+// PromotedMessage tells the caller why an upload cannot replace content.
+const PromotedMessage = "This version belongs to a promoted build, so its content cannot be replaced. Upload it as a new version."
 
 // LegalHoldMessage tells the caller why content cannot be deleted or replaced.
 const LegalHoldMessage = "This content is under a legal hold and cannot be deleted or replaced until the hold is released."
