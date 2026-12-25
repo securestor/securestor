@@ -109,7 +109,7 @@ func TestPromotionLifecycle(t *testing.T) {
 
 	b1, a1 := newBuild()
 	must(e.Tick(context.Background()))
-	board, err := store.Board(ctx, tenant, "firmware")
+	board, err := store.Board(ctx, tenant, "firmware", "")
 	must(err)
 	if board.Stages[0].Current == nil || board.Stages[0].Current.Build.ID != b1 || board.Stages[0].Current.Kind != KindAuto {
 		t.Fatalf("nightly should promote automatically: %+v", board.Stages[0])
@@ -191,7 +191,7 @@ func TestPromotionLifecycle(t *testing.T) {
 	if !allowed[a1] || allowed[a2] {
 		t.Fatalf("after the rollback the view serves build 1 only: %v", allowed)
 	}
-	if id, err := store.CurrentArtifact(ctx, tenant, "firmware", "qa", "fw.bin"); err != nil || id != a1 {
+	if id, err := store.CurrentArtifact(ctx, tenant, "firmware", "qa", "fw.bin", ""); err != nil || id != a1 {
 		t.Fatalf("current qa firmware: %v %v", id, err)
 	}
 	// Build 2 was withdrawn, so it may ask to enter qa again.
@@ -453,7 +453,7 @@ func TestAutoPromotionFallsBack(t *testing.T) {
 	tick := func(want string) {
 		t.Helper()
 		must(e.Tick(context.Background()))
-		board, err := store.Board(ctx, tenant, "fw")
+		board, err := store.Board(ctx, tenant, "fw", "")
 		must(err)
 		got := "none"
 		if c := board.Stages[0].Current; c != nil {

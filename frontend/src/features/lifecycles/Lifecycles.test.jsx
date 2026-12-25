@@ -30,11 +30,16 @@ const pending = {
   checks: [{ name: 'upstream', status: 'pass' }, { name: 'approvals', status: 'pending', detail: '0 of 1' }],
   requested_by: { id: 'u1', name: 'dev' }, created_at: '2026-12-19T10:00:00Z',
 };
+const column = (stage, projects, waiting = []) => ({
+  stage, projects, project_count: projects.length, current: projects[0]?.current, previous: projects[0]?.previous,
+  pending: waiting, pending_count: waiting.length, reached: projects.length,
+});
 const board = {
   lifecycle,
+  projects: ['fw'],
   stages: [
-    { stage: stages[0], current: { build: b42, since: '2026-12-19T02:00:00Z', kind: 'auto', promotion_id: 'p1' }, previous: { build: b41 }, pending: [], reached: 2 },
-    { stage: stages[1], current: { build: b41, since: '2026-12-18T02:00:00Z', kind: 'promote', promotion_id: 'p2' }, pending: [pending], reached: 1 },
+    column(stages[0], [{ name: 'fw', current: { build: b42, since: '2026-12-19T02:00:00Z', kind: 'auto', promotion_id: 'p1' }, previous: { build: b41 } }]),
+    column(stages[1], [{ name: 'fw', current: { build: b41, since: '2026-12-18T02:00:00Z', kind: 'promote', promotion_id: 'p2' } }], [pending]),
   ],
   builds: [b42, b41],
   recent: [{ ...pending, id: 'p2', build: b41, status: 'promoted', decided_at: '2026-12-18T02:00:00Z' }],
@@ -167,12 +172,66 @@ describe('LifecyclesPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open stage nightly' }));
     panel = screen.getByRole('dialog', { name: 'Stage nightly' });
-    fireEvent.click(within(panel).getByRole('button', { name: 'Roll back nightly' }));
-    const confirm = within(panel).getByRole('button', { name: 'Roll back nightly' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Roll back fw in nightly' }));
+    expect(within(panel).getByText(/fw #41 becomes current again/)).toBeInTheDocument();
+    const confirm = within(panel).getByRole('button', { name: 'Roll back to #41' });
     expect(confirm).toBeDisabled();
     fireEvent.change(within(panel).getByLabelText('Reason'), { target: { value: 'boot loop' } });
     fireEvent.click(confirm);
-    await waitFor(() => expect(lifecyclesService.rollback).toHaveBeenCalledWith('l1', 'nightly', { reason: 'boot loop' }));
+    await waitFor(() => expect(lifecyclesService.rollback).toHaveBeenCalledWith('l1', 'nightly', { build: 'fw', reason: 'boot loop' }));
+  });
+
+  describe('with projects that share the lifecycle', () => {
+    const build = (name, number, reached) => ({ id: `${name}-${number}`, name, number, status: 'passed', stages: reached });
+    const names = ['billing', 'cart', 'mail', 'payments', 'portal', 'search', 'users'];
+    const inStage = (name) => ({
+      name, current: { build: build(name, '2', ['nightly', 'qa']), since: '2026-12-19T02:00:00Z', kind: 'promote', promotion_id: name }, previous: { build: build(name, '1', ['nightly', 'qa']) },
+    });
+    const shared = {
+      lifecycle, projects: names, recent: [], builds: names.map((n) => build(n, '2', ['nightly', 'qa'])),
+      stages: [column(stages[0], names.map(inStage)), { ...column(stages[1], names.map(inStage), [pending]), project_count: 250, pending_count: 230 }],
+    };
+    const one = { ...shared, builds: [build('portal', '2', ['nightly', 'qa'])], stages: shared.stages.map((c) => column(c.stage, [inStage('portal')])) };
+    beforeEach(() => lifecyclesService.board.mockImplementation((id, project) => Promise.resolve(project === 'portal' ? one : shared)));
+
+    it('counts them in each stage and marks every current build', async () => {
+      render(<LifecyclesPage />);
+      const qa = await screen.findByRole('region', { name: 'Stage qa' });
+      expect(within(qa).getByText('250 projects')).toBeInTheDocument();
+      expect(within(within(qa).getByRole('list', { name: 'Latest in qa' })).getAllByRole('listitem')).toHaveLength(3);
+      expect(screen.getByRole('button', { name: '230 waiting' })).toBeInTheDocument();
+      const table = screen.getByRole('table', { name: 'Builds' });
+      names.forEach((n) => expect(within(table).getByRole('img', { name: `${n} #2 in qa: current` })).toBeInTheDocument());
+    });
+
+    it('finds one in a stage and rolls back only that one', async () => {
+      render(<LifecyclesPage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Open stage qa' }));
+      const panel = screen.getByRole('dialog', { name: 'Stage qa' });
+      expect(within(panel).getByText(/The latest 7 of 250 projects/)).toBeInTheDocument();
+      fireEvent.change(within(panel).getByRole('searchbox', { name: 'Search projects in qa' }), { target: { value: 'Por' } });
+      expect(within(within(panel).getByRole('list', { name: 'Projects in qa' })).getAllByRole('listitem')).toHaveLength(1);
+      fireEvent.click(within(panel).getByRole('button', { name: 'Roll back portal in qa' }));
+      fireEvent.change(within(panel).getByLabelText('Reason'), { target: { value: 'login fails' } });
+      fireEvent.click(within(panel).getByRole('button', { name: 'Roll back to #1' }));
+      await waitFor(() => expect(lifecyclesService.rollback).toHaveBeenCalledWith('l1', 'qa', { build: 'portal', reason: 'login fails' }));
+    });
+
+    it('shows one project, and ignores a late answer for the choice before', async () => {
+      render(<LifecyclesPage />);
+      const choose = await screen.findByRole('combobox', { name: 'Project' });
+      let late;
+      lifecyclesService.board.mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+      fireEvent.change(choose, { target: { value: 'portal' } });
+      await waitFor(() => expect(lifecyclesService.board).toHaveBeenLastCalledWith('l1', 'portal'));
+      const qa = await screen.findByRole('region', { name: 'Stage qa' });
+      expect(await within(qa).findByText('portal #2')).toBeInTheDocument();
+      await waitFor(() => expect(within(qa).queryByText('250 projects')).not.toBeInTheDocument());
+      late(shared);
+      await Promise.resolve();
+      expect(within(qa).queryByText('250 projects')).not.toBeInTheDocument();
+    });
   });
 
   it('shows the history of promotions', async () => {

@@ -300,7 +300,7 @@ Roll `release` back:
 The stable address now redirects to build 1's `fw.bin`, and build 2 is no
 longer in `release`. If you roll back `qa` instead, build 2 also leaves
 `release`, because it is withdrawn from the stage and every stage after it.
-The **Roll back** button on the board does the same.
+On the board, **Details** of the stage and then **Roll back** does the same.
 
 ### 2.8 More gates worth a test
 
@@ -310,6 +310,7 @@ The **Roll back** button on the board does the same.
 | A running build | Promote before `build finish` | `pending`, waiting for `build`; completes by itself once the build passes |
 | Promoting twice | Promote a build to a stage it is already in | `HTTP 409`: use a rollback to make it the current build again. The UI offers no **Promote** button once a build is in every stage |
 | A failed build | `build finish failed`, then promote | `failed`: `build: the CI build failed` |
+| Two projects, one lifecycle | Report and promote builds named `firmware` and `bootloader` with the same `--lifecycle` | Both are current in the stage. A rollback without `"build"` answers `HTTP 400`; with it, only that project goes back |
 | No artifacts | A build with no `upload --build current` | `failed`: `artifacts: no artifacts are linked to the build` |
 | Soak time | Set `"min_soak_seconds": 600` on `qa` (PUT the lifecycle) | `pending`, waiting for `soak` until 10 minutes after the build entered `nightly` |
 | Cancel | `ss "$DEV_KEY" POST /promotions/<pending id>/cancel` | `cancelled`; `qa` cannot cancel someone else's promotion (403) |
@@ -483,6 +484,7 @@ cd frontend && npm test -- src/features/lifecycles src/features/builds
 | `internal/promotion` `TestPromotionLifecycle` | The whole flow against Postgres: auto-promotion, approvals and separation of duties, idempotency, append-only records, override rules, rollback, stage view contents, the current artifact, a failing policy check, removing a used stage |
 | `internal/ciauth` | Issuer shapes, required claims and run details per CI system |
 | `internal/registry` `TestStageViewServesPromotedBuildsOnly` | A stage view lists and serves only promoted versions and never falls back to the upstream registry |
+| `internal/promotion` `TestProjectsShareALifecycle`, `TestLongApprovalQueue` | Projects that share a lifecycle do not touch each other; a long approval queue does not hold up promotions that are ready |
 | `internal/middleware` `TestAccessGuardPromotion` | Who may create lifecycles, promote, approve, roll back and set stage views |
 | `cmd/securestor-cli` | Token retrieval and run details per CI system; `build promote --wait`; a failed promotion fails the job |
 | `frontend/src/features/lifecycles` | Board, approvals, promote dialog, rollback, lifecycle editor, setup snippets |

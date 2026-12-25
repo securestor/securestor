@@ -6,7 +6,7 @@ import { button } from './ui';
 // Builds against stages: where each recent build is, has been, or waits.
 
 function cellState(column, build) {
-  if (column.current?.build.id === build.id) return 'current';
+  if (column.projects.some((p) => p.current.build.id === build.id)) return 'current';
   if (column.pending.some((p) => p.build.id === build.id)) return 'waiting';
   if (build.stages.includes(column.stage.name)) return 'reached';
   return 'none';

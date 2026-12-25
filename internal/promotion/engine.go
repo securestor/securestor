@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -29,11 +30,29 @@ type Engine struct {
 	// OnPending, if set, is told about promotions that wait for approvals.
 	OnPending func(ctx context.Context, tenantID uuid.UUID, p *Promotion)
 	kick      chan struct{}
+	slots     chan struct{}
 }
 
 // NewEngine creates an engine.
 func NewEngine(store *Store, eval Evaluator) *Engine {
-	return &Engine{Store: store, Evaluate: eval, Now: time.Now, kick: make(chan struct{}, 1)}
+	return &Engine{Store: store, Evaluate: eval, Now: time.Now, kick: make(chan struct{}, 1),
+		slots: make(chan struct{}, maxTransactions)}
+}
+
+// maxTransactions bounds the engine's open transactions. Each holds a database
+// connection while it waits for its project's turn, and the policy checks inside
+// need others: without a bound, a burst of requests could take the whole pool (25)
+// and wait for itself.
+const maxTransactions = 8
+
+func (e *Engine) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	select {
+	case e.slots <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-e.slots }()
+	return e.Store.inTx(ctx, fn)
 }
 
 func (e *Engine) now() time.Time {
@@ -95,20 +114,61 @@ func reachedStages(ctx context.Context, q querier, buildID uuid.UUID) (map[uuid.
 	return out, rows.Err()
 }
 
-// currentBuild is the build of the stage's latest promotion that is still in
-// the stage (a rollback withdraws a build).
-func currentBuild(ctx context.Context, q querier, tenantID, stageID uuid.UUID) (uuid.UUID, time.Time, error) {
-	var id uuid.UUID
-	var started time.Time
+// lockProject makes the promotions and rollbacks of a project (a build name) take
+// turns, until the transaction ends. Take it before locking one of its builds.
+func lockProject(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, name string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('promotion:' || $1 || ':' || $2, 0))`,
+		tenantID.String(), name)
+	return err
+}
+
+// current is a project's place in a stage: its current build and the one
+// before it, to which a rollback returns.
+type current struct {
+	build    uuid.UUID // uuid.Nil: the project has no build in the stage
+	started  time.Time
+	previous uuid.NullUUID
+}
+
+// currentBuild returns the current build of a project in a stage.
+func currentBuild(ctx context.Context, q querier, tenantID, stageID uuid.UUID, name string) (current, error) {
+	var c current
 	err := q.QueryRowContext(ctx, `
-		SELECT p.build_id, b.started_at FROM promotions p JOIN builds b ON b.build_id = p.build_id
-		WHERE p.tenant_id = $1 AND p.stage_id = $2 AND p.status = 'promoted'
-			AND EXISTS (SELECT 1 FROM build_stages bs WHERE bs.build_id = p.build_id AND bs.stage_id = p.stage_id)
-		ORDER BY p.decided_at DESC, p.created_at DESC LIMIT 1`, tenantID, stageID).Scan(&id, &started)
+		SELECT c.build_id, b.started_at, c.previous_build_id
+		FROM stage_current_builds c JOIN builds b ON b.build_id = c.build_id
+		WHERE c.tenant_id = $1 AND c.stage_id = $2 AND c.build_name = $3`, tenantID, stageID, name).
+		Scan(&c.build, &c.started, &c.previous)
 	if errors.Is(err, sql.ErrNoRows) {
-		return uuid.Nil, time.Time{}, nil
+		return current{}, nil
 	}
-	return id, started, err
+	return c, err
+}
+
+// refreshCurrent works out a project's current build in the stages again: the
+// build of the latest promotion that is still in the stage (a rollback withdraws
+// a build), and the one before it. The caller holds the project's lock.
+func refreshCurrent(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, name string, stages ...uuid.UUID) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM stage_current_builds
+		WHERE tenant_id = $1 AND build_name = $2 AND stage_id = ANY($3)`, tenantID, name, pq.Array(stages)); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO stage_current_builds (stage_id, build_name, tenant_id, build_id, previous_build_id, promotion_id, since)
+		WITH ranked AS (
+			SELECT p.stage_id, p.build_id, p.promotion_id, p.decided_at,
+				row_number() OVER w AS n, first_value(p.build_id) OVER w AS current
+			FROM builds b
+			JOIN promotions p ON p.tenant_id = b.tenant_id AND p.build_id = b.build_id
+			JOIN build_stages bs ON bs.build_id = p.build_id AND bs.stage_id = p.stage_id
+			WHERE b.tenant_id = $1 AND b.name = $2 AND p.stage_id = ANY($3) AND p.status = 'promoted'
+			WINDOW w AS (PARTITION BY p.stage_id ORDER BY p.decided_at DESC, p.created_at DESC)
+		), previous AS (
+			SELECT DISTINCT ON (stage_id) stage_id, build_id FROM ranked WHERE build_id <> current ORDER BY stage_id, n
+		)
+		SELECT r.stage_id, $2, $1, r.build_id, v.build_id, r.promotion_id, r.decided_at
+		FROM ranked r LEFT JOIN previous v ON v.stage_id = r.stage_id
+		WHERE r.n = 1`, tenantID, name, pq.Array(stages))
+	return err
 }
 
 // ---- the gate --------------------------------------------------------------
@@ -432,7 +492,7 @@ func (e *Engine) request(ctx context.Context, tenantID uuid.UUID, actor Actor, b
 	var pid uuid.UUID
 	var created bool
 	var status string
-	err = e.Store.inTx(ctx, func(tx *sql.Tx) error {
+	err = e.inTx(ctx, func(tx *sql.Tx) error {
 		if in.IdempotencyKey != "" {
 			err := tx.QueryRowContext(ctx, `SELECT promotion_id FROM promotions WHERE tenant_id = $1 AND idempotency_key = $2`,
 				tenantID, in.IdempotencyKey).Scan(&pid)
@@ -443,7 +503,14 @@ func (e *Engine) request(ctx context.Context, tenantID uuid.UUID, actor Actor, b
 				return err
 			}
 		}
-		b, err := loadBuild(ctx, tx, tenantID, buildID, true)
+		b, err := loadBuild(ctx, tx, tenantID, buildID, false)
+		if err != nil {
+			return err
+		}
+		if err := lockProject(ctx, tx, tenantID, b.Name); err != nil {
+			return err
+		}
+		b, err = loadBuild(ctx, tx, tenantID, buildID, true)
 		if err != nil {
 			return err
 		}
@@ -462,11 +529,11 @@ func (e *Engine) request(ctx context.Context, tenantID uuid.UUID, actor Actor, b
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		cur, _, err := currentBuild(ctx, tx, tenantID, st.ID)
+		cur, err := currentBuild(ctx, tx, tenantID, st.ID, b.Name)
 		if err != nil {
 			return err
 		}
-		if cur == b.ID {
+		if cur.build == b.ID {
 			return fmt.Errorf("%w: %s #%s is already the current build of %s", ErrConflict, b.Name, b.Number, st.Name)
 		}
 		// Making an earlier build current again is a rollback, with its own
@@ -492,8 +559,8 @@ func (e *Engine) request(ctx context.Context, tenantID uuid.UUID, actor Actor, b
 		}
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO promotions (tenant_id, build_id, lifecycle_id, stage_id, kind, status, waiting_for, checks, reason,
-				requested_by, idempotency_key, decided_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CASE WHEN $6::varchar = 'pending' THEN NULL ELSE now() END)
+				requested_by, idempotency_key, decided_at, checked_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CASE WHEN $6::varchar = 'pending' THEN NULL ELSE clock_timestamp() END, clock_timestamp())
 			RETURNING promotion_id`,
 			tenantID, b.ID, l.ID, st.ID, kind, status, pq.Array(waitingOrEmpty(waiting)), raw, in.Reason,
 			nullUUID(actor.UserID), key).Scan(&pid)
@@ -505,7 +572,7 @@ func (e *Engine) request(ctx context.Context, tenantID uuid.UUID, actor Actor, b
 		}
 		created = true
 		if status == StatusPromoted {
-			return enter(ctx, tx, tenantID, b.ID, st.ID, pid)
+			return enter(ctx, tx, tenantID, b, st.ID, pid)
 		}
 		return nil
 	})
@@ -533,27 +600,27 @@ func waitingOrEmpty(w []string) []string {
 // replace the content of its artifacts. The lock settles a race with an upload:
 // one that finished since the checks is seen here, a later one waits for this
 // transaction and is refused.
-func enter(ctx context.Context, tx *sql.Tx, tenantID, buildID, stageID, promotionID uuid.UUID) error {
+func enter(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, b buildRow, stageID, promotionID uuid.UUID) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO build_stages (build_id, stage_id, tenant_id, promotion_id) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (build_id, stage_id) DO NOTHING`, buildID, stageID, tenantID, promotionID); err != nil {
+		ON CONFLICT (build_id, stage_id) DO NOTHING`, b.ID, stageID, tenantID, promotionID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		SELECT 1 FROM artifacts WHERE artifact_id IN (SELECT artifact_id FROM build_artifacts WHERE build_id = $1)
-		ORDER BY artifact_id FOR SHARE`, buildID); err != nil {
+		ORDER BY artifact_id FOR SHARE`, b.ID); err != nil {
 		return err
 	}
 	var replaced bool
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM build_artifacts ba JOIN artifacts a ON a.artifact_id = ba.artifact_id
-			WHERE ba.build_id = $1 AND ba.checksum IS DISTINCT FROM a.checksum)`, buildID).Scan(&replaced); err != nil {
+			WHERE ba.build_id = $1 AND ba.checksum IS DISTINCT FROM a.checksum)`, b.ID).Scan(&replaced); err != nil {
 		return err
 	}
 	if replaced {
 		return fmt.Errorf("%w: an artifact of the build was replaced during the promotion", ErrConflict)
 	}
-	return nil
+	return refreshCurrent(ctx, tx, tenantID, b.Name, stageID)
 }
 
 func (e *Engine) afterChange(ctx context.Context, tenantID uuid.UUID, p *Promotion) {
@@ -592,6 +659,9 @@ func (e *Engine) reevaluate(ctx context.Context, tx *sql.Tx, tenantID, pid uuid.
 	if err != nil {
 		return "", err
 	}
+	if err := lockProject(ctx, tx, tenantID, b.Name); err != nil {
+		return "", err
+	}
 	l, err := e.Store.get(ctx, tx, tenantID, b.lifecycleIDOr(uuid.Nil).String())
 	if err != nil {
 		return "", err
@@ -615,22 +685,22 @@ func (e *Engine) reevaluate(ctx context.Context, tx *sql.Tx, tenantID, pid uuid.
 	}
 	newStatus, waiting := Outcome(checks)
 	if kind == KindAuto && newStatus == StatusPromoted {
-		if cur, started, err := currentBuild(ctx, tx, tenantID, st.ID); err != nil {
+		if cur, err := currentBuild(ctx, tx, tenantID, st.ID, b.Name); err != nil {
 			return "", err
-		} else if cur != uuid.Nil && started.After(b.StartedAt) {
+		} else if cur.build != uuid.Nil && cur.started.After(b.StartedAt) {
 			newStatus = StatusCancelled
 			checks = append(checks, Check{Name: "superseded", Status: CheckFail, Detail: "a newer build is already in " + st.Name})
 		}
 	}
 	raw, _ := json.Marshal(checks)
 	_, err = tx.ExecContext(ctx, `UPDATE promotions SET status = $3, waiting_for = $4, checks = $5,
-		decided_at = CASE WHEN $3::varchar = 'pending' THEN NULL ELSE now() END
+		decided_at = CASE WHEN $3::varchar = 'pending' THEN NULL ELSE clock_timestamp() END, checked_at = clock_timestamp()
 		WHERE tenant_id = $1 AND promotion_id = $2`, tenantID, pid, newStatus, pq.Array(waitingOrEmpty(waiting)), raw)
 	if err != nil {
 		return "", err
 	}
 	if newStatus == StatusPromoted {
-		return newStatus, enter(ctx, tx, tenantID, b.ID, st.ID, pid)
+		return newStatus, enter(ctx, tx, tenantID, b, st.ID, pid)
 	}
 	return newStatus, nil
 }
@@ -655,7 +725,7 @@ func (e *Engine) Decide(ctx context.Context, tenantID uuid.UUID, actor Actor, pi
 	if actor.UserID == uuid.Nil {
 		return nil, fmt.Errorf("%w: sign in to approve", ErrForbidden)
 	}
-	err := e.Store.inTx(ctx, func(tx *sql.Tx) error {
+	err := e.inTx(ctx, func(tx *sql.Tx) error {
 		var buildID, stageID uuid.UUID
 		var status string
 		var requester uuid.NullUUID
@@ -748,7 +818,7 @@ func mayApprove(ctx context.Context, q querier, actor Actor, st *Stage, b buildR
 
 // Cancel withdraws a pending promotion (its requester or an administrator).
 func (e *Engine) Cancel(ctx context.Context, tenantID uuid.UUID, actor Actor, pid uuid.UUID) (*Promotion, error) {
-	err := e.Store.inTx(ctx, func(tx *sql.Tx) error {
+	err := e.inTx(ctx, func(tx *sql.Tx) error {
 		var status string
 		var requester uuid.NullUUID
 		err := tx.QueryRowContext(ctx, `SELECT status, requested_by FROM promotions WHERE tenant_id = $1 AND promotion_id = $2 FOR UPDATE`,
@@ -777,7 +847,10 @@ func (e *Engine) Cancel(ctx context.Context, tenantID uuid.UUID, actor Actor, pi
 
 // RollbackInput rolls a stage back.
 type RollbackInput struct {
-	// BuildID is the build to go back to; default: the stage's previous build.
+	// Build is the project (build name) to roll back. It may be left out when
+	// only one project has a build in the stage, or when BuildID is given.
+	Build string `json:"build"`
+	// BuildID is the build to go back to; default: the project's previous build.
 	BuildID *uuid.UUID `json:"build_id"`
 	Reason  string     `json:"reason"`
 }
@@ -793,7 +866,7 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uuid.UUID, actor Actor, 
 		return nil, invalid("a rollback needs a reason (at most 2000 characters)")
 	}
 	var pid uuid.UUID
-	err := e.Store.inTx(ctx, func(tx *sql.Tx) error {
+	err := e.inTx(ctx, func(tx *sql.Tx) error {
 		l, err := e.Store.get(ctx, tx, tenantID, lifecycle)
 		if err != nil {
 			return err
@@ -805,18 +878,21 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uuid.UUID, actor Actor, 
 		if !actor.Manager && !actor.Admin && (st.PromoterGroup == nil || mayPromote(ctx, tx, actor, st) != nil) {
 			return fmt.Errorf("%w: rolling back %s takes an artifact admin or a member of its promoter group", ErrForbidden, st.Name)
 		}
-		// One rollback of a stage at a time.
-		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM lifecycle_stages WHERE stage_id = $1 FOR UPDATE`, st.ID); err != nil {
-			return err
-		}
-		cur, _, err := currentBuild(ctx, tx, tenantID, st.ID)
+		name, err := rollbackProject(ctx, tx, tenantID, st, in)
 		if err != nil {
 			return err
 		}
-		if cur == uuid.Nil {
-			return fmt.Errorf("%w: %s has no build to roll back", ErrConflict, st.Name)
+		if err := lockProject(ctx, tx, tenantID, name); err != nil {
+			return err
 		}
-		var target uuid.UUID
+		cur, err := currentBuild(ctx, tx, tenantID, st.ID, name)
+		if err != nil {
+			return err
+		}
+		if cur.build == uuid.Nil {
+			return fmt.Errorf("%w: %s has no build of %s to roll back", ErrConflict, st.Name, name)
+		}
+		target := cur.previous.UUID
 		if in.BuildID != nil {
 			target = *in.BuildID
 			var ok bool
@@ -824,23 +900,13 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uuid.UUID, actor Actor, 
 				target, st.ID).Scan(&ok); err != nil {
 				return err
 			}
-			if !ok || target == cur {
+			if !ok || target == cur.build {
 				return invalid("roll back to a build that is in %s and is not its current build", st.Name)
 			}
-		} else {
-			err := tx.QueryRowContext(ctx, `
-				SELECT p.build_id FROM promotions p
-				WHERE p.tenant_id = $1 AND p.stage_id = $2 AND p.status = 'promoted' AND p.build_id <> $3
-					AND EXISTS (SELECT 1 FROM build_stages bs WHERE bs.build_id = p.build_id AND bs.stage_id = p.stage_id)
-				ORDER BY p.decided_at DESC LIMIT 1`, tenantID, st.ID, cur).Scan(&target)
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: %s has no earlier build to roll back to", ErrConflict, st.Name)
-			}
-			if err != nil {
-				return err
-			}
+		} else if !cur.previous.Valid {
+			return fmt.Errorf("%w: %s has no earlier build of %s to roll back to", ErrConflict, st.Name, name)
 		}
-		withdrawn, err := loadBuild(ctx, tx, tenantID, cur, false)
+		withdrawn, err := loadBuild(ctx, tx, tenantID, cur.build, false)
 		if err != nil {
 			return err
 		}
@@ -848,20 +914,54 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uuid.UUID, actor Actor, 
 		for _, s := range l.Downstream(st.Name) {
 			ids = append(ids, s.ID)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM build_stages WHERE build_id = $1 AND stage_id = ANY($2)`, cur, pq.Array(ids)); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM build_stages WHERE build_id = $1 AND stage_id = ANY($2)`, cur.build, pq.Array(ids)); err != nil {
 			return err
 		}
 		raw, _ := json.Marshal([]Check{{Name: "rollback", Status: CheckPass,
 			Detail: fmt.Sprintf("replaces %s #%s, which is withdrawn from %s and later stages", withdrawn.Name, withdrawn.Number, st.Name)}})
-		return tx.QueryRowContext(ctx, `
+		if err := tx.QueryRowContext(ctx, `
 			INSERT INTO promotions (tenant_id, build_id, lifecycle_id, stage_id, kind, status, checks, reason, requested_by, decided_at)
-			VALUES ($1, $2, $3, $4, 'rollback', 'promoted', $5, $6, $7, now()) RETURNING promotion_id`,
-			tenantID, target, l.ID, st.ID, raw, in.Reason, nullUUID(actor.UserID)).Scan(&pid)
+			VALUES ($1, $2, $3, $4, 'rollback', 'promoted', $5, $6, $7, clock_timestamp()) RETURNING promotion_id`,
+			tenantID, target, l.ID, st.ID, raw, in.Reason, nullUUID(actor.UserID)).Scan(&pid); err != nil {
+			return err
+		}
+		return refreshCurrent(ctx, tx, tenantID, name, ids...)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return e.Store.Promotion(ctx, tenantID, pid)
+}
+
+// rollbackProject says which project a rollback is about. It never guesses: with
+// several projects in the stage, the request has to name one.
+func rollbackProject(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, st *Stage, in RollbackInput) (string, error) {
+	name := strings.TrimSpace(in.Build)
+	if in.BuildID != nil {
+		b, err := loadBuild(ctx, tx, tenantID, *in.BuildID, false)
+		if err != nil {
+			return "", err
+		}
+		if name != "" && name != b.Name {
+			return "", invalid("build_id is a build of %s, not of %s", b.Name, name)
+		}
+		return b.Name, nil
+	}
+	if name != "" {
+		return name, nil
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MIN(build_name), '') FROM stage_current_builds
+		WHERE tenant_id = $1 AND stage_id = $2`, tenantID, st.ID).Scan(&n, &name); err != nil {
+		return "", err
+	}
+	switch n {
+	case 0:
+		return "", fmt.Errorf("%w: %s has no build to roll back", ErrConflict, st.Name)
+	case 1:
+		return name, nil
+	}
+	return "", invalid("%d projects have a build in %s: say which one to roll back (build)", n, st.Name)
 }
 
 // ---- background ------------------------------------------------------------
@@ -886,138 +986,219 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 
 // Tick looks at every tenant's pending promotions and automatic stages once.
 func (e *Engine) Tick(ctx context.Context) error {
-	sys := database.WithSystemScope(ctx)
+	if err := e.completePending(ctx); err != nil {
+		return err
+	}
+	return e.promoteAutomatically(ctx)
+}
+
+const (
+	// recheckApprovals: how often the gate of a promotion that only waits for
+	// people runs again. An approval, or a change of the lifecycle, runs it at once.
+	recheckApprovals = 10 * time.Minute
+	// pendingWorkers evaluate pending promotions at the same time.
+	pendingWorkers = 4
+)
+
+// completePending runs the gates of the pending promotions again. Every one that is
+// due gets its turn: tenants alternate, so that a long queue of one tenant does not
+// hold up the others.
+func (e *Engine) completePending(ctx context.Context) error {
 	type pending struct {
 		id, tenant uuid.UUID
-		created    time.Time
-		soak       int
+		expired    bool
 	}
-	rows, err := e.Store.DB.QueryContext(sys, `SELECT p.promotion_id, p.tenant_id, p.created_at, s.min_soak_seconds
-		FROM promotions p JOIN lifecycle_stages s ON s.stage_id = p.stage_id
-		WHERE p.status = 'pending' ORDER BY p.created_at LIMIT 500`)
+	rows, err := e.Store.DB.QueryContext(database.WithSystemScope(ctx), `
+		WITH waiting AS (
+			SELECT p.promotion_id, p.tenant_id, p.created_at, p.waiting_for, p.checked_at, l.updated_at,
+				-- the soak time does not count: it can be longer than the expiry
+				p.created_at + s.min_soak_seconds * interval '1 second' + $2 * interval '1 second' < $1 AS expired
+			FROM promotions p
+			JOIN lifecycle_stages s ON s.stage_id = p.stage_id
+			JOIN lifecycles l ON l.lifecycle_id = p.lifecycle_id
+			WHERE p.status = 'pending')
+		SELECT promotion_id, tenant_id, expired FROM waiting
+		WHERE expired OR waiting_for <> '{approvals}' OR checked_at IS NULL OR checked_at < updated_at
+			OR checked_at < now() - $3 * interval '1 second'
+		ORDER BY row_number() OVER (PARTITION BY tenant_id ORDER BY created_at), created_at`,
+		e.now(), PendingExpiry.Seconds(), recheckApprovals.Seconds())
 	if err != nil {
 		return err
 	}
 	var list []pending
 	for rows.Next() {
 		var p pending
-		if err := rows.Scan(&p.id, &p.tenant, &p.created, &p.soak); err != nil {
+		if err := rows.Scan(&p.id, &p.tenant, &p.expired); err != nil {
 			rows.Close()
 			return err
 		}
 		list = append(list, p)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	work := make(chan pending)
+	var wg sync.WaitGroup
+	for i := 0; i < min(pendingWorkers, len(list)); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range work {
+				if err := e.completeOne(database.WithTenantScope(ctx, p.tenant), p.tenant, p.id, p.expired); err != nil && ctx.Err() == nil {
+					slog.Warn("pending promotion not re-evaluated", "component", "promotion", "promotion_id", p.id, "error", err)
+				}
+			}
+		}()
+	}
 	for _, p := range list {
 		if ctx.Err() != nil {
-			return nil
+			break
 		}
-		tctx := database.WithTenantScope(ctx, p.tenant)
-		err := e.Store.inTx(tctx, func(tx *sql.Tx) error {
-			// The soak time does not count: it can be longer than the expiry.
-			if e.now().Sub(p.created) > PendingExpiry+time.Duration(p.soak)*time.Second {
-				_, err := tx.ExecContext(tctx, `UPDATE promotions SET status = 'cancelled', waiting_for = '{}', decided_at = now(),
-					checks = checks || '[{"name":"expired","status":"fail","detail":"still pending 14 days after its soak time"}]'::jsonb
-					WHERE tenant_id = $1 AND promotion_id = $2 AND status = 'pending'`, p.tenant, p.id)
-				return err
-			}
-			_, err := e.reevaluate(tctx, tx, p.tenant, p.id)
-			return err
-		})
-		if err != nil {
-			slog.Warn("pending promotion not re-evaluated", "component", "promotion", "promotion_id", p.id, "error", err)
-		}
+		work <- p
 	}
+	close(work)
+	wg.Wait()
+	return nil
+}
 
-	type auto struct{ stage, tenant, lifecycle uuid.UUID }
-	rows, err = e.Store.DB.QueryContext(sys, `SELECT stage_id, tenant_id, lifecycle_id FROM lifecycle_stages WHERE auto_promote`)
+func (e *Engine) completeOne(ctx context.Context, tenantID, pid uuid.UUID, expired bool) error {
+	return e.inTx(ctx, func(tx *sql.Tx) error {
+		if expired {
+			_, err := tx.ExecContext(ctx, `UPDATE promotions SET status = 'cancelled', waiting_for = '{}', decided_at = clock_timestamp(),
+				checks = checks || '[{"name":"expired","status":"fail","detail":"still pending 14 days after its soak time"}]'::jsonb
+				WHERE tenant_id = $1 AND promotion_id = $2 AND status = 'pending'`, tenantID, pid)
+			return err
+		}
+		_, err := e.reevaluate(ctx, tx, tenantID, pid)
+		return err
+	})
+}
+
+// autoStage is a stage that builds enter by themselves.
+type autoStage struct {
+	id, tenant, lifecycle uuid.UUID
+	name                  string
+	upstream              []uuid.UUID // the stages a build must be in first
+	need                  int         // how many of them
+	siblings              []uuid.UUID // every stage of the lifecycle
+}
+
+func (e *Engine) promoteAutomatically(ctx context.Context) error {
+	rows, err := e.Store.DB.QueryContext(database.WithSystemScope(ctx), `
+		SELECT s.stage_id, s.tenant_id, s.lifecycle_id, s.name,
+			ARRAY(SELECT u.stage_id FROM lifecycle_stages u WHERE u.lifecycle_id = s.lifecycle_id AND u.name = ANY(s.upstream)),
+			CASE WHEN s.upstream_mode = 'any' THEN LEAST(1, cardinality(s.upstream)) ELSE cardinality(s.upstream) END,
+			ARRAY(SELECT a.stage_id FROM lifecycle_stages a WHERE a.lifecycle_id = s.lifecycle_id)
+		FROM lifecycle_stages s WHERE s.auto_promote ORDER BY s.tenant_id, s.lifecycle_id, s.position`)
 	if err != nil {
 		return err
 	}
-	var autos []auto
+	var autos []autoStage
 	for rows.Next() {
-		var a auto
-		if err := rows.Scan(&a.stage, &a.tenant, &a.lifecycle); err != nil {
+		var a autoStage
+		if err := rows.Scan(&a.id, &a.tenant, &a.lifecycle, &a.name, pq.Array(&a.upstream), &a.need, pq.Array(&a.siblings)); err != nil {
 			rows.Close()
 			return err
 		}
 		autos = append(autos, a)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	for _, a := range autos {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if err := e.autoPromote(database.WithTenantScope(ctx, a.tenant), a.tenant, a.lifecycle, a.stage); err != nil {
-			slog.Warn("automatic promotion failed", "component", "promotion", "stage_id", a.stage, "error", err)
+		if err := e.autoPromote(database.WithTenantScope(ctx, a.tenant), a); err != nil {
+			slog.Warn("automatic promotion failed", "component", "promotion", "stage_id", a.id, "error", err)
 		}
 	}
 	return nil
 }
 
-// maxAutoTries bounds the builds autoPromote tries per stage in one tick; the
-// next tick goes on from there.
+// maxAutoTries bounds the builds of a project autoPromote tries per stage in one
+// tick; the next tick goes on from there.
 const maxAutoTries = 10
 
-// autoPromote moves the newest passed build whose gate passes into the stage.
-// Each build is tried once: when one is refused, the next newest is tried. A
-// newer build that is still pending goes first. Only builds newer than every
-// build the stage has had count, so a rollback never brings in a build that
-// was passed over before it.
-func (e *Engine) autoPromote(ctx context.Context, tenantID, lifecycleID, stageID uuid.UUID) error {
-	l, err := e.Store.Get(ctx, tenantID, lifecycleID.String())
-	if err != nil {
-		return err
-	}
-	var st *Stage
-	for i := range l.Stages {
-		if l.Stages[i].ID == stageID {
-			st = &l.Stages[i]
-		}
-	}
-	if st == nil || !st.AutoPromote {
-		return nil
-	}
-	var upstream []uuid.UUID
-	for _, u := range st.Upstream {
-		if s, ok := l.StageNamed(u); ok {
-			upstream = append(upstream, s.ID)
-		}
-	}
-	need := len(upstream)
-	if st.UpstreamMode == "any" && need > 0 {
-		need = 1
-	}
+// autoPromote moves, for each project of the lifecycle, the newest passed build
+// whose gate passes into the stage. Each build is tried once: when one is refused,
+// the next newest is tried. A newer build that is still pending goes first. Only
+// builds newer than every build of the project the stage has had count, so a
+// rollback never brings in a build that was passed over before it.
+func (e *Engine) autoPromote(ctx context.Context, a autoStage) error {
+	var projects []string // nil: all of them
 	for try := 0; try < maxAutoTries; try++ {
-		var cand uuid.UUID
-		var pending bool
-		err := e.Store.DB.QueryRowContext(ctx, `
-			SELECT b.build_id, COALESCE(p.pending, false) FROM builds b
-			LEFT JOIN LATERAL (SELECT bool_or(status = 'pending') AS pending FROM promotions
-				WHERE tenant_id = $1 AND build_id = b.build_id AND stage_id = $5) p ON true
-			WHERE b.tenant_id = $1 AND b.lifecycle_id = $2 AND b.status = 'passed'
-				AND GREATEST(b.started_at, (SELECT MAX(entered_at) FROM build_stages WHERE build_id = b.build_id)) > now() - interval '30 days'
-				AND (SELECT COUNT(*) FROM build_stages bs WHERE bs.build_id = b.build_id AND bs.stage_id = ANY($3)) >= $4
-				AND COALESCE(p.pending, true)
-				AND NOT EXISTS (SELECT 1 FROM promotions h JOIN builds hb ON hb.build_id = h.build_id
-					WHERE h.tenant_id = $1 AND h.stage_id = $5 AND h.status = 'promoted' AND hb.started_at >= b.started_at)
-			ORDER BY b.started_at DESC LIMIT 1`, tenantID, lifecycleID, pq.Array(upstream), need, st.ID).Scan(&cand, &pending)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && pending) {
-			return nil
-		}
+		candidates, err := e.autoCandidates(ctx, a, projects)
 		if err != nil {
 			return err
 		}
-		p, _, err := e.request(ctx, tenantID, Actor{}, cand, RequestInput{Stage: st.Name}, KindAuto)
-		if errors.Is(err, ErrConflict) {
-			return nil
+		projects = []string{}
+		for name, build := range candidates {
+			if ctx.Err() != nil {
+				return nil
+			}
+			p, _, err := e.request(ctx, a.tenant, Actor{}, build, RequestInput{Stage: a.name}, KindAuto)
+			switch {
+			case errors.Is(err, ErrConflict):
+			case err != nil:
+				// one project's trouble does not hold up the others
+				slog.Warn("automatic promotion failed", "component", "promotion", "stage_id", a.id, "build_id", build, "error", err)
+			case p.Status == StatusFailed:
+				projects = append(projects, name)
+			}
 		}
-		if err != nil {
-			return err
-		}
-		if p.Status != StatusFailed {
+		if len(projects) == 0 {
 			return nil
 		}
 	}
 	return nil
+}
+
+// autoCandidates returns, by project, the build to try next. Projects whose next
+// build is already pending are left out.
+func (e *Engine) autoCandidates(ctx context.Context, a autoStage, projects []string) (map[string]uuid.UUID, error) {
+	rows, err := e.Store.DB.QueryContext(ctx, `
+		WITH recent AS (
+			SELECT b.build_id, b.name, b.started_at FROM builds b
+			WHERE b.tenant_id = $1 AND b.lifecycle_id = $2 AND b.status = 'passed' AND b.started_at > now() - interval '30 days'
+			UNION
+			SELECT b.build_id, b.name, b.started_at FROM build_stages bs JOIN builds b ON b.build_id = bs.build_id
+			WHERE bs.stage_id = ANY($6) AND bs.entered_at > now() - interval '30 days'
+				AND b.tenant_id = $1 AND b.lifecycle_id = $2 AND b.status = 'passed'
+		), newest AS (
+			SELECT r.name, MAX(hb.started_at) AS started_at FROM (SELECT DISTINCT name FROM recent) r
+			JOIN builds hb ON hb.tenant_id = $1 AND hb.name = r.name
+			JOIN promotions h ON h.tenant_id = $1 AND h.build_id = hb.build_id AND h.stage_id = $5 AND h.status = 'promoted'
+			GROUP BY r.name
+		)
+		SELECT DISTINCT ON (r.name) r.name, r.build_id, COALESCE(p.pending, false)
+		FROM recent r
+		LEFT JOIN newest n ON n.name = r.name
+		LEFT JOIN LATERAL (SELECT bool_or(status = 'pending') AS pending FROM promotions
+			WHERE tenant_id = $1 AND build_id = r.build_id AND stage_id = $5) p ON true
+		WHERE (n.started_at IS NULL OR r.started_at > n.started_at)
+			AND ($7::text[] IS NULL OR r.name = ANY($7))
+			AND COALESCE(p.pending, true)
+			AND (SELECT COUNT(*) FROM build_stages bs WHERE bs.build_id = r.build_id AND bs.stage_id = ANY($3)) >= $4
+		ORDER BY r.name, r.started_at DESC`,
+		a.tenant, a.lifecycle, pq.Array(a.upstream), a.need, a.id, pq.Array(a.siblings), pq.Array(projects))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]uuid.UUID{}
+	for rows.Next() {
+		var name string
+		var build uuid.UUID
+		var pending bool
+		if err := rows.Scan(&name, &build, &pending); err != nil {
+			return nil, err
+		}
+		if !pending {
+			out[name] = build
+		}
+	}
+	return out, rows.Err()
 }
