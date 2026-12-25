@@ -26,7 +26,8 @@ the cloud. For a single Docker server, follow
   Production refuses to create it from defaults.
 - **Release images:** `securestor-api` and `securestor-frontend` for the same
   version, signed with cosign. Mirror them into the customer's registry, or
-  ship them as a `docker save` archive for offline sites.
+  ship them as a `docker save` archive for offline sites. Without a contract,
+  [build them yourself](../deploy/compose/README.md#build-the-images).
 
 ## 2. Before installing (all models)
 

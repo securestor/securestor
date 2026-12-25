@@ -41,7 +41,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: scan-worker
-          image: "{{ .Values.image.api.repository }}:{{ default .Chart.AppVersion .Values.image.api.tag }}"
+          image: "{{ required "Set image.api.repository to the address of the securestor-api image" .Values.image.api.repository }}:{{ default .Chart.AppVersion .Values.image.api.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/app/scan-worker"]
           env:

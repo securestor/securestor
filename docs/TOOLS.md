@@ -10,8 +10,7 @@ They run on your computer or build server, not on the SecureStor server.
 ## Download
 
 Each release on the [releases page](https://github.com/securestor/securestor/releases)
-has one file per tool and platform. Until the first release is published,
-[build them with Go](#build-with-go).
+has one file per tool and platform. You can also [build them with Go](#build-with-go).
 
 | System | File ends with |
 |---|---|
@@ -51,19 +50,22 @@ gh attestation verify "$FILE" --repo securestor/securestor
 ## Build with Go
 
 ```bash
-go install github.com/securestor/securestor/cmd/securestor-cli@main
-go install github.com/securestor/securestor/cmd/securestor-migrate@main
+go install github.com/securestor/securestor/cmd/securestor-cli@v0.1.0
+go install github.com/securestor/securestor/cmd/securestor-migrate@v0.1.0
 ```
 
-This puts them into `$(go env GOPATH)/bin`. Replace `main` with a version, such
-as `v0.1.0`, once it is released. In a checkout of this repository,
+This puts them into `$(go env GOPATH)/bin`. `@main` instead of the version
+gives the latest development state. In a checkout of this repository,
 `go build ./cmd/securestor-cli` works too.
 
 ## Making a release (maintainers)
 
-1. Tag a commit on `main` and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
-2. The workflow [release-tools.yml](../.github/workflows/release-tools.yml) builds
-   the files and creates a draft release.
-3. Check the draft, edit its notes and publish it.
+1. In a pull request, add the version's section to [CHANGELOG.md](../CHANGELOG.md) and set
+   `appVersion` in `charts/securestor/Chart.yaml`. `scripts/release_notes.sh 0.1.0` checks both.
+2. When it is merged and CI on `main` is green, tag that commit and push the tag:
+   `git tag -a v0.1.0 -m "SecureStor 0.1.0" && git push origin v0.1.0`.
+3. The workflow [release-tools.yml](../.github/workflows/release-tools.yml) builds
+   the files and creates a draft release with the notes from the changelog.
+4. Check the draft and publish it. Then add the version to the security advisories it fixes.
 
 `scripts/build_tools.sh 0.1.0` builds the same files on your computer, in `dist/tools`.

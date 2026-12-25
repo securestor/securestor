@@ -3,7 +3,7 @@ name: securestor
 description: SecureStor - secure artifact repository with scanning, SBOMs and native Docker, npm and PyPI registries
 type: application
 version: 0.1.0
-appVersion: "1.0.0"
+appVersion: "0.1.0"
 home: https://securestor.io
 sources:
   - https://github.com/securestor/securestor

@@ -2,10 +2,10 @@
 
 image:
   api:
-    repository: securestor/api
+    repository: ""     # required, such as registry.example.com/securestor/securestor-api
     tag: ""            # defaults to .Chart.AppVersion
   frontend:
-    repository: securestor/frontend
+    repository: ""     # required, such as registry.example.com/securestor/securestor-frontend
     tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []

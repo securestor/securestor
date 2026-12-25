@@ -604,7 +604,7 @@ func (s *Server) setupRoutes() {
 	// OpenAPI 3.1 contract, built from the live route table on first request
 	// (so every route registered anywhere appears) plus the hand-written overlay
 	publicGroup.GET("/openapi.json", openapi.Handler(s.documentedRoutes, openapi.Info{
-		Version: getEnvWithDefault("SECURESTOR_VERSION", "1.0.0"),
+		Version: getEnvWithDefault("SECURESTOR_VERSION", securelogger.BuildVersion()),
 	}))
 
 	// Public tenant validation endpoints (no JWT required - for frontend tenant resolution)

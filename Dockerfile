@@ -17,10 +17,13 @@ COPY . .
 # GO_BUILD_TAGS=licensedev makes a TEST image that also trusts license keys
 # from LICENSE_PUBLIC_KEY (sample licenses). Never set it for a release.
 ARG GO_BUILD_TAGS=""
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -tags "${GO_BUILD_TAGS}" -ldflags="-s -w" -o main ./cmd/api
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o migrate ./cmd/migrate
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o blobcopy ./cmd/blobcopy
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o scan-worker ./cmd/scan-worker
+# The release, such as 0.1.0: in the logs, the API description and Platform Admin
+ARG VERSION=""
+ENV LDFLAGS="-s -w -X github.com/securestor/securestor/internal/logger.version=${VERSION}"
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -tags "${GO_BUILD_TAGS}" -ldflags="${LDFLAGS}" -o main ./cmd/api
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="${LDFLAGS}" -o migrate ./cmd/migrate
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="${LDFLAGS}" -o blobcopy ./cmd/blobcopy
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="${LDFLAGS}" -o scan-worker ./cmd/scan-worker
 
 # The scanners. Same Alpine version as the runtime stage, because the Python
 # tools only work with the Python version they were installed with.
