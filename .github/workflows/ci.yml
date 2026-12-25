@@ -62,6 +62,21 @@ jobs:
       - name: Install PostgreSQL client tools (backup tests)
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
+      # Every test package migrates a database of its own, all at the same time. Each
+      # needs a lock per table and index, together more than PostgreSQL's default
+      - name: Give PostgreSQL room for the locks of parallel tests
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" psql -U securestor -d securestor_test -c 'ALTER SYSTEM SET max_locks_per_transaction = 512'
+          docker restart "$POSTGRES"
+          for i in $(seq 1 30); do
+            locks=$(docker exec "$POSTGRES" psql -h 127.0.0.1 -U securestor -d securestor_test -Atc 'SHOW max_locks_per_transaction' || true)
+            [ "$locks" = 512 ] && exit 0
+            sleep 1
+          done
+          docker logs --tail 50 "$POSTGRES"; exit 1
+
       # Gives the S3 object-storage driver a real S3 API to test against
       # (TEST_S3_ENDPOINT below); a bucket is a folder
       - name: Start an S3 server

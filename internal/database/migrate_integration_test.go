@@ -31,11 +31,19 @@ func migrationTestDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { admin.Close() })
+	// Not in the schema below, which goes away: the other tests need the functions too
+	if _, err := admin.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp" SCHEMA public`); err != nil {
+		t.Fatal(err)
+	}
 	schema := "migtest_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	if _, err := admin.Exec(`CREATE SCHEMA ` + schema); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = admin.Exec(`DROP SCHEMA ` + schema + ` CASCADE`) })
+	t.Cleanup(func() {
+		if _, err := admin.Exec(`DROP SCHEMA ` + schema + ` CASCADE`); err != nil {
+			t.Errorf("schema %s stays behind: %v", schema, err)
+		}
+	})
 
 	q := u.Query()
 	q.Set("search_path", schema+",public")
