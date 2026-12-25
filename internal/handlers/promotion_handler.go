@@ -19,9 +19,9 @@ import (
 //
 //	GET/POST          /lifecycles                                  list, create (artifact admins)
 //	GET/PUT/DELETE    /lifecycles/:lifecycle                       one, replace, delete (by name or ID)
-//	GET               /lifecycles/:lifecycle/board                 stages, current builds, pending, recent
-//	POST              /lifecycles/:lifecycle/stages/:stage/rollback {build_id?, reason}
-//	GET               /lifecycles/:lifecycle/stages/:stage/artifacts/:name  redirect to the current build's artifact
+//	GET               /lifecycles/:lifecycle/board                 ?build=  stages, current builds, pending, recent
+//	POST              /lifecycles/:lifecycle/stages/:stage/rollback {build?, build_id?, reason}
+//	GET               /lifecycles/:lifecycle/stages/:stage/artifacts/:name  ?build=  redirect to the current build's artifact
 //	GET               /builds/:build_id/promotion-check?stage=      dry run of a stage's gate
 //	POST              /builds/:build_id/promote                    {stage, reason?, override?, idempotency_key?}
 //	GET               /promotions                                  ?status=&build_id=&lifecycle_id=&stage=&awaiting=me
@@ -208,7 +208,7 @@ func (h *PromotionHandler) board(c *gin.Context) {
 	if !ok {
 		return
 	}
-	b, err := h.store.Board(c.Request.Context(), tenantID, c.Param("lifecycle"))
+	b, err := h.store.Board(c.Request.Context(), tenantID, c.Param("lifecycle"), c.Query("build"))
 	if err != nil {
 		respondPromotionError(c, err)
 		return
@@ -241,7 +241,7 @@ func (h *PromotionHandler) currentArtifact(c *gin.Context) {
 	if !ok {
 		return
 	}
-	id, err := h.store.CurrentArtifact(c.Request.Context(), tenantID, c.Param("lifecycle"), c.Param("stage"), c.Param("name"))
+	id, err := h.store.CurrentArtifact(c.Request.Context(), tenantID, c.Param("lifecycle"), c.Param("stage"), c.Param("name"), c.Query("build"))
 	if err != nil {
 		respondPromotionError(c, err)
 		return

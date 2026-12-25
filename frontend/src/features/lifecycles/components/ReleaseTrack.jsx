@@ -1,6 +1,6 @@
 import React from 'react';
 import { ArrowRight, Clock, FileCheck2, GitMerge, ShieldCheck, Users, Zap } from 'lucide-react';
-import { ago, buildLabel, gateRules } from '../lifecyclesService';
+import { ago, buildLabel, gateRules, waitingCount } from '../lifecyclesService';
 
 // The release track: every stage is preceded by its gate, the checks a build
 // must pass to enter it. Builds that wait for a gate are shown on the gate.
@@ -45,10 +45,28 @@ function Gate({ stage, previousName, waiting, onOpen }) {
 }
 
 function stripe(column) {
-  if (column.pending.length) return 'border-t-amber-400';
+  if (waitingCount(column)) return 'border-t-amber-400';
   if (column.current?.kind === 'rollback') return 'border-t-purple-500';
   if (column.current) return 'border-t-emerald-500';
   return 'border-t-gray-300 dark:border-t-gray-600';
+}
+
+// SharedStage: several projects have a build in the stage; the latest ones.
+const LATEST = 3;
+function SharedStage({ column }) {
+  return (
+    <>
+      <p className="text-lg font-semibold text-gray-900 dark:text-white">{column.project_count} projects</p>
+      <ul aria-label={`Latest in ${column.stage.name}`} className="mt-1 space-y-0.5 text-xs">
+        {column.projects.slice(0, LATEST).map(({ name, current }) => (
+          <li key={name} className="flex justify-between gap-2">
+            <span className="truncate text-gray-700 dark:text-gray-200" title={buildLabel(current.build)}>{buildLabel(current.build)}</span>
+            <span className="shrink-0 text-gray-500 dark:text-gray-400" title={new Date(current.since).toLocaleString()}>{ago(current.since)}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
 }
 
 function StageCard({ column, onOpen }) {
@@ -65,7 +83,8 @@ function StageCard({ column, onOpen }) {
         )}
       </div>
       <div className="mt-3 flex-1">
-        {current ? (
+        {column.project_count > 1 && <SharedStage column={column} />}
+        {column.project_count <= 1 && (current ? (
           <>
             <p className="text-lg font-semibold text-gray-900 dark:text-white">{buildLabel(current.build)}</p>
             <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -78,13 +97,13 @@ function StageCard({ column, onOpen }) {
           </>
         ) : (
           <p className="text-sm text-gray-400 dark:text-gray-500">No build yet</p>
-        )}
+        ))}
       </div>
       <div className="mt-3 flex items-end justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
         <span className="truncate">{stage.views?.length ? `Served by ${stage.views.map((v) => v.name).join(', ')}` : ''}</span>
         <button type="button" onClick={onOpen} aria-label={`Open stage ${stage.name}`}
           className="shrink-0 font-medium text-blue-600 hover:underline dark:text-blue-400">
-          Details
+          {column.project_count > 1 ? 'All projects' : 'Details'}
         </button>
       </div>
     </section>
@@ -97,7 +116,7 @@ export default function ReleaseTrack({ board, onOpenStage }) {
       {board.stages.map((col, i) => (
         <li key={col.stage.id} className="flex items-stretch">
           <Gate stage={col.stage} previousName={board.stages[i - 1]?.stage.name}
-            waiting={col.pending.length} onOpen={() => onOpenStage(col.stage.name)} />
+            waiting={waitingCount(col)} onOpen={() => onOpenStage(col.stage.name)} />
           <StageCard column={col} onOpen={() => onOpenStage(col.stage.name)} />
         </li>
       ))}

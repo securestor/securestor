@@ -208,11 +208,27 @@ func votedBy(list []Approval, user uuid.UUID) bool {
 
 // StageBoard is a stage's column on the board.
 type StageBoard struct {
-	Stage    Stage       `json:"stage"`
-	Current  *Occupant   `json:"current,omitempty"`
-	Previous *Occupant   `json:"previous,omitempty"`
-	Pending  []Promotion `json:"pending"`
-	Reached  int         `json:"reached"`
+	Stage Stage `json:"stage"`
+	// Projects are the current builds in the stage, one for each project, the
+	// latest promotion first (at most maxBoardProjects; ProjectCount says how many
+	// there are).
+	Projects     []ProjectInStage `json:"projects"`
+	ProjectCount int              `json:"project_count"`
+	// Current and Previous are those of the project promoted last.
+	Current  *Occupant `json:"current,omitempty"`
+	Previous *Previous `json:"previous,omitempty"`
+	// Pending are the newest waiting promotions; PendingCount says how many wait.
+	Pending      []Promotion `json:"pending"`
+	PendingCount int         `json:"pending_count"`
+	Reached      int         `json:"reached"`
+}
+
+// ProjectInStage is a project's current build in a stage, and the one before
+// it, to which a rollback returns.
+type ProjectInStage struct {
+	Name     string    `json:"name"`
+	Current  Occupant  `json:"current"`
+	Previous *Previous `json:"previous,omitempty"`
 }
 
 // Occupant is a build in a stage.
@@ -221,6 +237,11 @@ type Occupant struct {
 	Since       time.Time `json:"since"`
 	Kind        string    `json:"kind"`
 	PromotionID uuid.UUID `json:"promotion_id"`
+}
+
+// Previous is the build a rollback returns to.
+type Previous struct {
+	Build BuildRef `json:"build"`
 }
 
 // BoardBuild is a recent build of the lifecycle and the stages it reached.
@@ -232,41 +253,57 @@ type BoardBuild struct {
 // Board is a lifecycle at a glance.
 type Board struct {
 	Lifecycle Lifecycle    `json:"lifecycle"`
+	Projects  []string     `json:"projects"` // the build names that follow the lifecycle
 	Stages    []StageBoard `json:"stages"`
 	Builds    []BoardBuild `json:"builds"`
 	Recent    []Promotion  `json:"recent"`
 }
 
-// Board returns a lifecycle's stages with their current and previous
-// builds, pending promotions, its recent builds and recent decisions.
-func (s *Store) Board(ctx context.Context, tenantID uuid.UUID, idOrName string) (*Board, error) {
+const (
+	maxBoardProjects = 200  // per stage
+	maxProjectNames  = 1000 // to choose from
+)
+
+// Board returns a lifecycle's stages with each project's current and previous
+// build, pending promotions, its recent builds and recent decisions. project
+// limits all of them to one project; empty means all.
+func (s *Store) Board(ctx context.Context, tenantID uuid.UUID, idOrName, project string) (*Board, error) {
 	l, err := s.Get(ctx, tenantID, idOrName)
 	if err != nil {
 		return nil, err
 	}
-	b := &Board{Lifecycle: *l, Stages: []StageBoard{}, Builds: []BoardBuild{}}
-	pending, err := s.promotions(ctx, `p.tenant_id = $1 AND p.lifecycle_id = $2 AND p.status = 'pending'`, []any{tenantID, l.ID}, 200)
+	b := &Board{Lifecycle: *l, Projects: []string{}, Stages: []StageBoard{}, Builds: []BoardBuild{}}
+	if err := s.DB.QueryRowContext(ctx, `SELECT ARRAY(SELECT name FROM builds WHERE tenant_id = $1 AND lifecycle_id = $2
+		GROUP BY name ORDER BY name LIMIT $3)`, tenantID, l.ID, maxProjectNames).Scan(pq.Array(&b.Projects)); err != nil {
+		return nil, err
+	}
+	const ofProject = ` AND ($3 = '' OR b.name = $3)`
+	pending, err := s.promotions(ctx, `p.tenant_id = $1 AND p.lifecycle_id = $2 AND p.status = 'pending'`+ofProject,
+		[]any{tenantID, l.ID, project}, 200)
+	if err != nil {
+		return nil, err
+	}
+	inStage, err := s.projectsInStages(ctx, tenantID, l.ID, project)
 	if err != nil {
 		return nil, err
 	}
 	for _, st := range l.Stages {
-		col := StageBoard{Stage: st, Pending: []Promotion{}}
-		occ, err := s.occupants(ctx, tenantID, st.ID)
-		if err != nil {
-			return nil, err
-		}
-		if len(occ) > 0 {
-			col.Current = &occ[0]
-		}
-		if len(occ) > 1 {
-			col.Previous = &occ[1]
+		col := StageBoard{Stage: st, Projects: []ProjectInStage{}, Pending: []Promotion{}}
+		if in := inStage[st.ID]; in != nil {
+			col.Projects, col.ProjectCount = in.list, in.total
+			col.Current, col.Previous = &in.list[0].Current, in.list[0].Previous
 		}
 		for _, p := range pending {
 			if p.StageID == st.ID {
 				col.Pending = append(col.Pending, p)
 			}
 		}
-		if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM build_stages WHERE stage_id = $1`, st.ID).Scan(&col.Reached); err != nil {
+		if err := s.DB.QueryRowContext(ctx, `
+			SELECT (SELECT COUNT(*) FROM build_stages bs JOIN builds b ON b.build_id = bs.build_id
+					WHERE bs.tenant_id = $1 AND bs.stage_id = $2`+ofProject+`),
+				(SELECT COUNT(*) FROM promotions p JOIN builds b ON b.build_id = p.build_id
+					WHERE p.tenant_id = $1 AND p.stage_id = $2 AND p.status = 'pending'`+ofProject+`)`,
+			tenantID, st.ID, project).Scan(&col.Reached, &col.PendingCount); err != nil {
 			return nil, err
 		}
 		b.Stages = append(b.Stages, col)
@@ -275,8 +312,8 @@ func (s *Store) Board(ctx context.Context, tenantID uuid.UUID, idOrName string) 
 		SELECT b.build_id, b.name, b.number, COALESCE(b.version, ''), b.status, b.ci_verified, b.started_at,
 			ARRAY(SELECT ls.name FROM build_stages bs JOIN lifecycle_stages ls ON ls.stage_id = bs.stage_id
 				WHERE bs.build_id = b.build_id ORDER BY ls.position)
-		FROM builds b WHERE b.tenant_id = $1 AND b.lifecycle_id = $2
-		ORDER BY b.started_at DESC LIMIT 20`, tenantID, l.ID)
+		FROM builds b WHERE b.tenant_id = $1 AND b.lifecycle_id = $2`+ofProject+`
+		ORDER BY b.started_at DESC LIMIT 20`, tenantID, l.ID, project)
 	if err != nil {
 		return nil, err
 	}
@@ -296,44 +333,65 @@ func (s *Store) Board(ctx context.Context, tenantID uuid.UUID, idOrName string) 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	b.Recent, err = s.promotions(ctx, `p.tenant_id = $1 AND p.lifecycle_id = $2 AND p.status <> 'pending'`, []any{tenantID, l.ID}, 25)
+	b.Recent, err = s.promotions(ctx, `p.tenant_id = $1 AND p.lifecycle_id = $2 AND p.status <> 'pending'`+ofProject,
+		[]any{tenantID, l.ID, project}, 25)
 	return b, err
 }
 
-// occupants are the builds in a stage, latest promotion first (at most two
-// distinct builds).
-func (s *Store) occupants(ctx context.Context, tenantID, stageID uuid.UUID) ([]Occupant, error) {
+type stageProjects struct {
+	list  []ProjectInStage
+	total int
+}
+
+// projectsInStages returns the current builds in each stage of a lifecycle.
+func (s *Store) projectsInStages(ctx context.Context, tenantID, lifecycleID uuid.UUID, project string) (map[uuid.UUID]*stageProjects, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT p.promotion_id, p.kind, p.decided_at, b.build_id, b.name, b.number, COALESCE(b.version, ''), b.status,
-			b.ci_verified, b.started_at
-		FROM promotions p JOIN builds b ON b.build_id = p.build_id
-		WHERE p.tenant_id = $1 AND p.stage_id = $2 AND p.status = 'promoted'
-			AND EXISTS (SELECT 1 FROM build_stages bs WHERE bs.build_id = p.build_id AND bs.stage_id = p.stage_id)
-		ORDER BY p.decided_at DESC LIMIT 20`, tenantID, stageID)
+		SELECT c.stage_id, c.total, c.build_name, c.promotion_id, p.kind, c.since,
+			b.build_id, b.name, b.number, COALESCE(b.version, ''), b.status, b.ci_verified, b.started_at,
+			v.build_id, COALESCE(v.name, ''), COALESCE(v.number, ''), COALESCE(v.version, ''), COALESCE(v.status, ''),
+			COALESCE(v.ci_verified, false), COALESCE(v.started_at, b.started_at)
+		FROM (SELECT x.*, row_number() OVER (PARTITION BY x.stage_id ORDER BY x.since DESC, x.build_name) AS n,
+				COUNT(*) OVER (PARTITION BY x.stage_id) AS total
+			FROM stage_current_builds x JOIN lifecycle_stages s ON s.stage_id = x.stage_id
+			WHERE x.tenant_id = $1 AND s.lifecycle_id = $2 AND ($3 = '' OR x.build_name = $3)) c
+		JOIN builds b ON b.build_id = c.build_id
+		JOIN promotions p ON p.promotion_id = c.promotion_id
+		LEFT JOIN builds v ON v.build_id = c.previous_build_id
+		WHERE c.n <= $4 ORDER BY c.stage_id, c.n`, tenantID, lifecycleID, project, maxBoardProjects)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Occupant
-	seen := map[uuid.UUID]bool{}
-	for rows.Next() && len(out) < 2 {
-		var o Occupant
-		if err := rows.Scan(&o.PromotionID, &o.Kind, &o.Since, &o.Build.ID, &o.Build.Name, &o.Build.Number, &o.Build.Version,
-			&o.Build.Status, &o.Build.CIVerified, &o.Build.StartedAt); err != nil {
+	out := map[uuid.UUID]*stageProjects{}
+	for rows.Next() {
+		var stage uuid.UUID
+		var total int
+		var in ProjectInStage
+		var before BuildRef
+		var beforeID uuid.NullUUID
+		c := &in.Current
+		if err := rows.Scan(&stage, &total, &in.Name, &c.PromotionID, &c.Kind, &c.Since,
+			&c.Build.ID, &c.Build.Name, &c.Build.Number, &c.Build.Version, &c.Build.Status, &c.Build.CIVerified, &c.Build.StartedAt,
+			&beforeID, &before.Name, &before.Number, &before.Version, &before.Status, &before.CIVerified, &before.StartedAt); err != nil {
 			return nil, err
 		}
-		if !seen[o.Build.ID] {
-			seen[o.Build.ID] = true
-			out = append(out, o)
+		if beforeID.Valid {
+			before.ID = beforeID.UUID
+			in.Previous = &Previous{Build: before}
 		}
+		if out[stage] == nil {
+			out[stage] = &stageProjects{total: total}
+		}
+		out[stage].list = append(out[stage].list, in)
 	}
 	return out, rows.Err()
 }
 
-// CurrentArtifact returns the artifact named name of a stage's current
-// build: a stable address for "the release firmware" that moves with
-// promotions and rollbacks.
-func (s *Store) CurrentArtifact(ctx context.Context, tenantID uuid.UUID, lifecycle, stage, name string) (uuid.UUID, error) {
+// CurrentArtifact returns the artifact named name of a stage's current build: a
+// stable address for "the release firmware" that moves with promotions and
+// rollbacks. project (a build name) may be empty while only one project's
+// current build has an artifact with this name.
+func (s *Store) CurrentArtifact(ctx context.Context, tenantID uuid.UUID, lifecycle, stage, name, project string) (uuid.UUID, error) {
 	l, err := s.Get(ctx, tenantID, lifecycle)
 	if err != nil {
 		return uuid.Nil, err
@@ -342,21 +400,35 @@ func (s *Store) CurrentArtifact(ctx context.Context, tenantID uuid.UUID, lifecyc
 	if !ok {
 		return uuid.Nil, fmt.Errorf("%w: lifecycle %s has no stage %q", ErrNotFound, l.Name, stage)
 	}
-	cur, _, err := currentBuild(ctx, s.DB, tenantID, st.ID)
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT DISTINCT ON (c.build_name) a.artifact_id
+		FROM stage_current_builds c
+		JOIN build_artifacts ba ON ba.build_id = c.build_id
+		JOIN artifacts a ON a.artifact_id = ba.artifact_id
+		WHERE c.tenant_id = $1 AND c.stage_id = $2 AND a.name = $3 AND ($4 = '' OR c.build_name = $4)
+		ORDER BY c.build_name, a.version DESC LIMIT 2`, tenantID, st.ID, name, project)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if cur == uuid.Nil {
-		return uuid.Nil, fmt.Errorf("%w: %s has no build yet", ErrNotFound, st.Name)
+	defer rows.Close()
+	var found []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return uuid.Nil, err
+		}
+		found = append(found, id)
 	}
-	var id uuid.UUID
-	err = s.DB.QueryRowContext(ctx, `
-		SELECT a.artifact_id FROM build_artifacts ba JOIN artifacts a ON a.artifact_id = ba.artifact_id
-		WHERE ba.build_id = $1 AND a.name = $2 ORDER BY a.version DESC LIMIT 1`, cur, name).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return uuid.Nil, fmt.Errorf("%w: the current build of %s has no artifact named %q", ErrNotFound, st.Name, name)
+	if err := rows.Err(); err != nil {
+		return uuid.Nil, err
 	}
-	return id, err
+	switch len(found) {
+	case 0:
+		return uuid.Nil, fmt.Errorf("%w: no current build in %s has an artifact named %q", ErrNotFound, st.Name, name)
+	case 1:
+		return found[0], nil
+	}
+	return uuid.Nil, fmt.Errorf("%w: several projects in %s have an artifact named %q: add ?build= with the build name", ErrConflict, st.Name, name)
 }
 
 // Approvers returns the users who may approve a promotion: its stage's

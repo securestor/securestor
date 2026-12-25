@@ -615,8 +615,9 @@
       "get": {
         "tags": ["promotion"],
         "summary": "Lifecycle board",
-        "description": "Stages with their current, previous and waiting builds; the last 20 builds and 25 decided promotions.",
+        "description": "Stages with the current and previous build of each project, and the waiting promotions; the last 20 builds and 25 decided promotions. A project is a build name: projects can share a lifecycle.",
         "operationId": "getLifecycleBoard",
+        "parameters": [{"name": "build", "in": "query", "description": "Only this project (build name).", "schema": {"type": "string"}}],
         "responses": {
           "200": {"description": "The board.", "content": {"application/json": {"schema": {"type": "object", "required": ["board"], "properties": {"board": {"$ref": "#/components/schemas/Board"}}}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -629,7 +630,7 @@
       "post": {
         "tags": ["promotion"],
         "summary": "Roll a stage back",
-        "description": "Release managers (artifact admins) or the stage promoter group. Without gates, an earlier build that was in the stage becomes current again; the build that was current leaves this stage and the stages after it.",
+        "description": "Release managers (artifact admins) or the stage promoter group. Without gates, an earlier build of the project that was in the stage becomes current again; the build that was current leaves this stage and the stages after it.",
         "operationId": "rollbackStage",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollbackInput"}}}},
         "responses": {
@@ -647,12 +648,14 @@
       "get": {
         "tags": ["promotion"],
         "summary": "Current artifact of a stage",
+        "parameters": [{"name": "build", "in": "query", "description": "The project (build name). Needed when several projects in the stage have an artifact with this name (409 without it).", "schema": {"type": "string"}}],
         "description": "Redirects (302) to the download of the artifact with this name in the stage's current build: a stable address for, e.g., the released firmware. The download applies repository permissions and the download policy.",
         "operationId": "getStageArtifact",
         "responses": {
           "302": {"description": "Location: the artifact download."},
           "401": {"$ref": "#/components/responses/Unauthorized"},
-          "404": {"$ref": "#/components/responses/NotFound"}
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
         }
       }
     },
@@ -1912,7 +1915,8 @@
         "type": "object",
         "required": ["reason"],
         "properties": {
-          "build_id": {"type": "string", "format": "uuid", "nullable": true, "description": "Build to go back to; default: the stage's previous build."},
+          "build": {"type": "string", "description": "The project (build name) to roll back. Needed when several projects have a build in the stage (400 without it)."},
+          "build_id": {"type": "string", "format": "uuid", "nullable": true, "description": "Build to go back to; default: the project's previous build."},
           "reason": {"type": "string", "maxLength": 1000}
         }
       },
@@ -1926,12 +1930,16 @@
       },
       "Board": {
         "type": "object",
-        "required": ["lifecycle", "stages", "builds", "recent"],
+        "required": ["lifecycle", "projects", "stages", "builds", "recent"],
         "properties": {
           "lifecycle": {"$ref": "#/components/schemas/Lifecycle"},
-          "stages": {"type": "array", "items": {"type": "object", "description": "A stage with its current and previous build, waiting promotions and how many builds reached it.", "properties": {
+          "projects": {"type": "array", "description": "The build names that follow the lifecycle (at most 1000).", "items": {"type": "string"}},
+          "stages": {"type": "array", "items": {"type": "object", "description": "A stage with each project's current and previous build, waiting promotions and how many builds reached it.", "properties": {
             "stage": {"$ref": "#/components/schemas/Stage"},
-            "current": {"type": "object", "properties": {"build": {"type": "object"}, "since": {"type": "string", "format": "date-time"}, "kind": {"type": "string"}, "promotion_id": {"type": "string", "format": "uuid"}}},
+            "projects": {"type": "array", "description": "The current build of each project in the stage, the latest promotion first (at most 200).", "items": {"type": "object", "required": ["name", "current"], "properties": {"name": {"type": "string"}, "current": {"type": "object"}, "previous": {"type": "object", "description": "Where a rollback goes."}}}},
+            "project_count": {"type": "integer"},
+            "pending_count": {"type": "integer"},
+            "current": {"type": "object", "description": "Of the project promoted last.", "properties": {"build": {"type": "object"}, "since": {"type": "string", "format": "date-time"}, "kind": {"type": "string"}, "promotion_id": {"type": "string", "format": "uuid"}}},
             "previous": {"type": "object"},
             "pending": {"type": "array", "items": {"$ref": "#/components/schemas/Promotion"}},
             "reached": {"type": "integer"}}}},

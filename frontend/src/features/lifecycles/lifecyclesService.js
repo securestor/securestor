@@ -15,7 +15,8 @@ export const lifecyclesService = {
   create: (input) => api.post('/lifecycles', input).then((d) => d.lifecycle),
   update: (id, input) => api.put(`/lifecycles/${enc(id)}`, input).then((d) => d.lifecycle),
   remove: (id) => api.delete(`/lifecycles/${enc(id)}`),
-  board: (id) => api.get(`/lifecycles/${enc(id)}/board`).then((d) => d.board),
+  // project: a build name, to see one of the projects that share the lifecycle
+  board: (id, project) => api.get(`/lifecycles/${enc(id)}/board${project ? `?build=${enc(project)}` : ''}`).then((d) => d.board),
 
   check: (buildId, stage) => api.get(`/builds/${enc(buildId)}/promotion-check?stage=${enc(stage)}`),
   // The server answers 409 when the promotion failed; the promotion is in the body.
@@ -100,6 +101,9 @@ export function soakLabel(seconds) {
 }
 
 // ---- presentation helpers -----------------------------------------------------
+
+// How many promotions wait at a stage; the board lists the newest ones.
+export const waitingCount = (column) => column.pending_count ?? column.pending.length;
 
 export const buildLabel = (b) => `${b.name} #${b.number}`;
 

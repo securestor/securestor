@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { History, Layers, Plus, RefreshCw, Settings2 } from 'lucide-react';
-import { lifecyclesService, buildLabel, ago } from '../lifecyclesService';
+import { lifecyclesService, buildLabel, ago, waitingCount } from '../lifecyclesService';
 import ReleaseTrack from './ReleaseTrack';
 import BuildMatrix from './BuildMatrix';
 import LifecycleEditor from './LifecycleEditor';
 import { ApprovalsInbox, PromotePanel, StagePanel } from './Panels';
-import { PromotionBadge, button, primary, sectionTitle, when } from './ui';
+import { PromotionBadge, button, input, primary, sectionTitle, when } from './ui';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
 
@@ -44,9 +44,18 @@ function LifecycleView({ id, refreshKey, onChange, onEdit }) {
   const [stageOpen, setStageOpen] = useState(null);
   const [loadedAt, setLoadedAt] = useState(null);
 
-  const load = useCallback(() => lifecyclesService.board(id)
-    .then((b) => { setBoard(b); setError(''); setLoadedAt(Date.now()); })
-    .catch((e) => setError(e.message)), [id]);
+  const [project, setProject] = useState(''); // '': every project that shares the lifecycle
+
+  const latest = useRef(0);
+  const load = useCallback(() => {
+    latest.current += 1;
+    const request = latest.current;
+    // An answer for the project chosen before does not replace a newer one.
+    const mine = (fn) => (v) => { if (request === latest.current) fn(v); };
+    return lifecyclesService.board(id, project)
+      .then(mine((b) => { setBoard(b); setError(''); setLoadedAt(Date.now()); }))
+      .catch(mine((e) => setError(e.message)));
+  }, [id, project]);
   useEffect(() => { load(); }, [load, refreshKey]);
   // Keep the board current while the page is open and visible.
   useEffect(() => {
@@ -59,7 +68,7 @@ function LifecycleView({ id, refreshKey, onChange, onEdit }) {
   const { lifecycle } = board;
   const changed = () => { load(); onChange(); };
   const stageIndex = stageOpen ? board.stages.findIndex((c) => c.stage.name === stageOpen) : -1;
-  const waiting = board.stages.reduce((n, c) => n + c.pending.length, 0);
+  const waiting = board.stages.reduce((n, c) => n + waitingCount(c), 0);
 
   const tabClass = (t) => `inline-flex items-center gap-1.5 border-b-2 px-1 pb-2 text-sm font-medium ${tab === t
     ? 'border-blue-600 text-blue-700 dark:text-blue-300'
@@ -72,10 +81,16 @@ function LifecycleView({ id, refreshKey, onChange, onEdit }) {
           <h2 className="text-xl font-semibold text-gray-900 dark:text-white">{lifecycle.name}</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
             {lifecycle.description && <>{lifecycle.description} · </>}
-            {lifecycle.stages.length} stages · {board.builds.length} recent builds{waiting > 0 && <> · <span className="text-amber-700 dark:text-amber-300">{waiting} waiting</span></>}
+            {lifecycle.stages.length} stages{board.projects.length > 1 && <> · {board.projects.length} projects</>} · {board.builds.length} recent builds{waiting > 0 && <> · <span className="text-amber-700 dark:text-amber-300">{waiting} waiting</span></>}
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {board.projects.length > 1 && (
+            <select className={`${input} max-w-[14rem]`} value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project">
+              <option value="">All projects</option>
+              {board.projects.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          )}
           <button type="button" className={button} onClick={load} aria-label="Refresh" title={loadedAt ? `Updated ${ago(loadedAt)}` : undefined}>
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -194,7 +209,7 @@ export function LifecyclesPage() {
           )}
           {selected && (
             <div className="min-w-0 flex-1">
-              <LifecycleView id={selected} refreshKey={refreshKey} onChange={refresh} onEdit={canDefine ? (l) => setEditing(l) : undefined} />
+              <LifecycleView key={selected} id={selected} refreshKey={refreshKey} onChange={refresh} onEdit={canDefine ? (l) => setEditing(l) : undefined} />
             </div>
           )}
         </div>

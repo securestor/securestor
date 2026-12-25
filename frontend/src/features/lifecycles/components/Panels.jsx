@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Inbox, RotateCcw } from 'lucide-react';
-import { lifecyclesService, buildLabel, gateRules, nextStageFor, ago } from '../lifecyclesService';
+import { Inbox, RotateCcw, Search } from 'lucide-react';
+import { lifecyclesService, buildLabel, gateRules, nextStageFor, ago, waitingCount } from '../lifecyclesService';
 import {
   Drawer, GateChecklist, PromotionBadge, Verdict, button, danger, input, primary, sectionTitle, when,
 } from './ui';
@@ -119,29 +119,70 @@ export function PromotePanel({ build, lifecycle, onClose, onDone }) {
 
 // ---- stage details ------------------------------------------------------------
 
-export function StagePanel({ column, lifecycle, previousName, onClose, onChange }) {
-  const { stage, current, previous, pending } = column;
-  // Rolling a stage back: artifact admins and admins. Cancelling a promotion:
-  // whoever may promote.
-  const { can } = useCurrentUser();
-  const canRollBack = can(ACCESS.MANAGE_REPOSITORIES);
-  const canCancel = can(ACCESS.CONTRIBUTE);
+// ProjectInStage: a project's current build in a stage, and its rollback.
+function ProjectInStage({ project, stage, lifecycle, canRollBack, onChange }) {
+  const { name, current, previous } = project;
+  const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
-  const [rollingBack, setRollingBack] = useState(false);
   const [error, setError] = useState('');
-
   const rollback = async (e) => {
     e.preventDefault();
     setError('');
     try {
-      await lifecyclesService.rollback(lifecycle.id, stage.name, { reason: reason.trim() });
-      setRollingBack(false);
+      await lifecyclesService.rollback(lifecycle.id, stage.name, { build: name, reason: reason.trim() });
+      setOpen(false);
       setReason('');
       onChange();
     } catch (err) {
       setError(err.message);
     }
   };
+  return (
+    <li className="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="break-words font-semibold text-gray-900 dark:text-white">{buildLabel(current.build)} {current.build.version && <span className="font-normal text-gray-500">{current.build.version}</span>}</p>
+          <p className="text-xs text-gray-500">Since {when(current.since)} · {current.kind === 'promote' ? 'promoted' : current.kind}</p>
+          {previous && <p className="mt-1 text-xs text-gray-500">Before: {buildLabel(previous.build)}</p>}
+        </div>
+        {canRollBack && previous && !open && (
+          <button type="button" className={`${button} shrink-0`} onClick={() => setOpen(true)} aria-label={`Roll back ${name} in ${stage.name}`}>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Roll back
+          </button>
+        )}
+      </div>
+      {open && (
+        <form onSubmit={rollback} className="mt-3 space-y-2" aria-label={`Roll back ${name}`}>
+          <p className="text-sm text-gray-700 dark:text-gray-200">
+            {buildLabel(previous.build)} becomes current again. {buildLabel(current.build)} leaves {stage.name} and the stages after it.
+          </p>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-200">Reason
+            <input className={`${input} mt-1`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Boot loop on rev B" />
+          </label>
+          <div className="flex gap-2">
+            <button type="submit" className={danger} disabled={!reason.trim()}>Roll back to #{previous.build.number}</button>
+            <button type="button" className={button} onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+    </li>
+  );
+}
+
+const SEARCH_FROM = 6; // projects in a stage before a search box helps
+
+export function StagePanel({ column, lifecycle, previousName, onClose, onChange }) {
+  const { stage, pending, projects } = column;
+  // Rolling a stage back: artifact admins and admins. Cancelling a promotion:
+  // whoever may promote.
+  const { can } = useCurrentUser();
+  const canRollBack = can(ACCESS.MANAGE_REPOSITORIES);
+  const canCancel = can(ACCESS.CONTRIBUTE);
+  const [query, setQuery] = useState('');
+  const [error, setError] = useState('');
+  const shown = projects.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
+
   const cancel = async (p) => {
     setError('');
     try {
@@ -156,13 +197,25 @@ export function StagePanel({ column, lifecycle, previousName, onClose, onChange 
     <Drawer title={`Stage ${stage.name}`} subtitle={lifecycle.name} onClose={onClose}>
       <section aria-label="In this stage">
         <h3 className={sectionTitle}>In this stage</h3>
-        {current ? (
-          <div className="mt-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-            <p className="font-semibold text-gray-900 dark:text-white">{buildLabel(current.build)} {current.build.version && <span className="font-normal text-gray-500">{current.build.version}</span>}</p>
-            <p className="text-xs text-gray-500">Since {when(current.since)} · {current.kind === 'promote' ? 'promoted' : current.kind}</p>
-            {previous && <p className="mt-1 text-xs text-gray-500">Before: {buildLabel(previous.build)}</p>}
+        {projects.length === 0 && <p className="mt-2 text-sm text-gray-500">No build has entered this stage yet.</p>}
+        {projects.length >= SEARCH_FROM && (
+          <div className="relative mt-2">
+            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-gray-400" aria-hidden="true" />
+            <input type="search" className={`${input} pl-8`} value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder={`Search ${projects.length} projects`} aria-label={`Search projects in ${stage.name}`} />
           </div>
-        ) : <p className="mt-2 text-sm text-gray-500">No build has entered this stage yet.</p>}
+        )}
+        {projects.length > 0 && (
+          <ul aria-label={`Projects in ${stage.name}`} className="mt-2 space-y-2">
+            {shown.map((p) => (
+              <ProjectInStage key={p.name} project={p} stage={stage} lifecycle={lifecycle} canRollBack={canRollBack} onChange={onChange} />
+            ))}
+          </ul>
+        )}
+        {projects.length > 0 && shown.length === 0 && <p className="mt-2 text-sm text-gray-500">No project matches “{query.trim()}”.</p>}
+        {column.project_count > projects.length && (
+          <p className="mt-2 text-xs text-gray-500">The latest {projects.length} of {column.project_count} projects. Choose a project on the page to see another one.</p>
+        )}
         {stage.views?.length > 0 && <p className="mt-2 text-xs text-gray-500">Served by {stage.views.map((v) => v.name).join(', ')}</p>}
       </section>
 
@@ -191,29 +244,12 @@ export function StagePanel({ column, lifecycle, previousName, onClose, onChange 
               </li>
             ))}
           </ul>
-        </section>
-      )}
-
-      {current && canRollBack && (
-        <section aria-label="Roll back">
-          <h3 className={sectionTitle}>Roll back</h3>
-          {!rollingBack ? (
-            <button type="button" className={`${button} mt-2`} onClick={() => setRollingBack(true)} aria-label={`Roll back ${stage.name}`}>
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Roll back to {previous ? buildLabel(previous.build) : 'the previous build'}
-            </button>
-          ) : (
-            <form onSubmit={rollback} className="mt-2 space-y-2">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-200">Reason
-                <input className={`${input} mt-1`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Boot loop on rev B" />
-              </label>
-              <div className="flex gap-2">
-                <button type="submit" className={danger} disabled={!reason.trim()}>Roll back {stage.name}</button>
-                <button type="button" className={button} onClick={() => setRollingBack(false)}>Cancel</button>
-              </div>
-            </form>
+          {waitingCount(column) > pending.length && (
+            <p className="mt-2 text-xs text-gray-500">The newest {pending.length} of {waitingCount(column)} waiting promotions.</p>
           )}
         </section>
       )}
+
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     </Drawer>
   );

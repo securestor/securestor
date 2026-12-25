@@ -377,6 +377,8 @@ A **lifecycle** is the path builds take, such as `nightly → qa → release`. E
 | Who may promote | A group; by default anyone who may upload |
 | Automatic | The newest passed build whose gate passes enters the stage by itself, e.g. `nightly`. If a build is refused, the next newest is tried. After a rollback only newer builds enter |
 
+**Projects can share a lifecycle.** The build name is the project. Define `standard` once and let `payments`, `portal` and every other service follow it (`build start payments --lifecycle standard`). Each project has its own current build in each stage, its own rollback and its own automatic promotions. So keep a project's build name the same from build to build, and put what changes in the number and version. Choose a project at the top of the lifecycle to see only its builds and history. A stage's approver and promoter groups apply to every project that shares the lifecycle: give projects with other approvers a lifecycle of their own.
+
 Report builds with the lifecycle, then promote them:
 
 ```bash
@@ -389,7 +391,7 @@ securestor-cli build promote release --override --reason "CVE-2026-1234 is not r
 
 A promotion is **promoted**, **pending** (waiting for approvals, soak time or checks still running, finished by the server in the background, and expired 14 days after the soak time) or **failed** with the checks that failed. Approvers are notified (category *Promotions to approve*) and find the request under **Lifecycles → Awaiting your approval**. An override still needs the stage's approvals and is recorded with its reason.
 
-**Rollback** makes an earlier build current again at once, without gates (it passed them before): `POST /api/v1/lifecycles/{lifecycle}/stages/{stage}/rollback {"reason"}`, or **Roll back** on the board, for artifact admins and the stage's promoter group. The build that was current leaves the stage and every stage after it, so it cannot be released without passing the gates again.
+**Rollback** makes an earlier build current again at once, without gates (it passed them before): `POST /api/v1/lifecycles/{lifecycle}/stages/{stage}/rollback {"build", "reason"}`, or open the stage on the board and choose **Roll back** next to the project, for artifact admins and the stage's promoter group. The build that was current leaves the stage and every stage after it, so it cannot be released without passing the gates again. `build` is the project; without it, the request is refused (`HTTP 400`) when several projects have a build in the stage.
 
 **The content cannot change after promotion.** A build records the checksum of each artifact when it is linked. While the build is in a stage, uploading other content under the same name and version is refused: `HTTP 409` with code `promoted_build`, or `DENIED` for a container tag. Uploading the same content again still works. If the content was replaced before the promotion, the gate fails with a `content` check that even an override does not pass. So give every build its own version or tag, and do not link moving tags such as `latest`.
 
@@ -402,6 +404,8 @@ Make a virtual repository a **stage view** (`PUT /api/v1/repositories/{id}/stage
 ```
 GET /api/v1/lifecycles/firmware/stages/release/artifacts/fw.bin   → 302 to the download of the current release build's fw.bin
 ```
+
+When several projects in the stage have a file with that name, add `?build=payments`; without it the answer is `HTTP 409`.
 
 To try it end to end, follow [the promotion testing guide](PROMOTION_TESTING_GUIDE.md). See [the build promotion design](design/BUILD_PROMOTION_ARCHITECTURE.md) for what follows (signed promotion proofs, continued checking).
 
