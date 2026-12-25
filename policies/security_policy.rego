@@ -2,80 +2,60 @@ package securestor.policy
 
 import rego.v1
 
-# Basic security policy for SecureStor artifacts
+# The verdict shown on an artifact's page, from its latest scan. Every input
+# has to end in exactly one action: SecureStor shows no verdict when this file
+# gives none. Downloads are blocked elsewhere, by the download policy.
+
+default malware := false
+
+malware if input.scan_results.malware_detected == true
+
+known if {
+    every severity in ["critical", "high", "medium", "low"] {
+        is_number(input.vulnerabilities[severity])
+    }
+}
+
+critical := input.vulnerabilities.critical
+
+high := input.vulnerabilities.high
+
+verdict := ["block", "Malware detected"] if {
+    malware
+} else := ["block", "No readable scan result"] if {
+    not known
+} else := ["block", sprintf("Too many critical vulnerabilities: %d", [critical])] if {
+    critical > 2
+} else := ["quarantine", sprintf("Critical vulnerabilities detected: %d", [critical])] if {
+    critical > 0
+} else := ["block", sprintf("Too many high vulnerabilities: %d", [high])] if {
+    high > 10
+} else := ["warn", sprintf("High vulnerability count: %d", [high])] if {
+    high > 5
+} else := ["allow", "Artifact meets security requirements"]
+
+action := verdict[0]
+
+reason := verdict[1]
+
 default allow := false
-default action := "deny"
 
-# Allow artifacts with no critical vulnerabilities
-allow if {
-    input.vulnerabilities.critical == 0
-    input.vulnerabilities.high <= 5
-}
-
-action := "allow" if {
-    allow
-}
-
-action := "warn" if {
-    input.vulnerabilities.critical == 0
-    input.vulnerabilities.high > 5
-    input.vulnerabilities.high <= 10
-}
-
-action := "quarantine" if {
-    input.vulnerabilities.critical > 0
-    input.vulnerabilities.critical <= 2
-}
-
-action := "block" if {
-    input.vulnerabilities.critical > 2
-}
+allow if action == "allow"
 
 # Risk scoring
-risk_score := score if {
-    score := (input.vulnerabilities.critical * 10) + (input.vulnerabilities.high * 5) + (input.vulnerabilities.medium * 2) + input.vulnerabilities.low
-}
+risk_score := 100 if {
+    malware
+} else := 100 if {
+    not known
+} else := ((critical * 10) + (high * 5)) + ((input.vulnerabilities.medium * 2) + input.vulnerabilities.low)
 
 risk_level := "low" if {
     risk_score < 10
-}
-
-risk_level := "medium" if {
-    risk_score >= 10
+} else := "medium" if {
     risk_score < 50
-}
-
-risk_level := "high" if {
-    risk_score >= 50
+} else := "high" if {
     risk_score < 100
-}
-
-risk_level := "critical" if {
-    risk_score >= 100
-}
-
-reason := msg if {
-    allow
-    msg := "Artifact meets security requirements"
-}
-
-reason := msg if {
-    not allow
-    action == "warn"
-    msg := sprintf("High vulnerability count: %d high, %d critical", [input.vulnerabilities.high, input.vulnerabilities.critical])
-}
-
-reason := msg if {
-    not allow
-    action == "quarantine"
-    msg := sprintf("Critical vulnerabilities detected: %d", [input.vulnerabilities.critical])
-}
-
-reason := msg if {
-    not allow
-    action == "block"
-    msg := sprintf("Too many critical vulnerabilities: %d", [input.vulnerabilities.critical])
-}
+} else := "critical"
 
 # Result structure
 result := {

@@ -13,7 +13,7 @@ type CompliancePolicy struct {
 	Name        string     `json:"name" db:"name"`
 	Type        string     `json:"type" db:"type"`     // data_retention, gdpr, legal_hold, audit_logging, data_locality, access_control, encryption, pypi_quality
 	Status      string     `json:"status" db:"status"` // active, inactive, draft
-	Rules       string     `json:"rules" db:"rules"`   // JSON string of policy rules
+	Rules       string     `json:"rules" db:"rules"`   // Rego, or a JSON object
 	Region      string     `json:"region" db:"region"` // EU, US, IN, GLOBAL
 	CreatedBy   *uuid.UUID `json:"created_by" db:"created_by"`
 	CreatedAt   time.Time  `json:"created_at" db:"created_at"`
@@ -25,6 +25,7 @@ type CompliancePolicy struct {
 	ChangeSummary       string   `json:"change_summary,omitempty" db:"change_summary"`
 	BreakingChange      bool     `json:"breaking_change" db:"breaking_change"`
 	Tags                []string `json:"tags" db:"tags"`
+	Version             int      `json:"version" db:"version"` // counts the saved changes
 }
 
 // DataRetentionRule defines automatic deletion rules

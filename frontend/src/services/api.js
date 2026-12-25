@@ -98,6 +98,7 @@ class APIClient {
         const errorData = await response.json().catch(() => ({}));
         const error = new Error(errorData.message || errorData.error || `HTTP error! status: ${response.status}`);
         error.status = response.status;
+        error.data = errorData;
         throw error;
       }
 

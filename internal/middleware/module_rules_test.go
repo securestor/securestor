@@ -97,6 +97,7 @@ func TestPaidAreasWithoutTheirModule(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{"POST", "/api/v1/compliance/policies"}, {"PUT", "/api/v1/compliance/policies/1"},
 		{"DELETE", "/api/v1/compliance/policies/1"}, {"GET", "/api/v1/compliance/policy-templates"},
+		{"GET", "/api/v1/compliance/policies/1/versions"}, {"GET", "/api/v1/compliance/policies/1/versions/2"},
 	} {
 		code, body := callModule(moduleServer("security_admin", &fakeEntitlements{tier: license.TierCommunity}), c.method, c.path)
 		if code != 403 || !strings.Contains(body, `"required_plan":"Team"`) {

@@ -216,6 +216,8 @@ func PaidAreas() []Area {
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/advisories/:vulnId/csaf", Exact: true},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-file", Exact: true},
 		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies", Changes: true},
+		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies/:id/versions", Exact: true},
+		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies/:id/versions/:version", Exact: true},
 		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policy-templates", Exact: true},
 		{Feature: license.FeatureSAMLSSO, Prefix: "/api/v1/auth/sso/saml", Protocol: true},
 		{Feature: license.FeatureSCIM, Prefix: "/admin/scim"},
