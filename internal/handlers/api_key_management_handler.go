@@ -33,7 +33,7 @@ func scopesAllowedFor(c *gin.Context, scopes []string) (string, bool) {
 // scopeRefusal says why the caller may not put scope on a key, or "" when
 // they may. The text is shown to the user as it is.
 func scopeRefusal(c *gin.Context, scope string) string {
-	if middleware.CallerActsAsAdmin(c) {
+	if middleware.CallerIsAdmin(c) {
 		return ""
 	}
 	if middleware.ScopeIsAdmin(scope) {
@@ -83,7 +83,7 @@ func (h *APIKeyManagementHandler) RegisterRoutes(rg *gin.RouterGroup) {
 // mayManageKey reports whether the caller may see or revoke the key: its
 // owner, or an administrator of the tenant. Callers check the tenant first.
 func mayManageKey(c *gin.Context, key *service.APIKey) bool {
-	if middleware.CallerActsAsAdmin(c) {
+	if middleware.CallerIsAdmin(c) {
 		return true
 	}
 	callerID, _ := c.Get("user_id")
@@ -138,7 +138,7 @@ func (h *APIKeyManagementHandler) GetAPIKeys(c *gin.Context) {
 	// ENFORCE: Use tenant UUID directly for filtering
 	filter.TenantID = &tenantID
 	// Users list only their own keys; administrators see the whole tenant's
-	if !middleware.CallerActsAsAdmin(c) {
+	if !middleware.CallerIsAdmin(c) {
 		callerID, ok := c.Get("user_id")
 		uid, isUUID := callerID.(uuid.UUID)
 		if !ok || !isUUID {
@@ -226,7 +226,7 @@ func (h *APIKeyManagementHandler) CreateAPIKey(c *gin.Context) {
 	}
 
 	// An upload key or a CI job must not outlive itself as a new key
-	if middleware.IsMachine(c) && !middleware.CallerActsAsAdmin(c) {
+	if middleware.IsMachine(c) && !middleware.CallerIsAdmin(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Sign in to create API keys. This key or CI token cannot create them."})
 		return
 	}

@@ -264,7 +264,7 @@ func (h *PromotionHandler) updateLifecycle(c *gin.Context) {
 // administrator, like a rollout itself; an API key needs an administration scope.
 // False: the answer was sent.
 func mayStartRollouts(c *gin.Context, in promotion.LifecycleInput, cur *promotion.Lifecycle) bool {
-	if in.StartsRollouts(cur) && !middleware.CallerActsAsAdmin(c) {
+	if in.StartsRollouts(cur) && !middleware.CallerIsAdmin(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Only administrators connect a stage to a device update channel"})
 		return false
 	}

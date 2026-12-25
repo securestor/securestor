@@ -65,3 +65,27 @@ func TestOnlyAdministratorsConnectAStageToDevices(t *testing.T) {
 		}
 	}
 }
+
+// Overriding and approving as an administrator takes more than the upload key of one.
+func TestUploadKeyIsNoPromotionAdministrator(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	guard := middleware.NewAccessGuardWithLookup(func(context.Context, uuid.UUID, uuid.UUID) (middleware.Account, bool, error) {
+		return middleware.Account{Active: true, Roles: []string{"admin"}}, true, nil
+	})
+	for key, admin := range map[string]bool{"": true, "admin": true, "write": false} {
+		var got promotion.Actor
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set("user_id", uuid.New())
+			c.Set("tenant_id", uuid.New())
+			if key != "" {
+				c.Set(middleware.ContextAPIKeyCeiling, key)
+			}
+		}, guard.Handler())
+		r.POST("/api/v1/builds/:build_id/promote", func(c *gin.Context) { got = promotionActor(c) })
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/builds/1/promote", nil))
+		if got.UserID == uuid.Nil || got.Admin != admin || !got.Manager {
+			t.Errorf("%q key: %+v", key, got)
+		}
+	}
+}

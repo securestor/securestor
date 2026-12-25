@@ -14,6 +14,7 @@ import (
 
 	"github.com/securestor/securestor/internal/artifacttypes"
 	"github.com/securestor/securestor/internal/embedded"
+	"github.com/securestor/securestor/internal/middleware"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/repoaccess"
 	"github.com/securestor/securestor/internal/repository"
@@ -89,7 +90,7 @@ func (h *EmbeddedHandler) tenant(c *gin.Context) (uuid.UUID, bool) {
 }
 
 func (h *EmbeddedHandler) requireAdmin(c *gin.Context) bool {
-	if !isAdminRequestGin(c) {
+	if !middleware.CallerIsAdmin(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Admin role required"})
 		return false
 	}

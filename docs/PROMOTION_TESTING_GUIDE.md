@@ -85,7 +85,8 @@ Sign in to the UI (http://localhost:3000) as a tenant administrator and create:
 Then, under **Access → Users**, tab **Groups**, create a group **QA approvers** with `qa` as
 a member, and under **Access → API Keys** create one key with read and write
 scopes for each of `admin`, `dev` and `qa` (sign in as each, or create them
-as admin for each user).
+as admin for each user). The key of `admin` also needs the admin scope: overrides
+and administrator approvals are refused without it.
 
 Find your tenant. `SECURESTOR_TENANT` takes the tenant's ID or its slug.
 The ID is the safest choice, and the API tells you which tenant an API key

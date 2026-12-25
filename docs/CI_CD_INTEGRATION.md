@@ -395,7 +395,7 @@ securestor-cli build start firmware --lifecycle firmware
 ...
 securestor-cli build check qa                 # dry run: what the gate says now
 securestor-cli build promote qa --wait 2h     # exits 0 only if the build entered qa
-securestor-cli build promote release --override --reason "CVE-2026-1234 is not reachable, see VEX"   # administrators
+securestor-cli build promote release --override --reason "CVE-2026-1234 is not reachable, see VEX"   # administrators; an API key needs the admin scope
 ```
 
 A promotion is **promoted**, **pending** (waiting for approvals, soak time or checks still running, finished by the server in the background, and expired 14 days after the soak time) or **failed** with the checks that failed. Approvers are notified (category *Promotions to approve*) and find the request under **Lifecycles → Approvals**, where several can be decided at once. An override still needs the stage's approvals and is recorded with its reason.

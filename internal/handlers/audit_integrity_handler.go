@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/securestor/securestor/internal/auditchain"
+	"github.com/securestor/securestor/internal/middleware"
 )
 
 // AuditIntegrityHandler exposes verification of the tamper-evident audit log.
@@ -32,11 +33,9 @@ func (h *AuditIntegrityHandler) RegisterRoutes(rg *gin.RouterGroup) {
 // integrityTenant resolves the tenant to act on: the caller's own, or for a
 // super admin any tenant named by ?tenant_id=. Only admins may proceed.
 func integrityTenant(c *gin.Context) (uuid.UUID, bool) {
-	if !isAdminRequestGin(c) {
-		if super, _ := c.Get("is_super_admin"); super != true {
-			c.JSON(http.StatusForbidden, gin.H{"error": "admin access required"})
-			return uuid.Nil, false
-		}
+	if !middleware.CallerIsAdmin(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "admin access required"})
+		return uuid.Nil, false
 	}
 	var tenant uuid.UUID
 	if q := c.Query("tenant_id"); q != "" {

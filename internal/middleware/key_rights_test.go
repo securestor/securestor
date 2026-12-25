@@ -10,7 +10,7 @@ import (
 )
 
 // An administrator's upload key must not act as the administrator.
-func TestCallerActsAsAdmin(t *testing.T) {
+func TestCallerIsAdmin(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		ceiling string
@@ -31,7 +31,7 @@ func TestCallerActsAsAdmin(t *testing.T) {
 		if tc.ci {
 			c.Set(ContextCIIdentity, &CIIdentity{})
 		}
-		if got := CallerActsAsAdmin(c); got != tc.want {
+		if got := CallerIsAdmin(c); got != tc.want {
 			t.Errorf("%s: %v", tc.name, got)
 		}
 		if got := IsMachine(c); got != (tc.ceiling != "" || tc.ci) {
@@ -58,6 +58,54 @@ func TestHumansOnly(t *testing.T) {
 	}
 	if code := doBearer(r, "POST", "/mfa", session); code != http.StatusOK {
 		t.Errorf("session: %d", code)
+	}
+}
+
+// A platform administrator's limited key is no platform administrator, and only
+// administration keys decide what devices install.
+func TestLimitedKeysOfAdministrators(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	guard := NewAccessGuardWithLookup(func(context.Context, uuid.UUID, uuid.UUID) (Account, bool, error) {
+		return Account{Active: true, SuperAdmin: true}, true, nil
+	})
+	for _, tc := range []struct {
+		ceiling               string
+		super                 bool
+		rollout, report, repo int
+	}{
+		{"", true, 200, 200, 200},
+		{ceilingAdmin, true, 200, 200, 200},
+		{ceilingWrite, false, 403, 200, 200},
+		{ceilingRead, false, 403, 403, 403},
+	} {
+		var super bool
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set("user_id", uuid.New())
+			c.Set("tenant_id", uuid.New())
+			if tc.ceiling != "" {
+				c.Set(ContextAPIKeyCeiling, tc.ceiling)
+			}
+		}, guard.Handler())
+		ok := func(c *gin.Context) { super = IsSuperAdminRequest(c) }
+		r.GET("/api/v1/artifacts", ok)
+		r.POST("/api/v1/embedded/ota/releases", ok)
+		r.POST("/api/v1/embedded/ota/releases/:releaseId/rollout", ok)
+		r.POST("/api/v1/embedded/ota/releases/:releaseId/report", ok)
+		r.POST("/api/v1/lifecycles/:lifecycle/stages/:stage/rollback", func(c *gin.Context) {
+			if !CallerManagesReleases(c) {
+				c.Status(http.StatusTeapot)
+			}
+		})
+		if code := doBearer(r, "GET", "/api/v1/artifacts", "x"); code != 200 || super != tc.super {
+			t.Errorf("%q key: %d, platform administrator %v", tc.ceiling, code, super)
+		}
+		for path, want := range map[string]int{"/embedded/ota/releases": tc.rollout, "/embedded/ota/releases/1/rollout": tc.rollout,
+			"/embedded/ota/releases/1/report": tc.report, "/lifecycles/l/stages/s/rollback": tc.repo} {
+			if code := doBearer(r, "POST", "/api/v1"+path, "x"); code != want {
+				t.Errorf("%q key: POST %s: %d, want %d", tc.ceiling, path, code, want)
+			}
+		}
 	}
 }
 

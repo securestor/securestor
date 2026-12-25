@@ -48,7 +48,7 @@ func (h *SSOHandler) ListLoginProviders(c *gin.Context) {
 // requireTenantAdmin allows tenant admins to manage only their own tenant's SSO.
 // It must run after the JWT middleware.
 func requireTenantAdmin(c *gin.Context) {
-	if !isAdminRequestGin(c) {
+	if !middleware.CallerIsAdmin(c) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Admin role required"})
 		return
 	}
