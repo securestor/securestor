@@ -235,7 +235,7 @@ counters.
 - Public keys and identities are per repository; the private signing key never reaches SecureStor.
 - Signature material is size-limited and written to a 0600 temp directory, with a 2-minute verification timeout.
 - Verification runs on the decrypted artifact inside the scan pipeline, so a signature cannot be checked against different bytes than were stored.
-- Release and policy changes are admin-only and tenant-scoped.
+- Release, rollout and policy changes are admin-only and tenant-scoped. An API key needs an `admin` or `*` scope for them. To start updates from CI, connect a lifecycle stage to the channel instead.
 
 ## Extending
 

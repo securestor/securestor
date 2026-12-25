@@ -26,6 +26,8 @@ Users are always confined to their own tenant. Looking up a user, role, reposito
 - A key can never do more than its owner.
   - Read-only roles can only create keys with `read` or `…:read` scopes.
   - Only admins can create `admin` or `*` keys.
+- An administrator's key without an `admin` or `*` scope does not act as an administrator. It cannot override or approve promotions as one, control device updates, change sign-in or act across tenants.
+- CI tokens never act as an administrator.
 - A key stops working when its owner is deactivated.
 - Registry pushes need both a write scope on the key and a role that may write.
 

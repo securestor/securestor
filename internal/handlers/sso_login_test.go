@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,12 +54,23 @@ func TestStatesMatch(t *testing.T) {
 func TestRequireTenantAdmin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	own, other := uuid.New(), uuid.New()
+	key := "" // the ceiling of an API key; empty: signed in
 	run := func(isAdmin bool, callerTenant uuid.UUID, pathTenant string) int {
+		guard := middleware.NewAccessGuardWithLookup(func(context.Context, uuid.UUID, uuid.UUID) (middleware.Account, bool, error) {
+			role := "developer"
+			if isAdmin {
+				role = "admin"
+			}
+			return middleware.Account{Active: true, Roles: []string{role}}, true, nil
+		})
 		r := gin.New()
 		r.Use(func(c *gin.Context) {
-			c.Set("is_admin", isAdmin)
+			c.Set("user_id", uuid.New())
 			c.Set("tenant_id", callerTenant)
-		})
+			if key != "" {
+				c.Set(middleware.ContextAPIKeyCeiling, key)
+			}
+		}, guard.Handler())
 		r.GET("/tenants/:tenantId/sso/providers", requireTenantAdmin, func(c *gin.Context) { c.Status(http.StatusOK) })
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tenants/"+pathTenant+"/sso/providers", nil))
@@ -72,6 +84,14 @@ func TestRequireTenantAdmin(t *testing.T) {
 	}
 	if code := run(true, own, other.String()); code != http.StatusForbidden {
 		t.Fatalf("other tenant: %d", code)
+	}
+	for key = range map[string]bool{"read": true, "write": true} {
+		if code := run(true, own, own.String()); code != http.StatusForbidden {
+			t.Errorf("administrator's %s key: %d", key, code)
+		}
+	}
+	if key = "admin"; run(true, own, own.String()) != http.StatusOK {
+		t.Error("administration key refused")
 	}
 	if code := run(true, own, "not-a-uuid"); code != http.StatusBadRequest {
 		t.Fatalf("bad id: %d", code)

@@ -166,7 +166,7 @@ func (g *AccessGuard) Handler() gin.HandlerFunc {
 		granted := grantedLevel(account)
 		admin := account.SuperAdmin || hasRole(account.Roles, "admin", "super_admin")
 		c.Set("is_admin", admin)
-		c.Set("is_super_admin", account.SuperAdmin)
+		c.Set("is_super_admin", account.SuperAdmin && mayAdminister(c))
 		c.Set(ContextRoles, account.Roles)
 		c.Set(ContextAccessLevel, granted)
 
@@ -315,7 +315,7 @@ func CallerMayWrite(c *gin.Context) bool {
 // CallerManagesReleases reports whether the caller is an administrator or an
 // artifact admin, who may define lifecycles and roll stages back.
 func CallerManagesReleases(c *gin.Context) bool {
-	if CallerIsAdmin(c) {
+	if ownerIsAdmin(c) {
 		return true
 	}
 	v, _ := c.Get(ContextRoles)
@@ -323,26 +323,32 @@ func CallerManagesReleases(c *gin.Context) bool {
 	return hasRole(roles, "artifact_admin")
 }
 
-// CallerIsAdmin reports whether AccessGuard found the caller to be a tenant or
-// platform administrator.
+// CallerIsAdmin reports whether the caller acts as a tenant or platform
+// administrator: an administrator who signed in, or their API key with an
+// administration scope. A key with less, and a CI token, does not.
 func CallerIsAdmin(c *gin.Context) bool {
+	return ownerIsAdmin(c) && mayAdminister(c)
+}
+
+// ownerIsAdmin reports whether AccessGuard found the account, whatever its key
+// may do, to be an administrator's.
+func ownerIsAdmin(c *gin.Context) bool {
 	v, _ := c.Get(ContextAccessLevel)
 	l, ok := v.(accessLevel)
 	return ok && l == levelAdmin
 }
 
-// CallerActsAsAdmin is CallerIsAdmin for what an administrator's API key may
-// do only with an administration scope. CI tokens never may.
-func CallerActsAsAdmin(c *gin.Context) bool {
+// mayAdminister is false for CI tokens and for API keys without an
+// administration scope.
+func mayAdminister(c *gin.Context) bool {
 	if _, ci := c.Get(ContextCIIdentity); ci {
 		return false
 	}
 	if v, ok := c.Get(ContextAPIKeyCeiling); ok {
-		if ceiling, _ := v.(string); !ceilingAllows(ceiling, levelAdmin) {
-			return false
-		}
+		ceiling, _ := v.(string)
+		return ceilingAllows(ceiling, levelAdmin)
 	}
-	return CallerIsAdmin(c)
+	return true
 }
 
 type accessRule struct {
@@ -480,6 +486,9 @@ var writeRules = []accessRule{
 	{path: "/properties/*", level: levelContribute},
 	{path: "/scanning*", level: levelContribute},
 	{path: "/embedded/artifacts/*", level: levelContribute},
+	// What devices install is for administrators; reporting the outcome is not
+	{methods: "POST", path: "/embedded/ota/releases", level: levelAdmin},
+	{methods: "POST", path: "/embedded/ota/releases/:releaseId/rollout", level: levelAdmin},
 	{path: "/embedded/ota/*", level: levelContribute},
 	{path: "/helm/*", level: levelContribute},
 	{methods: "POST", path: "/proxy/cache/items/:id/scan", level: levelContribute},

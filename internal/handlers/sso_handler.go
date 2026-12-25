@@ -112,7 +112,7 @@ func (h *SSOHandler) RegisterRoutes(router *gin.Engine, protected *gin.RouterGro
 // POST /api/v1/tenants/:tenant_id/sso/providers
 func (h *SSOHandler) CreateSSOProvider(c *gin.Context) {
 	// SECURITY: Admin permission check
-	if !isAdminRequestGin(c) {
+	if !middleware.CallerIsAdmin(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Admin role required"})
 		return
 	}
@@ -220,7 +220,7 @@ func (h *SSOHandler) GetSSOProvider(c *gin.Context) {
 // PUT /api/v1/tenants/:tenant_id/sso/providers/:provider_id
 func (h *SSOHandler) UpdateSSOProvider(c *gin.Context) {
 	// SECURITY: Admin permission check
-	if !isAdminRequestGin(c) {
+	if !middleware.CallerIsAdmin(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Admin role required"})
 		return
 	}
@@ -281,7 +281,7 @@ func (h *SSOHandler) UpdateSSOProvider(c *gin.Context) {
 // DELETE /api/v1/tenants/:tenant_id/sso/providers/:provider_id
 func (h *SSOHandler) DeleteSSOProvider(c *gin.Context) {
 	// SECURITY: Admin permission check
-	if !isAdminRequestGin(c) {
+	if !middleware.CallerIsAdmin(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Admin role required"})
 		return
 	}

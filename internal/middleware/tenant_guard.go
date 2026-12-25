@@ -118,7 +118,7 @@ func (g *TenantGuard) Handler() gin.HandlerFunc {
 			return
 		}
 
-		superAdmin := g.isSuperAdmin(c)
+		superAdmin := mayAdminister(c) && g.isSuperAdmin(c)
 		c.Set("is_super_admin", superAdmin)
 
 		if policy == policySuperAdmin {
