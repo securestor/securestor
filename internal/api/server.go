@@ -772,6 +772,8 @@ func (s *Server) singletonJobs() map[string]func(context.Context) {
 	if s.promotionEngine != nil {
 		// Completes pending promotions and promotes automatically
 		jobs["promotions"] = func(ctx context.Context) { s.promotionEngine.Run(ctx, 30*time.Second) }
+		// Makes product releases and device updates of the builds in their stages
+		jobs["stage-publications"] = func(ctx context.Context) { s.promotionEngine.RunPublications(ctx, 30*time.Second) }
 		// Checks what is released again as new vulnerabilities become known
 		jobs["released-build-checks"] = func(ctx context.Context) { s.promotionEngine.RunRechecks(ctx, time.Minute) }
 	}

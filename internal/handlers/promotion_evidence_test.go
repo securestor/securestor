@@ -119,7 +119,7 @@ func TestEvidenceDownload(t *testing.T) {
 		}
 		files[name] = data
 	}
-	if len(files) != 7 {
+	if len(files) != 8 {
 		t.Fatalf("%v", z.File)
 	}
 	if _, err := proof.Verify(files["proofs"], keys); err != nil {
@@ -134,6 +134,11 @@ func TestEvidenceDownload(t *testing.T) {
 	}
 	if !strings.Contains(string(files["stages.json"]), `"current": true`) || !strings.Contains(string(files["build.json"]), digest) {
 		t.Fatalf("%s %s", files["stages.json"], files["build.json"])
+	}
+
+	var released promotion.BuildReleases
+	if err := json.Unmarshal(files["releases.json"], &released); err != nil || len(released.Products)+len(released.Rollouts) != 0 {
+		t.Fatalf("%s %v", files["releases.json"], err)
 	}
 
 	// A caller who cannot see one of the repositories gets neither; other tenants find nothing.

@@ -38,13 +38,16 @@ type Engine struct {
 	Signer proof.Signer
 	// EarlierKeys verify proofs from before the signing key changed.
 	EarlierKeys []ed25519.PublicKey
-	kick        chan struct{}
-	slots       chan struct{}
+	// Products and Rollouts hand a stage's builds on (publish.go).
+	Products, Rollouts Publisher
+	kick               chan struct{}
+	kickPublish        chan struct{}
+	slots              chan struct{}
 }
 
 // NewEngine creates an engine.
 func NewEngine(store *Store, eval Evaluator) *Engine {
-	return &Engine{Store: store, Evaluate: eval, Now: time.Now, kick: make(chan struct{}, 1),
+	return &Engine{Store: store, Evaluate: eval, Now: time.Now, kick: make(chan struct{}, 1), kickPublish: make(chan struct{}, 1),
 		slots: make(chan struct{}, maxTransactions)}
 }
 
@@ -76,6 +79,14 @@ func (e *Engine) now() time.Time {
 func (e *Engine) Kick() {
 	select {
 	case e.kick <- struct{}{}:
+	default:
+	}
+	e.kickPublications()
+}
+
+func (e *Engine) kickPublications() {
+	select {
+	case e.kickPublish <- struct{}{}:
 	default:
 	}
 }
@@ -260,6 +271,9 @@ func (e *Engine) evaluate(ctx context.Context, q querier, tenantID uuid.UUID, b 
 		}
 	}
 
+	if err := e.rolloutCheck(ctx, q, b, l, st, reached, add); err != nil {
+		return nil, err
+	}
 	if err := e.artifactChecks(ctx, q, tenantID, b.ID, st, add); err != nil {
 		return nil, err
 	}
@@ -644,6 +658,9 @@ func (e *Engine) enter(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, b bu
 	if err := refreshCurrent(ctx, tx, tenantID, b.Name, st.ID); err != nil {
 		return err
 	}
+	if err := schedulePublication(ctx, tx, tenantID, b.Name, st.ID); err != nil {
+		return err
+	}
 	return e.prove(ctx, tx, tenantID, promotionID, st)
 }
 
@@ -950,7 +967,9 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uuid.UUID, actor Actor, 
 		for _, s := range l.Downstream(st.Name) {
 			ids = append(ids, s.ID)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM build_stages WHERE build_id = $1 AND stage_id = ANY($2)`, cur.build, pq.Array(ids)); err != nil {
+		var left []uuid.UUID // the stages the build was in
+		if err := tx.QueryRowContext(ctx, `WITH gone AS (DELETE FROM build_stages WHERE build_id = $1 AND stage_id = ANY($2) RETURNING stage_id)
+			SELECT COALESCE(array_agg(stage_id), '{}') FROM gone`, cur.build, pq.Array(ids)).Scan(pq.Array(&left)); err != nil {
 			return err
 		}
 		raw, _ := json.Marshal([]Check{{Name: "rollback", Status: CheckPass,
@@ -964,11 +983,15 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uuid.UUID, actor Actor, 
 		if err := refreshCurrent(ctx, tx, tenantID, name, ids...); err != nil {
 			return err
 		}
+		if err := schedulePublication(ctx, tx, tenantID, name, left...); err != nil {
+			return err
+		}
 		return e.prove(ctx, tx, tenantID, pid, st)
 	})
 	if err != nil {
 		return nil, err
 	}
+	e.kickPublications() // a withdrawn build must not reach more devices
 	return e.Store.Promotion(ctx, tenantID, pid)
 }
 
@@ -1102,16 +1125,22 @@ func (e *Engine) completePending(ctx context.Context) error {
 }
 
 func (e *Engine) completeOne(ctx context.Context, tenantID, pid uuid.UUID, expired bool) error {
-	return e.inTx(ctx, func(tx *sql.Tx) error {
+	promoted := false
+	err := e.inTx(ctx, func(tx *sql.Tx) error {
 		if expired {
 			_, err := tx.ExecContext(ctx, `UPDATE promotions SET status = 'cancelled', waiting_for = '{}', decided_at = clock_timestamp(),
 				checks = checks || '[{"name":"expired","status":"fail","detail":"still pending 14 days after its soak time"}]'::jsonb
 				WHERE tenant_id = $1 AND promotion_id = $2 AND status = 'pending'`, tenantID, pid)
 			return err
 		}
-		_, err := e.reevaluate(ctx, tx, tenantID, pid)
+		status, err := e.reevaluate(ctx, tx, tenantID, pid)
+		promoted = status == StatusPromoted
 		return err
 	})
+	if err == nil && promoted {
+		e.kickPublications()
+	}
+	return err
 }
 
 // autoStage is a stage that builds enter by themselves.

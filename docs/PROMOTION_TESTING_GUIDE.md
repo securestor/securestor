@@ -315,6 +315,8 @@ On the board, **Details** of the stage and then **Roll back** does the same.
 | Signed proof | `securestor-cli build proof release --build <id> -o proof.json`, `securestor-cli promotion-keys -o keys.pem`, then `securestor-cli verify-promotion fw.bin --proof proof.json --key keys.pem --stage release` | `verified: …`. Change a byte of the file, or ask for `--stage qa`: refused |
 | Evidence | Open the build and choose **Download evidence** | A ZIP with `promotions.json`, `proofs/`, `attestations/` and `keys.pem` |
 | At risk | Make the policy stricter so that a released build fails it, then scan its artifact again | Within a minute the project shows **at risk**, with the reason in the stage's **Details**, and its team gets a notification. The build stays in the stage |
+| Product release | Tick *Make a release of the project's product* on `release`, add the project to a product, promote | The product has a release with the build's version and files; the build's page says *Released as* |
+| Device update | Give `beta` the channel `beta` with 10%, promote a build with a file in a firmware repository | **Details** of `beta` shows the rollout at 10%. Pause it: the check for the next stage waits. Roll `beta` back: the rollout is *stopped* |
 | Two projects, one lifecycle | Report and promote builds named `firmware` and `bootloader` with the same `--lifecycle` | Both are current in the stage. A rollback without `"build"` answers `HTTP 400`; with it, only that project goes back |
 | No artifacts | A build with no `upload --build current` | `failed`: `artifacts: no artifacts are linked to the build` |
 | Soak time | Set `"min_soak_seconds": 600` on `qa` (PUT the lifecycle) | `pending`, waiting for `soak` until 10 minutes after the build entered `nightly` |

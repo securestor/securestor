@@ -102,7 +102,7 @@ func (s *Store) lifecycles(ctx context.Context, q querier, tenantID uuid.UUID, i
 		SELECT s.lifecycle_id, s.stage_id, s.name, s.position, s.upstream, s.upstream_mode, s.requirements,
 			s.min_soak_seconds, s.approvals, s.approver_group_id, COALESCE(ag.display_name, ''),
 			s.promoter_group_id, COALESCE(pg.display_name, ''), s.separate_duties, s.auto_promote,
-			s.team_approves, s.team_promotes
+			s.team_approves, s.team_promotes, s.product_release, s.ota_channel, s.ota_start_percentage
 		FROM lifecycle_stages s
 		LEFT JOIN user_groups ag ON ag.group_id = s.approver_group_id
 		LEFT JOIN user_groups pg ON pg.group_id = s.promoter_group_id
@@ -119,7 +119,8 @@ func (s *Store) lifecycles(ctx context.Context, q querier, tenantID uuid.UUID, i
 		var agName, pgName string
 		if err := rows.Scan(&lid, &st.ID, &st.Name, &st.Position, pq.Array(&st.Upstream), &st.UpstreamMode,
 			pq.Array(&st.Requirements), &st.MinSoakSeconds, &st.Approvals, &ag, &agName, &pg, &pgName,
-			&st.SeparateDuties, &st.AutoPromote, &st.TeamApproves, &st.TeamPromotes); err != nil {
+			&st.SeparateDuties, &st.AutoPromote, &st.TeamApproves, &st.TeamPromotes,
+			&st.ProductRelease, &st.OTAChannel, &st.OTAStartPercentage); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -284,17 +285,19 @@ func saveStages(ctx context.Context, tx *sql.Tx, tenantID, lifecycleID uuid.UUID
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO lifecycle_stages (tenant_id, lifecycle_id, name, position, upstream, upstream_mode, requirements,
 				min_soak_seconds, approvals, approver_group_id, promoter_group_id, separate_duties, auto_promote,
-				team_approves, team_promotes)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+				team_approves, team_promotes, product_release, ota_channel, ota_start_percentage)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 			ON CONFLICT (lifecycle_id, name) DO UPDATE SET position = EXCLUDED.position, upstream = EXCLUDED.upstream,
 				upstream_mode = EXCLUDED.upstream_mode, requirements = EXCLUDED.requirements,
 				min_soak_seconds = EXCLUDED.min_soak_seconds, approvals = EXCLUDED.approvals,
 				approver_group_id = EXCLUDED.approver_group_id, promoter_group_id = EXCLUDED.promoter_group_id,
 				separate_duties = EXCLUDED.separate_duties, auto_promote = EXCLUDED.auto_promote,
-				team_approves = EXCLUDED.team_approves, team_promotes = EXCLUDED.team_promotes`,
+				team_approves = EXCLUDED.team_approves, team_promotes = EXCLUDED.team_promotes,
+				product_release = EXCLUDED.product_release, ota_channel = EXCLUDED.ota_channel,
+				ota_start_percentage = EXCLUDED.ota_start_percentage`,
 			tenantID, lifecycleID, st.Name, i, pq.Array(st.Upstream), st.UpstreamMode, pq.Array(st.Requirements),
 			st.MinSoakSeconds, st.Approvals, st.ApproverGroupID, st.PromoterGroupID, *st.SeparateDuties, st.AutoPromote,
-			st.TeamApproves, st.TeamPromotes)
+			st.TeamApproves, st.TeamPromotes, st.ProductRelease, st.OTAChannel, st.OTAStartPercentage)
 		if err != nil {
 			return err
 		}

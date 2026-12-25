@@ -100,3 +100,37 @@ func TestRequestInput(t *testing.T) {
 		t.Errorf("stage: %v %v", in, err)
 	}
 }
+
+func TestDeviceUpdateStages(t *testing.T) {
+	in := func(stages ...StageInput) LifecycleInput { return LifecycleInput{Name: "fw", Stages: stages} }
+	for name, bad := range map[string]LifecycleInput{
+		"two stages, one channel": in(StageInput{Name: "a", OTAChannel: "beta"}, StageInput{Name: "b", OTAChannel: "beta"}),
+		"channel name":            in(StageInput{Name: "a", OTAChannel: "no spaces"}),
+		"percentage":              in(StageInput{Name: "a", OTAChannel: "beta", OTAStartPercentage: 101}),
+	} {
+		if _, err := bad.Normalize(); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	out, err := in(StageInput{Name: "a", OTAStartPercentage: 50}).Normalize()
+	if err != nil || out.Stages[0].OTAStartPercentage != 0 {
+		t.Fatalf("no channel, no start: %+v %v", out, err)
+	}
+	now := &Lifecycle{Stages: []Stage{{Name: "a", OTAChannel: "beta", OTAStartPercentage: 5}, {Name: "b"}}}
+	for name, c := range map[string]struct {
+		in   LifecycleInput
+		l    *Lifecycle
+		want bool
+	}{
+		"unchanged":     {in(StageInput{Name: "A", OTAChannel: "beta", OTAStartPercentage: 5}, StageInput{Name: "b"}), now, false},
+		"disconnected":  {in(StageInput{Name: "a"}), now, false},
+		"more devices":  {in(StageInput{Name: "a", OTAChannel: "beta", OTAStartPercentage: 100}), now, true},
+		"another stage": {in(StageInput{Name: "b", OTAChannel: "beta", OTAStartPercentage: 5}), now, true},
+		"new":           {in(StageInput{Name: "a", OTAChannel: "beta"}), nil, true},
+		"new, none":     {in(StageInput{Name: "a", ProductRelease: true}), nil, false},
+	} {
+		if got := c.in.StartsRollouts(c.l); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

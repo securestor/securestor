@@ -2,6 +2,7 @@ import { api } from '../../../services/api';
 
 // CRA products, releases and the documents built from them:
 //   /products, /products/:id/releases/:releaseId         (security admins change them)
+//   /products/:id/projects                               the projects it is made from
 //   /products/:id/vulnerabilities                        status of each vulnerability per release
 //   /products/:id/releases/:releaseId/vex                OpenVEX
 //   /products/:id/advisories/:vuln/csaf                  CSAF 2.0 advisory
@@ -15,6 +16,8 @@ export const productsService = {
   create: (product) => api.post('/products', product),
   update: (id, product) => api.put(`/products/${enc(id)}`, product),
   remove: (id) => api.delete(`/products/${enc(id)}`),
+  setProjects: (id, change) => api.put(`/products/${enc(id)}/projects`, change),
+  projectNames: (q) => api.get(`/projects?limit=20&q=${enc(q)}`).then((d) => (d.projects || []).map((p) => p.name)),
 
   getRelease: (productId, releaseId) => api.get(`/products/${enc(productId)}/releases/${enc(releaseId)}`),
   createRelease: (productId, release) => api.post(`/products/${enc(productId)}/releases`, release),

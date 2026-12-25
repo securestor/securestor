@@ -80,7 +80,8 @@ func (e *Engine) Recheck(ctx context.Context) error {
 			SELECT MAX(COALESCE(s.completed_at, s.created_at)) AS newest FROM build_artifacts ba
 			JOIN security_scans s ON s.tenant_id = c.tenant_id AND s.artifact_id = ba.artifact_id AND s.status IN ('completed', 'failed')
 			WHERE ba.build_id = c.build_id) scans
-		WHERE COALESCE(k.checked_at, c.since) < $1 OR (k.checked_at IS NOT NULL AND scans.newest IS DISTINCT FROM k.last_scan)
+		-- the first check follows the promotion at once: later scans are compared with it
+		WHERE k.checked_at IS NULL OR k.checked_at < $1 OR scans.newest IS DISTINCT FROM k.last_scan
 		ORDER BY row_number() OVER (PARTITION BY c.tenant_id ORDER BY k.checked_at NULLS FIRST), k.checked_at NULLS FIRST
 		LIMIT $2`, e.now().Add(-recheckEvery), recheckBatch)
 	if err != nil {

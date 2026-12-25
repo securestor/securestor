@@ -659,6 +659,68 @@
         }
       }
     },
+    "/api/v1/lifecycles/{lifecycle}/stages/{stage}/publications": {
+      "parameters": [{"name": "lifecycle", "in": "path", "required": true, "description": "Lifecycle name or ID.", "schema": {"type": "string"}}, {"name": "stage", "in": "path", "required": true, "description": "Stage name.", "schema": {"type": "string"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "What a stage hands on",
+        "description": "The product releases and device updates of the current builds of a stage, by project, and what could not be made.",
+        "operationId": "listStagePublications",
+        "responses": {
+          "200": {"description": "The publications.", "content": {"application/json": {"schema": {"type": "object", "required": ["publications"], "properties": {"publications": {"type": "array", "items": {"$ref": "#/components/schemas/Publication"}}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/lifecycles/{lifecycle}/stages/{stage}/publications/retry": {
+      "parameters": [{"name": "lifecycle", "in": "path", "required": true, "description": "Lifecycle name or ID.", "schema": {"type": "string"}}, {"name": "stage", "in": "path", "required": true, "description": "Stage name.", "schema": {"type": "string"}}],
+      "post": {
+        "tags": ["promotion"],
+        "summary": "Try a publication again",
+        "description": "Makes what was refused for a project now, for example after the missing signature arrived. It is also tried again by itself, at least every hour for three days.",
+        "operationId": "retryStagePublication",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["project"], "properties": {"project": {"type": "string", "description": "Build name."}}}}}},
+        "responses": {
+          "202": {"description": "It is tried again now."},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/builds/{build_id}/releases": {
+      "parameters": [{"name": "build_id", "in": "path", "required": true, "description": "Build identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Where a build went",
+        "description": "The product releases and device updates made from a build. Files in repositories the caller cannot see are left out.",
+        "operationId": "getBuildReleases",
+        "responses": {
+          "200": {"description": "Product releases and rollouts.", "content": {"application/json": {"schema": {"type": "object", "required": ["products", "rollouts"], "properties": {"products": {"type": "array", "items": {"$ref": "#/components/schemas/BuildProductRelease"}}, "rollouts": {"type": "array", "items": {"$ref": "#/components/schemas/BuildRollout"}}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/api/v1/products/{id}/projects": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "description": "Product identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "put": {
+        "tags": ["compliance"],
+        "summary": "Set the projects of a product",
+        "description": "Security administrators. Adds projects (build names), from another product if they are in one, and removes projects. Their builds become releases of the product in a stage with product_release.",
+        "operationId": "setProductProjects",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"add": {"type": "array", "items": {"type": "string", "maxLength": 200}}, "remove": {"type": "array", "items": {"type": "string", "maxLength": 200}}}}}}},
+        "responses": {
+          "200": {"description": "All projects of the product.", "content": {"application/json": {"schema": {"type": "object", "required": ["projects"], "properties": {"projects": {"type": "array", "items": {"type": "string"}}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
     "/api/v1/builds/{build_id}/evidence": {
       "parameters": [{"name": "build_id", "in": "path", "required": true, "description": "Build identifier.", "schema": {"type": "string", "format": "uuid"}}],
       "get": {
@@ -1919,7 +1981,44 @@
           "auto_promote": {"type": "boolean", "description": "The newest passed build whose gate passes enters the stage without a request."},
           "team_approves": {"type": "boolean", "description": "The project's team approves; the approver group counts for projects without a team."},
           "team_promotes": {"type": "boolean", "description": "Only the project's team promotes; projects without a team take the promoter group, or administrators when there is none."},
+          "product_release": {"type": "boolean", "description": "A build that enters makes a release of its project's product."},
+          "ota_channel": {"type": "string", "maxLength": 50, "description": "A build that enters updates the devices of this channel. Only administrators connect a stage."},
+          "ota_start_percentage": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Share of devices a rollout starts with; 0: an administrator starts it."},
           "views": {"type": "array", "items": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}, "description": "Virtual repositories that serve this stage."}
+        }
+      },
+      "BuildProductRelease": {
+        "type": "object",
+        "required": ["product_id", "product", "release_id", "version", "status"],
+        "properties": {
+          "product_id": {"type": "string", "format": "uuid"}, "product": {"type": "string"},
+          "release_id": {"type": "string", "format": "uuid"}, "version": {"type": "string"},
+          "status": {"type": "string", "enum": ["planned", "released", "withdrawn"]}
+        }
+      },
+      "BuildRollout": {
+        "type": "object",
+        "required": ["release_id", "stage", "artifact", "version", "channel", "status", "percentage", "offered", "downloaded", "installed", "failed"],
+        "properties": {
+          "release_id": {"type": "string", "format": "uuid", "description": "Of `POST /embedded/ota/releases/{releaseId}/rollout`."},
+          "stage": {"type": "string"}, "artifact": {"type": "string"}, "version": {"type": "string"}, "channel": {"type": "string"}, "hw_target": {"type": "string"},
+          "status": {"type": "string", "enum": ["draft", "rolling_out", "paused", "completed", "rolled_back", "superseded"]},
+          "percentage": {"type": "integer"},
+          "offered": {"type": "integer"}, "downloaded": {"type": "integer"}, "installed": {"type": "integer"},
+          "failed": {"type": "integer", "description": "Devices that failed, or went back to their old version."}
+        }
+      },
+      "Publication": {
+        "type": "object",
+        "required": ["project", "kind", "status", "updated_at"],
+        "properties": {
+          "project": {"type": "string"},
+          "kind": {"type": "string", "enum": ["product", "rollout"]},
+          "status": {"type": "string", "enum": ["pending", "done", "skipped", "failed"]},
+          "detail": {"type": "string"},
+          "updated_at": {"type": "string", "format": "date-time"},
+          "products": {"type": "array", "items": {"$ref": "#/components/schemas/BuildProductRelease"}},
+          "rollouts": {"type": "array", "items": {"$ref": "#/components/schemas/BuildRollout"}}
         }
       },
       "StageInput": {
@@ -1937,7 +2036,10 @@
           "separate_duties": {"type": "boolean", "default": true},
           "auto_promote": {"type": "boolean"},
           "team_approves": {"type": "boolean", "description": "The project's team approves; the approver group counts for projects without a team."},
-          "team_promotes": {"type": "boolean", "description": "Only the project's team promotes; projects without a team take the promoter group, or administrators when there is none."}
+          "team_promotes": {"type": "boolean", "description": "Only the project's team promotes; projects without a team take the promoter group, or administrators when there is none."},
+          "product_release": {"type": "boolean", "description": "A build that enters makes a release of its project's product."},
+          "ota_channel": {"type": "string", "maxLength": 50, "description": "A build that enters updates the devices of this channel. Only administrators connect a stage."},
+          "ota_start_percentage": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Share of devices a rollout starts with; 0: an administrator starts it."}
         }
       },
       "LifecycleInput": {

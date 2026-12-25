@@ -3,6 +3,7 @@ import { api } from '../../services/api';
 // CI builds and CI trust policies.
 //   GET  /builds, /builds/names, /builds/:id   any user
 //   GET  /artifacts/:id/builds                 any user
+//   GET  /builds/:id/releases                  any user
 //   GET  /builds/:id/evidence                  who may see all of its artifacts
 //   /ci/trust-policies*                        tenant admins
 
@@ -16,6 +17,8 @@ export const buildsService = {
     if (verified === true || verified === false) params.set('verified', String(verified));
     return api.get(`/builds?${params}`).then((d) => ({ builds: d.builds || [], total: d.total || 0 }));
   },
+  // Where it went: { products, rollouts }
+  releases: (id) => api.get(`/builds/${enc(id)}/releases`),
   downloadEvidence: (id) => api.download(`/builds/${enc(id)}/evidence`, 'build-evidence.zip'),
   names: () => api.get('/builds/names').then((d) => d.names || []),
   get: (id) => api.get(`/builds/${enc(id)}`).then((d) => d.build),

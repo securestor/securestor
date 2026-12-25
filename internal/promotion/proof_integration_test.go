@@ -208,9 +208,22 @@ func TestReleasedBuildsAreCheckedAgain(t *testing.T) {
 	f.promote(pay, "release")
 	f.promote(web, "dev")
 	runs = 0
-	if got := recheck(0); got != "" || runs != 0 {
+	// The first check follows at once, so that a scan in the first hour is noticed too.
+	if got := recheck(0); got != "" || runs != 3 {
 		t.Fatalf("just promoted: %q %d", got, runs)
 	}
+	if got := recheck(time.Minute); got != "" || runs != 3 {
+		t.Fatalf("nothing is due: %q %d", got, runs)
+	}
+	verdict[payFile] = fails("1 critical")
+	scan(payFile)
+	if got := recheck(time.Minute); got != "payments#1 dev, payments#1 release" {
+		t.Fatalf("a scan in the first hour: %q", got)
+	}
+	delete(verdict, payFile)
+	scan(payFile)
+	recheck(time.Minute)
+	runs = 0
 	if got := recheck(2 * time.Hour); got != "" || runs != 3 || risky() != "" {
 		t.Fatalf("all pass: %q %d", got, runs)
 	}

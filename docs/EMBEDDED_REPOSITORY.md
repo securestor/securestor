@@ -181,6 +181,9 @@ curl -X PUT $BASE/api/v1/embedded/artifacts/$ART/metadata \
 
 ## OTA rollout management
 
+A [lifecycle stage](CI_CD_INTEGRATION.md#from-a-stage-to-products-and-devices) can make and start
+rollouts for you. The API below does the same by hand.
+
 Create a draft release (the artifact must be verified when a signature is required, and its version must
 be higher than the current active release when anti-downgrade is on):
 
@@ -195,7 +198,7 @@ Drive the rollout with `POST /embedded/ota/releases/:releaseId/rollout`:
 
 | Action | Body | Effect |
 |---|---|---|
-| `start` | `{"action":"start","percentage":5}` | draft to rolling_out; supersedes the previous active release |
+| `start` | `{"action":"start","percentage":5}` | draft to rolling_out; supersedes the active release for the same `hw_target` (a release without one supersedes all) |
 | `set_percentage` | `{"action":"set_percentage","percentage":50}` | increase only |
 | `pause` / `resume` | `{"action":"pause"}` | halt or continue |
 | `complete` | `{"action":"complete"}` | 100% |

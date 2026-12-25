@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/middleware"
 	"github.com/securestor/securestor/internal/promotion"
+	"github.com/securestor/securestor/internal/repoaccess"
 )
 
 // PromotionHandler serves lifecycles and promotions:
@@ -25,6 +26,9 @@ import (
 //	PUT               /teams/:team_id/projects                     {add?, remove?}
 //	GET               /lifecycles/:lifecycle/board                 ?build=  stages, current builds, pending, recent
 //	POST              /lifecycles/:lifecycle/stages/:stage/rollback {build?, build_id?, reason}
+//	GET               /lifecycles/:lifecycle/stages/:stage/publications       product releases and device updates of its builds
+//	POST              /lifecycles/:lifecycle/stages/:stage/publications/retry {project}
+//	GET               /builds/:build_id/releases                   product releases and device updates of a build
 //	GET               /lifecycles/:lifecycle/stages/:stage/artifacts/:name  ?build=  redirect to the current build's artifact
 //	GET               /builds/:build_id/promotion-check?stage=      dry run of a stage's gate
 //	POST              /builds/:build_id/promote                    {stage, reason?, override?, idempotency_key?}
@@ -65,6 +69,9 @@ func (h *PromotionHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/lifecycles/:lifecycle/board", h.board)
 	rg.POST("/lifecycles/:lifecycle/stages/:stage/rollback", h.rollback)
 	rg.GET("/lifecycles/:lifecycle/stages/:stage/artifacts/:name", h.currentArtifact)
+	rg.GET("/lifecycles/:lifecycle/stages/:stage/publications", h.publications)
+	rg.POST("/lifecycles/:lifecycle/stages/:stage/publications/retry", h.retryPublication)
+	rg.GET("/builds/:build_id/releases", h.buildReleases)
 	rg.GET("/builds/:build_id/promotion-check", h.check)
 	rg.POST("/builds/:build_id/promote", h.promote)
 	rg.GET("/promotions", h.listPromotions)
@@ -216,6 +223,9 @@ func (h *PromotionHandler) createLifecycle(c *gin.Context) {
 	if !bindBody(c, &in) {
 		return
 	}
+	if !mayStartRollouts(c, in, nil) {
+		return
+	}
 	l, err := h.store.Create(c.Request.Context(), tenantID, promotionActor(c).UserID, in)
 	if err != nil {
 		respondPromotionError(c, err)
@@ -233,6 +243,14 @@ func (h *PromotionHandler) updateLifecycle(c *gin.Context) {
 	if !bindBody(c, &in) {
 		return
 	}
+	cur, err := h.store.Get(c.Request.Context(), tenantID, c.Param("lifecycle"))
+	if err != nil {
+		respondPromotionError(c, err)
+		return
+	}
+	if !mayStartRollouts(c, in, cur) {
+		return
+	}
 	l, err := h.store.Update(c.Request.Context(), tenantID, c.Param("lifecycle"), in)
 	if err != nil {
 		respondPromotionError(c, err)
@@ -240,6 +258,77 @@ func (h *PromotionHandler) updateLifecycle(c *gin.Context) {
 	}
 	h.engine.Kick()
 	c.JSON(http.StatusOK, gin.H{"lifecycle": l})
+}
+
+// mayStartRollouts: a stage that sends builds to devices is set up by an
+// administrator, like a rollout itself; an API key needs an administration scope.
+// False: the answer was sent.
+func mayStartRollouts(c *gin.Context, in promotion.LifecycleInput, cur *promotion.Lifecycle) bool {
+	if in.StartsRollouts(cur) && !middleware.CallerActsAsAdmin(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Only administrators connect a stage to a device update channel"})
+		return false
+	}
+	return true
+}
+
+// publications says what became of the stage's builds: product releases and device
+// updates.
+func (h *PromotionHandler) publications(c *gin.Context) {
+	tenantID, ok := h.tenant(c)
+	if !ok {
+		return
+	}
+	hidden, err := repoaccess.HiddenFor(c)
+	if err != nil {
+		respondInternal(c, err, "")
+		return
+	}
+	list, err := h.store.Publications(c.Request.Context(), tenantID, c.Param("lifecycle"), c.Param("stage"), hidden)
+	if err != nil {
+		respondPromotionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"publications": list})
+}
+
+func (h *PromotionHandler) retryPublication(c *gin.Context) {
+	tenantID, ok := h.tenant(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Project string `json:"project"`
+	}
+	if !bindBody(c, &in) {
+		return
+	}
+	if err := h.engine.RetryPublication(c.Request.Context(), tenantID, c.Param("lifecycle"), c.Param("stage"), in.Project); err != nil {
+		respondPromotionError(c, err)
+		return
+	}
+	c.Status(http.StatusAccepted)
+}
+
+func (h *PromotionHandler) buildReleases(c *gin.Context) {
+	tenantID, ok := h.tenant(c)
+	if !ok {
+		return
+	}
+	id, ok := uuidParam(c, "build_id", "build")
+	if !ok {
+		return
+	}
+	hidden, err := repoaccess.HiddenFor(c)
+	if err != nil {
+		respondInternal(c, err, "")
+		return
+	}
+	out, err := h.store.Releases(c.Request.Context(), tenantID, []uuid.UUID{id}, hidden)
+	if err != nil {
+		respondPromotionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out[id])
 }
 
 func (h *PromotionHandler) deleteLifecycle(c *gin.Context) {
