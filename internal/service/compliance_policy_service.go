@@ -25,14 +25,15 @@ func NewCompliancePolicyService(db *sql.DB) *CompliancePolicyService {
 // CompliancePolicyColumns are the columns ScanCompliancePolicy reads.
 const CompliancePolicyColumns = `policy_id, tenant_id, name, type, COALESCE(status, 'draft'), COALESCE(rules, ''), COALESCE(region, ''),
 	created_by, created_at, updated_at, enforced_at, COALESCE(description, ''), COALESCE(change_justification, ''),
-	COALESCE(change_summary, ''), breaking_change, tags, version, enforcement`
+	COALESCE(change_summary, ''), breaking_change, tags, version, enforcement, stages`
 
 // ScanCompliancePolicy reads one policy.
 func ScanCompliancePolicy(row interface{ Scan(...interface{}) error }) (*models.CompliancePolicy, error) {
 	var p models.CompliancePolicy
 	err := row.Scan(&p.ID, &p.TenantID, &p.Name, &p.Type, &p.Status, &p.Rules, &p.Region, &p.CreatedBy, &p.CreatedAt,
 		&p.UpdatedAt, &p.EnforcedAt, &p.Description, &p.ChangeJustification, &p.ChangeSummary, &p.BreakingChange,
-		(*pq.StringArray)(&p.Tags), &p.Version, &p.Enforcement)
+		(*pq.StringArray)(&p.Tags), &p.Version, &p.Enforcement,
+		(*pq.StringArray)(&p.Stages))
 	return &p, err
 }
 

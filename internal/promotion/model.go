@@ -354,6 +354,9 @@ func (in LifecycleInput) StartsRollouts(l *Lifecycle) bool {
 	return false
 }
 
+// ValidStageName reports whether a stage can have the name.
+func ValidStageName(name string) bool { return stageName.MatchString(name) }
+
 // Check is one condition of a stage's gate.
 type Check struct {
 	Name   string `json:"name"`

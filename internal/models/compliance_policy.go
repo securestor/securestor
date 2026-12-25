@@ -28,6 +28,8 @@ type CompliancePolicy struct {
 	Version             int      `json:"version" db:"version"` // counts the saved changes
 	// Enforcement is what the policy does to promotions while it is active: record, warn or block.
 	Enforcement string `json:"enforcement" db:"enforcement"`
+	// Stages are the lifecycle stages where it does that. Empty: all of them.
+	Stages []string `json:"stages" db:"stages"`
 }
 
 // DataRetentionRule defines automatic deletion rules
