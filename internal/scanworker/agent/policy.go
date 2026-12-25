@@ -40,7 +40,7 @@ func (c *Config) limitFiles() bool { return c.Isolation != "degraded" }
 // jobPolicy is for a job's process: it may write only its scratch folder.
 func (c *Config) jobPolicy(scratch string) sandbox.Policy {
 	return sandbox.Policy{Files: c.limitFiles(), Read: c.readable(), Write: []string{scratch}, List: []string{"/"},
-		Reaper: true, OOMScore: jobOOMScore, MaxFileBytes: maxFileBytes}
+		OOMScore: jobOOMScore, MaxFileBytes: maxFileBytes}
 }
 
 // online are the programs that look packages up on the internet while they

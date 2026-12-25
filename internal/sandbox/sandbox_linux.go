@@ -27,16 +27,20 @@ func landlockABI() (int, error) {
 	return int(abi), nil
 }
 
+// AdoptOrphans makes this process the parent of orphans among its descendants,
+// so that it can find and end them all.
+func AdoptOrphans() error {
+	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("adopt orphans: %w", err)
+	}
+	return nil
+}
+
 func run(p Policy, bin string, argv, env []string) error {
 	// Everything below is per thread, and Exec keeps the calling thread's.
 	runtime.LockOSThread()
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("sandbox: no_new_privs: %w", err)
-	}
-	if p.Reaper {
-		if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
-			return fmt.Errorf("sandbox: subreaper: %w", err)
-		}
 	}
 	if p.OOMScore > 0 {
 		// Best effort: it only decides who goes first.

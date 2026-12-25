@@ -6,9 +6,10 @@
 // The supervisor (Run) holds the worker token and talks to the server. It
 // never opens an artifact's contents: it starts one "run-job" process per job,
 // which has no token, can write only its scratch folder and is ended with
-// everything it started. The scanner programs that process runs are limited
-// once more: they cannot change the artifact and, but for the few that look up
-// packages online, cannot open a network connection.
+// everything it started, by a guard process (GuardJob) that outlives it. The
+// scanner programs it runs are limited once more: they cannot change the
+// artifact and, but for the few that look up packages online, cannot open a
+// network connection.
 package agent
 
 import (

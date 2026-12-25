@@ -26,15 +26,19 @@ import (
 
 // The test program plays the scan-worker program.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && (os.Args[1] == sandbox.Command || os.Args[1] == RunJobCommand) {
-		err := error(nil)
-		if os.Args[1] == RunJobCommand {
-			err = RunJob()
-		} else {
-			err = sandbox.Main(os.Args[2:])
+	if len(os.Args) > 1 {
+		main, isCommand := map[string]func() error{
+			GuardJobCommand: func() error { return GuardJob(os.Args[2:]) },
+			sandbox.Command: func() error { return sandbox.Main(os.Args[2:]) },
+			RunJobCommand:   RunJob,
+		}[os.Args[1]]
+		if isCommand {
+			if err := main(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(126)
+			}
+			return
 		}
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(126)
 	}
 	os.Exit(m.Run())
 }
@@ -250,7 +254,7 @@ func TestTimeLimitAndCrash(t *testing.T) {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	})
-	board, _ := startWorker(t, "case \"$file\" in *slow*) sleep "+marker+";; esac\necho ERROR: broken; exit 2\n")
+	board, _ := startWorker(t, "case \"$file\" in *slow*) setsid sleep "+marker+" & sleep "+marker+";; esac\necho ERROR: broken; exit 2\n")
 	res, err := board.Run(context.Background(), &scanner.Job{Kind: scanner.JobMalware}, artifact(t))
 	if err != nil || !strings.Contains(res.Error, "broken") {
 		t.Errorf("a scanner that fails: %+v, %v", res, err)
@@ -261,7 +265,7 @@ func TestTimeLimitAndCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { // the kernel ends the job's process, as when memory runs out
-		waitFor(t, "the scanner to start", func() bool { return len(processesWith(marker)) > 0 })
+		waitFor(t, "the scanner to start", func() bool { return len(processesWith(marker)) >= 2 })
 		mine := descendants(os.Getpid()) // not those of a second test run
 		for _, pid := range processesWith(RunJobCommand) {
 			if !slices.Contains(mine, pid) {
@@ -275,6 +279,9 @@ func TestTimeLimitAndCrash(t *testing.T) {
 	res, err = board.Run(context.Background(), &scanner.Job{Kind: scanner.JobMalware}, slow)
 	if err != nil || !strings.Contains(res.Error, "ended before it had a result") {
 		t.Errorf("a job whose process is killed: %+v, %v", res, err)
+	}
+	if left := processesWith(marker); len(left) > 0 {
+		t.Errorf("the killed job's scanner still runs: %v", left)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
