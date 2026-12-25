@@ -16,6 +16,15 @@ export default function HistoryList({ recent, lifecycleId, project }) {
   [...recent, ...older].forEach((p) => seen.current.set(p.id, p));
   const all = [...seen.current.values()].sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 
+  const save = (download) => async () => {
+    setError('');
+    try {
+      await download();
+    } catch (e) {
+      if (alive.current) setError(e.message);
+    }
+  };
+
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const load = async () => {
@@ -48,10 +57,20 @@ export default function HistoryList({ recent, lifecycleId, project }) {
             <p className="text-xs text-gray-500 dark:text-gray-400">
               {p.requested_by?.name || 'automation'} · <span title={when(p.decided_at || p.created_at)}>{ago(p.decided_at || p.created_at)}</span>
               {p.reason && <> · “{p.reason}”</>}
+              {p.has_proof && (
+                <> · <button type="button" className="text-blue-600 hover:underline dark:text-blue-400" onClick={save(() => lifecyclesService.downloadProof(p.id))}
+                  aria-label={`Download proof of ${buildLabel(p.build)} to ${p.stage}`}>Signed proof</button></>
+              )}
             </p>
           </li>
         ))}
       </ol>
+      {all.some((p) => p.has_proof) && (
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          A signed proof shows anyone, without access to SecureStor, that these exact files entered the stage.{' '}
+          <button type="button" className="text-blue-600 hover:underline dark:text-blue-400" onClick={save(lifecyclesService.downloadProofKeys)}>Download the public keys</button>
+        </p>
+      )}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {more && (
         <button type="button" className={button} onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Show older promotions'}</button>

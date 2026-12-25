@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { RotateCcw, Search } from 'lucide-react';
 import { lifecyclesService, buildLabel, gateRules, nextStageFor, ago, waitingCount } from '../lifecyclesService';
 import {
-  Drawer, GateChecklist, PromotionBadge, Verdict, button, danger, input, primary, sectionTitle, when,
+  AtRisk, Drawer, GateChecklist, PromotionBadge, Verdict, button, danger, input, primary, sectionTitle, when,
 } from './ui';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
@@ -141,7 +141,7 @@ function ProjectInStage({ project, stage, lifecycle, canRollBack, onChange }) {
     <li className="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="break-words font-semibold text-gray-900 dark:text-white">{buildLabel(current.build)} {current.build.version && <span className="font-normal text-gray-500">{current.build.version}</span>}</p>
+          <p className="break-words font-semibold text-gray-900 dark:text-white">{buildLabel(current.build)} {current.build.version && <span className="font-normal text-gray-500">{current.build.version}</span>} {current.at_risk_since && <AtRisk since={current.at_risk_since} />}</p>
           <p className="text-xs text-gray-500">Since {when(current.since)} · {current.kind === 'promote' ? 'promoted' : current.kind}</p>
           {previous && <p className="mt-1 text-xs text-gray-500">Before: {buildLabel(previous.build)}</p>}
         </div>
@@ -151,6 +151,14 @@ function ProjectInStage({ project, stage, lifecycle, canRollBack, onChange }) {
           </button>
         )}
       </div>
+      {current.at_risk_since && (
+        <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
+          <p className="mb-2 text-xs text-gray-700 dark:text-gray-200">
+            This build no longer meets the policy of {stage.name}, since {when(current.at_risk_since)}. It stays in place: release a fixed build, or roll back.
+          </p>
+          <GateChecklist checks={current.problems} label={`Problems of ${buildLabel(current.build)}`} />
+        </div>
+      )}
       {open && (
         <form onSubmit={rollback} className="mt-3 space-y-2" aria-label={`Roll back ${name}`}>
           <p className="text-sm text-gray-700 dark:text-gray-200">
@@ -181,7 +189,9 @@ export function StagePanel({ column, lifecycle, previousName, onClose, onChange 
   const canCancel = can(ACCESS.CONTRIBUTE);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
-  const shown = projects.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  // those at risk first
+  const shown = projects.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => Number(!!b.current.at_risk_since) - Number(!!a.current.at_risk_since));
 
   const cancel = async (p) => {
     setError('');

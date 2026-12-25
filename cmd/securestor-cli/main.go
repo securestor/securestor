@@ -79,7 +79,8 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().StringVar(&globals.server, "server", os.Getenv("SECURESTOR_URL"), "SecureStor URL (env SECURESTOR_URL)")
 	root.PersistentFlags().StringVar(&globals.apiKey, "api-key", os.Getenv("SECURESTOR_API_KEY"), "API key (env SECURESTOR_API_KEY)")
 	root.PersistentFlags().StringVar(&globals.tenant, "tenant", os.Getenv("SECURESTOR_TENANT"), "tenant ID, when the key spans tenants (env SECURESTOR_TENANT)")
-	root.AddCommand(newUploadCmd(), newCheckCmd(), newAttestCmd(), newSBOMCmd(), newSignCmd(), newPQKeygenCmd(), newCICmd(), newBuildCmd())
+	root.AddCommand(newUploadCmd(), newCheckCmd(), newAttestCmd(), newSBOMCmd(), newSignCmd(), newPQKeygenCmd(), newCICmd(), newBuildCmd(),
+		newVerifyPromotionCmd(), newPromotionKeysCmd())
 	return root
 }
 

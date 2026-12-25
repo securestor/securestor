@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/alerts"
+	"github.com/securestor/securestor/internal/attestation"
 	"github.com/securestor/securestor/internal/auditchain"
 	"github.com/securestor/securestor/internal/backup"
 	"github.com/securestor/securestor/internal/builds"
@@ -468,7 +469,7 @@ func (s *Server) setupRoutes() {
 	s.ciTrustHandler.RegisterRoutes(apiV1)
 	handlers.NewBuildsHandler(builds.NewStore(s.db), ciauth.NewStore(s.db), s.repoPermissions).RegisterRoutes(apiV1)
 	// Lifecycles and promotion of builds between their stages
-	handlers.NewPromotionHandler(s.promotionEngine).RegisterRoutes(apiV1)
+	handlers.NewPromotionHandler(s.promotionEngine, handlers.EvidenceSources{Builds: builds.NewStore(s.db), Attestations: attestation.NewStore(s.db)}).RegisterRoutes(apiV1)
 
 	// Register Role Management routes
 	s.roleManagementHandler.RegisterRoutes(apiV1)
@@ -771,6 +772,8 @@ func (s *Server) singletonJobs() map[string]func(context.Context) {
 	if s.promotionEngine != nil {
 		// Completes pending promotions and promotes automatically
 		jobs["promotions"] = func(ctx context.Context) { s.promotionEngine.Run(ctx, 30*time.Second) }
+		// Checks what is released again as new vulnerabilities become known
+		jobs["released-build-checks"] = func(ctx context.Context) { s.promotionEngine.RunRechecks(ctx, time.Minute) }
 	}
 	if s.remoteProxyHandler != nil && s.remoteProxyHandler.SharedCacheEnabled() {
 		jobs["proxy-shared-cache-gc"] = s.remoteProxyHandler.RunSharedCacheJanitor

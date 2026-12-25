@@ -79,6 +79,9 @@ func accessRouter(t *testing.T, account Account, found bool, lookupErr error) (*
 	api.POST("/promotions/:promotion_id/cancel", ok)
 	api.PUT("/repositories/:id/stage-view", ok)
 	api.GET("/teams", ok)
+	api.GET("/promotions/keys", ok)
+	api.GET("/promotions/:promotion_id/proof", ok)
+	api.GET("/builds/:build_id/evidence", ok)
 	api.POST("/teams", ok)
 	api.PUT("/teams/:team_id", ok)
 	api.DELETE("/teams/:team_id", ok)
@@ -289,6 +292,9 @@ func TestAccessGuardPromotion(t *testing.T) {
 		{[]string{"viewer"}, map[string]int{
 			"GET /api/v1/lifecycles/firmware/board":       200,
 			"GET /api/v1/teams":                           200,
+			"GET /api/v1/promotions/keys":                 200,
+			"GET /api/v1/promotions" + id + "/proof":      200, // the handler asks for access to the build's repositories
+			"GET /api/v1/builds" + id + "/evidence":       200,
 			"POST /api/v1/promotions" + id + "/approvals": 200, // a QA approver may have no upload rights; the engine checks the group
 			"POST /api/v1/builds" + id + "/promote":       403,
 			"POST /api/v1/promotions" + id + "/cancel":    403,

@@ -19,7 +19,7 @@ vi.mock('./buildsService', async () => {
   return {
     ...actual,
     buildsService: {
-      list: vi.fn(), names: vi.fn(), get: vi.fn(), forArtifact: vi.fn(),
+      list: vi.fn(), names: vi.fn(), get: vi.fn(), forArtifact: vi.fn(), downloadEvidence: vi.fn(),
       policies: vi.fn(), createPolicy: vi.fn(), updatePolicy: vi.fn(), deletePolicy: vi.fn(),
     },
   };
@@ -110,6 +110,24 @@ describe('ArtifactBuilds', () => {
   ];
   beforeEach(() => {
     buildsService.get.mockImplementation((id) => Promise.resolve({ ...byId[id], artifacts }));
+  });
+
+  it('downloads the evidence of a build that follows a lifecycle', async () => {
+    buildsService.forArtifact.mockResolvedValue([byId['b-1']]);
+    buildsService.downloadEvidence.mockRejectedValueOnce(new Error('Not now')).mockResolvedValue('x.zip');
+    const page = renderAt('/artifacts/a-1?tab=build', <ArtifactBuilds artifactId="a-1" />);
+    const save = await screen.findByRole('button', { name: 'Download evidence' });
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not now');
+    fireEvent.click(await screen.findByRole('button', { name: 'Download evidence' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(buildsService.downloadEvidence).toHaveBeenCalledWith('b-1');
+    page?.unmount?.();
+    // Part of a build is not enough.
+    buildsService.get.mockResolvedValue({ ...byId['b-1'], artifacts: [], hidden_artifacts: 1 });
+    renderAt('/artifacts/a-1?tab=build', <ArtifactBuilds artifactId="a-1" />);
+    expect(await screen.findByText(/in repositories you cannot see/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download evidence' })).not.toBeInTheDocument();
   });
 
   it('shows the build, its stages and its other artifacts', async () => {

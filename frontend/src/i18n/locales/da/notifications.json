@@ -15,7 +15,8 @@
     "audit": "Revisionslogens integritet",
     "account": "Din konto",
     "retention": "Dataopbevaring",
-    "promotions": "Promoveringer til godkendelse"
+    "promotions": "Promoveringer til godkendelse",
+    "releases": "Udgivelser i risiko"
   },
   "categoryHints": {
     "vulnerabilities": "En scanning fandt kritiske eller høje sårbarheder i en artefakt.",
@@ -24,7 +25,8 @@
     "downloads": "Downloadpolitikken afviste en artefakt.",
     "audit": "Revisionsloggen bestod ikke integritetskontrollen.",
     "account": "Ændringer af din egen konto, fx en ny adgangskode eller API-nøgle.",
-    "retention": "En planlagt opbevaringsregel slettede versioner eller mislykkedes."
+    "retention": "En planlagt opbevaringsregel slettede versioner eller mislykkedes.",
+    "releases": "Et build i et trin af en livscyklus opfylder ikke længere trinnets politik, fx på grund af en ny sårbarhed."
   },
   "severities": {
     "info": "Info",

@@ -28,12 +28,13 @@ const (
 	CategoryAccount         = "account"         // a change to the recipient's own account
 	CategoryRetention       = "retention"       // a scheduled retention rule deleted versions, or failed
 	CategoryPromotions      = "promotions"      // a build promotion waits for the recipient's approval
+	CategoryReleases        = "releases"        // a build in a stage no longer passes the stage's policy
 )
 
 // Categories lists every category in display order.
 var Categories = []string{
 	CategoryVulnerabilities, CategoryExploited, CategorySignatures,
-	CategoryDownloads, CategoryPromotions, CategoryRetention, CategoryAudit, CategoryAccount,
+	CategoryDownloads, CategoryPromotions, CategoryReleases, CategoryRetention, CategoryAudit, CategoryAccount,
 }
 
 // Severities, lowest first.
@@ -65,6 +66,8 @@ var audience = map[string][]string{
 	CategoryAccount:         nil,
 	// Sent to the approvers of a stage (UserID set); release managers otherwise
 	CategoryPromotions: {"admin", "super_admin", "artifact_admin"},
+	// Sent to the project's team or the stage's approvers (UserID set); these otherwise
+	CategoryReleases: {"admin", "super_admin", "security_admin", "artifact_admin"},
 }
 
 // Audience returns the roles that receive a category's events.

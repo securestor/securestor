@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Search } from 'lucide-react';
 import { lifecyclesService, PROJECTS_PAGE, ago, buildLabel } from '../lifecyclesService';
-import { button, input, when } from './ui';
+import { AtRisk, button, input, when } from './ui';
 
 // Every project and where it is: one row each, with its current build in each
 // stage of its lifecycle. The filters are in the URL, so a view can be shared.
@@ -10,12 +10,13 @@ const FILTERS = [
   { id: '', label: 'All' },
   { id: 'waiting', label: 'Waiting for approval or checks' },
   { id: 'unreleased', label: 'Newer build not released' },
+  { id: 'at_risk', label: 'At risk' },
   { id: 'unassigned', label: 'No team' },
 ];
 
 function StageCell({ project, stage, onOpen }) {
   const { current } = stage;
-  const state = `${current ? `#${current.number}` : 'no build'}${stage.waiting ? `, ${stage.waiting} waiting` : ''}`;
+  const state = `${current ? `#${current.number}` : 'no build'}${stage.at_risk_since ? ', at risk' : ''}${stage.waiting ? `, ${stage.waiting} waiting` : ''}`;
   return (
     <button type="button" onClick={() => onOpen(stage.name)} aria-label={`${project.name} in ${stage.name}: ${state}`}
       title={current ? `${buildLabel(current)}${current.version ? ` · ${current.version}` : ''} since ${when(stage.since)}` : `No build in ${stage.name}`}
@@ -32,7 +33,10 @@ function StageCell({ project, stage, onOpen }) {
       </span>
       {current ? (
         <>
-          <span className="block truncate text-sm font-semibold text-gray-900 dark:text-white">#{current.number}</span>
+          <span className="flex items-center justify-between gap-1">
+            <span className="truncate text-sm font-semibold text-gray-900 dark:text-white">#{current.number}</span>
+            {stage.at_risk_since && <AtRisk since={stage.at_risk_since} />}
+          </span>
           <span className="block truncate text-xs text-gray-500 dark:text-gray-400">{ago(stage.since)}</span>
         </>
       ) : <span className="block pb-4 text-sm text-gray-400 dark:text-gray-500">No build</span>}

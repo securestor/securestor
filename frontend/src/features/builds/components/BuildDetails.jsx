@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, ExternalLink } from 'lucide-react';
+import { Download, ExternalLink, ShieldCheck } from 'lucide-react';
 import { buildsService, STATUS_STYLES } from '../buildsService';
 import { useDashboard } from '../../../context/DashboardContext/useDashboard';
 import { shortName, shortVersion } from '../../../utils/shorten';
@@ -58,6 +58,18 @@ export function BuildDetails({ id, currentArtifactId, children }) {
   const { openArtifact } = useDashboard();
   const [build, setBuild] = useState(null);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const saveEvidence = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      await buildsService.downloadEvidence(id);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
   useEffect(() => {
     let live = true;
     setBuild(null);
@@ -131,6 +143,15 @@ export function BuildDetails({ id, currentArtifactId, children }) {
                 </li>
               ))}
             </ul>
+          )}
+          {build.lifecycle && !build.hidden_artifacts && (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button type="button" onClick={saveEvidence} disabled={saving}
+                className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+                <Download className="h-3.5 w-3.5" aria-hidden="true" /> {saving ? 'Preparing…' : 'Download evidence'}
+              </button>
+              <span className="text-xs text-gray-500">Promotions, approvals, signed proofs and attestations, as a ZIP</span>
+            </div>
           )}
           {build.hidden_artifacts > 0 && (
             <p className="mt-2 text-sm text-gray-500">

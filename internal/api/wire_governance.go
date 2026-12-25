@@ -177,7 +177,7 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 		Workflows:    workflowEnforcer,
 		Builds:       handlers.BuildEvidence(builds.NewStore(db)),
 	})
-	promotionEngine := newPromotionEngine(db, pipelineHandler, sc)
+	promotionEngine := newPromotionEngine(db, pipelineHandler, sc, auditSigner, auditTrusted)
 	productStore := products.NewStore(db)
 	productHandler := handlers.NewProductHandler(productStore, pipelineHandler.Evaluate)
 	vexHandler := handlers.NewVEXHandler(productvex.NewLoader(db), productStore, artifactRepo.GetByIDAndTenant)

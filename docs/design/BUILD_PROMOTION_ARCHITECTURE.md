@@ -1,6 +1,9 @@
 # Build promotion: from nightly build to release
 
-Status: phases 1 and 2 **built** (December 2026), phases 3 and 4 proposed.
+Status: phases 1 and 2 **built** (December 2026). Of phase 3, the signed
+proofs, the evidence download and continued checking are built; the release and
+OTA stages are not. Phase 4 is proposed. Where the text below differs from
+[the guide](../CI_CD_INTEGRATION.md), the guide describes what was built.
 See the plan at the end; the user guide is in
 [CI_CD_INTEGRATION.md](../CI_CD_INTEGRATION.md#lifecycles-and-promotion).
 
@@ -52,8 +55,8 @@ promoted firmware image again.
 
 | Tool | Unit promoted | Mechanism | Gates | Evidence | Status, December 2026 |
 |---|---|---|---|---|---|
-| **JFrog Artifactory**: build promotion | A build (build-info from the CI plugin) | Copy or move to a target repository, `POST /api/build/promote/{name}/{number}` | Status label only. Xray policies are separate | Status and comment in the build history. Evidence attached to the build is **deleted on promotion** | Current |
-| **JFrog**: Release Lifecycle Management, Release Bundle v2 | Immutable release bundle | Copy to the stage's repositories; signed evidence per promotion | Xray, manual | Signed, locked evidence file | **Deprecated.** No fixes after 31 July 2026, end of life 31 January 2028. Stage promotion is being removed; users are sent to AppTrust |
+| **JFrog Artifactory**: build promotion | A build (build-info from the CI plugin) | Copy or move to a target repository, `POST /api/build/promote/{name}/{number}` | Status label only. Xray policies are separate | Status and comment in the build history. What happens to evidence attached to the build is not confirmed | Current |
+| **JFrog**: Release Lifecycle Management, Release Bundle v2 | Immutable release bundle | Copy to the stage's repositories; signed evidence per promotion | Xray, manual | Signed, locked evidence file | **Deprecated.** No fixes after 31 July 2026, end of life 31 January 2028. JFrog's replacement is AppTrust, a separate product that promotes application versions through stages; it is not compared here |
 | **Sonatype Nexus Pro** | The components with a tag | `POST /service/rest/v1/staging/move/{repo}?tag=` | None built in | Tag only | Pro licence only |
 | **Cloudsmith** | One package | `cloudsmith cp` or `mv`; tags are labels | Rescans on copy | Copy history | Current |
 | **Harbor** | Image | Replication between projects; immutable tags | Scan-based pull blocking | None | Current; no idea of a stage |
@@ -64,12 +67,12 @@ promoted firmware image again.
 What the market shows:
 
 1. **The incumbents copy bytes between repositories.** That is costly for
-   multi-gigabyte firmware and model files. It also cuts the link to the
-   evidence: JFrog deletes build evidence on promotion.
+   multi-gigabyte firmware and model files. It can also cut the
+   link to the evidence, which is attached to the original.
 2. **Policy and promotion are separate products.** The gate (Xray, IQ
    Server) is not the thing that promotes.
-3. **The leader is retreating.** JFrog is removing stage promotion from
-   Release Bundle v2. GitLab's registry has no promote action yet.
+3. **The leader is moving.** JFrog is ending Release Bundle v2 in favour of
+   AppTrust. GitLab's registry has no promote action yet.
 4. **The stage is lost after deployment.** Only Kargo models stages
    properly, and it stops at Kubernetes. No tool follows a build to devices
    in the field or to the CRA records of the release.
@@ -107,7 +110,7 @@ It is an in-toto statement signed by SecureStor that records:
 - the stage reached;
 - the policy and the version of it that was applied;
 - the result of each check;
-- the approvers.
+- how many people approved (not who: a proof can go to customers).
 
 It also records the hash of the build's previous promotion, so the
 promotions form a chain.
@@ -270,7 +273,8 @@ its own and a justification, and is marked in the VSA and the audit trail.
 | `POST /promotions/{id}/approvals` | Approve or reject |
 | `POST /builds/{id}/rollback` `{stage}` | Promote the previous build in that stage again |
 | `GET /lifecycles/{id}/board` | Columns per stage, current build, history (UI) |
-| `GET /builds/{id}/evidence` | Every attestation and VSA, as one in-toto bundle |
+| `GET /builds/{id}/evidence` | The build, its promotions, every attestation and VSA, as a ZIP |
+| `GET /promotions/{id}/proof`, `GET /promotions/keys` | One VSA, and the keys that verify it |
 
 The CLI gets `securestor build start|finish|promote|wait`, so a pipeline
 step is one line.
@@ -323,11 +327,12 @@ image can carry a stage tag in the stage view.
 |---|---|---|
 | 1 (built) | Builds, CI status, OIDC trusted publishing for GitHub, GitLab, Bitbucket, Azure DevOps, Jenkins, CircleCI and Buildkite, build page. Status back to GitHub/GitLab not yet | Traceability; no more long-lived CI keys |
 | 2 (built) | Lifecycles, promotion with the existing gates, approvals, stage views, rollback, board UI | Real promotion |
-| 3 | VSA per promotion, evidence bundle, continued checking (at risk), release and OTA stages | The differentiators |
+| 3 (partly built) | VSA per promotion, evidence download and continued checking (at risk): built. Release and OTA stages, CRA draft, blocking new pulls of a build at risk: not yet | The differentiators |
 | 4 | Webhooks for Argo CD, Kargo and Flux; admission-controller examples; Terraform provider | Fits existing CD |
 
 Phase 1 is useful even if the rest waits. Phases 2 and 3 should ship
-together for customers who need CRA evidence.
+together for customers who want the evidence for their CRA technical file. (The
+CRA itself does not ask for promotion records.)
 
 ## Sources
 

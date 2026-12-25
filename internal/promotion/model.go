@@ -355,6 +355,8 @@ type Promotion struct {
 	ApprovalsNeeded int        `json:"approvals_needed"`
 	CreatedAt       time.Time  `json:"created_at"`
 	DecidedAt       *time.Time `json:"decided_at,omitempty"`
+	// HasProof: GET /promotions/:id/proof returns its signed proof.
+	HasProof bool `json:"has_proof"`
 }
 
 // Actor is who acts. A zero UserID is SecureStor itself (auto-promotion).

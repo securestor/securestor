@@ -46,6 +46,16 @@ export function Drawer({ title, subtitle, onClose, children, footer, wide = fals
   );
 }
 
+// AtRisk marks a build that no longer passes the policy of its stage.
+export function AtRisk({ label = 'at risk', since }) {
+  return (
+    <span title={since ? `Since ${when(since)}` : undefined}
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-red-100 px-1.5 text-xs font-medium text-red-800 dark:bg-red-900/40 dark:text-red-200">
+      <ShieldAlert className="h-3 w-3" aria-hidden="true" />{label}
+    </span>
+  );
+}
+
 export function PromotionBadge({ status }) {
   return (
     <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${PROMOTION_STYLES[status] || PROMOTION_STYLES.cancelled}`}>

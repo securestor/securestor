@@ -2,6 +2,7 @@ package promotion
 
 import (
 	"context"
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/pipelinegate"
+	"github.com/securestor/securestor/internal/promotion/proof"
 )
 
 // Evaluator runs the policy check on one artifact (the same check as
@@ -29,8 +31,15 @@ type Engine struct {
 	Now      func() time.Time
 	// OnPending, if set, is told about promotions that wait for approvals.
 	OnPending func(ctx context.Context, tenantID uuid.UUID, p *Promotion)
-	kick      chan struct{}
-	slots     chan struct{}
+	// OnAtRisk, if set, is told about released builds that no longer pass their
+	// stage's policy, together for each tenant.
+	OnAtRisk func(ctx context.Context, tenantID uuid.UUID, list []AtRisk)
+	// Signer signs the proof of each promotion; without one there are no proofs.
+	Signer proof.Signer
+	// EarlierKeys verify proofs from before the signing key changed.
+	EarlierKeys []ed25519.PublicKey
+	kick        chan struct{}
+	slots       chan struct{}
 }
 
 // NewEngine creates an engine.
@@ -431,6 +440,9 @@ func (e *Engine) Check(ctx context.Context, tenantID, buildID uuid.UUID, stage s
 	if err != nil {
 		return nil, err
 	}
+	if st, err = st.forProject(ctx, e.Store.DB, tenantID, b.Name); err != nil {
+		return nil, err
+	}
 	checks, err := e.evaluate(ctx, e.Store.DB, tenantID, b, l, st, false, nil, false)
 	if err != nil {
 		return nil, err
@@ -581,7 +593,7 @@ func (e *Engine) request(ctx context.Context, tenantID uuid.UUID, actor Actor, b
 		}
 		created = true
 		if status == StatusPromoted {
-			return enter(ctx, tx, tenantID, b, st.ID, pid)
+			return e.enter(ctx, tx, tenantID, b, st, pid)
 		}
 		return nil
 	})
@@ -609,10 +621,10 @@ func waitingOrEmpty(w []string) []string {
 // replace the content of its artifacts. The lock settles a race with an upload:
 // one that finished since the checks is seen here, a later one waits for this
 // transaction and is refused.
-func enter(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, b buildRow, stageID, promotionID uuid.UUID) error {
+func (e *Engine) enter(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, b buildRow, st *Stage, promotionID uuid.UUID) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO build_stages (build_id, stage_id, tenant_id, promotion_id) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (build_id, stage_id) DO NOTHING`, b.ID, stageID, tenantID, promotionID); err != nil {
+		ON CONFLICT (build_id, stage_id) DO NOTHING`, b.ID, st.ID, tenantID, promotionID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -629,7 +641,10 @@ func enter(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, b buildRow, stag
 	if replaced {
 		return fmt.Errorf("%w: an artifact of the build was replaced during the promotion", ErrConflict)
 	}
-	return refreshCurrent(ctx, tx, tenantID, b.Name, stageID)
+	if err := refreshCurrent(ctx, tx, tenantID, b.Name, st.ID); err != nil {
+		return err
+	}
+	return e.prove(ctx, tx, tenantID, promotionID, st)
 }
 
 func (e *Engine) afterChange(ctx context.Context, tenantID uuid.UUID, p *Promotion) {
@@ -684,6 +699,9 @@ func (e *Engine) reevaluate(ctx context.Context, tx *sql.Tx, tenantID, pid uuid.
 	if st == nil {
 		return "", fmt.Errorf("%w: stage not found", ErrNotFound)
 	}
+	if st, err = st.forProject(ctx, tx, tenantID, b.Name); err != nil {
+		return "", err
+	}
 	approvals, err := loadApprovals(ctx, tx, []uuid.UUID{pid})
 	if err != nil {
 		return "", err
@@ -709,7 +727,7 @@ func (e *Engine) reevaluate(ctx context.Context, tx *sql.Tx, tenantID, pid uuid.
 		return "", err
 	}
 	if newStatus == StatusPromoted {
-		return newStatus, enter(ctx, tx, tenantID, b, st.ID, pid)
+		return newStatus, e.enter(ctx, tx, tenantID, b, st, pid)
 	}
 	return newStatus, nil
 }
@@ -943,7 +961,10 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uuid.UUID, actor Actor, 
 			tenantID, target, l.ID, st.ID, raw, in.Reason, nullUUID(actor.UserID)).Scan(&pid); err != nil {
 			return err
 		}
-		return refreshCurrent(ctx, tx, tenantID, name, ids...)
+		if err := refreshCurrent(ctx, tx, tenantID, name, ids...); err != nil {
+			return err
+		}
+		return e.prove(ctx, tx, tenantID, pid, st)
 	})
 	if err != nil {
 		return nil, err
