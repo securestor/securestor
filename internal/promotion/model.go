@@ -81,6 +81,7 @@ var stageRequirements = map[string]bool{"signature": true, "sbom": true, "proven
 var (
 	lifecycleName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 	stageName     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,49}$`)
+	channelName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$`)
 )
 
 // Ref names a user or a group.
@@ -109,6 +110,12 @@ type Stage struct {
 	// TeamPromotes: only the project's team promotes. For projects without a team
 	// PromoterGroup does and, when there is none, only administrators.
 	TeamPromotes bool `json:"team_promotes"`
+	// ProductRelease: a build that enters makes a release of its project's product.
+	ProductRelease bool `json:"product_release"`
+	// OTAChannel: a build that enters is rolled out to devices in this channel,
+	// starting with OTAStartPercentage of them (0: an administrator starts it).
+	OTAChannel         string `json:"ota_channel"`
+	OTAStartPercentage int    `json:"ota_start_percentage"`
 	// noPromoters is set by forProject.
 	noPromoters bool
 	// Views are the virtual repositories that serve this stage.
@@ -176,6 +183,10 @@ type StageInput struct {
 	AutoPromote     bool       `json:"auto_promote"`
 	TeamApproves    bool       `json:"team_approves"`
 	TeamPromotes    bool       `json:"team_promotes"`
+
+	ProductRelease     bool   `json:"product_release"`
+	OTAChannel         string `json:"ota_channel"`
+	OTAStartPercentage int    `json:"ota_start_percentage"`
 }
 
 // LifecycleInput creates or replaces a lifecycle. Stages keep their identity
@@ -199,7 +210,7 @@ func (in LifecycleInput) Normalize() (LifecycleInput, error) {
 	if len(in.Stages) == 0 || len(in.Stages) > MaxStages {
 		return in, invalid("a lifecycle has 1 to %d stages", MaxStages)
 	}
-	seen := map[string]bool{}
+	seen, channels := map[string]bool{}, map[string]string{}
 	for i := range in.Stages {
 		s := &in.Stages[i]
 		s.Name = strings.ToLower(strings.TrimSpace(s.Name))
@@ -249,6 +260,19 @@ func (in LifecycleInput) Normalize() (LifecycleInput, error) {
 		}
 		if s.Approvals < 0 || s.Approvals > MaxApprovals {
 			return in, invalid("approvals of %q must be between 0 and %d", s.Name, MaxApprovals)
+		}
+		s.OTAChannel = strings.TrimSpace(s.OTAChannel)
+		switch other, twice := channels[s.OTAChannel]; {
+		case s.OTAChannel == "":
+			s.OTAStartPercentage = 0
+		case !channelName.MatchString(s.OTAChannel):
+			return in, invalid("ota_channel of %q must be 1 to 50 letters, digits, '.', '_' or '-'", s.Name)
+		case twice:
+			return in, invalid("stages %q and %q cannot both feed the channel %q", other, s.Name, s.OTAChannel)
+		case s.OTAStartPercentage < 0 || s.OTAStartPercentage > 100:
+			return in, invalid("ota_start_percentage of %q must be between 0 and 100", s.Name)
+		default:
+			channels[s.OTAChannel] = s.Name
 		}
 		if s.SeparateDuties == nil {
 			t := true
@@ -307,6 +331,25 @@ func sortedKeys(m map[string]bool) []string {
 		}
 	}
 	return out
+}
+
+// StartsRollouts reports whether the input sends builds to devices in a way the
+// lifecycle (nil: a new one) does not yet. That takes an administrator, as starting a
+// rollout does.
+func (in LifecycleInput) StartsRollouts(l *Lifecycle) bool {
+	for _, s := range in.Stages {
+		channel := strings.TrimSpace(s.OTAChannel)
+		if channel == "" {
+			continue
+		}
+		if l != nil {
+			if now, ok := l.StageNamed(strings.ToLower(strings.TrimSpace(s.Name))); ok && now.OTAChannel == channel && now.OTAStartPercentage == s.OTAStartPercentage {
+				continue
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // Check is one condition of a stage's gate.

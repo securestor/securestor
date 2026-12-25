@@ -42,6 +42,8 @@ vi.mock('../../services/productsService', async () => {
       downloadCSAF: vi.fn(),
       downloadTechnicalFile: vi.fn(),
       searchArtifacts: vi.fn(),
+      setProjects: vi.fn(),
+      projectNames: vi.fn(),
     },
   };
 });
@@ -161,5 +163,19 @@ describe('ProductsPage', () => {
     userEvent.click(screen.getByRole('button', { name: /products.release.technicalFile/ }));
     await waitFor(() => expect(mockShowError).toHaveBeenCalledWith('products.errors.downloadForbidden'));
     await waitFor(() => expect(screen.getByRole('button', { name: /products.release.technicalFile/ })).toBeEnabled());
+  });
+
+  it('adds and removes the projects a product is made from', async () => {
+    productsService.get.mockResolvedValue({ product, releases: [], projects: ['firmware'] });
+    productsService.projectNames.mockResolvedValue(['portal']);
+    productsService.setProjects.mockResolvedValueOnce({ projects: ['firmware', 'portal'] }).mockRejectedValueOnce({ status: 403 });
+    renderAt('/products?product=p-1');
+    userEvent.type(await screen.findByLabelText('products.projects.name'), 'portal');
+    userEvent.click(screen.getByRole('button', { name: 'products.projects.add' }));
+    await waitFor(() => expect(productsService.setProjects).toHaveBeenCalledWith('p-1', { add: ['portal'] }));
+    expect(await screen.findByTitle('portal')).toBeInTheDocument();
+    userEvent.click(screen.getAllByRole('button', { name: /products.projects.remove/ })[0]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('products.errors.forbidden');
+    expect(productsService.setProjects).toHaveBeenLastCalledWith('p-1', { remove: ['firmware'] });
   });
 });

@@ -129,6 +129,7 @@ const evidenceReadme = `Evidence for %s #%s, downloaded from SecureStor on %s
 build.json        the build: CI run, tests and artifacts with their SHA-256
 stages.json       the stages the build is in now, and whether it is at risk
 promotions.json   every request to promote it: who asked, each check, who approved
+releases.json     the product releases and device updates made from it
 proofs/           the signed proof of each promotion that entered a stage
 attestations/     provenance and other signed statements about the artifacts
 keys.pem          the public keys of the proofs, and the tenant they are for
@@ -169,6 +170,11 @@ func (h *PromotionHandler) getEvidence(c *gin.Context) {
 		respondPromotionError(c, err)
 		return
 	}
+	releases, err := h.store.Releases(ctx, tenantID, []uuid.UUID{id}, nil)
+	if err != nil {
+		respondPromotionError(c, err)
+		return
+	}
 	keys, err := proof.KeyFile(tenantID, h.engine.ProofKeys())
 	if err != nil {
 		respondInternal(c, err, "")
@@ -180,7 +186,7 @@ func (h *PromotionHandler) getEvidence(c *gin.Context) {
 	c.Status(http.StatusOK)
 	// Attestations go out one artifact at a time. If something fails on the way the
 	// archive stays without its end, so it does not open rather than look complete.
-	if err := h.writeEvidence(ctx, zip.NewWriter(c.Writer), name, tenantID, b, promotions, stages, keys); err != nil && ctx.Err() == nil {
+	if err := h.writeEvidence(ctx, zip.NewWriter(c.Writer), name, tenantID, b, promotions, stages, releases[id], keys); err != nil && ctx.Err() == nil {
 		slog.ErrorContext(ctx, "evidence download failed", "component", "promotion", "build_id", id, "error", err)
 	}
 }
@@ -203,7 +209,7 @@ func (h *PromotionHandler) allPromotions(ctx context.Context, tenantID, buildID 
 }
 
 func (h *PromotionHandler) writeEvidence(ctx context.Context, z *zip.Writer, dir string, tenantID uuid.UUID, b builds.Detail,
-	promotions []promotion.Promotion, stages []promotion.StageRecord, keys []byte) error {
+	promotions []promotion.Promotion, stages []promotion.StageRecord, releases *promotion.BuildReleases, keys []byte) error {
 	now := time.Now().UTC()
 	add := func(name string, data []byte) error {
 		w, err := z.CreateHeader(&zip.FileHeader{Name: dir + "/" + name, Method: zip.Deflate, Modified: now})
@@ -228,7 +234,7 @@ func (h *PromotionHandler) writeEvidence(ctx context.Context, z *zip.Writer, dir
 	if err := add("keys.pem", keys); err != nil {
 		return err
 	}
-	for name, v := range map[string]any{"build.json": b, "stages.json": stages, "promotions.json": promotions} {
+	for name, v := range map[string]any{"build.json": b, "stages.json": stages, "promotions.json": promotions, "releases.json": releases} {
 		if err := addJSON(name, v); err != nil {
 			return err
 		}

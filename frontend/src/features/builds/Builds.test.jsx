@@ -19,7 +19,7 @@ vi.mock('./buildsService', async () => {
   return {
     ...actual,
     buildsService: {
-      list: vi.fn(), names: vi.fn(), get: vi.fn(), forArtifact: vi.fn(), downloadEvidence: vi.fn(),
+      list: vi.fn(), names: vi.fn(), get: vi.fn(), forArtifact: vi.fn(), downloadEvidence: vi.fn(), releases: vi.fn(),
       policies: vi.fn(), createPolicy: vi.fn(), updatePolicy: vi.fn(), deletePolicy: vi.fn(),
     },
   };
@@ -110,6 +110,18 @@ describe('ArtifactBuilds', () => {
   ];
   beforeEach(() => {
     buildsService.get.mockImplementation((id) => Promise.resolve({ ...byId[id], artifacts }));
+    buildsService.releases.mockResolvedValue({ products: [], rollouts: [] });
+  });
+
+  it('says where the build went', async () => {
+    buildsService.forArtifact.mockResolvedValue([byId['b-1']]);
+    buildsService.releases.mockResolvedValue({
+      products: [{ product: 'Headset', version: '1.2.0', status: 'released' }],
+      rollouts: [{ release_id: 'r', artifact: 'fw.bin', hw_target: '', channel: 'beta', status: 'paused', percentage: 10, installed: 4, failed: 2 }],
+    });
+    renderAt('/artifacts/a-1?tab=build', <ArtifactBuilds artifactId="a-1" />);
+    expect(await screen.findByText('Headset 1.2.0')).toBeInTheDocument();
+    expect(screen.getByText('fw.bin · channel beta · paused at 10% · 4 installed, 2 failed')).toBeInTheDocument();
   });
 
   it('downloads the evidence of a build that follows a lifecycle', async () => {

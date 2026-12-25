@@ -6,6 +6,9 @@ import { api } from '../../services/api';
 //   POST           /builds/:id/promote, /promotions/:id/cancel           uploaders (and the stage's promoter group)
 //   POST           /promotions/:id/approvals                             the stage's approvers
 //   GET            /promotions/:id/proof, /promotions/keys, /builds/:id/evidence   who may see all of the build's artifacts
+//   GET            /lifecycles/:l/stages/:s/publications                  any user
+//   POST           /lifecycles/:l/stages/:s/publications/retry          uploaders
+//   POST           /embedded/ota/releases/:id/rollout                    administrators
 //   GET            /teams, /teams/:id                                    any user
 //   POST/PUT/DELETE /teams…                                               artifact admins
 //   POST           /lifecycles/:l/stages/:s/rollback                     release managers, promoter group
@@ -57,6 +60,11 @@ export const lifecyclesService = {
   downloadProof: (id) => api.download(`/promotions/${enc(id)}/proof`, 'promotion-proof.json'),
   downloadProofKeys: () => api.download('/promotions/keys?format=pem', 'securestor-promotion-keys.pem'),
 
+  // What became of the builds in a stage: product releases and device updates
+  publications: (lifecycle, stage) => api.get(`/lifecycles/${enc(lifecycle)}/stages/${enc(stage)}/publications`).then((d) => d.publications || []),
+  retryPublication: (lifecycle, stage, project) => api.post(`/lifecycles/${enc(lifecycle)}/stages/${enc(stage)}/publications/retry`, { project }),
+  rollout: (releaseId, action, percentage) => api.post(`/embedded/ota/releases/${enc(releaseId)}/rollout`, percentage ? { action, percentage } : { action }),
+
   teams: () => api.get('/teams').then((d) => d.teams || []),
   team: (id) => api.get(`/teams/${enc(id)}`).then((d) => d.team),
   saveTeam: (id, input) => (id ? api.put(`/teams/${enc(id)}`, input) : api.post('/teams', input)).then((d) => d.team),
@@ -72,6 +80,23 @@ export const REQUIREMENTS = [
   { id: 'provenance', label: 'Has provenance' },
   { id: 'ci', label: 'Built by a CI-verified pipeline' },
 ];
+
+export const ROLLOUT_LABELS = {
+  draft: 'not started',
+  rolling_out: 'rolling out to',
+  paused: 'paused at',
+  completed: 'on offer to all devices',
+  superseded: 'replaced by a newer version',
+  rolled_back: 'stopped',
+};
+
+// What an administrator can do with a rollout. Stopping it for good is a rollback of
+// the stage.
+export const rolloutActions = (status) => ({
+  draft: ['start'],
+  rolling_out: ['set_percentage', 'pause', 'complete'],
+  paused: ['resume'],
+}[status] || []);
 
 export const CHECK_STYLES = {
   pass: 'text-emerald-700 dark:text-emerald-300',
@@ -103,6 +128,9 @@ export const newStage = (stages) => ({
   auto_promote: false,
   team_approves: false,
   team_promotes: false,
+  product_release: false,
+  ota_channel: '',
+  ota_start_percentage: 0,
 });
 
 export const stageInputOf = (s) => ({
@@ -118,6 +146,9 @@ export const stageInputOf = (s) => ({
   auto_promote: !!s.auto_promote,
   team_approves: !!s.team_approves,
   team_promotes: !!s.team_promotes,
+  product_release: !!s.product_release,
+  ota_channel: s.ota_channel || '',
+  ota_start_percentage: s.ota_start_percentage || 0,
 });
 
 // The body the server expects: empty group IDs are null, numbers are numbers.
@@ -129,6 +160,8 @@ export const lifecycleBody = (form) => ({
     name: s.name.trim(),
     min_soak_seconds: Number(s.min_soak_seconds) || 0,
     approvals: Number(s.approvals) || 0,
+    ota_channel: (s.ota_channel || '').trim(),
+    ota_start_percentage: Number(s.ota_start_percentage) || 0,
     approver_group_id: s.approver_group_id || null,
     promoter_group_id: s.promoter_group_id || null,
   })),
@@ -163,7 +196,11 @@ const CHECK_LABELS = {
   rollback: 'Rollback',
 };
 
-export const checkLabel = (name) => (name.startsWith('policy: ') ? `Policy · ${name.slice(8)}` : CHECK_LABELS[name] || name);
+export const checkLabel = (name) => {
+  if (name.startsWith('policy: ')) return `Policy · ${name.slice(8)}`;
+  if (name.startsWith('rollout: ')) return `Devices with it in ${name.slice(9)}`;
+  return CHECK_LABELS[name] || name;
+};
 
 const requirementLabel = (id) => REQUIREMENTS.find((r) => r.id === id)?.label || id;
 
@@ -201,6 +238,16 @@ export function gateRules(stage, previousName, { full = false } = {}) {
     }
   }
   return rules;
+}
+
+// What happens to a build that enters.
+export function handsOn(stage) {
+  const out = [];
+  if (stage.product_release) out.push("Makes a release of the project's product");
+  if (stage.ota_channel) {
+    out.push(`Updates devices in channel ${stage.ota_channel}, ${stage.ota_start_percentage ? `starting with ${stage.ota_start_percentage}%` : 'when an administrator starts it'}`);
+  }
+  return out;
 }
 
 // One line, for titles and tooltips.

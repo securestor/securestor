@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"regexp"
 
@@ -129,8 +130,9 @@ func (s *Service) CreateRelease(ctx context.Context, tenantID uuid.UUID, created
 	if policy.EnforceAntiDowngrade {
 		rows, err := s.db.QueryContext(ctx, `
 			SELECT version FROM ota_releases
-			WHERE tenant_id = $1 AND repository_id = $2 AND channel = $3 AND target_group = $4 AND status <> 'draft'`,
-			tenantID, repoID, in.Channel, in.TargetGroup)
+			WHERE tenant_id = $1 AND repository_id = $2 AND channel = $3 AND target_group = $4 AND status <> 'draft'
+				AND artifact_id <> $5 AND `+sameHardware("hw_target", "$6"),
+			tenantID, repoID, in.Channel, in.TargetGroup, in.ArtifactID, in.HWTarget)
 		if err != nil {
 			return nil, err
 		}
@@ -164,6 +166,25 @@ func (s *Service) CreateRelease(ctx context.Context, tenantID uuid.UUID, created
 	}
 	return r, nil
 }
+
+// sameHardware is SQL for: a release for the hardware in column and one for the
+// hardware in param can be offered to the same device. No hardware means all of it.
+func sameHardware(column, param string) string {
+	return fmt.Sprintf(`(COALESCE(%[1]s, '') = '' OR %[2]s = '' OR %[1]s = %[2]s)`, column, param)
+}
+
+// supersede ends the releases that r replaces: those still served to its channel and
+// group, for the same hardware or, when r is for all hardware, for any.
+func supersede(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, r *Release) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE ota_releases SET status = 'superseded', updated_at = CURRENT_TIMESTAMP
+		WHERE tenant_id = $1 AND repository_id = $2 AND channel = $3 AND target_group = $4
+		  AND release_id <> $5 AND status IN ('rolling_out','completed','paused') AND ($6 = '' OR hw_target = $6)`,
+		tenantID, r.RepositoryID, r.Channel, r.TargetGroup, r.ID, r.HWTarget)
+	return err
+}
+
+func isNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
 func (s *Service) requireVerified(ctx context.Context, tenantID, artifactID uuid.UUID, policy *TrustPolicy) error {
 	if !policy.RequireSignature {
@@ -333,11 +354,7 @@ func (s *Service) UpdateRollout(ctx context.Context, tenantID, releaseID uuid.UU
 			return nil, err
 		}
 		// The newest release replaces any release still serving this channel and group.
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE ota_releases SET status = 'superseded', updated_at = CURRENT_TIMESTAMP
-			WHERE tenant_id = $1 AND repository_id = $2 AND channel = $3 AND target_group = $4
-			  AND release_id <> $5 AND status IN ('rolling_out','completed','paused')`,
-			tenantID, r.RepositoryID, r.Channel, r.TargetGroup, r.ID); err != nil {
+		if err := supersede(ctx, tx, tenantID, r); err != nil {
 			return nil, err
 		}
 	}

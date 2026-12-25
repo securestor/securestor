@@ -179,6 +179,8 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 	})
 	promotionEngine := newPromotionEngine(db, pipelineHandler, sc, auditSigner, auditTrusted)
 	productStore := products.NewStore(db)
+	promotionEngine.Products = productReleases(productStore)
+	promotionEngine.Rollouts = deviceUpdates(embeddedService)
 	productHandler := handlers.NewProductHandler(productStore, pipelineHandler.Evaluate)
 	vexHandler := handlers.NewVEXHandler(productvex.NewLoader(db), productStore, artifactRepo.GetByIDAndTenant)
 	reportDownloadBlocks(downloadGate, sc.notifications, alertNotifier)

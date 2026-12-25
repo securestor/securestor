@@ -23,6 +23,7 @@ import (
 //	GET    /products/:id                      product with its releases
 //	PUT    /products/:id                      update
 //	DELETE /products/:id                      delete with its releases
+//	PUT    /products/:id/projects             {add?, remove?}  the projects whose builds become its releases
 //	POST   /products/:id/releases             add a release (artifact_ids optional)
 //	GET    /products/:id/releases/:releaseId  release with its artifacts and their policy status
 //	PUT    /products/:id/releases/:releaseId  update (artifact_ids, when present, replaces the list)
@@ -45,6 +46,7 @@ func (h *ProductHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/products/:id", h.Get)
 	rg.PUT("/products/:id", h.Update)
 	rg.DELETE("/products/:id", h.Delete)
+	rg.PUT("/products/:id/projects", h.SetProjects)
 	rg.POST("/products/:id/releases", h.CreateRelease)
 	rg.GET("/products/:id/releases/:releaseId", h.GetRelease)
 	rg.PUT("/products/:id/releases/:releaseId", h.UpdateRelease)
@@ -99,7 +101,33 @@ func (h *ProductHandler) Get(c *gin.Context) {
 		h.writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"product": p, "releases": releases})
+	projects, err := h.store.Projects(ctx, tenantID, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"product": p, "releases": releases, "projects": projects})
+}
+
+// SetProjects says which projects a product is made from.
+func (h *ProductHandler) SetProjects(c *gin.Context) {
+	tenantID, id, ok := h.ids(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Add    []string `json:"add"`
+		Remove []string `json:"remove"`
+	}
+	if !bindBody(c, &in) {
+		return
+	}
+	projects, err := h.store.SetProjects(c.Request.Context(), tenantID, id, in.Add, in.Remove)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"projects": projects})
 }
 
 func (h *ProductHandler) Update(c *gin.Context) {
@@ -187,8 +215,13 @@ func (h *ProductHandler) GetRelease(c *gin.Context) {
 		}
 		arts = append(arts, st)
 	}
+	made, err := h.store.ReleaseBuilds(ctx, tenantID, releaseID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
 	r.Artifacts = nil
-	c.JSON(http.StatusOK, gin.H{"release": r, "artifacts": arts, "decision": worstDecision(decisions)})
+	c.JSON(http.StatusOK, gin.H{"release": r, "artifacts": arts, "decision": worstDecision(decisions), "builds": made})
 }
 
 // worstDecision combines artifact decisions: fail beats pending beats warn beats pass.

@@ -12,6 +12,7 @@ import {
 } from '../../services/productsService';
 import { ProductDialog } from './ProductDialog';
 import { ReleaseDialog } from './ReleaseDialog';
+import { ProductProjects } from './ProductProjects';
 import { IfAllowed } from '../../../access/IfAllowed';
 import { ACCESS } from '../../../access/screenAccess';
 import { shortLabel } from '../../../../utils/shorten';
@@ -195,7 +196,7 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
   }
   if (!data) return <p className="p-6 text-gray-500" aria-busy="true">{t('products.loading')}</p>;
 
-  const { product, releases = [] } = data;
+  const { product, releases = [], projects = [] } = data;
 
   const handleDelete = async () => {
     if (!window.confirm(t('products.deleteConfirm', { name: product.name }))) return;
@@ -250,6 +251,8 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
           <dd className="text-gray-900">{t(`products.route.${product.category}`)}</dd>
         </div>
       </dl>
+
+      <ProductProjects productId={product.id} projects={projects} onChange={(next) => setData((d) => ({ ...d, projects: next }))} />
 
       <div className="flex gap-1 border-b border-gray-200" role="tablist" aria-label={product.name}>
         {['releases', 'vulnerabilities'].map((id) => (
@@ -444,7 +447,7 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
   }
   if (!data || !product) return <p className="p-6 text-gray-500" aria-busy="true">{t('products.loading')}</p>;
 
-  const { release, artifacts = [], decision } = data;
+  const { release, artifacts = [], decision, builds = [] } = data;
 
   const handleDelete = async () => {
     if (!window.confirm(t('products.release.deleteConfirm', { version: release.version }))) return;
@@ -470,6 +473,9 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
             {release.released_at && ` · ${t('products.release.releasedOn', { date: formatDate(release.released_at) })}`}
             {release.support_until && ` · ${t('products.release.supportedUntil', { date: formatDate(release.support_until) })}`}
           </p>
+          {builds.length > 0 && (
+            <p className="mt-1 text-sm text-gray-600">{t('products.release.madeFrom', { builds: builds.map((b) => `${b.project} #${b.number}`).join(', ') })}</p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {decision && <Badge className={DECISION_STYLES[decision] || ''}>{t(`products.decision.${decision}`)}</Badge>}

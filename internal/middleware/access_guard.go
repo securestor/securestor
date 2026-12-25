@@ -456,6 +456,7 @@ var writeRules = []accessRule{
 	{methods: "DELETE", path: "/teams/:team_id", level: levelRepoAdmin},
 	{methods: "PUT", path: "/teams/:team_id/projects", level: levelRepoAdmin},
 	{methods: "POST", path: "/lifecycles/:lifecycle/stages/:stage/rollback", level: levelContribute},
+	{methods: "POST", path: "/lifecycles/:lifecycle/stages/:stage/publications/retry", level: levelContribute},
 	{methods: "POST", path: "/builds/:build_id/promote", level: levelContribute},
 	{methods: "POST", path: "/promotions/:promotion_id/approvals", level: levelSelf},
 	{methods: "POST", path: "/promotions/:promotion_id/cancel", level: levelContribute},

@@ -1,8 +1,8 @@
 # Build promotion: from nightly build to release
 
 Status: phases 1 and 2 **built** (December 2026). Of phase 3, the signed
-proofs, the evidence download and continued checking are built; the release and
-OTA stages are not. Phase 4 is proposed. Where the text below differs from
+proofs, the evidence download, continued checking, product releases and device
+update stages are built. Phase 4 is proposed. Where the text below differs from
 [the guide](../CI_CD_INTEGRATION.md), the guide describes what was built.
 See the plan at the end; the user guide is in
 [CI_CD_INTEGRATION.md](../CI_CD_INTEGRATION.md#lifecycles-and-promotion).
@@ -327,7 +327,7 @@ image can carry a stage tag in the stage view.
 |---|---|---|
 | 1 (built) | Builds, CI status, OIDC trusted publishing for GitHub, GitLab, Bitbucket, Azure DevOps, Jenkins, CircleCI and Buildkite, build page. Status back to GitHub/GitLab not yet | Traceability; no more long-lived CI keys |
 | 2 (built) | Lifecycles, promotion with the existing gates, approvals, stage views, rollback, board UI | Real promotion |
-| 3 (partly built) | VSA per promotion, evidence download and continued checking (at risk): built. Release and OTA stages, CRA draft, blocking new pulls of a build at risk: not yet | The differentiators |
+| 3 (partly built) | VSA per promotion, evidence download and continued checking (at risk), release and OTA stages: built. A frozen technical file, CRA draft, blocking new pulls of a build at risk: not yet | The differentiators |
 | 4 | Webhooks for Argo CD, Kargo and Flux; admission-controller examples; Terraform provider | Fits existing CD |
 
 Phase 1 is useful even if the rest waits. Phases 2 and 3 should ship

@@ -3,6 +3,7 @@ import { Download, ExternalLink, ShieldCheck } from 'lucide-react';
 import { buildsService, STATUS_STYLES } from '../buildsService';
 import { useDashboard } from '../../../context/DashboardContext/useDashboard';
 import { shortName, shortVersion } from '../../../utils/shorten';
+import { ROLLOUT_LABELS } from '../../lifecycles/lifecyclesService';
 import { safeUrl } from '../../../utils/safeUrl';
 
 export const when = (t) => (t ? new Date(t).toLocaleString() : '—');
@@ -59,6 +60,7 @@ export function BuildDetails({ id, currentArtifactId, children }) {
   const [build, setBuild] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [releases, setReleases] = useState(null);
   const saveEvidence = async () => {
     setSaving(true);
     setError('');
@@ -74,7 +76,12 @@ export function BuildDetails({ id, currentArtifactId, children }) {
     let live = true;
     setBuild(null);
     setError('');
-    buildsService.get(id).then((b) => live && setBuild(b)).catch((e) => live && setError(e.message));
+    setReleases(null);
+    buildsService.get(id).then((b) => {
+      if (!live) return;
+      setBuild(b);
+      if (b.stages?.length) buildsService.releases(id).then((r) => live && setReleases(r)).catch((e) => live && setError(e.message));
+    }).catch((e) => live && setError(e.message));
     return () => { live = false; };
   }, [id]);
 
@@ -98,6 +105,18 @@ export function BuildDetails({ id, currentArtifactId, children }) {
             {build.lifecycle && (
               <div><dt className="text-gray-500">Lifecycle</dt>
                 <dd>{build.lifecycle}{build.stages?.length ? ` · reached ${build.stages.join(' → ')}` : ' · no stage yet'}</dd></div>
+            )}
+            {releases?.products?.length > 0 && (
+              <div><dt className="text-gray-500">Released as</dt>
+                <dd>{releases.products.map((r) => `${r.product} ${r.version}${r.status === 'withdrawn' ? ' (withdrawn)' : ''}`).join(', ')}</dd></div>
+            )}
+            {releases?.rollouts?.length > 0 && (
+              <div className="sm:col-span-2"><dt className="text-gray-500">Device updates</dt>
+                {releases.rollouts.map((r) => (
+                  <dd key={r.release_id} className="break-words">
+                    {r.artifact}{r.hw_target && ` for ${r.hw_target}`} · channel {r.channel} · {ROLLOUT_LABELS[r.status] || r.status}{['rolling_out', 'paused'].includes(r.status) && ` ${r.percentage}%`} · {r.installed} installed, {r.failed} failed
+                  </dd>
+                ))}</div>
             )}
             {build.trust_policy && <div><dt className="text-gray-500">CI trust policy</dt><dd>{build.trust_policy}</dd></div>}
             {build.ci_subject && <div><dt className="text-gray-500">CI identity</dt><dd className="break-all font-mono text-xs">{build.ci_subject}</dd></div>}

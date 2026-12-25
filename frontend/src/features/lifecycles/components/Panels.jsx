@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { RotateCcw, Search } from 'lucide-react';
-import { lifecyclesService, buildLabel, gateRules, nextStageFor, ago, waitingCount } from '../lifecyclesService';
+import { lifecyclesService, buildLabel, gateRules, handsOn, nextStageFor, ago, waitingCount } from '../lifecyclesService';
 import {
   AtRisk, Drawer, GateChecklist, PromotionBadge, Verdict, button, danger, input, primary, sectionTitle, when,
 } from './ui';
+import { Publications, usePublications } from './Publications';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
 
@@ -120,7 +121,7 @@ export function PromotePanel({ build, lifecycle, onClose, onDone }) {
 // ---- stage details ------------------------------------------------------------
 
 // ProjectInStage: a project's current build in a stage, and its rollback.
-function ProjectInStage({ project, stage, lifecycle, canRollBack, onChange }) {
+function ProjectInStage({ project, stage, lifecycle, canRollBack, onChange, publications, onPublications }) {
   const { name, current, previous } = project;
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -133,6 +134,7 @@ function ProjectInStage({ project, stage, lifecycle, canRollBack, onChange }) {
       setOpen(false);
       setReason('');
       onChange();
+      onPublications();
     } catch (err) {
       setError(err.message);
     }
@@ -159,10 +161,12 @@ function ProjectInStage({ project, stage, lifecycle, canRollBack, onChange }) {
           <GateChecklist checks={current.problems} label={`Problems of ${buildLabel(current.build)}`} />
         </div>
       )}
+      <Publications list={publications} project={name} lifecycle={lifecycle} stage={stage} onDone={onPublications} />
       {open && (
         <form onSubmit={rollback} className="mt-3 space-y-2" aria-label={`Roll back ${name}`}>
           <p className="text-sm text-gray-700 dark:text-gray-200">
             {buildLabel(previous.build)} becomes current again. {buildLabel(current.build)} leaves {stage.name} and the stages after it.
+            {stage.ota_channel && ' Its device update stops; devices that have it keep it.'}
           </p>
           <label className="block text-sm font-medium text-gray-700 dark:text-gray-200">Reason
             <input className={`${input} mt-1`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Boot loop on rev B" />
@@ -189,6 +193,7 @@ export function StagePanel({ column, lifecycle, previousName, onClose, onChange 
   const canCancel = can(ACCESS.CONTRIBUTE);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
+  const { byProject, error: publicationsError, reload } = usePublications(lifecycle, stage);
   // those at risk first
   const shown = projects.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => Number(!!b.current.at_risk_since) - Number(!!a.current.at_risk_since));
@@ -218,7 +223,8 @@ export function StagePanel({ column, lifecycle, previousName, onClose, onChange 
         {projects.length > 0 && (
           <ul aria-label={`Projects in ${stage.name}`} className="mt-2 space-y-2">
             {shown.map((p) => (
-              <ProjectInStage key={p.name} project={p} stage={stage} lifecycle={lifecycle} canRollBack={canRollBack} onChange={onChange} />
+              <ProjectInStage key={p.name} project={p} stage={stage} lifecycle={lifecycle} canRollBack={canRollBack} onChange={onChange}
+                publications={byProject[p.name]} onPublications={reload} />
             ))}
           </ul>
         )}
@@ -227,6 +233,7 @@ export function StagePanel({ column, lifecycle, previousName, onClose, onChange 
           <p className="mt-2 text-xs text-gray-500">The latest {projects.length} of {column.project_count} projects. Choose a project on the page to see another one.</p>
         )}
         {stage.views?.length > 0 && <p className="mt-2 text-xs text-gray-500">Served by {stage.views.map((v) => v.name).join(', ')}</p>}
+        {publicationsError && <p role="alert" className="mt-2 text-sm text-red-600">Product releases and device updates could not be loaded: {publicationsError}</p>}
       </section>
 
       <section aria-label="Gate rules">
@@ -234,6 +241,14 @@ export function StagePanel({ column, lifecycle, previousName, onClose, onChange 
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-gray-700 dark:text-gray-200">
           {gateRules(stage, previousName, { full: true }).map((r) => <li key={r.kind}>{r.label}</li>)}
         </ul>
+        {handsOn(stage).length > 0 && (
+          <>
+            <h3 className={`${sectionTitle} mt-4`}>When a build has entered</h3>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-gray-700 dark:text-gray-200">
+              {handsOn(stage).map((text) => <li key={text}>{text}</li>)}
+            </ul>
+          </>
+        )}
       </section>
 
       {pending.length > 0 && (

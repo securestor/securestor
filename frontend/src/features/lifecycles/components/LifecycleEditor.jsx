@@ -4,6 +4,8 @@ import {
   lifecyclesService, REQUIREMENTS, newStage, stageInputOf, lifecycleBody, lifecycleTemplate, gateSummary,
 } from '../lifecyclesService';
 import { Drawer, button, input, primary, sectionTitle } from './ui';
+import { useCurrentUser } from '../../../hooks/useCurrentUser';
+import { ACCESS } from '../../access/screenAccess';
 
 // The lifecycle editor: the stages in order, each a row that opens to show
 // its gate. Everything but the name has a sensible default.
@@ -43,6 +45,7 @@ function TeamChoice({ checked, onChange, label, text, note }) {
 
 function StageRow({ stage, index, stages, groups, open, onToggle, onChange, onRemove }) {
   const set = (key, value) => onChange({ ...stage, [key]: value });
+  const isAdmin = useCurrentUser().can(ACCESS.TENANT_ADMIN);
   const toggle = (key, value) => set(key, stage[key].includes(value) ? stage[key].filter((v) => v !== value) : [...stage[key], value]);
   const others = stages.filter((s, j) => j !== index && s.name.trim());
   const n = index + 1;
@@ -129,6 +132,31 @@ function StageRow({ stage, index, stages, groups, open, onToggle, onChange, onRe
               Approvers may not approve their own builds
             </label>
           </div>
+          <fieldset className="border-t border-gray-200 pt-4 dark:border-gray-700 sm:col-span-2">
+            <legend className="sr-only">When a build has entered stage {n}</legend>
+            <p className={sectionTitle}>When a build has entered</p>
+            <label className="mt-2 flex items-center gap-2">
+              <input type="checkbox" checked={stage.product_release} onChange={(e) => set('product_release', e.target.checked)}
+                aria-label={`Stage ${n} makes a product release`} />
+              Make a release of the project&apos;s product
+            </label>
+            <p className="ml-6 text-xs text-gray-500 dark:text-gray-400">Projects are added to a product under Compliance → Products.</p>
+            <div className="mt-3 flex flex-wrap items-end gap-3">
+              <label className="block w-44">Device update channel
+                <input className={`${input} mt-1`} value={stage.ota_channel} onChange={(e) => set('ota_channel', e.target.value)} maxLength={50}
+                  placeholder="none" disabled={!isAdmin} aria-label={`Stage ${n} device update channel`} />
+              </label>
+              {stage.ota_channel.trim() && (
+                <label className="block w-44">Start with % of devices
+                  <input className={`${input} mt-1`} type="number" min={0} max={100} value={stage.ota_start_percentage}
+                    onChange={(e) => set('ota_start_percentage', e.target.value)} disabled={!isAdmin} aria-label={`Stage ${n} start percentage`} />
+                </label>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {isAdmin ? 'For firmware and OTA files. With 0%, an administrator starts each rollout.' : 'Only administrators connect a stage to devices.'}
+            </p>
+          </fieldset>
         </div>
       )}
     </li>

@@ -365,7 +365,8 @@
       "technicalFile": "Teknisk dokumentation",
       "preparing": "Forbereder…",
       "deleteConfirm": "Slet udgivelse {{version}}? Dens artefakter slettes ikke.",
-      "deleted": "Udgivelse {{version}} slettet"
+      "deleted": "Udgivelse {{version}} slettet",
+      "madeFrom": "Lavet af {{builds}}"
     },
     "decision": {
       "pass": "Overholder politik",
@@ -406,6 +407,14 @@
       "generic": "Noget gik galt. Prøv igen.",
       "download": "Download mislykkedes. Prøv igen.",
       "downloadForbidden": "Jeres abonnement eller rolle omfatter ikke CRA-dokumenter (teknisk dokumentation og CSAF-meddelelser)."
+    },
+    "projects": {
+      "title": "Projekter",
+      "help": "Når et build af et af disse projekter når et livscyklustrin, der laver produktudgivelser, oprettes en udgivelse af produktet med buildets filer.",
+      "empty": "Ingen projekter endnu.",
+      "name": "Projektnavn",
+      "add": "Tilføj projekt",
+      "remove": "Fjern projektet {{project}}"
     }
   },
   "dashboard": {

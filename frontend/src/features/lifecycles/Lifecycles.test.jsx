@@ -16,6 +16,7 @@ vi.mock('./lifecyclesService', async () => {
       list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), board: vi.fn(), projects: vi.fn(), history: vi.fn(),
       check: vi.fn(), promote: vi.fn(), rollback: vi.fn(), awaitingMe: vi.fn(), decide: vi.fn(), cancel: vi.fn(), groups: vi.fn(),
       teams: vi.fn(), team: vi.fn(), saveTeam: vi.fn(), removeTeam: vi.fn(), setTeamProjects: vi.fn(),
+      publications: vi.fn(), retryPublication: vi.fn(), rollout: vi.fn(),
       downloadProof: vi.fn(), downloadProofKeys: vi.fn(),
     },
   };
@@ -415,6 +416,56 @@ describe('Projects overview', () => {
   });
 });
 
+describe('Product releases and device updates', () => {
+  const withStage = (extra) => ({ ...board, stages: board.stages.map((c, i) => (i === 0 ? { ...c, stage: { ...c.stage, ...extra } } : c)) });
+  const rollout = (over) => ({ release_id: 'r1', artifact: 'fw.bin', version: '1.4', channel: 'beta', hw_target: 'left', status: 'rolling_out', percentage: 10, offered: 3, downloaded: 1, installed: 12, failed: 2, ...over });
+  const open = async () => {
+    renderPage();
+    const { name } = board.stages[0].stage;
+    fireEvent.click(await screen.findByRole('button', { name: `Open stage ${name}` }));
+    return screen.getByRole('dialog', { name: `Stage ${name}` });
+  };
+
+  it('shows the product release and steers the rollout', async () => {
+    lifecyclesService.board.mockResolvedValue(withStage({ product_release: true, ota_channel: 'beta', ota_start_percentage: 10 }));
+    lifecyclesService.publications.mockResolvedValue([
+      { project: 'fw', kind: 'product', status: 'done', detail: 'x', products: [{ product: 'Headset', version: '1.4', status: 'released', release_id: 'p' }] },
+      { project: 'fw', kind: 'rollout', status: 'done', rollouts: [rollout(), rollout({ release_id: 'r2', hw_target: 'right', status: 'draft', percentage: 0, installed: 0, failed: 0 })] },
+    ]);
+    lifecyclesService.rollout.mockResolvedValue({});
+    const panel = await open();
+    expect(await within(panel).findByText('Headset 1.4')).toBeInTheDocument();
+    expect(within(panel).getByText('2 failed')).toBeInTheDocument();
+    expect(within(panel).getByText('Updates devices in channel beta, starting with 10%')).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Pause fw.bin for left' }));
+    await waitFor(() => expect(lifecyclesService.rollout).toHaveBeenCalledWith('r1', 'pause', undefined));
+    await waitFor(() => expect(lifecyclesService.publications).toHaveBeenCalledTimes(2));
+    fireEvent.change(within(panel).getByLabelText('Share of devices for fw.bin for right, in percent'), { target: { value: '25' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Start' }));
+    await waitFor(() => expect(lifecyclesService.rollout).toHaveBeenCalledWith('r2', 'start', 25));
+  });
+
+  it('says why something was not made, and tries again', async () => {
+    lifecyclesService.board.mockResolvedValue(withStage({ product_release: true, ota_channel: 'beta' }));
+    lifecyclesService.publications.mockResolvedValue([
+      { project: 'fw', kind: 'rollout', status: 'failed', detail: 'fw.bin: a signature is required' },
+      { project: 'fw', kind: 'product', status: 'skipped', detail: 'This project is not part of a product yet' },
+    ]);
+    lifecyclesService.retryPublication.mockResolvedValue(null);
+    const panel = await open();
+    expect(await within(panel).findByText(/a signature is required/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Add it to one under Compliance/)).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(lifecyclesService.retryPublication).toHaveBeenCalledWith(board.lifecycle.id, board.stages[0].stage.name, 'fw'));
+  });
+
+  it('asks for nothing when the stage hands nothing on', async () => {
+    lifecyclesService.publications.mockClear();
+    await open();
+    expect(lifecyclesService.publications).not.toHaveBeenCalled();
+  });
+});
+
 describe('Builds at risk and proofs', () => {
   const since = '2026-12-20T10:00:00Z';
 
@@ -522,7 +573,7 @@ describe('lifecycle helpers', () => {
     expect(soakLabel(7200)).toBe('2 h');
     expect(soakLabel(0)).toBe('');
     const body = lifecycleBody({ name: ' a ', description: '', stages: [{ name: ' s ', min_soak_seconds: '60', approvals: '1', approver_group_id: '', promoter_group_id: '' }] });
-    expect(body).toEqual({ name: 'a', description: '', stages: [{ name: 's', min_soak_seconds: 60, approvals: 1, approver_group_id: null, promoter_group_id: null }] });
+    expect(body).toEqual({ name: 'a', description: '', stages: [{ name: 's', min_soak_seconds: 60, approvals: 1, ota_channel: '', ota_start_percentage: 0, approver_group_id: null, promoter_group_id: null }] });
   });
 
   it('describes gates and times in words', () => {

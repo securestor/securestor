@@ -360,7 +360,8 @@
       "technicalFile": "Technical file",
       "preparing": "Preparing…",
       "deleteConfirm": "Delete release {{version}}? Its artifacts are not deleted.",
-      "deleted": "Release {{version}} deleted"
+      "deleted": "Release {{version}} deleted",
+      "madeFrom": "Made from {{builds}}"
     },
     "decision": {
       "pass": "Passes policy",
@@ -401,6 +402,14 @@
       "generic": "Something went wrong. Try again.",
       "download": "The download failed. Try again.",
       "downloadForbidden": "Your plan or role does not include CRA documents (technical file and CSAF advisories)."
+    },
+    "projects": {
+      "title": "Projects",
+      "help": "When a build of one of these projects enters a lifecycle stage that makes product releases, a release of this product is made with its files.",
+      "empty": "No projects yet.",
+      "name": "Project name",
+      "add": "Add project",
+      "remove": "Remove project {{project}}"
     }
   },
   "dashboard": {

@@ -20,11 +20,14 @@ POST   /api/v1/products
 GET    /api/v1/products/:id                 product with its releases
 PUT    /api/v1/products/:id
 DELETE /api/v1/products/:id                 also deletes its releases; artifacts stay
+PUT    /api/v1/products/:id/projects        {add, remove}: the projects it is made from
 ```
 
 ## Releases
 
 A release has a version, a status (`planned`, `released`, `withdrawn`), a release date, a support end date and the artifacts it is built from. When the support end date is left empty it is the release date plus the product's support period. A release whose support end date has passed shows as *end of support*.
+
+Releases can be made for you: list the product's **projects** (build names), and a build of one of them that enters a [lifecycle stage with product releases](CI_CD_INTEGRATION.md#from-a-stage-to-products-and-devices) makes the release of its version, or completes the one you planned.
 
 ```
 POST   /api/v1/products/:id/releases                    {version, status, released_at, support_until, notes, artifact_ids}

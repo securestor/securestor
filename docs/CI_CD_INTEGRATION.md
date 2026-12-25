@@ -408,7 +408,7 @@ Promotions, overrides and rollbacks are append-only: the database refuses to cha
 
 ### Released builds are checked again
 
-A build that passed its gate can meet a new vulnerability later. The policy check of every stage's current build runs again as soon as one of its artifacts was scanned, and at least every hour, because the list of exploited vulnerabilities, waivers and policies change too. A build that no longer passes is **at risk**: it is marked on **Lifecycles** (filter *At risk*, or `GET /api/v1/projects?status=at_risk`), and the project's team is notified, or else the stage's approvers, or else the administrators (category *Releases at risk*).
+A build that passed its gate can meet a new vulnerability later. The policy check of every stage's current build runs again as soon as one of its artifacts was scanned, and at least every hour, because the list of exploited vulnerabilities, waivers and policies change too. A build that no longer passes is **at risk**, usually within a minute after the scan has finished: it is marked on **Lifecycles** (filter *At risk*, or `GET /api/v1/projects?status=at_risk`), and the project's team is notified, or else the stage's approvers, or else the administrators (category *Releases at risk*).
 
 The build stays in its stage, and downloads go on unless your download policy refuses them: taking it out would break what runs on it. Release a fixed build, or roll back. Problems that an administrator overrode when the build entered the stage do not count until the finding changes.
 
@@ -435,6 +435,27 @@ What to know before you rely on it:
 - Promotions from before this release have no proof, nor do builds with an artifact that has no SHA-256 checksum.
 
 **Download evidence** on the build's page (`GET /api/v1/builds/{build_id}/evidence`) is a ZIP for an auditor: the build, every promotion with its checks and the people who approved, all proofs, the artifacts' attestations and the public keys. Both downloads need access to every repository the build has artifacts in.
+
+### From a stage to products and devices
+
+A stage can hand on the builds that enter it. Set this up under *When a build has entered* in the lifecycle editor, or with the stage's fields in the API:
+
+| Setting | A build that enters the stage |
+|---|---|
+| `product_release` | makes a release of its [product](CRA_PRODUCTS_AND_TECHNICAL_FILE.md), with the build's version (its number, if it has none) and files |
+| `ota_channel`, `ota_start_percentage` | is offered to the [devices](EMBEDDED_REPOSITORY.md#ota-rollout-management) of that channel, starting with this share of them. With 0, an administrator starts each rollout |
+
+A typical firmware lifecycle: `dev`, then `beta` (channel `beta`, 5%), then `release` (channel `stable`, 0%, and a product release).
+
+**Product release.** Say which projects a product is made from under **Compliance → Products**, or with `PUT /api/v1/products/{id}/projects {"add": ["payments"]}` (security admins). A release you planned becomes released on the day the build enters. Several projects can make one release together when their builds have the same version. A second build of the same project and version is refused, so a release never changes its content. A rollback does not withdraw the release: what was on the market stays on record with its support period, so set it to *withdrawn* yourself when that is right.
+
+**Device update.** Each firmware or OTA file of the build gets its rollout, for the hardware target in its metadata (`hw_target`). The repository's trust policy applies: signature, SBOM and no older version. In the stage's **Details**, administrators start, widen, pause and resume it, and everybody sees how many devices installed it and how many failed.
+
+- The gate of the next stage **waits while the rollout is paused** or not started, and fails when it was rolled back. A rollout pauses by itself when too many devices fail. Add a soak time so that enough devices have reported first.
+- **Rolling the stage back** stops the build's rollout within half a minute and brings back the earlier one. An earlier rollout that had not reached all devices comes back paused. Devices that already installed the build keep it, because devices are never offered an older version: release a fixed build with a higher version.
+- Give files for different hardware their own `hw_target`. Two projects cannot update the same devices through one channel of one repository; the second is refused.
+
+If something cannot be made, the promotion still counts. The stage's **Details** say why, and SecureStor tries again for three days, for example until a signature arrives (**Try again** does it at once). These settings count for builds that enter from then on. Only administrators connect a stage to a channel (an API key needs an administration scope), but then whoever passes the stage's gate reaches devices: protect such a stage with approvals or a promoter group.
 
 ### Stage views: one address per stage
 

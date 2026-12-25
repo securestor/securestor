@@ -86,6 +86,10 @@ func accessRouter(t *testing.T, account Account, found bool, lookupErr error) (*
 	api.PUT("/teams/:team_id", ok)
 	api.DELETE("/teams/:team_id", ok)
 	api.PUT("/teams/:team_id/projects", ok)
+	api.PUT("/products/:id/projects", ok)
+	api.GET("/lifecycles/:lifecycle/stages/:stage/publications", ok)
+	api.POST("/lifecycles/:lifecycle/stages/:stage/publications/retry", ok)
+	api.GET("/builds/:build_id/releases", ok)
 	return r, &calls
 }
 
@@ -290,21 +294,26 @@ func TestAccessGuardPromotion(t *testing.T) {
 		want  map[string]int
 	}{
 		{[]string{"viewer"}, map[string]int{
-			"GET /api/v1/lifecycles/firmware/board":       200,
-			"GET /api/v1/teams":                           200,
-			"GET /api/v1/promotions/keys":                 200,
-			"GET /api/v1/promotions" + id + "/proof":      200, // the handler asks for access to the build's repositories
-			"GET /api/v1/builds" + id + "/evidence":       200,
-			"POST /api/v1/promotions" + id + "/approvals": 200, // a QA approver may have no upload rights; the engine checks the group
-			"POST /api/v1/builds" + id + "/promote":       403,
-			"POST /api/v1/promotions" + id + "/cancel":    403,
-			"POST /api/v1/lifecycles":                     403,
+			"GET /api/v1/lifecycles/firmware/board":                 200,
+			"POST /api/v1/lifecycles/l/stages/s/publications/retry": 403,
+			"GET /api/v1/lifecycles/l/stages/s/publications":        200,
+			"GET /api/v1/builds" + id + "/releases":                 200, // without the files of hidden repositories
+			"GET /api/v1/teams":                                     200,
+			"GET /api/v1/promotions/keys":                           200,
+			"GET /api/v1/promotions" + id + "/proof":                200, // the handler asks for access to the build's repositories
+			"GET /api/v1/builds" + id + "/evidence":                 200,
+			"POST /api/v1/promotions" + id + "/approvals":           200, // a QA approver may have no upload rights; the engine checks the group
+			"POST /api/v1/builds" + id + "/promote":                 403,
+			"POST /api/v1/promotions" + id + "/cancel":              403,
+			"POST /api/v1/lifecycles":                               403,
 		}},
 		{[]string{"developer"}, map[string]int{
 			"POST /api/v1/builds" + id + "/promote":                    200,
 			"POST /api/v1/lifecycles/firmware/stages/release/rollback": 200, // the engine requires the promoter group or an artifact admin
 			"POST /api/v1/lifecycles":                                  403,
 			"PUT /api/v1/lifecycles/firmware":                          403,
+			"PUT /api/v1/products" + id + "/projects":                  403,
+			"POST /api/v1/lifecycles/l/stages/s/publications/retry":    200,
 			"POST /api/v1/teams":                                       403, // or a developer could make themselves an approver
 			"PUT /api/v1/teams" + id:                                   403,
 			"DELETE /api/v1/teams" + id:                                403,
