@@ -13,4 +13,8 @@ vi.mock('./hooks/useCurrentUser', async () => {
 
 afterEach(() => resetTestUser());
 
+// No test reaches the network. A request that a test forgot to mock fails at
+// once; a real one could answer after the test has ended and fail the run.
+globalThis.fetch = (url) => Promise.reject(new TypeError(`No network in tests: ${url?.url ?? url}`));
+
 export { getTestUser };
