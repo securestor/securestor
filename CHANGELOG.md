@@ -8,6 +8,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - Fixes the quick start: `docker compose` stopped because the file `.env` was missing, and the
   server could not read its passwords when `init-secrets.sh` was run as root. With 0.1.0, run
   `touch .env && chmod 700 secrets && chmod 644 secrets/*.txt` after `init-secrets.sh`.
+- Fixes the scanners on ARM computers, such as Macs with an M chip: the image contained their
+  Intel versions. Build the image again to get the right ones.
 - Every change is now checked with CodeQL, and GitHub tries the quick start from the README.
 
 ## 0.1.0

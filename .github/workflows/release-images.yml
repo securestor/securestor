@@ -42,6 +42,7 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { arch: amd64, runner: ubuntu-latest }
@@ -76,8 +77,9 @@ jobs:
           docker run --rm --entrypoint sh "$REGISTRY/securestor-api:$VERSION-${{ matrix.arch }}" -ec '
             for p in "syft version" "grype version" "trivy --version" "osv-scanner --version" "cosign version" \
                      "trufflehog --version" "clamscan --version" "blint --help" "cdxgen --version"; do
-              $p >/dev/null 2>&1 && echo "ok: $p" || { echo "FAILED: $p"; exit 1; }
-            done'
+              if out=$($p 2>&1); then echo "ok: $p"; else echo "FAILED: $p: $(echo "$out" | tail -n 3)"; failed=1; fi
+            done
+            [ -z "${failed:-}" ]'
 
       - name: What the images contain
         run: |

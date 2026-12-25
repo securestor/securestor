@@ -39,21 +39,26 @@ try {
   const waiting = new Map();
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    waiting.get(m.id)?.(m);
+    const answer = waiting.get(m.id); // events have no id, and nobody waits for them
+    if (typeof answer !== 'function') return;
     waiting.delete(m.id);
+    answer(m);
   };
   const send = (method, params = {}) => new Promise((ok, no) => {
     waiting.set(++next, (m) => (m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result)));
     ws.send(JSON.stringify({ id: next, method, params }));
   });
-  const js = async (expression) => {
-    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  // Runs a function in the page. Its values travel beside the code, never in it.
+  const run = async (fn, ...values) => {
+    const { result: page } = await send('Runtime.evaluate', { expression: 'globalThis' });
+    const r = await send('Runtime.callFunctionOn', { objectId: page.objectId, functionDeclaration: fn.toString(),
+      arguments: values.map((value) => ({ value })), awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
-  const until = async (what, expression) => {
+  const until = async (what, fn, ...values) => {
     for (let i = 0; i < 60; i++) {
-      if (await js(expression).catch(() => false)) return;
+      if (await run(fn, ...values).catch(() => false)) return;
       await sleep(500);
     }
     throw new Error(`waited 30 seconds for: ${what}`);
@@ -63,12 +68,15 @@ try {
     await sleep(3500);
   };
   const type = async (selector, text) => {
-    await js(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    await run((s) => document.querySelector(s).focus(), selector);
     await send('Input.insertText', { text });
   };
   const click = async (text) => {
-    await until(`something to click: ${text}`, `(() => { const e = [...document.querySelectorAll('main button, main a, main [role=tab]')].filter((e) => e.offsetParent)
-      .find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)})); e?.click(); return Boolean(e); })()`);
+    await until(`something to click: ${text}`, (start) => {
+      const e = [...document.querySelectorAll('main button, main a, main [role=tab]')].find((x) => x.offsetParent && x.textContent.trim().startsWith(start));
+      e?.click();
+      return Boolean(e);
+    }, text);
     await sleep(2000);
   };
   const save = (name, picture) => {
@@ -81,11 +89,15 @@ try {
   // A frame of the demo: the screen with a line below it that says what it shows
   const frames = [];
   const frame = async (text) => {
-    await js(`(() => { const e = document.createElement('div'); e.id = 'caption'; e.textContent = ${JSON.stringify(text)};
+    await run((caption) => {
+      const e = document.createElement('div');
+      e.id = 'caption';
+      e.textContent = caption;
       e.style = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#0f172a;color:#fff;font:600 26px system-ui,sans-serif;padding:22px 32px;text-align:center';
-      document.body.append(e); })()`);
+      document.body.append(e);
+    }, text);
     frames.push(await capture());
-    await js("document.getElementById('caption').remove()");
+    await run(() => document.getElementById('caption').remove());
   };
 
   closeBrowser = () => Promise.race([send('Browser.close'), sleep(3000)]);
@@ -93,12 +105,12 @@ try {
   await send('Browser.setDownloadBehavior', { behavior: 'deny' });
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await open('/');
-  await until('the sign-in page', "Boolean(document.querySelector('input[type=password]'))");
+  await until('the sign-in page', () => Boolean(document.querySelector('input[type=password]')));
   await type('input[type=text]', 'admin');
   await type('input[type=password]', password);
-  await js("document.querySelector('button[type=submit]').click()");
-  await until('the sign-in to work', "Boolean(document.querySelector('main')) && !document.querySelector('input[type=password]')");
-  const artifacts = await js("fetch('/api/v1/artifacts?limit=100').then((r) => r.json())");
+  await run(() => document.querySelector('button[type=submit]').click());
+  await until('the sign-in to work', () => Boolean(document.querySelector('main')) && !document.querySelector('input[type=password]'));
+  const artifacts = await run(() => fetch('/api/v1/artifacts?limit=100').then((r) => r.json()));
   const artifact = (name, version) => (artifacts.artifacts ?? artifacts.data ?? artifacts).find((a) => a.name === name && a.version === version).id;
 
   await open('/artifacts');

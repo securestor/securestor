@@ -54,7 +54,8 @@ COPY scripts/docker-retry.sh /usr/local/bin/retry
 # Security tool versions. Every tool is pinned: bump these deliberately, never "latest".
 # Every download is checked against a pinned SHA-256 (from the release's
 # checksums file); nothing is piped to a shell.
-ARG TARGETARCH=amd64
+# Set by Docker. No default here: it would win, and ARM images would get programs for Intel
+ARG TARGETARCH
 ARG SYFT_VERSION=v1.57.2
 ARG GRYPE_VERSION=v0.122.1
 ARG TRIVY_VERSION=v0.77.0

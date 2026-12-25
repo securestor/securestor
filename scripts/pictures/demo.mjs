@@ -82,9 +82,10 @@ export async function fill(url, password, { wait = 900 } = {}) {
   for (const [name, id] of Object.entries(ids)) {
     // The upload started the scan
     for (;;) {
-      const r = await call('GET', `/api/v1/scanning/artifacts/${id}/results`).catch(() => ({}));
-      status[name] = r.status;
-      if (['completed', 'failed', 'error'].includes(r.status) || Date.now() > until) break;
+      const [scan] = (await call('GET', `/api/v1/scanning/artifacts/${id}/history`)).scans ?? [];
+      status[name] = scan?.status ?? 'not started';
+      if (scan?.status === 'failed') console.log(`scan of ${name}:`, scan.error_message);
+      if (['completed', 'failed', 'cancelled'].includes(scan?.status) || Date.now() > until) break;
       await new Promise((ok) => setTimeout(ok, 3000));
     }
   }
