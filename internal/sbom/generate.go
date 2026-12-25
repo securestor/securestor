@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/securestor/securestor/internal/toolenv"
+	"github.com/securestor/securestor/internal/unpack"
 )
 
 // Generation of CycloneDX SBOMs from artifact content with syft.
@@ -379,9 +380,21 @@ func (g *Generator) Generate(ctx context.Context, path, nameHint, artifactType s
 	if isSBOM {
 		verb = "convert" // scan lists nothing in an SBOM
 	}
-	data, err := g.run(runCtx, cancel, bin, []string{verb, staged, "-o", "cyclonedx-json", "-q"}, env)
+	args := []string{verb, staged, "-o", "cyclonedx-json", "-q"}
+	// Syft opens only the package itself, not the archives inside it. What a
+	// limit leaves out, the vulnerability scan reports.
+	if t := strings.ToLower(artifactType); !isSBOM && t != "docker" && t != "oci" {
+		name, content := filepath.Base(staged), filepath.Join(stage, "content")
+		if err := os.Mkdir(content, 0o700); err != nil {
+			return nil, fmt.Errorf("%w: staging directory: %v", ErrGenerationFailed, err)
+		}
+		if found, _, err := unpack.Nested(runCtx, staged, name, content); err == nil && found {
+			args = append([]string{verb, content}, append(args[2:], "--source-name", name)...)
+		}
+	}
+	data, err := g.run(runCtx, cancel, bin, args, env)
 	if err != nil && errors.Is(err, errLegacyCLI) {
-		data, err = g.run(runCtx, cancel, bin, []string{"packages", staged, "-o", "cyclonedx-json", "-q"}, env)
+		data, err = g.run(runCtx, cancel, bin, append([]string{"packages"}, args[1:]...), env)
 	}
 	if err != nil {
 		switch {

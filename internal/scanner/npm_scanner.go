@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/securestor/securestor/internal/toolenv"
+	"github.com/securestor/securestor/internal/unpack"
 )
 
 // NPMPackageScanner implements dependency and npm-specific security checks.
@@ -91,7 +92,7 @@ func (s *NPMPackageScanner) Scan(ctx context.Context, artifactPath string, artif
 	startTime := time.Now()
 
 	// Extract and analyze npm package
-	packageData, err := s.extractNPMPackage(artifactPath)
+	packageData, err := s.extractNPMPackage(ctx, artifactPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to extract npm package: %w", err)
 	}
@@ -163,7 +164,7 @@ func (s *NPMPackageScanner) Scan(ctx context.Context, artifactPath string, artif
 const maxPackageJSON = 16 << 20
 
 // extractNPMPackage extracts npm package information from tarball
-func (s *NPMPackageScanner) extractNPMPackage(tarballPath string) (*NPMPackageData, error) {
+func (s *NPMPackageScanner) extractNPMPackage(ctx context.Context, tarballPath string) (*NPMPackageData, error) {
 	// Create temporary directory for extraction
 	tempDir, err := os.MkdirTemp("", "npm-scan-")
 	if err != nil {
@@ -172,7 +173,7 @@ func (s *NPMPackageScanner) extractNPMPackage(tarballPath string) (*NPMPackageDa
 	defer os.RemoveAll(tempDir)
 
 	// Extract tarball
-	if err := unpackTarGz(tarballPath, tempDir); err != nil {
+	if err := unpack.File(ctx, tarballPath, tempDir); err != nil {
 		return nil, err
 	}
 

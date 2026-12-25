@@ -1,6 +1,8 @@
 package sbom
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +46,12 @@ func fakeSyft(mode string, args []string) int {
 	}
 	switch mode {
 	case "ok":
+		fmt.Print(genDoc)
+	case "nested":
+		if _, err := os.Stat(filepath.Join(args[1], "inner.zip", "package-lock.json")); err != nil || strings.Join(args[len(args)-2:], " ") != "--source-name release.zip" {
+			fmt.Fprintln(os.Stderr, args, err)
+			return 1
+		}
 		fmt.Print(genDoc)
 	case "legacy":
 		if args[0] == "scan" {
@@ -124,6 +132,32 @@ func TestGenerateStagingRemovedAndEnvMinimal(t *testing.T) {
 	}
 	entries, _ := os.ReadDir(tmp)
 	if len(entries) != 0 {
+		t.Fatalf("staging directory left behind: %v", entries)
+	}
+}
+
+func TestGenerateOpensArchivesInside(t *testing.T) {
+	pack := func(name string, data []byte) []byte {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		f, err := w.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.Write(data)
+		w.Close()
+		return b.Bytes()
+	}
+	p := filepath.Join(t.TempDir(), "artifact-1-2")
+	if err := os.WriteFile(p, pack("inner.zip", pack("package-lock.json", []byte("{}"))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	g := execGenerator(t, "nested", func(c *GeneratorConfig) { c.TempDir = tmp })
+	if _, err := g.Generate(context.Background(), p, "release.zip", "generic"); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
 		t.Fatalf("staging directory left behind: %v", entries)
 	}
 }

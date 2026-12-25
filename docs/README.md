@@ -27,6 +27,7 @@
 - [Proxy shared cache (object-storage tier)](PROXY_SHARED_CACHE.md)
 - [Embedded repository](EMBEDDED_REPOSITORY.md)
 - [PyPI workflow integration](PYPI_WORKFLOW_INTEGRATION.md)
+- [What a scan finds in an archive](SCANNING_ARCHIVES.md)
 - [Scan workers: scanners in a separate, sandboxed container](SCAN_WORKERS.md)
 - [SecureStor's own vulnerability database (trial)](VULNERABILITY_DATABASE.md)
 - [Design: updatable and extensible scanners (proposal)](design/SCANNER_PLATFORM_ARCHITECTURE.md)

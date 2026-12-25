@@ -1,9 +1,10 @@
-package scanner
+package unpack
 
 import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -53,8 +54,8 @@ func TestUnpackLeavesLinksOut(t *testing.T) {
 	f.Close()
 
 	for name, unpack := range map[string]func(out string) error{
-		"tar.gz": func(out string) error { return unpackTarGz(tgz, out) },
-		"zip":    func(out string) error { return unpackZip(zipped, out) },
+		"tar.gz": func(out string) error { return File(context.Background(), tgz, out) },
+		"zip":    func(out string) error { return File(context.Background(), zipped, out) },
 	} {
 		parent := t.TempDir()
 		out := filepath.Join(parent, "out")
@@ -73,8 +74,5 @@ func TestUnpackLeavesLinksOut(t *testing.T) {
 		if len(got) != 1 || got[0] != "package/index.js" {
 			t.Errorf("%s: %v", name, got)
 		}
-	}
-	if _, err := NewNPMPackageScanner().extractNPMPackage(tgz); err == nil {
-		t.Error("a linked package.json was read")
 	}
 }

@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/securestor/securestor/internal/sbom"
 	"github.com/securestor/securestor/internal/toolenv"
+	"github.com/securestor/securestor/internal/unpack"
 )
 
 // SyftScanner implements vulnerability scanning using Syft + Grype
@@ -84,8 +86,15 @@ func (s *SyftScanner) ScanWithMetadata(ctx context.Context, artifactPath string,
 	}
 	defer cleanup()
 
+	// Archives inside the package: Syft opens only the package itself
+	source, skipped, cleanupNested, err := unpackNested(ctx, artifactPath, artifactType)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupNested()
+
 	// Generate SBOM using Syft
-	sbomData, err := s.generateSBOM(ctx, artifactPath, artifactType)
+	sbomData, err := s.generateSBOM(ctx, source, artifactType)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate SBOM: %w", err)
 	}
@@ -110,14 +119,43 @@ func (s *SyftScanner) ScanWithMetadata(ctx context.Context, artifactPath string,
 
 	duration := time.Since(startTime).Seconds()
 
-	return &ScanResult{
+	res := &ScanResult{
 		ScannerName:     s.Name(),
 		ScannerVersion:  s.getVersion(),
 		ArtifactType:    artifactType,
 		Vulnerabilities: vulnerabilities,
 		Summary:         summary,
 		ScanDuration:    duration,
-	}, nil
+	}
+	if skipped > 0 {
+		res.Metadata = map[string]interface{}{ScanErrorMetadataKey: "archives inside the package were not scanned, because they " +
+			"are nested too deeply or unpack to more than the server scans. Upload them separately to scan them"}
+	}
+	return res, nil
+}
+
+// unpackNested returns what Syft must scan for the staged file: the file, or a
+// folder with its content when there are other archives inside. skipped is the
+// number of those a limit left out.
+func unpackNested(ctx context.Context, staged, artifactType string) (source string, skipped int, cleanup func(), err error) {
+	if artifactType == "docker" || artifactType == "oci" {
+		return staged, 0, noCleanup, nil
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(staged), "nested-")
+	if err != nil {
+		return "", 0, nil, fmt.Errorf("unpack the package: %w", err)
+	}
+	cleanup = func() { os.RemoveAll(dir) }
+	found, skipped, err := unpack.Nested(ctx, staged, filepath.Base(staged), dir)
+	if err != nil {
+		cleanup()
+		return "", 0, nil, fmt.Errorf("unpack the package: %w", err)
+	}
+	if !found {
+		cleanup()
+		return staged, skipped, noCleanup, nil
+	}
+	return dir, skipped, cleanup, nil
 }
 
 func (s *SyftScanner) generateSBOM(ctx context.Context, artifactPath string, artifactType string) ([]byte, error) {
@@ -127,12 +165,13 @@ func (s *SyftScanner) generateSBOM(ctx context.Context, artifactPath string, art
 	}
 
 	cmd := toolenv.Command(ctx, s.syftPath, args...)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("syft command failed: %w, output: %s", err, string(output))
+	var stdout, stderr bytes.Buffer // apart: a warning is not part of the SBOM
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("syft command failed: %w, output: %s", err, stderr.String())
 	}
 
-	return output, nil
+	return stdout.Bytes(), nil
 }
 
 func (s *SyftScanner) scanWithGrype(ctx context.Context, sbomData []byte) ([]Vulnerability, error) {
