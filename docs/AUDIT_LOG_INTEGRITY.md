@@ -145,6 +145,10 @@ hash:<entry_hash, lowercase hex>
 time:<created_at, RFC 3339 with nanoseconds, UTC>
 ```
 
+The same key signs [promotion proofs](CI_CD_INTEGRATION.md#signed-proof-of-a-promotion).
+After a rotation, give those who check proofs the new key file; it holds the
+earlier keys too.
+
 **Rotating the key:** set the new key, and put the old public key in
 `AUDIT_CHAIN_TRUSTED_KEYS`. **Upgrading from a release that kept the key on
 the storage volume:** copy `$STORAGE_PATH/keys/audit-chain-ed25519.key` into

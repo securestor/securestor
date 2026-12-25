@@ -16,6 +16,7 @@ vi.mock('./lifecyclesService', async () => {
       list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), board: vi.fn(), projects: vi.fn(), history: vi.fn(),
       check: vi.fn(), promote: vi.fn(), rollback: vi.fn(), awaitingMe: vi.fn(), decide: vi.fn(), cancel: vi.fn(), groups: vi.fn(),
       teams: vi.fn(), team: vi.fn(), saveTeam: vi.fn(), removeTeam: vi.fn(), setTeamProjects: vi.fn(),
+      downloadProof: vi.fn(), downloadProofKeys: vi.fn(),
     },
   };
 });
@@ -411,6 +412,47 @@ describe('Projects overview', () => {
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(78));
     expect(lifecyclesService.history).toHaveBeenLastCalledWith({ lifecycleId: 'l1', project: 'fw', before: 'h74' });
     expect(screen.queryByRole('button', { name: 'Show older promotions' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Builds at risk and proofs', () => {
+  const since = '2026-12-20T10:00:00Z';
+
+  it('finds the projects at risk', async () => {
+    lifecyclesService.projects.mockResolvedValue({ total: 1, projects: [{ name: 'payments', lifecycle: 'firmware', latest: { number: '7', status: 'passed', started_at: since }, at_risk: true,
+      stages: [{ id: 's', name: 'release', waiting: 0, since, at_risk_since: since, current: { id: 'b', name: 'payments', number: '7' } }] }] });
+    renderPage('/lifecycles');
+    expect(await screen.findByRole('button', { name: 'payments in release: #7, at risk' })).toHaveTextContent('at risk');
+    fireEvent.click(screen.getByRole('button', { name: 'At risk' }));
+    expect(url).toBe('/lifecycles?status=at_risk');
+    await waitFor(() => expect(lifecyclesService.projects).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'at_risk' })));
+  });
+
+  it('says why a build is at risk', async () => {
+    const stages = board.stages.map((c, i) => (i === 0 && c.projects.length ? { ...c, at_risk: 1,
+      projects: c.projects.map((p) => ({ ...p, current: { ...p.current, at_risk_since: since, problems: [{ name: 'policy: fw.bin 1', status: 'fail', detail: 'vulnerabilities: 1 critical' }] } })) } : c));
+    lifecyclesService.board.mockResolvedValue({ ...board, stages });
+    renderPage();
+    const name = stages[0].stage.name;
+    fireEvent.click(await screen.findByRole('button', { name: `Open stage ${name}` }));
+    const panel = screen.getByRole('dialog', { name: `Stage ${name}` });
+    expect(within(panel).getAllByText('vulnerabilities: 1 critical')[0]).toBeInTheDocument();
+    expect(within(panel).getAllByText(/release a fixed build, or roll back/)[0]).toBeInTheDocument();
+  });
+
+  it('downloads signed proofs and the keys from the history', async () => {
+    const entry = { ...pending, id: 'p1', status: 'promoted', has_proof: true, stage: 'dev' };
+    lifecyclesService.board.mockResolvedValue({ ...board, recent: [entry, { ...entry, id: 'p2', status: 'failed', has_proof: false }] });
+    lifecyclesService.downloadProof.mockRejectedValueOnce(new Error('no access'));
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: 'History' }));
+    const proofs = await screen.findAllByRole('button', { name: /Download proof of/ });
+    expect(proofs).toHaveLength(1);
+    fireEvent.click(proofs[0]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('no access');
+    expect(lifecyclesService.downloadProof).toHaveBeenCalledWith('p1');
+    fireEvent.click(screen.getByRole('button', { name: 'Download the public keys' }));
+    expect(lifecyclesService.downloadProofKeys).toHaveBeenCalled();
   });
 });
 

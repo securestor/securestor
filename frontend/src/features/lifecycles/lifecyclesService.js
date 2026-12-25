@@ -5,6 +5,7 @@ import { api } from '../../services/api';
 //   POST/PUT/DELETE /lifecycles…                                          artifact admins
 //   POST           /builds/:id/promote, /promotions/:id/cancel           uploaders (and the stage's promoter group)
 //   POST           /promotions/:id/approvals                             the stage's approvers
+//   GET            /promotions/:id/proof, /promotions/keys, /builds/:id/evidence   who may see all of the build's artifacts
 //   GET            /teams, /teams/:id                                    any user
 //   POST/PUT/DELETE /teams…                                               artifact admins
 //   POST           /lifecycles/:l/stages/:s/rollback                     release managers, promoter group
@@ -52,6 +53,9 @@ export const lifecyclesService = {
   },
   decide: (id, decision, comment) => api.post(`/promotions/${enc(id)}/approvals`, { decision, comment }).then((d) => d.promotion),
   cancel: (id) => api.post(`/promotions/${enc(id)}/cancel`, {}).then((d) => d.promotion),
+  // Signed proof that a build entered a stage, and the keys that verify proofs
+  downloadProof: (id) => api.download(`/promotions/${enc(id)}/proof`, 'promotion-proof.json'),
+  downloadProofKeys: () => api.download('/promotions/keys?format=pem', 'securestor-promotion-keys.pem'),
 
   teams: () => api.get('/teams').then((d) => d.teams || []),
   team: (id) => api.get(`/teams/${enc(id)}`).then((d) => d.team),

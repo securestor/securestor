@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, Clock, FileCheck2, GitMerge, ShieldCheck, Users, Zap } from 'lucide-react';
 import { ago, buildLabel, gateRules, waitingCount } from '../lifecyclesService';
+import { AtRisk } from './ui';
 
 // The release track: every stage is preceded by its gate, the checks a build
 // must pass to enter it. Builds that wait for a gate are shown on the gate.
@@ -45,6 +46,7 @@ function Gate({ stage, previousName, waiting, onOpen }) {
 }
 
 function stripe(column) {
+  if (column.at_risk > 0) return 'border-t-red-500';
   if (waitingCount(column)) return 'border-t-amber-400';
   if (column.current?.kind === 'rollback') return 'border-t-purple-500';
   if (column.current) return 'border-t-emerald-500';
@@ -76,6 +78,7 @@ function StageCard({ column, onOpen }) {
       className={`flex w-60 shrink-0 flex-col rounded-xl border border-t-4 border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 ${stripe(column)}`}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="truncate font-semibold text-gray-900 dark:text-white">{stage.name}</h3>
+        {column.at_risk > 0 && <span className="ml-auto"><AtRisk label={column.project_count > 1 ? `${column.at_risk} at risk` : 'at risk'} /></span>}
         {stage.auto_promote && (
           <span className="inline-flex items-center gap-0.5 rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-900/40 dark:text-blue-200">
             <Zap className="h-3 w-3" aria-hidden="true" /> auto

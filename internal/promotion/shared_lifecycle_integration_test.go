@@ -2,6 +2,7 @@ package promotion
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -63,8 +64,8 @@ func newFixture(t *testing.T, stages ...StageInput) *fixture {
 func (f *fixture) build(project, number, file string) (build, artifact uuid.UUID) {
 	f.t.Helper()
 	f.must(f.db.QueryRow(`INSERT INTO artifacts (tenant_id, repository_id, name, version, type, size, checksum, uploaded_by)
-		VALUES ($1, $2, $3, $4, 'generic', 1, 'sha256:x', $5) RETURNING artifact_id`,
-		f.tenant, f.repo, file, project+"-"+number, f.dev).Scan(&artifact))
+		VALUES ($1, $2, $3, $4, 'generic', 1, $6, $5) RETURNING artifact_id`,
+		f.tenant, f.repo, file, project+"-"+number, f.dev, fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(file+project+"-"+number)))).Scan(&artifact))
 	bs, actor := builds.NewStore(f.db), builds.Actor{UserID: f.dev}
 	b, _, err := bs.Start(f.ctx, f.tenant, actor, builds.StartInput{Name: project, Number: number, Lifecycle: "standard"})
 	f.must(err)
@@ -282,7 +283,7 @@ func TestLongApprovalQueue(t *testing.T) {
 	exec(`INSERT INTO builds (tenant_id, name, number, status, lifecycle_id, finished_at, created_by)
 		SELECT $1, 'service-' || g, '1', 'passed', l.lifecycle_id, now(), $2 FROM lifecycles l, generate_series(1, 520) g WHERE l.tenant_id = $1`, f.tenant, f.dev)
 	exec(`INSERT INTO build_artifacts (build_id, artifact_id, tenant_id, checksum)
-		SELECT build_id, $2, $1, 'sha256:x' FROM builds WHERE tenant_id = $1 AND name LIKE 'service-%'`, f.tenant, shared)
+		SELECT b.build_id, a.artifact_id, $1, a.checksum FROM builds b, artifacts a WHERE b.tenant_id = $1 AND b.name LIKE 'service-%' AND a.artifact_id = $2`, f.tenant, shared)
 	exec(`INSERT INTO promotions (tenant_id, build_id, lifecycle_id, stage_id, kind, status, waiting_for, created_at, checked_at)
 		SELECT $1, b.build_id, b.lifecycle_id, s.stage_id, 'promote', 'pending', '{approvals}', now() - interval '1 hour', now()
 		FROM builds b JOIN lifecycle_stages s ON s.lifecycle_id = b.lifecycle_id AND s.name = 'signed'

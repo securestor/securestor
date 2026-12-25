@@ -471,7 +471,7 @@ func newBuildCmd() *cobra.Command {
 	finish.Flags().IntVar(&failed, "tests-failed", 0, "tests failed")
 	finish.Flags().IntVar(&skipped, "tests-skipped", 0, "tests skipped")
 
-	b.AddCommand(start, link, finish, newPromoteCmd(), newPromotionCheckCmd())
+	b.AddCommand(start, link, finish, newPromoteCmd(), newPromotionCheckCmd(), newBuildProofCmd())
 	return b
 }
 

@@ -406,6 +406,36 @@ A promotion is **promoted**, **pending** (waiting for approvals, soak time or ch
 
 Promotions, overrides and rollbacks are append-only: the database refuses to change a decided promotion or delete one.
 
+### Released builds are checked again
+
+A build that passed its gate can meet a new vulnerability later. The policy check of every stage's current build runs again as soon as one of its artifacts was scanned, and at least every hour, because the list of exploited vulnerabilities, waivers and policies change too. A build that no longer passes is **at risk**: it is marked on **Lifecycles** (filter *At risk*, or `GET /api/v1/projects?status=at_risk`), and the project's team is notified, or else the stage's approvers, or else the administrators (category *Releases at risk*).
+
+The build stays in its stage, and downloads go on unless your download policy refuses them: taking it out would break what runs on it. Release a fixed build, or roll back. Problems that an administrator overrode when the build entered the stage do not count until the finding changes.
+
+### Signed proof of a promotion
+
+Every build that enters a stage gets a **signed proof**: "these exact files entered `release`". Someone without access to SecureStor can check it, for example a deployment script, an update server or a customer. It is a [SLSA verification summary](https://slsa.dev/spec/v1.2/verification_summary) in a DSSE envelope, signed with the installation's Ed25519 key.
+
+```bash
+securestor-cli build proof release -o proof.json        # the build this job started, or --build ID
+securestor-cli promotion-keys -o securestor-keys.pem    # once; keep it where the check runs
+
+# offline, without an API key; exits 0 only when everything matches
+securestor-cli verify-promotion fw.bin --proof proof.json --key securestor-keys.pem --stage release --project firmware
+securestor-cli verify-promotion sha256:4bf1... --proof proof.json --key securestor-keys.pem --stage release   # an image digest
+```
+
+What to know before you rely on it:
+
+- **Always name the stage**, and the project if several share the key file. A valid signature alone only says that SecureStor made the proof. cosign (`verify-blob-attestation --type https://slsa.dev/verification_summary/v1`) checks the signature and the file, but not the stage or the tenant.
+- **A proof cannot be taken back.** It says what happened at its time, so the proof of a build that was rolled back or became at risk later is still valid. When that matters, ask SecureStor for the current state, or accept only recent proofs.
+- An **override** is in the proof. Add `--refuse-overridden` to reject such builds. A **rollback** makes a new proof that says so.
+- Proofs name no people and leave out what the checks found, so you can give them to customers. They do hold the names of the project, its files and the gate's rules.
+- The key is the audit log's key; see [its rotation](AUDIT_LOG_INTEGRITY.md). Get the public key from SecureStor yourself, not from whoever hands you the proof.
+- Promotions from before this release have no proof, nor do builds with an artifact that has no SHA-256 checksum.
+
+**Download evidence** on the build's page (`GET /api/v1/builds/{build_id}/evidence`) is a ZIP for an auditor: the build, every promotion with its checks and the people who approved, all proofs, the artifacts' attestations and the public keys. Both downloads need access to every repository the build has artifacts in.
+
 ### Stage views: one address per stage
 
 Make a virtual repository a **stage view** (`PUT /api/v1/repositories/{id}/stage-view {"lifecycle": "firmware", "stage": "release"}`) and it serves only the artifacts of builds in that stage or a later one, and never its remote members. Point devices, deployment tools or a Docker pull at `release` and they only ever see released builds; a rollback takes effect for them at once. Link the image tag (index) to the build; its platform images come with it. Multi-platform images pushed before this release must be pushed again for a stage view to serve their platform images. For the newest artifact of a stage use the stable address
@@ -416,7 +446,7 @@ GET /api/v1/lifecycles/firmware/stages/release/artifacts/fw.bin   → 302 to the
 
 When several projects in the stage have a file with that name, add `?build=payments`; without it the answer is `HTTP 409`.
 
-To try it end to end, follow [the promotion testing guide](PROMOTION_TESTING_GUIDE.md). See [the build promotion design](design/BUILD_PROMOTION_ARCHITECTURE.md) for what follows (signed promotion proofs, continued checking).
+To try it end to end, follow [the promotion testing guide](PROMOTION_TESTING_GUIDE.md). See [the build promotion design](design/BUILD_PROMOTION_ARCHITECTURE.md) for what follows.
 
 ## Other CI systems
 

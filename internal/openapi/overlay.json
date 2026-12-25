@@ -659,6 +659,21 @@
         }
       }
     },
+    "/api/v1/builds/{build_id}/evidence": {
+      "parameters": [{"name": "build_id", "in": "path", "required": true, "description": "Build identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Download the evidence of a build",
+        "description": "A ZIP with the build, every promotion with its checks and approvals, the signed proofs, the artifacts' attestations and the public keys. Refused when the build has artifacts in repositories the caller cannot see.",
+        "operationId": "getBuildEvidence",
+        "responses": {
+          "200": {"description": "The archive.", "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
     "/api/v1/builds/{build_id}/promotion-check": {
       "parameters": [{"name": "build_id", "in": "path", "required": true, "description": "Build identifier.", "schema": {"type": "string", "format": "uuid"}}],
       "get": {
@@ -737,7 +752,7 @@
         "summary": "List projects",
         "description": "Where each project is: its current build in each stage of its lifecycle, and how many promotions wait. A project is a build name whose builds follow a lifecycle. The latest activity first. Any user.",
         "operationId": "listProjects",
-        "parameters": [{"name": "q", "in": "query", "description": "Part of the project name, in any case.", "schema": {"type": "string", "maxLength": 200}}, {"name": "lifecycle", "in": "query", "description": "Lifecycle name or ID.", "schema": {"type": "string"}}, {"name": "status", "in": "query", "description": "`waiting`: a promotion waits at a gate. `unreleased`: an earlier stage has a newer build than the last stage. `unassigned`: the project is in no team.", "schema": {"type": "string", "enum": ["waiting", "unreleased", "unassigned"]}}, {"name": "team", "in": "query", "description": "Team ID.", "schema": {"type": "string", "format": "uuid"}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}, {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}}],
+        "parameters": [{"name": "q", "in": "query", "description": "Part of the project name, in any case.", "schema": {"type": "string", "maxLength": 200}}, {"name": "lifecycle", "in": "query", "description": "Lifecycle name or ID.", "schema": {"type": "string"}}, {"name": "status", "in": "query", "description": "`waiting`: a promotion waits at a gate. `unreleased`: an earlier stage has a newer build than the last stage. `at_risk`: a current build does not pass its stage's policy any more. `unassigned`: the project is in no team.", "schema": {"type": "string", "enum": ["waiting", "unreleased", "at_risk", "unassigned"]}}, {"name": "team", "in": "query", "description": "Team ID.", "schema": {"type": "string", "format": "uuid"}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}, {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}}],
         "responses": {
           "200": {"description": "A page of projects.", "content": {"application/json": {"schema": {"type": "object", "required": ["projects", "total"], "properties": {"projects": {"type": "array", "items": {"$ref": "#/components/schemas/Project"}}, "total": {"type": "integer", "description": "How many projects match."}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -756,6 +771,37 @@
           "200": {"description": "Promotions.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotions"], "properties": {"total": {"type": "integer", "description": "With `awaiting=me`: how many there are."}, "promotions": {"type": "array", "items": {"$ref": "#/components/schemas/Promotion"}}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/api/v1/promotions/keys": {
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Get the keys that verify promotion proofs",
+        "description": "The current key first, then earlier ones. With `format=pem`: a key file for `securestor-cli verify-promotion`, cosign or openssl.",
+        "operationId": "getPromotionKeys",
+        "parameters": [{"name": "format", "in": "query", "schema": {"type": "string", "enum": ["pem"]}}],
+        "responses": {
+          "200": {"description": "The public keys.", "content": {
+            "application/json": {"schema": {"type": "object", "required": ["tenant_id", "keys"], "properties": {"tenant_id": {"type": "string", "format": "uuid"}, "keys": {"type": "array", "items": {"type": "object", "required": ["key_id", "algorithm", "current", "pem"], "properties": {"key_id": {"type": "string"}, "algorithm": {"type": "string"}, "current": {"type": "boolean"}, "pem": {"type": "string"}}}}}}},
+            "application/x-pem-file": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/promotions/{promotion_id}/proof": {
+      "parameters": [{"name": "promotion_id", "in": "path", "required": true, "description": "Promotion identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["promotion"],
+        "summary": "Get the signed proof of a promotion",
+        "description": "A DSSE envelope with a SLSA verification summary, signed with Ed25519: these artifacts entered this stage. It names no people and not what the checks found.",
+        "operationId": "getPromotionProof",
+        "responses": {
+          "200": {"description": "The proof.", "content": {"application/json": {"schema": {"type": "object", "required": ["payloadType", "payload", "signatures"], "properties": {"payloadType": {"type": "string"}, "payload": {"type": "string", "format": "byte"}, "signatures": {"type": "array", "items": {"type": "object"}}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
         }
       }
     },
@@ -1924,7 +1970,7 @@
       },
       "Promotion": {
         "type": "object",
-        "required": ["id", "build", "lifecycle_id", "lifecycle", "stage_id", "stage", "kind", "status", "checks", "approvals_needed", "created_at"],
+        "required": ["id", "build", "lifecycle_id", "lifecycle", "stage_id", "stage", "kind", "status", "checks", "approvals_needed", "created_at", "has_proof"],
         "properties": {
           "team": {"type": "string", "description": "The project's team."},
           "id": {"type": "string", "format": "uuid"},
@@ -1944,7 +1990,8 @@
           "approvals": {"type": "array", "items": {"$ref": "#/components/schemas/PromotionApproval"}},
           "approvals_needed": {"type": "integer"},
           "created_at": {"type": "string", "format": "date-time"},
-          "decided_at": {"type": "string", "format": "date-time"}
+          "decided_at": {"type": "string", "format": "date-time"},
+          "has_proof": {"type": "boolean", "description": "`GET /promotions/{promotion_id}/proof` returns its signed proof."}
         }
       },
       "PromotionInput": {
@@ -2011,16 +2058,17 @@
       },
       "Project": {
         "type": "object",
-        "required": ["name", "lifecycle_id", "lifecycle", "latest", "stages", "waiting", "unreleased"],
+        "required": ["name", "lifecycle_id", "lifecycle", "latest", "stages", "waiting", "unreleased", "at_risk"],
         "properties": {
           "name": {"type": "string"},
           "team": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}},
           "lifecycle_id": {"type": "string", "format": "uuid"},
           "lifecycle": {"type": "string", "description": "The lifecycle of the newest build."},
           "latest": {"type": "object", "description": "The newest build, whether promoted or not."},
-          "stages": {"type": "array", "description": "Every stage of the lifecycle, in order.", "items": {"type": "object", "required": ["id", "name", "waiting"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}, "current": {"type": "object", "description": "The current build; left out when there is none."}, "since": {"type": "string", "format": "date-time"}, "waiting": {"type": "integer"}}}},
+          "stages": {"type": "array", "description": "Every stage of the lifecycle, in order.", "items": {"type": "object", "required": ["id", "name", "waiting"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}, "current": {"type": "object", "description": "The current build; left out when there is none."}, "since": {"type": "string", "format": "date-time"}, "waiting": {"type": "integer"}, "at_risk_since": {"type": "string", "format": "date-time", "description": "Set while the build does not pass the stage's policy any more."}}}},
           "waiting": {"type": "integer"},
-          "unreleased": {"type": "boolean", "description": "An earlier stage has a newer build than the last stage."}
+          "unreleased": {"type": "boolean", "description": "An earlier stage has a newer build than the last stage."},
+          "at_risk": {"type": "boolean", "description": "A stage's current build does not pass the stage's policy any more."}
         }
       },
       "Board": {
@@ -2034,7 +2082,8 @@
             "projects": {"type": "array", "description": "The current build of each project in the stage, the latest promotion first (at most 200).", "items": {"type": "object", "required": ["name", "current"], "properties": {"name": {"type": "string"}, "current": {"type": "object"}, "previous": {"type": "object", "description": "Where a rollback goes."}}}},
             "project_count": {"type": "integer"},
             "pending_count": {"type": "integer"},
-            "current": {"type": "object", "description": "Of the project promoted last.", "properties": {"build": {"type": "object"}, "since": {"type": "string", "format": "date-time"}, "kind": {"type": "string"}, "promotion_id": {"type": "string", "format": "uuid"}}},
+            "at_risk": {"type": "integer", "description": "Current builds that are at risk."},
+            "current": {"type": "object", "description": "Of the project promoted last.", "properties": {"build": {"type": "object"}, "since": {"type": "string", "format": "date-time"}, "kind": {"type": "string"}, "promotion_id": {"type": "string", "format": "uuid"}, "at_risk_since": {"type": "string", "format": "date-time", "description": "Set while the build does not pass the stage's policy any more."}, "problems": {"type": "array", "description": "The checks that fail now.", "items": {"$ref": "#/components/schemas/PromotionCheck"}}}},
             "previous": {"type": "object"},
             "pending": {"type": "array", "items": {"$ref": "#/components/schemas/Promotion"}},
             "reached": {"type": "integer"}}}},

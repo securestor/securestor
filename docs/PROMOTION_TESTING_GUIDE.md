@@ -312,6 +312,9 @@ On the board, **Details** of the stage and then **Roll back** does the same.
 | A failed build | `build finish failed`, then promote | `failed`: `build: the CI build failed` |
 | Find a project | Open **Lifecycles**, search part of a name, then choose **Newer build not released** | Only matching projects are listed. Reload the page: the search and filter are still there |
 | Teams | Create two teams with a group and a project each, and let the project's team approve `qa` | Each approver sees and approves only their own team's project |
+| Signed proof | `securestor-cli build proof release --build <id> -o proof.json`, `securestor-cli promotion-keys -o keys.pem`, then `securestor-cli verify-promotion fw.bin --proof proof.json --key keys.pem --stage release` | `verified: …`. Change a byte of the file, or ask for `--stage qa`: refused |
+| Evidence | Open the build and choose **Download evidence** | A ZIP with `promotions.json`, `proofs/`, `attestations/` and `keys.pem` |
+| At risk | Make the policy stricter so that a released build fails it, then scan its artifact again | Within a minute the project shows **at risk**, with the reason in the stage's **Details**, and its team gets a notification. The build stays in the stage |
 | Two projects, one lifecycle | Report and promote builds named `firmware` and `bootloader` with the same `--lifecycle` | Both are current in the stage. A rollback without `"build"` answers `HTTP 400`; with it, only that project goes back |
 | No artifacts | A build with no `upload --build current` | `failed`: `artifacts: no artifacts are linked to the build` |
 | Soak time | Set `"min_soak_seconds": 600` on `qa` (PUT the lifecycle) | `pending`, waiting for `soak` until 10 minutes after the build entered `nightly` |

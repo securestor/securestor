@@ -68,6 +68,15 @@ func TestTeamsOwnTheirProjects(t *testing.T) {
 	if p.Status != StatusPending || p.Team != "Payments" {
 		t.Fatalf("%+v", p)
 	}
+	_, err = f.e.Check(f.ctx, f.tenant, pay1, "qa")
+	f.must(err)
+	if last := p.Checks[len(p.Checks)-1]; !strings.Contains(last.Detail, "group pay-leads") {
+		t.Fatalf("the check names who approves: %+v", last)
+	}
+	f.must(f.e.Tick(context.Background()))
+	if p, err = f.store.Promotion(f.ctx, f.tenant, p.ID); err != nil || !strings.Contains(p.Checks[len(p.Checks)-1].Detail, "group pay-leads") {
+		t.Fatalf("also when the gate runs again: %+v %v", p, err)
+	}
 	if who, err := f.e.Approvers(f.ctx, f.tenant, p); err != nil || len(who) != 1 || who[0] != payLead {
 		t.Fatalf("told: %v %v", who, err)
 	}

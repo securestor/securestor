@@ -31,17 +31,21 @@ import (
 //	GET               /promotions                                  ?status=&build=&build_id=&lifecycle_id=&stage=&before=
 //	GET               /promotions?awaiting=me                      ?q=&team=&lifecycle_id=&limit=&offset=
 //	GET               /promotions/:promotion_id
+//	GET               /promotions/:promotion_id/proof              its signed proof
+//	GET               /promotions/keys                             ?format=pem  the keys that verify proofs
+//	GET               /builds/:build_id/evidence                   ZIP: records, proofs, attestations, keys
 //	POST              /promotions/:promotion_id/approvals          {decision: approve|reject, comment?}
 //	POST              /promotions/:promotion_id/cancel
 //	GET/PUT/DELETE    /repositories/:id/stage-view                 {lifecycle, stage}
 type PromotionHandler struct {
-	store  *promotion.Store
-	engine *promotion.Engine
+	store    *promotion.Store
+	engine   *promotion.Engine
+	evidence EvidenceSources
 }
 
 // NewPromotionHandler creates the handler.
-func NewPromotionHandler(engine *promotion.Engine) *PromotionHandler {
-	return &PromotionHandler{store: engine.Store, engine: engine}
+func NewPromotionHandler(engine *promotion.Engine, evidence EvidenceSources) *PromotionHandler {
+	return &PromotionHandler{store: engine.Store, engine: engine, evidence: evidence}
 }
 
 // RegisterRoutes registers the routes.
@@ -64,7 +68,10 @@ func (h *PromotionHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/builds/:build_id/promotion-check", h.check)
 	rg.POST("/builds/:build_id/promote", h.promote)
 	rg.GET("/promotions", h.listPromotions)
+	rg.GET("/promotions/keys", h.proofKeys)
 	rg.GET("/promotions/:promotion_id", h.getPromotion)
+	rg.GET("/promotions/:promotion_id/proof", h.getProof)
+	rg.GET("/builds/:build_id/evidence", h.getEvidence)
 	rg.POST("/promotions/:promotion_id/approvals", h.decide)
 	rg.POST("/promotions/:promotion_id/cancel", h.cancel)
 	rg.GET("/repositories/:id/stage-view", h.getView)

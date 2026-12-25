@@ -16,12 +16,13 @@ import (
 const promotionColumns = `
 	p.promotion_id, b.build_id, b.name, b.number, COALESCE(b.version, ''), b.status, b.ci_verified, b.started_at,
 	p.lifecycle_id, l.name, p.stage_id, st.name, st.approvals, p.kind, p.status, p.waiting_for, p.checks, p.reason,
-	p.requested_by, COALESCE(u.username, ''), p.created_at, p.decided_at, COALESCE(t.name, '')`
+	p.requested_by, COALESCE(u.username, ''), p.created_at, p.decided_at, COALESCE(t.name, ''), f.promotion_id IS NOT NULL`
 
 const promotionFrom = ` FROM promotions p
 	JOIN builds b ON b.build_id = p.build_id
 	JOIN lifecycles l ON l.lifecycle_id = p.lifecycle_id
 	JOIN lifecycle_stages st ON st.stage_id = p.stage_id
+	LEFT JOIN promotion_proofs f ON f.promotion_id = p.promotion_id
 	LEFT JOIN users u ON u.user_id = p.requested_by
 	LEFT JOIN team_projects tp ON tp.tenant_id = b.tenant_id AND tp.build_name = b.name
 	LEFT JOIN project_teams t ON t.team_id = tp.team_id`
@@ -34,7 +35,7 @@ func scanPromotion(row interface{ Scan(...any) error }) (Promotion, error) {
 	var decided sql.NullTime
 	err := row.Scan(&p.ID, &p.Build.ID, &p.Build.Name, &p.Build.Number, &p.Build.Version, &p.Build.Status,
 		&p.Build.CIVerified, &p.Build.StartedAt, &p.LifecycleID, &p.Lifecycle, &p.StageID, &p.Stage, &p.ApprovalsNeeded,
-		&p.Kind, &p.Status, pq.Array(&p.WaitingFor), &checks, &p.Reason, &requester, &requesterName, &p.CreatedAt, &decided, &p.Team)
+		&p.Kind, &p.Status, pq.Array(&p.WaitingFor), &checks, &p.Reason, &requester, &requesterName, &p.CreatedAt, &decided, &p.Team, &p.HasProof)
 	if err != nil {
 		return p, err
 	}
@@ -230,6 +231,8 @@ type StageBoard struct {
 	Pending      []Promotion `json:"pending"`
 	PendingCount int         `json:"pending_count"`
 	Reached      int         `json:"reached"`
+	// AtRisk is the number of current builds that are at risk.
+	AtRisk int `json:"at_risk"`
 }
 
 // ProjectInStage is a project's current build in a stage, and the one before
@@ -246,6 +249,10 @@ type Occupant struct {
 	Since       time.Time `json:"since"`
 	Kind        string    `json:"kind"`
 	PromotionID uuid.UUID `json:"promotion_id"`
+	// AtRiskSince is set while the build does not pass the stage's policy any more;
+	// Problems are the checks that fail.
+	AtRiskSince *time.Time `json:"at_risk_since,omitempty"`
+	Problems    []Check    `json:"problems,omitempty"`
 }
 
 // Previous is the build a rollback returns to.
@@ -311,8 +318,10 @@ func (s *Store) Board(ctx context.Context, tenantID uuid.UUID, idOrName, project
 			SELECT (SELECT COUNT(*) FROM build_stages bs JOIN builds b ON b.build_id = bs.build_id
 					WHERE bs.tenant_id = $1 AND bs.stage_id = $2`+ofProject+`),
 				(SELECT COUNT(*) FROM promotions p JOIN builds b ON b.build_id = p.build_id
-					WHERE p.tenant_id = $1 AND p.stage_id = $2 AND p.status = 'pending'`+ofProject+`)`,
-			tenantID, st.ID, project).Scan(&col.Reached, &col.PendingCount); err != nil {
+					WHERE p.tenant_id = $1 AND p.stage_id = $2 AND p.status = 'pending'`+ofProject+`),
+				(SELECT COUNT(*) FROM stage_current_builds c JOIN stage_build_checks k ON k.stage_id = c.stage_id AND k.build_id = c.build_id
+					WHERE c.tenant_id = $1 AND c.stage_id = $2 AND k.at_risk_since IS NOT NULL AND ($3 = '' OR c.build_name = $3))`,
+			tenantID, st.ID, project).Scan(&col.Reached, &col.PendingCount, &col.AtRisk); err != nil {
 			return nil, err
 		}
 		b.Stages = append(b.Stages, col)
@@ -358,7 +367,7 @@ func (s *Store) projectsInStages(ctx context.Context, tenantID, lifecycleID uuid
 		SELECT c.stage_id, c.total, c.build_name, c.promotion_id, p.kind, c.since,
 			b.build_id, b.name, b.number, COALESCE(b.version, ''), b.status, b.ci_verified, b.started_at,
 			v.build_id, COALESCE(v.name, ''), COALESCE(v.number, ''), COALESCE(v.version, ''), COALESCE(v.status, ''),
-			COALESCE(v.ci_verified, false), COALESCE(v.started_at, b.started_at)
+			COALESCE(v.ci_verified, false), COALESCE(v.started_at, b.started_at), k.at_risk_since, k.problems
 		FROM (SELECT x.*, row_number() OVER (PARTITION BY x.stage_id ORDER BY x.since DESC, x.build_name) AS n,
 				COUNT(*) OVER (PARTITION BY x.stage_id) AS total
 			FROM stage_current_builds x JOIN lifecycle_stages s ON s.stage_id = x.stage_id
@@ -366,6 +375,7 @@ func (s *Store) projectsInStages(ctx context.Context, tenantID, lifecycleID uuid
 		JOIN builds b ON b.build_id = c.build_id
 		JOIN promotions p ON p.promotion_id = c.promotion_id
 		LEFT JOIN builds v ON v.build_id = c.previous_build_id
+		LEFT JOIN stage_build_checks k ON k.stage_id = c.stage_id AND k.build_id = c.build_id
 		WHERE c.n <= $4 ORDER BY c.stage_id, c.n`, tenantID, lifecycleID, project, maxBoardProjects)
 	if err != nil {
 		return nil, err
@@ -381,7 +391,8 @@ func (s *Store) projectsInStages(ctx context.Context, tenantID, lifecycleID uuid
 		c := &in.Current
 		if err := rows.Scan(&stage, &total, &in.Name, &c.PromotionID, &c.Kind, &c.Since,
 			&c.Build.ID, &c.Build.Name, &c.Build.Number, &c.Build.Version, &c.Build.Status, &c.Build.CIVerified, &c.Build.StartedAt,
-			&beforeID, &before.Name, &before.Number, &before.Version, &before.Status, &before.CIVerified, &before.StartedAt); err != nil {
+			&beforeID, &before.Name, &before.Number, &before.Version, &before.Status, &before.CIVerified, &before.StartedAt,
+			&c.AtRiskSince, checksJSON{&c.Problems}); err != nil {
 			return nil, err
 		}
 		if beforeID.Valid {

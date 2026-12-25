@@ -15,7 +15,8 @@
     "audit": "Audit log integrity",
     "account": "Your account",
     "retention": "Data retention",
-    "promotions": "Promotions to approve"
+    "promotions": "Promotions to approve",
+    "releases": "Releases at risk"
   },
   "categoryHints": {
     "vulnerabilities": "A scan found critical or high vulnerabilities in an artifact.",
@@ -24,7 +25,8 @@
     "downloads": "The download policy refused an artifact.",
     "audit": "The audit log failed its integrity check.",
     "account": "Changes to your own account, such as a new password or API key.",
-    "retention": "A scheduled retention rule deleted versions, or did not work."
+    "retention": "A scheduled retention rule deleted versions, or did not work.",
+    "releases": "A build in a stage of a lifecycle no longer passes the policy of that stage, for example because of a new vulnerability."
   },
   "severities": {
     "info": "Info",
