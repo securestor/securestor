@@ -60,14 +60,14 @@ This is an open-core project. The Community edition is complete and not limited 
 |---|---|---|---|
 | Everything under [Features](#features) | ✓ | ✓ | ✓ |
 | SAML single sign-on | | ✓ | ✓ |
-| Compliance policies: write and manage them, with starter templates | | ✓ | ✓ |
+| Compliance policies: write them, with starter templates, and record, warn or block at promotions | | ✓ | ✓ |
 | SCIM provisioning | | | ✓ |
 | CRA reports, technical file, CSAF advisories, evidence export | | | ✓ |
 | Signed transfer bundles for sites without a network | | | ✓ |
 | Replication settings: copies on more storage nodes | | | ✓ |
 | License | AGPL-3.0 | Commercial | Commercial |
 
-- Compliance policies are documents for your audits: the dashboard counts them and evidence exports contain them. What blocks downloads is the download gate, and that is free.
+- Compliance policies can stop a build at a promotion, and are kept as evidence for your audits. They do not block downloads: the download gate does, and that is free.
 - Protections stay free on purpose: a plan that ends never switches off the gate, signature checks, encryption or erasure. Your data stays readable.
 - The paid features are in the Enterprise image. It works as Community until a license key is added, and both images use the same database.
 

@@ -423,7 +423,7 @@ func build(routes []gin.RouteInfo, info Info, overlay []byte) (*Document, error)
 		info.Title = "SecureStor API"
 	}
 	if info.Version == "" {
-		info.Version = "1.0.0"
+		info.Version = "0.0.0-dev"
 	}
 	doc := &Document{
 		OpenAPI:           OpenAPIVersion,

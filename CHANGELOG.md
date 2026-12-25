@@ -1,0 +1,44 @@
+# Changelog
+
+Notable changes in each release. Versions follow [Semantic Versioning](https://semver.org);
+before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
+
+## 0.1.0
+
+The first release of SecureStor, an artifact repository that scans, signs and documents what
+you ship. **It is a beta: evaluate it before you rely on it.**
+
+### What is in it
+
+- **Repositories** for Docker/OCI, npm, PyPI, NuGet, Maven, Helm, generic files, AI models and
+  datasets, and firmware: local, remote (a cache of a public registry) and virtual
+- **Scans** for vulnerabilities, malware, secrets and licenses, also of archives inside a
+  package, optionally in a separate sandboxed container
+- **A download gate** that refuses artifacts with more critical or high findings than you allow
+- **SBOMs, signatures, provenance and VEX**, and a policy check for CI/CD pipelines
+- **Promotion** of builds through lifecycle stages, with approvals, signed proofs, rollback and
+  a warning when a released build no longer meets its requirements
+- **Access control** with tenants, roles, API keys, two-step verification and OIDC sign-in
+- **Records**: tamper-evident audit log, legal holds, retention and GDPR erasure
+- **Tools**: `securestor-cli` for pipelines, and `securestor-migrate` (beta) to copy
+  repositories from Artifactory or Nexus
+
+### Security
+
+- Fixes an SQL injection in list requests
+  ([GHSA-96pv-88cr-rmrp](https://github.com/securestor/securestor/security/advisories/GHSA-96pv-88cr-rmrp), high).
+- Access checks were tightened in several places. If you run an earlier checkout of this
+  repository, update to this release.
+
+### Good to know
+
+- **There are no ready-made server images yet.** Build them from this tag: see
+  [Build the images](https://github.com/securestor/securestor/blob/v0.1.0/deploy/compose/README.md#build-the-images).
+  The files below are the command line tools.
+- In production, the server needs an AWS KMS key. Other key services are not supported yet.
+- Database changes of an upgrade cannot be undone. Make a backup first.
+- The Helm chart has no default image address any more. Set `image.api.repository` and
+  `image.frontend.repository`.
+- Publishing with `mvn deploy` has not been tested with a real Maven client yet.
+- The tools are not signed with an Apple or Microsoft certificate. The
+  [tools guide](https://github.com/securestor/securestor/blob/v0.1.0/docs/TOOLS.md) shows how to check a download.

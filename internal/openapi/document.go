@@ -28,7 +28,7 @@ const OpenAPIVersion = "3.1.0"
 type Info struct {
 	// Title defaults to "SecureStor API".
 	Title string
-	// Version is the API/build version shown in info.version (default "1.0.0").
+	// Version is the API/build version shown in info.version (default "0.0.0-dev").
 	Version string
 	// Description is appended to the built-in description.
 	Description string

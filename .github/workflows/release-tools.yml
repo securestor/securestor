@@ -35,6 +35,9 @@ jobs:
           go-version-file: go.mod
           cache: false  # nothing from other jobs ends up in a release
 
+      - name: Release notes
+        run: ./scripts/release_notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+
       - name: Test the tools
         run: go test ./cmd/securestor-cli ./cmd/securestor-migrate ./internal/migrate
 
@@ -52,6 +55,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          flags=(--draft --verify-tag --generate-notes --title "SecureStor $GITHUB_REF_NAME")
+          flags=(--draft --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --title "SecureStor $GITHUB_REF_NAME")
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" "${flags[@]}" --repo "$GITHUB_REPOSITORY" dist/tools/*

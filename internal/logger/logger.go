@@ -170,9 +170,16 @@ func Std(component string) *log.Logger {
 	return log.New(bridge{component: component}, "", 0)
 }
 
-// BuildVersion returns the module version, or the VCS revision the binary
-// was built from, for the version attribute.
+// version is the release, set at build time:
+// -ldflags "-X github.com/securestor/securestor/internal/logger.version=1.4.0"
+var version string
+
+// BuildVersion returns the release, else the module version or the VCS
+// revision the binary was built from. It is empty when none is known.
 func BuildVersion() string {
+	if version != "" {
+		return version
+	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return ""
