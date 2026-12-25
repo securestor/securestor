@@ -90,7 +90,11 @@ func TestHelmYAMLStaysBounded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			start, budget := time.Now(), helmLineBudget
 			readHelmYAML(body, &budget)
-			if d := time.Since(start); d > 10*time.Second {
+			limit := 10 * time.Second
+			if raceDetector { // about ten times slower
+				limit = time.Minute
+			}
+			if d := time.Since(start); d > limit {
 				t.Errorf("took %s", d)
 			} else {
 				t.Logf("%s", d.Round(time.Millisecond))

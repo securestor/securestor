@@ -5,6 +5,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- Fixes pushes of container images that now and then ended with error 500 when images with the
+  same layers were deleted at the same moment ("deadlock detected" in the log).
 - Removes the Python tool Safety from the server image. SecureStor never ran it, and its free
   database is for non-commercial use only. Python packages are still checked with Grype,
   OSV-Scanner, dep-scan and Bandit.

@@ -1,10 +1,13 @@
 package repository
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,7 +32,13 @@ type execer interface {
 // queueContent notes content for removal. Run it in the transaction that
 // deletes the rows pointing at the content, so neither happens without the
 // other. wait leaves time for the caller to remove it right after the commit.
+//
+// It locks the entries in the order of their storage IDs, as Hold does, so
+// that a delete and a push of the same layers do not wait for each other.
 func queueContent(ctx context.Context, tx execer, contents []StoredContent, erasureRequest uuid.UUID, wait time.Duration) error {
+	contents = slices.SortedFunc(slices.Values(contents), func(a, b StoredContent) int {
+		return cmp.Or(bytes.Compare(a.RepositoryID[:], b.RepositoryID[:]), cmp.Compare(a.StorageID, b.StorageID))
+	})
 	for _, c := range contents {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO content_deletions (tenant_id, repository_id, storage_id, artifact_id, erasure_request_id, next_attempt_at)
@@ -146,23 +155,48 @@ const holdTime = time.Hour
 // afterwards whether the content is there. Content of an erasure request is
 // only postponed with erasures set.
 func (r *ContentDeletionRepository) Hold(ctx context.Context, tenantID, repositoryID uuid.UUID, storageIDs []string, erasures bool) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		UPDATE content_deletions SET next_attempt_at = NOW() + $4 * INTERVAL '1 second'
-		WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = ANY($3) AND ($5 OR erasure_request_id IS NULL)
-		RETURNING storage_id`, tenantID, repositoryID, pq.Array(storageIDs), int(holdTime.Seconds()), erasures)
-	if err != nil {
+	fail := func(err error) ([]string, error) {
 		return nil, fmt.Errorf("postpone removal of stored content: %w", err)
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback()
+	// An UPDATE of several rows locks them in any order. Lock them first, in
+	// the byte order queueContent uses.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT storage_id FROM content_deletions
+		WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = ANY($3) AND ($4 OR erasure_request_id IS NULL)
+		ORDER BY storage_id COLLATE "C" FOR UPDATE`, tenantID, repositoryID, pq.Array(storageIDs), erasures)
+	if err != nil {
+		return fail(err)
 	}
 	defer rows.Close()
 	var held []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return fail(err)
 		}
 		held = append(held, id)
 	}
-	return held, rows.Err()
+	if err := rows.Err(); err != nil {
+		return fail(err)
+	}
+	if len(held) == 0 {
+		return nil, nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE content_deletions SET next_attempt_at = NOW() + $4 * INTERVAL '1 second'
+		WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = ANY($3)`,
+		tenantID, repositoryID, pq.Array(held), int(holdTime.Seconds())); err != nil {
+		return fail(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+	return held, nil
 }
 
 // Done removes an entry whose content is gone. It reports true when that was
