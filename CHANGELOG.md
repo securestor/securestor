@@ -3,7 +3,9 @@
 Notable changes in each release. Versions follow [Semantic Versioning](https://semver.org);
 before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
-## Unreleased
+## 0.1.1
+
+Fixes for the first start. There are no database changes: build the images again and restart.
 
 - Fixes the quick start: `docker compose` stopped because the file `.env` was missing, and the
   server could not read its passwords when `init-secrets.sh` was run as root. With 0.1.0, run

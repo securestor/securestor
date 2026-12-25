@@ -10,6 +10,7 @@ import { useDashboard } from '../../../context/DashboardContext/useDashboard';
 import artifactAPI from '../../../services/api/artifactAPI';
 import repositoryAPI from '../../../services/api/repositoryAPI';
 import { api } from '../../../services/api';
+import { getArtifactSignature } from '../../../services/api/signingAPI';
 import { securityScanService } from '../../security/services/securityScanService';
 import { findingsService } from '../../security/services/findingsService';
 
@@ -27,6 +28,10 @@ vi.mock('../../../services/api/repositoryAPI', () => ({ __esModule: true, defaul
 vi.mock('../../../services/api/repositoryArtifactsAPI', () => ({
   __esModule: true,
   default: { downloadArtifact: vi.fn(), scanArtifact: vi.fn() }
+}));
+vi.mock('../../../services/api/signingAPI', async () => ({
+  ...await vi.importActual('../../../services/api/signingAPI'),
+  getArtifactSignature: vi.fn(),
 }));
 vi.mock('../../../services/api', () => ({ api: { get: vi.fn() } }));
 vi.mock('../../security/services/securityScanService', () => ({
@@ -87,6 +92,7 @@ beforeEach(() => {
   api.get.mockResolvedValue({ scans, total: 2 });
   securityScanService.getScanDetails.mockResolvedValue(details);
   findingsService.listWaivers.mockResolvedValue({ waivers: [] });
+  getArtifactSignature.mockResolvedValue(null);
 });
 
 describe('ArtifactVersionPage', () => {
