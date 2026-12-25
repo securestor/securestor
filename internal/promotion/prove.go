@@ -48,6 +48,9 @@ func (e *Engine) prove(ctx context.Context, tx *sql.Tx, tenantID, pid uuid.UUID,
 		Build:  proof.Build{Name: p.Build.Name, Number: p.Build.Number, Version: p.Build.Version},
 		Checks: []proof.Check{}, Previous: previous.String}
 	for _, c := range p.Checks {
+		if c.Status == CheckRecorded { // no condition of the stage
+			continue
+		}
 		in.Checks = append(in.Checks, proof.Check{Name: c.Name, Status: c.Status})
 	}
 	for _, a := range approvals[pid] {

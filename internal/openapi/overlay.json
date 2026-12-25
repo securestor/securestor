@@ -2055,9 +2055,10 @@
         "type": "object",
         "required": ["name", "status", "detail"],
         "properties": {
-          "name": {"type": "string", "description": "e.g. upstream, soak, approvals, or policy: NAME VERSION"},
-          "status": {"type": "string", "enum": ["pass", "warn", "pending", "fail", "overridden"]},
-          "detail": {"type": "string"}
+          "name": {"type": "string", "description": "e.g. upstream, soak, approvals, policy: NAME VERSION, or organization policy: NAME"},
+          "status": {"type": "string", "enum": ["pass", "warn", "pending", "fail", "overridden", "recorded"], "description": "recorded: a finding that is only written down."},
+          "detail": {"type": "string"},
+          "source": {"type": "string", "description": "What the check applied, for example a version of a policy."}
         }
       },
       "PromotionApproval": {

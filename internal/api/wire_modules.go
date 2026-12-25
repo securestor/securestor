@@ -69,6 +69,9 @@ func (s *Server) wireModules(p *platformStage, sc *scanningStage, g *governanceS
 		if m.SignIn != nil {
 			s.ssoHandler.AddProtocol(m.SignIn.ProviderType, m.SignIn.SSOProtocol)
 		}
+		if m.PromotionGate != nil {
+			s.promotionEngine.Gates = append(s.promotionEngine.Gates, m.PromotionGate)
+		}
 		names = append(names, m.Name)
 	}
 	slog.Info("feature modules", "component", "modules", "installed", names, "not_in_this_build", missing)

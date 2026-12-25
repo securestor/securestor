@@ -104,6 +104,7 @@ export const CHECK_STYLES = {
   pending: 'text-blue-700 dark:text-blue-300',
   fail: 'text-red-700 dark:text-red-300',
   overridden: 'text-purple-700 dark:text-purple-300',
+  recorded: 'text-gray-500 dark:text-gray-400',
 };
 
 export const PROMOTION_STYLES = {
@@ -198,6 +199,7 @@ const CHECK_LABELS = {
 
 export const checkLabel = (name) => {
   if (name.startsWith('policy: ')) return `Policy · ${name.slice(8)}`;
+  if (name.startsWith('organization policy: ')) return `Organization policy · ${name.slice(21)}`;
   if (name.startsWith('rollout: ')) return `Devices with it in ${name.slice(9)}`;
   return CHECK_LABELS[name] || name;
 };

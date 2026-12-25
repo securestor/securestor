@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, ShieldAlert, XCircle, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardList, Clock, ShieldAlert, XCircle, X } from 'lucide-react';
 import { CHECK_STYLES, PROMOTION_STYLES, VERDICTS, checkLabel } from '../lifecyclesService';
 
 // Shared pieces of the lifecycle screens.
@@ -64,7 +64,7 @@ export function PromotionBadge({ status }) {
   );
 }
 
-const CHECK_ICONS = { pass: CheckCircle2, fail: XCircle, pending: Clock, warn: AlertTriangle, overridden: ShieldAlert };
+const CHECK_ICONS = { pass: CheckCircle2, fail: XCircle, pending: Clock, warn: AlertTriangle, overridden: ShieldAlert, recorded: ClipboardList };
 
 // GateChecklist lists a gate's checks, each with what it found.
 export function GateChecklist({ checks, label = 'Checks' }) {
@@ -79,7 +79,7 @@ export function GateChecklist({ checks, label = 'Checks' }) {
             <div className="min-w-0">
               <span className="font-medium text-gray-900 dark:text-gray-100">{checkLabel(c.name)}</span>
               <span className="sr-only"> {c.status}</span>
-              {c.detail && <p className="text-xs text-gray-500 dark:text-gray-400">{c.detail}</p>}
+              {c.detail && <p className="break-words text-xs text-gray-500 dark:text-gray-400">{c.detail}</p>}
             </div>
           </li>
         );

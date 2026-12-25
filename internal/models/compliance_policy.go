@@ -26,6 +26,8 @@ type CompliancePolicy struct {
 	BreakingChange      bool     `json:"breaking_change" db:"breaking_change"`
 	Tags                []string `json:"tags" db:"tags"`
 	Version             int      `json:"version" db:"version"` // counts the saved changes
+	// Enforcement is what the policy does to promotions while it is active: record, warn or block.
+	Enforcement string `json:"enforcement" db:"enforcement"`
 }
 
 // DataRetentionRule defines automatic deletion rules

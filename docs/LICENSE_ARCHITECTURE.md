@@ -108,7 +108,7 @@ Website plans map to license tiers: **Community** = `community` (free), **Team**
 
 | Plan | Feature code | Enforced on |
 |---|---|---|
-| Team | `policy_gates` | Creating, changing or deleting `/compliance/policies` (reading stays free) |
+| Team | `policy_gates` | Creating, changing or deleting `/compliance/policies` (reading stays free). Policies that already block promotions keep blocking when the plan ends |
 | Team | `saml_sso` | Creating or editing SAML providers and SAML sign-in (OIDC is free) |
 | Enterprise | `air_gapped_mode` | `/enterprise/air-gapped/bundles/*` (transfer bundles) |
 | Enterprise | `compliance_reports` | `/cra/*`, `/compliance/export/*` |
