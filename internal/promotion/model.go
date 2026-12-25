@@ -57,12 +57,14 @@ const (
 )
 
 // Check outcomes. Overridden: failed, but an administrator overrode it.
+// Recorded: a finding that is only written down.
 const (
 	CheckPass       = "pass"
 	CheckWarn       = "warn"
 	CheckPending    = "pending"
 	CheckFail       = "fail"
 	CheckOverridden = "overridden"
+	CheckRecorded   = "recorded"
 )
 
 // Limits.
@@ -357,6 +359,8 @@ type Check struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Detail string `json:"detail"`
+	// Source is what the check applied, for example a version of a policy.
+	Source string `json:"source,omitempty"`
 }
 
 // BuildRef is a build as promotions show it.

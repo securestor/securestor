@@ -580,6 +580,7 @@ describe('lifecycle helpers', () => {
     expect(gateRules(stages[1], 'nightly').map((r) => r.label)).toEqual(['Has an SBOM', '1 approval · QA']);
     expect(gateRules(stages[1], 'other').map((r) => r.label)[0]).toBe('After nightly');
     expect(checkLabel('policy: fw.bin 1.0')).toBe('Policy · fw.bin 1.0');
+    expect(checkLabel('organization policy: Licenses')).toBe('Organization policy · Licenses');
     const now = Date.parse('2026-12-19T12:00:00Z');
     expect(ago('2026-12-19T11:59:30Z', now)).toBe('just now');
     expect(ago('2026-12-19T09:00:00Z', now)).toBe('3 h ago');

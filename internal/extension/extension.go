@@ -24,6 +24,7 @@ import (
 	"github.com/securestor/securestor/internal/license"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/posture"
+	"github.com/securestor/securestor/internal/promotion"
 )
 
 // Access says who may call a route. The zero value is not valid: every route
@@ -100,6 +101,9 @@ type Module struct {
 	// ReportDeadlines feeds the Compliance Dashboard's control for reports to the
 	// authorities. Without a module that has it, the control does not apply.
 	ReportDeadlines func(ctx context.Context, tenantID uuid.UUID) (posture.ReportDeadlines, error)
+	// PromotionGate adds checks to the gate of every lifecycle stage. The core calls it
+	// without looking at the plan: a protection must not vanish when a plan ends.
+	PromotionGate promotion.Gate
 }
 
 // Factory builds a module from what the core offers. An error stops the

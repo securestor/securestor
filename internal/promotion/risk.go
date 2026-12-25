@@ -166,7 +166,7 @@ func (e *Engine) recheckOne(ctx context.Context, d dueCheck) (*AtRisk, error) {
 		return nil, err
 	}
 	waiting := false
-	checkErr := e.artifactChecks(ctx, db, d.tenant, d.build, &out.stage, func(name, status, detail string) {
+	artifacts, checkErr := e.artifactChecks(ctx, db, d.tenant, d.build, &out.stage, func(name, status, detail string) {
 		switch {
 		case status == CheckPending:
 			waiting = true
@@ -174,6 +174,18 @@ func (e *Engine) recheckOne(ctx context.Context, d dueCheck) (*AtRisk, error) {
 			out.Problems = append(out.Problems, Check{Name: name, Status: status, Detail: detail})
 		}
 	})
+	if checkErr == nil {
+		var more []GateCheck
+		more, checkErr = e.gateChecks(ctx, GateInput{TenantID: d.tenant, Project: b.Name, Lifecycle: l.Name, Stage: out.Stage, Artifacts: artifacts, Released: true})
+		for _, c := range more {
+			switch {
+			case c.Status == CheckPending, c.Undecided:
+				waiting = true
+			case c.Status == CheckFail && !accepted[Check{Name: c.Name, Status: CheckOverridden, Detail: c.Detail}]:
+				out.Problems = append(out.Problems, c.Check)
+			}
+		}
+	}
 	if checkErr != nil || (waiting && len(out.Problems) == 0) {
 		// A scan is running, or the check did not work: keep what was known. A
 		// finished scan brings the build back here at once.
@@ -225,6 +237,7 @@ func (e *Engine) acceptedProblems(ctx context.Context, d dueCheck) (map[Check]bo
 		}
 		for _, c := range checks {
 			if c.Status == CheckOverridden {
+				c.Source = "" // the finding was accepted, whichever version of the policy found it
 				out[c] = true
 			}
 		}

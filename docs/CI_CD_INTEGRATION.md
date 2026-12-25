@@ -404,6 +404,8 @@ A promotion is **promoted**, **pending** (waiting for approvals, soak time or ch
 
 **The content cannot change after promotion.** A build records the checksum of each artifact when it is linked. While the build is in a stage, uploading other content under the same name and version is refused: `HTTP 409` with code `promoted_build`, or `DENIED` for a container tag. Uploading the same content again still works. If the content was replaced before the promotion, the gate fails with a `content` check that even an override does not pass. So give every build its own version or tag, and do not link moving tags such as `latest`.
 
+**An organization's own policies** (paid plans, **Compliance → Policy Editor**) are checks of every stage, too: `organization policy: <name>`. A policy blocks, warns, or only records what it found (`recorded`), which stops nothing. An administrator can override one that blocks.
+
 Promotions, overrides and rollbacks are append-only: the database refuses to change a decided promotion or delete one.
 
 ### Released builds are checked again

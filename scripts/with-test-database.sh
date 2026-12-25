@@ -7,6 +7,9 @@
 #
 # The user in the URL must be allowed to create databases. Each database is new, named
 # securestor_test_…, and dropped after the package's tests.
+#
+# "out of shared memory": the packages together need more locks than PostgreSQL's
+# default allows. Start the server with -c max_locks_per_transaction=512.
 set -euo pipefail
 
 if [ -z "${TEST_DATABASE_URL:-}" ]; then

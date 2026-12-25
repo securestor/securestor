@@ -28,7 +28,9 @@ type Evaluator func(ctx context.Context, tenantID, artifactID uuid.UUID, req pip
 type Engine struct {
 	Store    *Store
 	Evaluate Evaluator
-	Now      func() time.Time
+	// Gates are checks that features add to every stage (gate.go).
+	Gates []Gate
+	Now   func() time.Time
 	// OnPending, if set, is told about promotions that wait for approvals.
 	OnPending func(ctx context.Context, tenantID uuid.UUID, p *Promotion)
 	// OnAtRisk, if set, is told about released builds that no longer pass their
@@ -274,8 +276,16 @@ func (e *Engine) evaluate(ctx context.Context, q querier, tenantID uuid.UUID, b 
 	if err := e.rolloutCheck(ctx, q, b, l, st, reached, add); err != nil {
 		return nil, err
 	}
-	if err := e.artifactChecks(ctx, q, tenantID, b.ID, st, add); err != nil {
+	artifacts, err := e.artifactChecks(ctx, q, tenantID, b.ID, st, add)
+	if err != nil {
 		return nil, err
+	}
+	more, err := e.gateChecks(ctx, GateInput{TenantID: tenantID, Project: b.Name, Lifecycle: l.Name, Stage: st.Name, Artifacts: artifacts})
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range more {
+		checks = append(checks, c.Check)
 	}
 
 	if override {
@@ -319,13 +329,15 @@ func (e *Engine) evaluate(ctx context.Context, q querier, tenantID uuid.UUID, b 
 // longer what the build produced. An override does not cover it.
 const contentCheck = "content: "
 
-func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildID uuid.UUID, st *Stage, add func(string, string, string)) error {
+// artifactChecks checks what the build contains. It returns the artifacts, or none
+// if the build cannot pass because of what it contains.
+func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildID uuid.UUID, st *Stage, add func(string, string, string)) ([]uuid.UUID, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT a.artifact_id, a.name, COALESCE(a.version, ''), ba.checksum IS DISTINCT FROM a.checksum FROM build_artifacts ba
 		JOIN artifacts a ON a.artifact_id = ba.artifact_id
 		WHERE ba.build_id = $1 ORDER BY a.name, a.version LIMIT $2`, buildID, MaxArtifactChecks+1)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	type art struct {
 		id            uuid.UUID
@@ -337,21 +349,21 @@ func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildI
 		var a art
 		if err := rows.Scan(&a.id, &a.name, &a.version, &a.replaced); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
 		arts = append(arts, a)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	switch {
 	case len(arts) == 0:
 		add("artifacts", CheckFail, "no artifacts are linked to the build")
-		return nil
+		return nil, nil
 	case len(arts) > MaxArtifactChecks:
 		add("artifacts", CheckFail, fmt.Sprintf("the build has more than %d artifacts", MaxArtifactChecks))
-		return nil
+		return nil, nil
 	}
 	req, _ := pipelinegate.ParseRequirements(strings.Join(st.Requirements, ","))
 	what := "scan and vulnerabilities"
@@ -359,7 +371,9 @@ func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildI
 		what += ", " + strings.Join(st.Requirements, ", ")
 	}
 	replaced := false
+	ids := make([]uuid.UUID, 0, len(arts))
 	for _, a := range arts {
+		ids = append(ids, a.id)
 		if a.replaced {
 			replaced = true
 			add(contentCheck+a.name+" "+a.version, CheckFail,
@@ -367,16 +381,16 @@ func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildI
 		}
 	}
 	if replaced {
-		return nil
+		return nil, nil
 	}
 	add("artifacts", CheckPass, fmt.Sprintf("%d artifact(s), checked for %s", len(arts), what))
 	if e.Evaluate == nil {
-		return nil
+		return ids, nil
 	}
 	for _, a := range arts {
 		res, err := e.Evaluate(ctx, tenantID, a.id, req)
 		if err != nil {
-			return fmt.Errorf("policy check of %s %s: %w", a.name, a.version, err)
+			return nil, fmt.Errorf("policy check of %s %s: %w", a.name, a.version, err)
 		}
 		status := map[string]string{
 			pipelinegate.DecisionPass: CheckPass, pipelinegate.DecisionWarn: CheckWarn,
@@ -397,7 +411,7 @@ func (e *Engine) artifactChecks(ctx context.Context, q querier, tenantID, buildI
 		}
 		add("policy: "+a.name+" "+a.version, status, detail)
 	}
-	return nil
+	return ids, nil
 }
 
 func present(all, missing []string) []string {

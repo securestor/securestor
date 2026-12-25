@@ -637,7 +637,7 @@ func (h *UploadDownloadHandler) DownloadArtifact(c *gin.Context) {
 	}
 
 	// Stream the response; ServeContent answers Range, If-Range and HEAD
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	c.Header("Content-Disposition", attachment(filename))
 	c.Header("Content-Type", contentType)
 	c.Header("X-Checksum", artifact.Checksum)
 	c.Header("X-Artifact-Type", artifact.Type)

@@ -23,6 +23,7 @@ import { Card, CardHeader, CardContent, Badge } from '../../../components/common
 import ArtifactDetailsPanel from '../../artifacts/components/ArtifactDetailsPanel';
 import { useToast } from '../../../context/ToastContext';
 import repositoryArtifactsAPI, { downloadErrorMessage } from '../../../services/api/repositoryArtifactsAPI';
+import { saveDownload } from '../../../utils/saveDownload';
 import { useArtifactUpdates, useScanUpdates } from '../../../hooks/useRealtime';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { useDashboard } from '../../../context/DashboardContext/useDashboard';
@@ -220,18 +221,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
   const handleDownload = async (artifact) => {
     try {
       const response = await repositoryArtifactsAPI.downloadArtifact(artifact.id);
-      
-      // Create download link
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${artifact.name}-${artifact.version}`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-      
+      await saveDownload(response, `${artifact.name}-${artifact.version}`);
       showSuccess(t('artifactsView.messages.downloadSuccess'));
     } catch (err) {
       showError(downloadErrorMessage(err, t('artifactsView.messages.downloadFailed')));

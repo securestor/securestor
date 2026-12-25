@@ -18,6 +18,7 @@ import { ArtifactBuilds } from '../../builds/components/ArtifactBuilds';
 import { getArtifactSignature } from '../../../services/api/signingAPI';
 import VulnerabilityReportModal from './VulnerabilityReportModal';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
+import { saveDownload } from '../../../utils/saveDownload';
 import { ACCESS } from '../../access/screenAccess';
 import {
   SEVERITIES,
@@ -187,15 +188,7 @@ export const ArtifactVersionPage = ({ artifactId }) => {
   const handleDownload = async () => {
     try {
       const response = await repositoryArtifactsAPI.downloadArtifact(artifact.id);
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${artifact.name}-${artifact.version}`;
-      document.body.appendChild(link);
-      link.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(link);
+      await saveDownload(response, `${artifact.name}-${artifact.version}`);
     } catch (err) {
       showError(err?.code === 'policy_violation' ? downloadErrorMessage(err, '') : t('versionPage.downloadFailed', { message: err.message }));
     }
