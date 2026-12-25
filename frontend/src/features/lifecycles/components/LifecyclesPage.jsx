@@ -7,7 +7,9 @@ import BuildMatrix from './BuildMatrix';
 import HistoryList from './HistoryList';
 import ProjectsOverview from './ProjectsOverview';
 import LifecycleEditor from './LifecycleEditor';
-import { ApprovalsInbox, PromotePanel, StagePanel } from './Panels';
+import ApprovalsView from './ApprovalsView';
+import TeamsView from './TeamsView';
+import { PromotePanel, StagePanel } from './Panels';
 import { button, input, primary, sectionTitle } from './ui';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
@@ -16,7 +18,9 @@ import { ACCESS } from '../../access/screenAccess';
 // project and where it is; one lifecycle shows what is in each stage and what
 // is waiting at which gate. The URL says what is open, so it can be shared:
 //
-//   /lifecycles?q=&in=LIFECYCLE&status=&page=            the projects
+//   /lifecycles?q=&in=LIFECYCLE&team=&status=&page=      the projects
+//   /lifecycles?view=approvals&q=                        what waits for me
+//   /lifecycles?view=teams
 //   /lifecycles?lifecycle=NAME&project=NAME&stage=NAME   one lifecycle
 
 function LifecycleView({ id, project, stage: stageOpen, onNavigate, refreshKey, onChange, onEdit }) {
@@ -125,6 +129,13 @@ function LifecycleView({ id, project, stage: stageOpen, onNavigate, refreshKey, 
   );
 }
 
+const VIEWS = [
+  { id: 'projects', label: 'Projects' },
+  { id: 'approvals', label: 'Approvals' },
+  { id: 'lifecycles', label: 'Lifecycles' },
+  { id: 'teams', label: 'Teams' },
+];
+
 const SEARCH_FROM = 8; // lifecycles before a search box helps
 
 export function LifecyclesPage() {
@@ -146,12 +157,23 @@ export function LifecyclesPage() {
 
   const [params, setParams] = useSearchParams();
   const wanted = params.get('lifecycle') || '';
-  const one = wanted !== '' || params.get('view') === 'lifecycles'; // one lifecycle, not the projects
+  const view = wanted ? 'lifecycles' : VIEWS.find((v) => v.id === params.get('view'))?.id || 'projects';
+  const one = view === 'lifecycles';
   const selected = wanted ? lifecycles.find((l) => l.name === wanted || l.id === wanted) : lifecycles[0];
   const project = params.get('project') || '';
   const open = (next) => setParams(Object.fromEntries(Object.entries(next).filter(([, v]) => v)));
   // A step within the lifecycle: another project closes the stage's panel.
   const navigate = (next) => open({ lifecycle: selected.name, project, ...next });
+  // How much waits for me, and the teams to filter by.
+  const [waiting, setWaiting] = useState(0);
+  const [teams, setTeams] = useState([]);
+  useEffect(() => {
+    const count = () => { if (!document.hidden) lifecyclesService.awaitingMe({ limit: 1 }).then((d) => setWaiting(d.total)).catch(() => {}); };
+    count();
+    lifecyclesService.teams().then(setTeams).catch(() => {});
+    const t = setInterval(count, 60000);
+    return () => clearInterval(t);
+  }, [refreshKey]);
   const [find, setFind] = useState('');
   const listed = lifecycles.filter((l) => l.name.toLowerCase().includes(find.trim().toLowerCase()));
 
@@ -175,7 +197,6 @@ export function LifecyclesPage() {
         )}
       </div>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      <ApprovalsInbox refreshKey={refreshKey} onChange={refresh} />
 
       {loaded && lifecycles.length === 0 ? (
         <div className="rounded-xl border border-dashed border-gray-300 p-10 text-center dark:border-gray-600">
@@ -196,11 +217,20 @@ export function LifecyclesPage() {
       ) : (
         <>
           <nav aria-label="Views" className="flex gap-6 border-b border-gray-200 dark:border-gray-700">
-            <button type="button" aria-current={!one ? 'page' : undefined} className={viewClass(!one)} onClick={() => open({})}>Projects</button>
-            <button type="button" aria-current={one ? 'page' : undefined} className={viewClass(one)} onClick={() => { if (!one) open({ view: 'lifecycles' }); }}>Lifecycles</button>
+            {VIEWS.map((v) => (
+              <button key={v.id} type="button" aria-current={view === v.id ? 'page' : undefined} className={viewClass(view === v.id)}
+                onClick={() => { if (view !== v.id) open(v.id === 'projects' ? {} : { view: v.id }); }}>
+                {v.label}{' '}
+                {v.id === 'approvals' && waiting > 0 && (
+                  <span className="ml-0.5 rounded-full bg-amber-100 px-1.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{waiting}</span>
+                )}
+              </button>
+            ))}
           </nav>
-          {!one && loaded && (
-            <ProjectsOverview lifecycles={lifecycles} params={params} setParams={setParams} refreshKey={refreshKey}
+          {view === 'approvals' && <ApprovalsView search={params.get('q') || ''} refreshKey={refreshKey} onChange={refresh} />}
+          {view === 'teams' && <TeamsView canDefine={canDefine} onChange={refresh} onOpenProjects={(t) => open({ team: t.id })} />}
+          {view === 'projects' && loaded && (
+            <ProjectsOverview lifecycles={lifecycles} teams={teams} params={params} setParams={setParams} refreshKey={refreshKey}
               onOpen={(p, stage) => open({ lifecycle: p.lifecycle, project: p.name, stage })} />
           )}
           {one && (

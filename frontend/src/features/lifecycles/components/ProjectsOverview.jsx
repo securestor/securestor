@@ -10,6 +10,7 @@ const FILTERS = [
   { id: '', label: 'All' },
   { id: 'waiting', label: 'Waiting for approval or checks' },
   { id: 'unreleased', label: 'Newer build not released' },
+  { id: 'unassigned', label: 'No team' },
 ];
 
 function StageCell({ project, stage, onOpen }) {
@@ -39,10 +40,11 @@ function StageCell({ project, stage, onOpen }) {
   );
 }
 
-export default function ProjectsOverview({ lifecycles, params, setParams, onOpen, refreshKey }) {
+export default function ProjectsOverview({ lifecycles, teams, params, setParams, onOpen, refreshKey }) {
   const q = params.get('q') || '';
   const lifecycle = params.get('in') || '';
   const status = params.get('status') || '';
+  const team = params.get('team') || '';
   const page = Math.max(1, Number.parseInt(params.get('page'), 10) || 1);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -73,10 +75,10 @@ export default function ProjectsOverview({ lifecycles, params, setParams, onOpen
     latest.current += 1;
     const request = latest.current;
     const mine = (fn) => (v) => { if (request === latest.current) fn(v); };
-    lifecyclesService.projects({ q, lifecycle, status, offset: (page - 1) * PROJECTS_PAGE })
+    lifecyclesService.projects({ q, lifecycle, team, status, offset: (page - 1) * PROJECTS_PAGE })
       .then(mine((d) => { setData(d); setError(''); }))
       .catch(mine((e) => setError(e.message)));
-  }, [q, lifecycle, status, page]);
+  }, [q, lifecycle, team, status, page]);
   useEffect(() => { load(); }, [load, refreshKey]);
   useEffect(() => {
     const t = setInterval(() => { if (!document.hidden) load(); }, 30000);
@@ -86,7 +88,7 @@ export default function ProjectsOverview({ lifecycles, params, setParams, onOpen
   const pages = Math.max(1, Math.ceil((data?.total || 0) / PROJECTS_PAGE));
   // Projects can go while a later page is open.
   useEffect(() => { if (data && page > pages) change({ page: pages > 1 ? pages : '' }); }, [data, page, pages, change]);
-  const filtered = q || lifecycle || status;
+  const filtered = q || lifecycle || team || status;
 
   return (
     <section aria-label="Projects" className="space-y-4">
@@ -102,8 +104,15 @@ export default function ProjectsOverview({ lifecycles, params, setParams, onOpen
             {lifecycles.map((l) => <option key={l.id} value={l.name}>{l.name}</option>)}
           </select>
         )}
+        {(teams.length > 0 || team) && (
+          <select className={`${input} !w-auto max-w-[14rem]`} value={team} onChange={(e) => change({ team: e.target.value })} aria-label="Team">
+            <option value="">All teams</option>
+            {team && !teams.some((t) => t.id === team) && <option value={team}>Unknown team</option>}
+            {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        )}
         <div role="group" aria-label="Show" className="flex flex-wrap gap-1">
-          {FILTERS.map((f) => (
+          {FILTERS.filter((f) => f.id !== 'unassigned' || teams.length > 0 || status === f.id).map((f) => (
             <button key={f.id} type="button" aria-pressed={status === f.id} onClick={() => change({ status: f.id })}
               className={`rounded-full px-3 py-1 text-sm ${status === f.id
                 ? 'bg-blue-600 text-white'
@@ -122,7 +131,7 @@ export default function ProjectsOverview({ lifecycles, params, setParams, onOpen
           {filtered ? (
             <>
               <p>No project matches.</p>
-              <button type="button" className={`${button} mt-3`} onClick={() => { setText(''); change({ q: '', in: '', status: '' }); }}>Clear filters</button>
+              <button type="button" className={`${button} mt-3`} onClick={() => { setText(''); change({ q: '', in: '', team: '', status: '' }); }}>Clear filters</button>
             </>
           ) : (
             <>
@@ -149,7 +158,7 @@ export default function ProjectsOverview({ lifecycles, params, setParams, onOpen
                 <tr key={p.name} className="align-top">
                   <th scope="row" className="max-w-[16rem] px-4 py-3 text-left font-normal">
                     <button type="button" onClick={() => onOpen(p)} className="max-w-full break-words text-left font-medium text-blue-700 hover:underline dark:text-blue-300">{p.name}</button>
-                    <span className="block truncate text-xs text-gray-500 dark:text-gray-400" title={p.lifecycle}>{p.lifecycle}</span>
+                    <span className="block truncate text-xs text-gray-500 dark:text-gray-400" title={p.lifecycle}>{p.lifecycle}{p.team && <> · {p.team.name}</>}</span>
                   </th>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-2">

@@ -103,6 +103,14 @@ type Stage struct {
 	PromoterGroup  *Ref      `json:"promoter_group,omitempty"`
 	SeparateDuties bool      `json:"separate_duties"`
 	AutoPromote    bool      `json:"auto_promote"`
+	// TeamApproves: the project's team approves; ApproverGroup counts for projects
+	// without a team.
+	TeamApproves bool `json:"team_approves"`
+	// TeamPromotes: only the project's team promotes. For projects without a team
+	// PromoterGroup does and, when there is none, only administrators.
+	TeamPromotes bool `json:"team_promotes"`
+	// noPromoters is set by forProject.
+	noPromoters bool
 	// Views are the virtual repositories that serve this stage.
 	Views []Ref `json:"views"`
 }
@@ -166,6 +174,8 @@ type StageInput struct {
 	PromoterGroupID *uuid.UUID `json:"promoter_group_id"`
 	SeparateDuties  *bool      `json:"separate_duties"`
 	AutoPromote     bool       `json:"auto_promote"`
+	TeamApproves    bool       `json:"team_approves"`
+	TeamPromotes    bool       `json:"team_promotes"`
 }
 
 // LifecycleInput creates or replaces a lifecycle. Stages keep their identity
@@ -329,6 +339,7 @@ type Approval struct {
 type Promotion struct {
 	ID          uuid.UUID  `json:"id"`
 	Build       BuildRef   `json:"build"`
+	Team        string     `json:"team,omitempty"` // the project's team
 	LifecycleID uuid.UUID  `json:"lifecycle_id"`
 	Lifecycle   string     `json:"lifecycle"`
 	StageID     uuid.UUID  `json:"stage_id"`

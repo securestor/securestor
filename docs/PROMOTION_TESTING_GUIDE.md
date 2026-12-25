@@ -246,7 +246,7 @@ The `--wait` command from 2.4 now prints `promotion to qa: promoted` and
 exits 0.
 
 In the UI, sign in as `qa`: the bell shows a notification in the category
-**Promotions to approve**, and **Lifecycles → Awaiting your approval** has
+**Promotions to approve**, and **Lifecycles → Approvals** has
 **Approve** and **Reject** buttons. Test **Reject** with a second build: one
 rejection rejects the promotion.
 
@@ -311,6 +311,7 @@ On the board, **Details** of the stage and then **Roll back** does the same.
 | Promoting twice | Promote a build to a stage it is already in | `HTTP 409`: use a rollback to make it the current build again. The UI offers no **Promote** button once a build is in every stage |
 | A failed build | `build finish failed`, then promote | `failed`: `build: the CI build failed` |
 | Find a project | Open **Lifecycles**, search part of a name, then choose **Newer build not released** | Only matching projects are listed. Reload the page: the search and filter are still there |
+| Teams | Create two teams with a group and a project each, and let the project's team approve `qa` | Each approver sees and approves only their own team's project |
 | Two projects, one lifecycle | Report and promote builds named `firmware` and `bootloader` with the same `--lifecycle` | Both are current in the stage. A rollback without `"build"` answers `HTTP 400`; with it, only that project goes back |
 | No artifacts | A build with no `upload --build current` | `failed`: `artifacts: no artifacts are linked to the build` |
 | Soak time | Set `"min_soak_seconds": 600` on `qa` (PUT the lifecycle) | `pending`, waiting for `soak` until 10 minutes after the build entered `nightly` |

@@ -16,13 +16,15 @@ import (
 const promotionColumns = `
 	p.promotion_id, b.build_id, b.name, b.number, COALESCE(b.version, ''), b.status, b.ci_verified, b.started_at,
 	p.lifecycle_id, l.name, p.stage_id, st.name, st.approvals, p.kind, p.status, p.waiting_for, p.checks, p.reason,
-	p.requested_by, COALESCE(u.username, ''), p.created_at, p.decided_at`
+	p.requested_by, COALESCE(u.username, ''), p.created_at, p.decided_at, COALESCE(t.name, '')`
 
 const promotionFrom = ` FROM promotions p
 	JOIN builds b ON b.build_id = p.build_id
 	JOIN lifecycles l ON l.lifecycle_id = p.lifecycle_id
 	JOIN lifecycle_stages st ON st.stage_id = p.stage_id
-	LEFT JOIN users u ON u.user_id = p.requested_by`
+	LEFT JOIN users u ON u.user_id = p.requested_by
+	LEFT JOIN team_projects tp ON tp.tenant_id = b.tenant_id AND tp.build_name = b.name
+	LEFT JOIN project_teams t ON t.team_id = tp.team_id`
 
 func scanPromotion(row interface{ Scan(...any) error }) (Promotion, error) {
 	var p Promotion
@@ -32,7 +34,7 @@ func scanPromotion(row interface{ Scan(...any) error }) (Promotion, error) {
 	var decided sql.NullTime
 	err := row.Scan(&p.ID, &p.Build.ID, &p.Build.Name, &p.Build.Number, &p.Build.Version, &p.Build.Status,
 		&p.Build.CIVerified, &p.Build.StartedAt, &p.LifecycleID, &p.Lifecycle, &p.StageID, &p.Stage, &p.ApprovalsNeeded,
-		&p.Kind, &p.Status, pq.Array(&p.WaitingFor), &checks, &p.Reason, &requester, &requesterName, &p.CreatedAt, &decided)
+		&p.Kind, &p.Status, pq.Array(&p.WaitingFor), &checks, &p.Reason, &requester, &requesterName, &p.CreatedAt, &decided, &p.Team)
 	if err != nil {
 		return p, err
 	}
@@ -76,9 +78,12 @@ func loadApprovals(ctx context.Context, q querier, ids []uuid.UUID) (map[uuid.UU
 }
 
 func (s *Store) promotions(ctx context.Context, where string, args []any, limit int) ([]Promotion, error) {
-	args = append(args, limit)
+	return s.promotionPage(ctx, where, args, `p.created_at DESC, p.promotion_id DESC`, limit, 0)
+}
+
+func (s *Store) promotionPage(ctx context.Context, where string, args []any, order string, limit, offset int) ([]Promotion, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+promotionColumns+promotionFrom+` WHERE `+where+
-		fmt.Sprintf(` ORDER BY p.created_at DESC, p.promotion_id DESC LIMIT $%d`, len(args)), args...)
+		fmt.Sprintf(` ORDER BY %s LIMIT %d OFFSET %d`, order, limit, offset), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -170,56 +175,44 @@ func (s *Store) Promotions(ctx context.Context, tenantID uuid.UUID, f PromotionF
 	return s.promotions(ctx, strings.Join(where, " AND "), args, f.Limit)
 }
 
-// AwaitingApproval returns the pending promotions this actor may approve.
-func (e *Engine) AwaitingApproval(ctx context.Context, tenantID uuid.UUID, actor Actor) ([]Promotion, error) {
-	list, err := e.Store.promotions(ctx, `p.tenant_id = $1 AND p.status = 'pending' AND 'approvals' = ANY(p.waiting_for)`,
-		[]any{tenantID}, 200)
-	if err != nil {
-		return nil, err
-	}
-	out := []Promotion{}
-	cache := map[uuid.UUID]*Lifecycle{}
-	for _, p := range list {
-		if votedBy(p.Approvals, actor.UserID) {
-			continue
-		}
-		l, ok := cache[p.LifecycleID]
-		if !ok {
-			if l, err = e.Store.Get(ctx, tenantID, p.LifecycleID.String()); err != nil {
-				return nil, err
-			}
-			cache[p.LifecycleID] = l
-		}
-		st, ok := l.StageNamed(p.Stage)
-		if !ok {
-			continue
-		}
-		b, err := loadBuild(ctx, e.Store.DB, tenantID, p.Build.ID, false)
-		if err != nil {
-			return nil, err
-		}
-		var requester uuid.NullUUID
-		if p.RequestedBy != nil {
-			requester = uuid.NullUUID{UUID: p.RequestedBy.ID, Valid: true}
-		}
-		err = mayApprove(ctx, e.Store.DB, actor, st, b, requester)
-		switch {
-		case err == nil:
-			out = append(out, p)
-		case !errors.Is(err, ErrForbidden):
-			return nil, err
-		}
-	}
-	return out, nil
+// AwaitingQuery selects promotions that wait for someone's approval.
+type AwaitingQuery struct {
+	Search    string     // part of the project's name, in any case
+	Team      *uuid.UUID // of the project
+	Lifecycle *uuid.UUID
+	Limit     int
+	Offset    int
 }
 
-func votedBy(list []Approval, user uuid.UUID) bool {
-	for _, a := range list {
-		if a.Approver.ID == user {
-			return true
-		}
+// AwaitingApproval returns the pending promotions this actor may approve and has
+// not decided on, the longest waiting first, and how many there are. The conditions
+// are those of forProject and mayApprove, which decide when the approval comes.
+func (e *Engine) AwaitingApproval(ctx context.Context, tenantID uuid.UUID, actor Actor, f AwaitingQuery) ([]Promotion, int, error) {
+	if actor.UserID == uuid.Nil {
+		return []Promotion{}, 0, nil
 	}
-	return false
+	const approvers = `CASE WHEN st.team_approves THEN COALESCE(t.approver_group_id, t.member_group_id, st.approver_group_id)
+		ELSE st.approver_group_id END`
+	const where = `p.tenant_id = $1 AND p.status = 'pending' AND 'approvals' = ANY(p.waiting_for)
+		AND CASE WHEN (` + approvers + `) IS NULL THEN $3::boolean
+			ELSE EXISTS (SELECT 1 FROM user_group_members m WHERE m.group_id = (` + approvers + `) AND m.user_id = $2) END
+		AND NOT EXISTS (SELECT 1 FROM promotion_approvals a WHERE a.promotion_id = p.promotion_id AND a.approver_id = $2)
+		AND (NOT st.separate_duties OR (p.requested_by IS DISTINCT FROM $2 AND b.created_by IS DISTINCT FROM $2
+			AND NOT EXISTS (SELECT 1 FROM build_artifacts ba JOIN artifacts a ON a.artifact_id = ba.artifact_id
+				WHERE ba.build_id = b.build_id AND a.uploaded_by = $2)))
+		AND ($4 = '' OR strpos(lower(b.name), lower($4)) > 0)
+		AND ($5::uuid IS NULL OR t.team_id = $5)
+		AND ($6::uuid IS NULL OR p.lifecycle_id = $6)`
+	args := []any{tenantID, actor.UserID, actor.Admin, strings.TrimSpace(f.Search), f.Team, f.Lifecycle}
+	var total int
+	if err := e.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*)`+promotionFrom+` WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count promotions to approve: %w", err)
+	}
+	if f.Limit <= 0 || f.Limit > 200 {
+		f.Limit = 200
+	}
+	list, err := e.Store.promotionPage(ctx, where, args, `p.created_at, p.promotion_id`, f.Limit, max(f.Offset, 0))
+	return list, total, err
 }
 
 // StageBoard is a stage's column on the board.
@@ -456,8 +449,11 @@ func (e *Engine) Approvers(ctx context.Context, tenantID uuid.UUID, p *Promotion
 		return nil, err
 	}
 	st, ok := l.StageNamed(p.Stage)
-	if !ok || st.ApproverGroup == nil {
+	if !ok {
 		return nil, nil
+	}
+	if st, err = st.forProject(ctx, e.Store.DB, tenantID, p.Build.Name); err != nil || st.ApproverGroup == nil {
+		return nil, err
 	}
 	b, err := loadBuild(ctx, e.Store.DB, tenantID, p.Build.ID, false)
 	if err != nil {

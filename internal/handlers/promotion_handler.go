@@ -19,13 +19,17 @@ import (
 //
 //	GET/POST          /lifecycles                                  list, create (artifact admins)
 //	GET/PUT/DELETE    /lifecycles/:lifecycle                       one, replace, delete (by name or ID)
-//	GET               /projects                                    ?q=&lifecycle=&status=&limit=&offset=  where each project is
+//	GET               /projects                                    ?q=&lifecycle=&team=&status=&limit=&offset=  where each project is
+//	GET/POST          /teams                                       list, create (artifact admins)
+//	GET/PUT/DELETE    /teams/:team_id                              one with its projects, replace, delete
+//	PUT               /teams/:team_id/projects                     {add?, remove?}
 //	GET               /lifecycles/:lifecycle/board                 ?build=  stages, current builds, pending, recent
 //	POST              /lifecycles/:lifecycle/stages/:stage/rollback {build?, build_id?, reason}
 //	GET               /lifecycles/:lifecycle/stages/:stage/artifacts/:name  ?build=  redirect to the current build's artifact
 //	GET               /builds/:build_id/promotion-check?stage=      dry run of a stage's gate
 //	POST              /builds/:build_id/promote                    {stage, reason?, override?, idempotency_key?}
-//	GET               /promotions                                  ?status=&build=&build_id=&lifecycle_id=&stage=&before=&awaiting=me
+//	GET               /promotions                                  ?status=&build=&build_id=&lifecycle_id=&stage=&before=
+//	GET               /promotions?awaiting=me                      ?q=&team=&lifecycle_id=&limit=&offset=
 //	GET               /promotions/:promotion_id
 //	POST              /promotions/:promotion_id/approvals          {decision: approve|reject, comment?}
 //	POST              /promotions/:promotion_id/cancel
@@ -43,6 +47,12 @@ func NewPromotionHandler(engine *promotion.Engine) *PromotionHandler {
 // RegisterRoutes registers the routes.
 func (h *PromotionHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/projects", h.listProjects)
+	rg.GET("/teams", h.listTeams)
+	rg.POST("/teams", h.createTeam)
+	rg.GET("/teams/:team_id", h.getTeam)
+	rg.PUT("/teams/:team_id", h.updateTeam)
+	rg.DELETE("/teams/:team_id", h.deleteTeam)
+	rg.PUT("/teams/:team_id/projects", h.setTeamProjects)
 	rg.GET("/lifecycles", h.listLifecycles)
 	rg.POST("/lifecycles", h.createLifecycle)
 	rg.GET("/lifecycles/:lifecycle", h.getLifecycle)
@@ -117,6 +127,38 @@ func uuidParam(c *gin.Context, name, what string) (uuid.UUID, bool) {
 		return uuid.Nil, false
 	}
 	return id, true
+}
+
+// uuidQuery reads an optional ID from the query. False: the answer was sent.
+func uuidQuery(c *gin.Context, key string, dst **uuid.UUID) bool {
+	v := c.Query(key)
+	if v == "" {
+		return true
+	}
+	id, err := uuid.Parse(v)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid " + key})
+		return false
+	}
+	*dst = &id
+	return true
+}
+
+// pageQuery reads limit and offset. False: the answer was sent.
+func pageQuery(c *gin.Context, limit, offset *int) bool {
+	for key, dst := range map[string]*int{"limit": limit, "offset": offset} {
+		v := c.Query(key)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 1_000_000 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": key + " must be a number from 0 to 1000000"})
+			return false
+		}
+		*dst = n
+	}
+	return true
 }
 
 func (h *PromotionHandler) tenant(c *gin.Context) (uuid.UUID, bool) {
@@ -213,15 +255,8 @@ func (h *PromotionHandler) listProjects(c *gin.Context) {
 		return
 	}
 	q := promotion.ProjectQuery{Search: c.Query("q"), Lifecycle: c.Query("lifecycle"), Status: c.Query("status")}
-	for key, dst := range map[string]*int{"limit": &q.Limit, "offset": &q.Offset} {
-		if v := c.Query(key); v != "" {
-			n, err := strconv.Atoi(v)
-			if err != nil || n < 0 || n > 1_000_000 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": key + " must be a number from 0 to 1000000"})
-				return
-			}
-			*dst = n
-		}
+	if !uuidQuery(c, "team", &q.Team) || !pageQuery(c, &q.Limit, &q.Offset) {
+		return
 	}
 	page, err := h.store.Projects(c.Request.Context(), tenantID, q)
 	if err != nil {
@@ -366,12 +401,16 @@ func (h *PromotionHandler) listPromotions(c *gin.Context) {
 		return
 	}
 	if c.Query("awaiting") == "me" {
-		list, err := h.engine.AwaitingApproval(c.Request.Context(), tenantID, promotionActor(c))
+		q := promotion.AwaitingQuery{Search: c.Query("q")}
+		if !uuidQuery(c, "team", &q.Team) || !uuidQuery(c, "lifecycle_id", &q.Lifecycle) || !pageQuery(c, &q.Limit, &q.Offset) {
+			return
+		}
+		list, total, err := h.engine.AwaitingApproval(c.Request.Context(), tenantID, promotionActor(c), q)
 		if err != nil {
 			respondInternal(c, err, "")
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"promotions": list})
+		c.JSON(http.StatusOK, gin.H{"promotions": list, "total": total})
 		return
 	}
 	f := promotion.PromotionFilter{Status: c.Query("status"), Stage: c.Query("stage"), Build: c.Query("build")}
@@ -382,15 +421,8 @@ func (h *PromotionHandler) listPromotions(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "status must be pending, promoted, failed, rejected, cancelled or decided"})
 		return
 	}
-	for key, dst := range map[string]**uuid.UUID{"build_id": &f.BuildID, "lifecycle_id": &f.Lifecycle, "before": &f.Before} {
-		if v := c.Query(key); v != "" {
-			id, err := uuid.Parse(v)
-			if err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid " + key})
-				return
-			}
-			*dst = &id
-		}
+	if !uuidQuery(c, "build_id", &f.BuildID) || !uuidQuery(c, "lifecycle_id", &f.Lifecycle) || !uuidQuery(c, "before", &f.Before) {
+		return
 	}
 	f.Limit, _ = strconv.Atoi(c.DefaultQuery("limit", "50"))
 	list, err := h.store.Promotions(c.Request.Context(), tenantID, f)

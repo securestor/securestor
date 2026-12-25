@@ -13,10 +13,10 @@ import (
 	"github.com/securestor/securestor/internal/promotion"
 )
 
-// promotionLink opens the gate a promotion waits at, with only its project shown.
+// promotionLink opens the approver's list with only the promotion's project shown.
 func promotionLink(p *promotion.Promotion) string {
-	const screen = "tab:lifecycles"
-	link := screen + "?" + url.Values{"lifecycle": {p.Lifecycle}, "project": {p.Build.Name}, "stage": {p.Stage}}.Encode()
+	const screen = "tab:lifecycles?view=approvals"
+	link := screen + "&" + url.Values{"q": {p.Build.Name}}.Encode()
 	if len(link) > 500 { // the most a notification keeps
 		return screen
 	}

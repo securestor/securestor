@@ -377,7 +377,16 @@ A **lifecycle** is the path builds take, such as `nightly → qa → release`. E
 | Who may promote | A group; by default anyone who may upload |
 | Automatic | The newest passed build whose gate passes enters the stage by itself, e.g. `nightly`. If a build is refused, the next newest is tried. After a rollback only newer builds enter |
 
-**Projects can share a lifecycle.** The build name is the project. Define `standard` once and let `payments`, `portal` and every other service follow it (`build start payments --lifecycle standard`). Each project has its own current build in each stage, its own rollback and its own automatic promotions. So keep a project's build name the same from build to build, and put what changes in the number and version. The **Lifecycles** screen opens on all projects: one row each, with the current build in every stage. Search by name, or show only projects with a waiting promotion or with a newer build that is not released yet. Choose a project or one of its stages to open it; the address in the browser can be shared. `GET /api/v1/projects?q=&lifecycle=&status=waiting|unreleased` returns the same list. A stage's approver and promoter groups apply to every project that shares the lifecycle: give projects with other approvers a lifecycle of their own.
+**Projects can share a lifecycle.** The build name is the project. Define `standard` once and let `payments`, `portal` and every other service follow it (`build start payments --lifecycle standard`). Each project has its own current build in each stage, its own rollback and its own automatic promotions. So keep a project's build name the same from build to build, and put what changes in the number and version. The **Lifecycles** screen opens on all projects: one row each, with the current build in every stage. Search by name, or show only projects with a waiting promotion or with a newer build that is not released yet. Choose a project or one of its stages to open it; the address in the browser can be shared. `GET /api/v1/projects?q=&lifecycle=&status=waiting|unreleased` returns the same list.
+
+**Teams own projects.** When teams share a lifecycle, create a team for each under **Lifecycles → Teams** (or `POST /api/v1/teams`): its members, who promote and roll back, its approvers (the members when none are set) and its projects. A project is in one team at most. Then choose per stage, in the lifecycle's editor:
+
+| Stage setting | With a team | Without a team |
+|---|---|---|
+| The project's team approves | The team's approvers | The stage's approver group, or administrators |
+| Only the project's team promotes | The team's members | The stage's promoter group, or only administrators |
+
+So teams can approve their own `qa` while one release group approves every `release`. Separation of duties still applies: nobody approves a build they asked for, reported or uploaded. A pipeline that promotes needs its service account in the members' group. Artifact admins manage teams.
 
 Report builds with the lifecycle, then promote them:
 
@@ -389,7 +398,7 @@ securestor-cli build promote qa --wait 2h     # exits 0 only if the build entere
 securestor-cli build promote release --override --reason "CVE-2026-1234 is not reachable, see VEX"   # administrators
 ```
 
-A promotion is **promoted**, **pending** (waiting for approvals, soak time or checks still running, finished by the server in the background, and expired 14 days after the soak time) or **failed** with the checks that failed. Approvers are notified (category *Promotions to approve*) and find the request under **Lifecycles → Awaiting your approval**. An override still needs the stage's approvals and is recorded with its reason.
+A promotion is **promoted**, **pending** (waiting for approvals, soak time or checks still running, finished by the server in the background, and expired 14 days after the soak time) or **failed** with the checks that failed. Approvers are notified (category *Promotions to approve*) and find the request under **Lifecycles → Approvals**, where several can be decided at once. An override still needs the stage's approvals and is recorded with its reason.
 
 **Rollback** makes an earlier build current again at once, without gates (it passed them before): `POST /api/v1/lifecycles/{lifecycle}/stages/{stage}/rollback {"build", "reason"}`, or open the stage on the board and choose **Roll back** next to the project, for artifact admins and the stage's promoter group. The build that was current leaves the stage and every stage after it, so it cannot be released without passing the gates again. `build` is the project; without it, the request is refused (`HTTP 400`) when several projects have a build in the stage.
 

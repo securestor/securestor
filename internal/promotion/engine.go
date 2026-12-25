@@ -457,7 +457,13 @@ func (e *Engine) stageOf(ctx context.Context, q querier, tenantID uuid.UUID, b b
 // mayPromote: a stage with a promoter group takes requests from its members
 // (and administrators); SecureStor itself may promote automatically.
 func mayPromote(ctx context.Context, q querier, actor Actor, st *Stage) error {
-	if actor.UserID == uuid.Nil || actor.Admin || st.PromoterGroup == nil {
+	if actor.UserID == uuid.Nil || actor.Admin {
+		return nil
+	}
+	if st.noPromoters {
+		return fmt.Errorf("%w: only the project's team can promote to %s, and this project has no team with members", ErrForbidden, st.Name)
+	}
+	if st.PromoterGroup == nil {
 		return nil
 	}
 	ok, err := inGroup(ctx, q, st.PromoterGroup.ID, actor.UserID)
@@ -516,6 +522,9 @@ func (e *Engine) request(ctx context.Context, tenantID uuid.UUID, actor Actor, b
 		}
 		l, st, err := e.stageOf(ctx, tx, tenantID, b, in.Stage)
 		if err != nil {
+			return err
+		}
+		if st, err = st.forProject(ctx, tx, tenantID, b.Name); err != nil {
 			return err
 		}
 		if err := mayPromote(ctx, tx, actor, st); err != nil {
@@ -757,6 +766,9 @@ func (e *Engine) Decide(ctx context.Context, tenantID uuid.UUID, actor Actor, pi
 		if st == nil || st.Approvals == 0 {
 			return fmt.Errorf("%w: this stage needs no approvals", ErrConflict)
 		}
+		if st, err = st.forProject(ctx, tx, tenantID, b.Name); err != nil {
+			return err
+		}
 		if err := mayApprove(ctx, tx, actor, st, b, requester); err != nil {
 			return err
 		}
@@ -875,12 +887,18 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uuid.UUID, actor Actor, 
 		if !ok {
 			return fmt.Errorf("%w: lifecycle %s has no stage %q", ErrNotFound, l.Name, stage)
 		}
-		if !actor.Manager && !actor.Admin && (st.PromoterGroup == nil || mayPromote(ctx, tx, actor, st) != nil) {
-			return fmt.Errorf("%w: rolling back %s takes an artifact admin or a member of its promoter group", ErrForbidden, st.Name)
-		}
 		name, err := rollbackProject(ctx, tx, tenantID, st, in)
 		if err != nil {
 			return err
+		}
+		if !actor.Manager && !actor.Admin {
+			mine, err := st.forProject(ctx, tx, tenantID, name)
+			if err != nil {
+				return err
+			}
+			if mine.PromoterGroup == nil || mayPromote(ctx, tx, actor, mine) != nil {
+				return fmt.Errorf("%w: rolling back %s takes an artifact admin or a member of its promoter group", ErrForbidden, st.Name)
+			}
 		}
 		if err := lockProject(ctx, tx, tenantID, name); err != nil {
 			return err

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Inbox, RotateCcw, Search } from 'lucide-react';
+import { RotateCcw, Search } from 'lucide-react';
 import { lifecyclesService, buildLabel, gateRules, nextStageFor, ago, waitingCount } from '../lifecyclesService';
 import {
   Drawer, GateChecklist, PromotionBadge, Verdict, button, danger, input, primary, sectionTitle, when,
@@ -252,69 +252,5 @@ export function StagePanel({ column, lifecycle, previousName, onClose, onChange 
 
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     </Drawer>
-  );
-}
-
-// ---- approvals ----------------------------------------------------------------
-
-function Decide({ promotion, onDone }) {
-  const [comment, setComment] = useState('');
-  const [error, setError] = useState('');
-  const label = `${buildLabel(promotion.build)} to ${promotion.stage}`;
-  const decide = async (decision) => {
-    setError('');
-    try {
-      await lifecyclesService.decide(promotion.id, decision, comment.trim());
-      onDone();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
-  return (
-    <div className="mt-3 space-y-2">
-      <input className={input} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Comment (optional)" aria-label={`Comment on ${label}`} />
-      <div className="flex gap-2">
-        <button type="button" className={primary} onClick={() => decide('approve')} aria-label={`Approve ${label}`}>Approve</button>
-        <button type="button" className={button} onClick={() => decide('reject')} aria-label={`Reject ${label}`}>Reject</button>
-      </div>
-      {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
-    </div>
-  );
-}
-
-// ApprovalsInbox is a one-line banner that opens the promotions waiting for
-// the signed-in user's decision.
-export function ApprovalsInbox({ refreshKey, onChange }) {
-  const [list, setList] = useState([]);
-  const [open, setOpen] = useState(false);
-  const load = React.useCallback(() => lifecyclesService.awaitingMe().then(setList).catch(() => setList([])), []);
-  useEffect(() => { load(); }, [load, refreshKey]);
-  useEffect(() => { if (open && list.length === 0) setOpen(false); }, [open, list.length]);
-  if (!list.length) return null;
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)}
-        className="flex w-full items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-left text-sm text-blue-900 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-100">
-        <Inbox className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="flex-1">
-          <strong>{list.length}</strong> promotion{list.length > 1 ? 's' : ''} waiting for your approval
-        </span>
-        <span className="font-medium">Review</span>
-      </button>
-      {open && (
-        <Drawer title="Your approvals" subtitle="Promotions that wait for your decision" onClose={() => setOpen(false)}>
-          <ul className="space-y-4" aria-label="Awaiting my approval">
-            {list.map((p) => (
-              <li key={p.id} className="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-                <p className="font-semibold text-gray-900 dark:text-white">{buildLabel(p.build)} → {p.stage}</p>
-                <p className="mb-3 text-xs text-gray-500">{p.lifecycle} · asked by {p.requested_by?.name || 'automation'} · {ago(p.created_at)}</p>
-                <GateChecklist checks={p.checks} />
-                <Decide promotion={p} onDone={() => { load(); onChange(); }} />
-              </li>
-            ))}
-          </ul>
-        </Drawer>
-      )}
-    </>
   );
 }
