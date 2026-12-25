@@ -5,6 +5,7 @@
 - [Platform overview](../README.md)
 - [Docker deployment](docker-deployment.md)
 - [Kubernetes deployment](kubernetes-deployment.md)
+- [Container images: contents, sources and provenance](IMAGES.md)
 - [Production hardening](production-hardening.md)
 - [Secret handling and Git history purge](SECRET_HANDLING_AND_HISTORY_PURGE.md)
 - [Security policy](../SECURITY.md)

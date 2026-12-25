@@ -29,8 +29,9 @@ Node.js, the PostgreSQL client and, if chosen at build time, OpenJDK and Maven),
 each under its own license. `syft <image>` lists every package with its license.
 
 Whoever passes on the images also passes on these programs and has to follow
-their licenses. For TruffleHog and ClamAV that includes giving access to their
-source code.
+their licenses. For TruffleHog, ClamAV and other copyleft programs that includes giving access
+to their source code. [Container images](IMAGES.md) describes how this project
+does it for its own images.
 
 ## Libraries
 

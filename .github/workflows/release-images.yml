@@ -1,0 +1,195 @@
+name: Release images
+
+# Builds the API and web images of a release for Intel/AMD and ARM, together
+# with an image that holds the source code of the copyleft programs in them.
+#
+#   Pull request   builds everything and publishes nothing
+#   Started by hand, with the version of a published release:
+#                  publishes, if the repository variable PUBLISH_IMAGES is "true"
+#
+# The variable is off until the maintainers have decided to offer images: that
+# brings the duty to keep the source image available as long as the others.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Published release, such as 0.1.1'
+        required: true
+  pull_request:
+    paths:
+      - '.github/workflows/release-images.yml'
+      - 'scripts/image_sources.py'
+      - 'Dockerfile'
+      - 'frontend/Dockerfile'
+
+permissions: {}
+
+concurrency:
+  group: images-${{ github.ref }}-${{ inputs.version }}
+
+env:
+  REGISTRY: ghcr.io/securestor
+  VERSION: ${{ inputs.version || '0.0.0-ci' }}
+  PUBLISH: ${{ github.event_name == 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true' }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    if: github.repository == 'securestor/securestor'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - name: The version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a version: $VERSION"; exit 1; }
+
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.version && format('refs/tags/v{0}', inputs.version) || '' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The release is on main
+        if: github.event_name == 'workflow_dispatch'
+        run: git merge-base --is-ancestor HEAD origin/main
+
+      - name: Build
+        run: |
+          labels=(--label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+                  --label "org.opencontainers.image.version=$VERSION"
+                  --label "org.opencontainers.image.revision=$(git rev-parse HEAD)"
+                  --label "org.opencontainers.image.documentation=https://github.com/$GITHUB_REPOSITORY/blob/main/docs/IMAGES.md")
+          docker build --build-arg VERSION="$VERSION" "${labels[@]}" -t "$REGISTRY/securestor-api:$VERSION-${{ matrix.arch }}" .
+          docker build "${labels[@]}" -t "$REGISTRY/securestor-frontend:$VERSION-${{ matrix.arch }}" frontend
+
+      - name: The programs in the image start
+        run: |
+          docker run --rm --entrypoint sh "$REGISTRY/securestor-api:$VERSION-${{ matrix.arch }}" -ec '
+            for p in "syft version" "grype version" "trivy --version" "osv-scanner --version" "cosign version" \
+                     "trufflehog --version" "clamscan --version" "blint --help" "cdxgen --version"; do
+              if out=$($p 2>&1); then echo "ok: $p"; else echo "FAILED: $p: $(echo "$out" | tail -n 3)"; failed=1; fi
+            done
+            [ -z "${failed:-}" ]'
+
+      - name: What the images contain
+        run: |
+          mkdir installed
+          for i in api frontend; do
+            image="$REGISTRY/securestor-$i:$VERSION-${{ matrix.arch }}"
+            docker run --rm --entrypoint cat "$image" /lib/apk/db/installed > "installed/$i-${{ matrix.arch }}"
+            docker run --rm --entrypoint cat "$image" /etc/alpine-release | cut -d. -f1,2 > "installed/$i-${{ matrix.arch }}.alpine"
+          done
+
+      - name: Keep the lists for the source image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-${{ matrix.arch }}
+          path: installed
+          retention-days: 5
+
+      - name: Push
+        if: env.PUBLISH == 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$REGISTRY/securestor-api:$VERSION-${{ matrix.arch }}"
+          docker push "$REGISTRY/securestor-frontend:$VERSION-${{ matrix.arch }}"
+
+  sources:
+    name: Source code of the programs
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.version && format('refs/tags/v{0}', inputs.version) || '' }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Get the package lists
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installed-*
+          path: installed
+          merge-multiple: true
+
+      - name: Collect the sources
+        run: |
+          lists=(); for f in installed/*.alpine; do lists+=("${f%.alpine}"); done
+          scripts/image_sources.py --installed "${lists[@]}" --out sources \
+            --trufflehog "$(sed -n 's/^ARG TRUFFLEHOG_VERSION=//p' Dockerfile)"
+          du -sh sources; wc -l sources/PACKAGES.tsv
+
+      - name: Build the source image
+        run: |
+          printf 'FROM scratch\nCOPY . /\n' | docker build -f - -t "$REGISTRY/securestor-sources:$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" sources
+
+      - name: Push
+        if: env.PUBLISH == 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$REGISTRY/securestor-sources:$VERSION"
+
+  # Last, so that a version never appears without its sources
+  publish:
+    name: Publish ${{ matrix.image }}
+    needs: sources
+    if: github.event_name == 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write      # sign the provenance
+      attestations: write  # store the provenance
+    strategy:
+      matrix:
+        image: [securestor-api, securestor-frontend]
+    steps:
+      - name: Log in
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: One version for both kinds of computer
+        id: push
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ matrix.image }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "$IMAGE:$VERSION exists already: a published version is never replaced"; exit 1
+          fi
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          echo "digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+
+      # Lets anyone check where an image was built:
+      #   gh attestation verify oci://ghcr.io/securestor/securestor-api:0.1.1 --repo securestor/securestor
+      - name: Record how the image was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
