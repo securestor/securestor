@@ -3,6 +3,12 @@
 Notable changes in each release. Versions follow [Semantic Versioning](https://semver.org);
 before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
+## Unreleased
+
+- Removes the Python tool Safety from the server image. SecureStor never ran it, and its free
+  database is for non-commercial use only. Python packages are still checked with Grype,
+  OSV-Scanner, dep-scan and Bandit.
+
 ## 0.1.1
 
 Fixes for the first start. There are no database changes: build the images again and restart.

@@ -41,14 +41,6 @@ if ! python3 -c "import build" 2>/dev/null; then
     pip3 install build
 fi
 
-# Check if safety is available (for vulnerability scanning)
-if command -v safety &> /dev/null; then
-    echo "✅ Safety scanner available: $(safety --version)"
-else
-    echo "⚠️  Safety scanner not available"
-    echo "   Install with: pip install safety"
-fi
-
 # Check if bandit is available (for code security scanning)
 if command -v bandit &> /dev/null; then
     echo "✅ Bandit scanner available: $(bandit --version | head -n1)"
@@ -427,16 +419,6 @@ test_and_upload_package() {
     if [ -f "$tar_gz_file" ]; then
         echo "   📦 Testing: $(basename "$tar_gz_file")"
         
-        # Use safety to check dependencies if available
-        if command -v safety &> /dev/null; then
-            echo "   🔍 Running safety check..."
-            if safety check --file "$tar_gz_file" 2>/dev/null; then
-                echo "      ✅ No known vulnerabilities in dependencies"
-            else
-                echo "      ⚠️  Vulnerabilities found in dependencies"
-            fi
-        fi
-        
         # Use bandit to check code if available
         if command -v bandit &> /dev/null; then
             echo "   🔍 Running bandit check..."
@@ -551,7 +533,7 @@ deploy_and_scan_package() {
         
         # Check if scanning was triggered (optional - may not be immediately visible)
         echo "   🔍 SecureStore will automatically scan for:"
-        echo "      • Python package vulnerabilities (safety/bandit)"
+        echo "      • Python package vulnerabilities (Bandit)"
         echo "      • License compliance checks"
         echo "      • Security policy violations"
         echo "      • Dependency vulnerability analysis"
@@ -612,7 +594,7 @@ echo "      docker compose logs api --follow"
 echo
 echo "   3. Monitor workflow execution:"
 echo "      # SecureStore should automatically trigger:"
-echo "      # - Python vulnerability scanning (safety/bandit)"
+echo "      # - Python vulnerability scanning (Bandit)"
 echo "      # - License compliance checks"  
 echo "      # - Security policy evaluation"
 echo "      # - Dependency analysis"

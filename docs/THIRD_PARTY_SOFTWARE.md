@@ -20,7 +20,6 @@ they are not changed. The versions are pinned in the [Dockerfile](../Dockerfile)
 | OWASP dep-scan | Dependencies | MIT | https://github.com/owasp-dep-scan/dep-scan |
 | Blint | Binaries | MIT | https://github.com/owasp-dep-scan/blint |
 | Bandit | Python code | Apache-2.0 | https://github.com/PyCQA/bandit |
-| Safety | Python packages | MIT | https://github.com/pyupio/safety |
 | **TruffleHog** | Secrets | **AGPL-3.0** | https://github.com/trufflesecurity/trufflehog |
 | **ClamAV** | Malware | **GPL-2.0** | https://github.com/Cisco-Talos/clamav |
 
