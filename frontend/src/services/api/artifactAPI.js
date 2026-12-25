@@ -2,6 +2,7 @@ import { getAPIBaseURL } from "../../constants/apiConfig";
 import { downloadError } from './repositoryArtifactsAPI';
 import { splitTags } from '../../utils/artifactFields';
 import logger from '../../utils/logger';
+import { saveDownload } from '../../utils/saveDownload';
 
 class ArtifactAPI {
   constructor() {
@@ -154,30 +155,7 @@ class ArtifactAPI {
       throw await downloadError(response);
     }
 
-    // Try to get filename from Content-Disposition header
-    const contentDisposition = response.headers.get('Content-Disposition');
-    let downloadFilename = filename || `artifact-${id}`;
-    
-    
-    if (contentDisposition) {
-      const filenameMatch = contentDisposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-      if (filenameMatch && filenameMatch[1]) {
-        downloadFilename = filenameMatch[1].replace(/['"]/g, '');
-      }
-    }
-    
-
-    const blob = await response.blob();
-
-    // Create download link
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = downloadFilename;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    document.body.removeChild(a);
+    await saveDownload(response, filename || `artifact-${id}`);
   }
 
   // Get artifact details
