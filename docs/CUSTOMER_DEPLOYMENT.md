@@ -68,7 +68,10 @@ the cloud. For a single Docker server, follow
   needed for more than one API replica. Optionally, separate volumes for
   erasure-coded shards (`storage.shardVolumes`).
 - PostgreSQL 15+ with TLS. Recommended: the CloudNativePG operator with 3
-  instances.
+  instances. Set `max_locks_per_transaction` to at least 256 (on standbys too,
+  and there first): restoring a backup in SecureStor locks every table and index at once, and
+  with the default of 64 it can end with `out of shared memory`. The change needs
+  a database restart and a few megabytes of memory.
 - Redis 7. Recommended: Redis with Sentinel (`redis.sentinelAddrs`).
 
 ### Steps
@@ -181,7 +184,7 @@ The Docker `backup.sh` does not apply. Back up:
 | Need | AWS service |
 |---|---|
 | Kubernetes | EKS |
-| Database | RDS for PostgreSQL 16, Multi-AZ. Download the RDS CA bundle into the `caSecret` and use `sslmode=verify-full` |
+| Database | RDS for PostgreSQL 16, Multi-AZ. Download the RDS CA bundle into the `caSecret` and use `sslmode=verify-full`. Set `max_locks_per_transaction` to 256 in the parameter group |
 | Redis | ElastiCache for Redis, with TLS (`rediss://` URL) |
 | Artifact storage | EFS through the EFS CSI driver (`ReadWriteMany`) |
 | Keys | AWS KMS, in the same region |
@@ -211,7 +214,7 @@ The same Helm installation works, with:
 | Need | Azure | Google Cloud |
 |---|---|---|
 | Kubernetes | AKS | GKE |
-| Database | Azure Database for PostgreSQL Flexible Server | Cloud SQL for PostgreSQL |
+| Database | Azure Database for PostgreSQL Flexible Server, server parameter `max_locks_per_transaction` = 256 | Cloud SQL for PostgreSQL, database flag `max_locks_per_transaction` = 256 |
 | Redis | Azure Cache for Redis | Memorystore for Redis |
 | Artifact storage (`ReadWriteMany`) | Azure Files (NFS) | Filestore |
 
