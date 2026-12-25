@@ -5,12 +5,23 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/handlers"
 	"github.com/securestor/securestor/internal/notify"
 	"github.com/securestor/securestor/internal/promotion"
 )
+
+// promotionLink opens the gate a promotion waits at, with only its project shown.
+func promotionLink(p *promotion.Promotion) string {
+	const screen = "tab:lifecycles"
+	link := screen + "?" + url.Values{"lifecycle": {p.Lifecycle}, "project": {p.Build.Name}, "stage": {p.Stage}}.Encode()
+	if len(link) > 500 { // the most a notification keeps
+		return screen
+	}
+	return link
+}
 
 // newPromotionEngine builds the promotion engine; the stages' approvers are
 // told when a promotion waits for them.
@@ -28,7 +39,7 @@ func newPromotionEngine(db *sql.DB, pipelineHandler *handlers.PipelineHandler, s
 			TenantID: tenantID, Category: notify.CategoryPromotions, Severity: notify.SeverityMedium,
 			Title:   fmt.Sprintf("%s #%s waits for your approval to enter %s", p.Build.Name, p.Build.Number, p.Stage),
 			Message: fmt.Sprintf("Lifecycle %s needs %d approval(s) before the build enters %s.", p.Lifecycle, p.ApprovalsNeeded, p.Stage),
-			Link:    "tab:lifecycles", ResourceType: "promotion", ResourceID: p.ID.String(), DedupeKey: "promotion:" + p.ID.String(),
+			Link:    promotionLink(p), ResourceType: "promotion", ResourceID: p.ID.String(), DedupeKey: "promotion:" + p.ID.String(),
 		}
 		if recipients == nil { // no approver group: the release managers
 			sc.notifications.Publish(ev)

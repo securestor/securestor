@@ -694,13 +694,27 @@
         }
       }
     },
+    "/api/v1/projects": {
+      "get": {
+        "tags": ["promotion"],
+        "summary": "List projects",
+        "description": "Where each project is: its current build in each stage of its lifecycle, and how many promotions wait. A project is a build name whose builds follow a lifecycle. The latest activity first. Any user.",
+        "operationId": "listProjects",
+        "parameters": [{"name": "q", "in": "query", "description": "Part of the project name, in any case.", "schema": {"type": "string", "maxLength": 200}}, {"name": "lifecycle", "in": "query", "description": "Lifecycle name or ID.", "schema": {"type": "string"}}, {"name": "status", "in": "query", "description": "`waiting`: a promotion waits at a gate. `unreleased`: an earlier stage has a newer build than the last stage.", "schema": {"type": "string", "enum": ["waiting", "unreleased"]}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}, {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}}],
+        "responses": {
+          "200": {"description": "A page of projects.", "content": {"application/json": {"schema": {"type": "object", "required": ["projects", "total"], "properties": {"projects": {"type": "array", "items": {"$ref": "#/components/schemas/Project"}}, "total": {"type": "integer", "description": "How many projects match."}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
     "/api/v1/promotions": {
       "get": {
         "tags": ["promotion"],
         "summary": "List promotions",
         "description": "Newest first. `awaiting=me` lists pending promotions the caller may approve and has not voted on.",
         "operationId": "listPromotions",
-        "parameters": [{"name": "status", "in": "query", "schema": {"type": "string", "enum": ["pending", "promoted", "failed", "rejected", "cancelled"]}}, {"name": "build_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}, {"name": "lifecycle_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}, {"name": "stage", "in": "query", "schema": {"type": "string"}}, {"name": "awaiting", "in": "query", "schema": {"type": "string", "enum": ["me"]}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}],
+        "parameters": [{"name": "status", "in": "query", "schema": {"type": "string", "enum": ["pending", "promoted", "failed", "rejected", "cancelled", "decided"]}, "description": "`decided`: every one that is no longer pending."}, {"name": "build", "in": "query", "description": "Project (build name).", "schema": {"type": "string"}}, {"name": "before", "in": "query", "description": "Promotion ID: only older promotions, for the next page.", "schema": {"type": "string", "format": "uuid"}}, {"name": "build_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}, {"name": "lifecycle_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}, {"name": "stage", "in": "query", "schema": {"type": "string"}}, {"name": "awaiting", "in": "query", "schema": {"type": "string", "enum": ["me"]}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}],
         "responses": {
           "200": {"description": "Promotions.", "content": {"application/json": {"schema": {"type": "object", "required": ["promotions"], "properties": {"promotions": {"type": "array", "items": {"$ref": "#/components/schemas/Promotion"}}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -1926,6 +1940,19 @@
         "properties": {
           "lifecycle": {"type": "string"},
           "stage": {"type": "string"}
+        }
+      },
+      "Project": {
+        "type": "object",
+        "required": ["name", "lifecycle_id", "lifecycle", "latest", "stages", "waiting", "unreleased"],
+        "properties": {
+          "name": {"type": "string"},
+          "lifecycle_id": {"type": "string", "format": "uuid"},
+          "lifecycle": {"type": "string", "description": "The lifecycle of the newest build."},
+          "latest": {"type": "object", "description": "The newest build, whether promoted or not."},
+          "stages": {"type": "array", "description": "Every stage of the lifecycle, in order.", "items": {"type": "object", "required": ["id", "name", "waiting"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}, "current": {"type": "object", "description": "The current build; left out when there is none."}, "since": {"type": "string", "format": "date-time"}, "waiting": {"type": "integer"}}}},
+          "waiting": {"type": "integer"},
+          "unreleased": {"type": "boolean", "description": "An earlier stage has a newer build than the last stage."}
         }
       },
       "Board": {

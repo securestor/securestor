@@ -1,13 +1,16 @@
 import { api } from '../../services/api';
 
 // Lifecycles (the stages a build is promoted through) and promotions.
-//   GET            /lifecycles, /lifecycles/:l, /lifecycles/:l/board     any user
+//   GET            /projects, /lifecycles, /lifecycles/:l, /lifecycles/:l/board   any user
 //   POST/PUT/DELETE /lifecycles…                                          artifact admins
 //   POST           /builds/:id/promote, /promotions/:id/cancel           uploaders (and the stage's promoter group)
 //   POST           /promotions/:id/approvals                             the stage's approvers
 //   POST           /lifecycles/:l/stages/:s/rollback                     release managers, promoter group
 
 const enc = encodeURIComponent;
+export const PROJECTS_PAGE = 50;
+export const HISTORY_PAGE = 50;
+export const BOARD_HISTORY = 25; // decided promotions on the board
 
 export const lifecyclesService = {
   list: () => api.get('/lifecycles').then((d) => d.lifecycles || []),
@@ -17,6 +20,21 @@ export const lifecyclesService = {
   remove: (id) => api.delete(`/lifecycles/${enc(id)}`),
   // project: a build name, to see one of the projects that share the lifecycle
   board: (id, project) => api.get(`/lifecycles/${enc(id)}/board${project ? `?build=${enc(project)}` : ''}`).then((d) => d.board),
+
+  // Where each project (build name) is: { projects, total }
+  projects: ({ q, lifecycle, status, limit = PROJECTS_PAGE, offset = 0 } = {}) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (q) params.set('q', q);
+    if (lifecycle) params.set('lifecycle', lifecycle);
+    if (status) params.set('status', status);
+    return api.get(`/projects?${params}`).then((d) => ({ projects: d.projects || [], total: d.total || 0 }));
+  },
+  // Decided promotions older than the one with the ID before.
+  history: ({ lifecycleId, project, before }) => {
+    const params = new URLSearchParams({ status: 'decided', lifecycle_id: lifecycleId, before, limit: String(HISTORY_PAGE) });
+    if (project) params.set('build', project);
+    return api.get(`/promotions?${params}`).then((d) => d.promotions || []);
+  },
 
   check: (buildId, stage) => api.get(`/builds/${enc(buildId)}/promotion-check?stage=${enc(stage)}`),
   // The server answers 409 when the promotion failed; the promotion is in the body.

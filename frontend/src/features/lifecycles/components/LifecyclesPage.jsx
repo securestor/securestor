@@ -1,50 +1,34 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { History, Layers, Plus, RefreshCw, Settings2 } from 'lucide-react';
-import { lifecyclesService, buildLabel, ago, waitingCount } from '../lifecyclesService';
+import { Link, useSearchParams } from 'react-router-dom';
+import { History, Layers, Plus, RefreshCw, Search, Settings2 } from 'lucide-react';
+import { lifecyclesService, ago, waitingCount } from '../lifecyclesService';
 import ReleaseTrack from './ReleaseTrack';
 import BuildMatrix from './BuildMatrix';
+import HistoryList from './HistoryList';
+import ProjectsOverview from './ProjectsOverview';
 import LifecycleEditor from './LifecycleEditor';
 import { ApprovalsInbox, PromotePanel, StagePanel } from './Panels';
-import { PromotionBadge, button, input, primary, sectionTitle, when } from './ui';
+import { button, input, primary, sectionTitle } from './ui';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
 
-// Lifecycles: the stages builds are promoted through. The page answers two
-// questions first: what is in each stage, and what is waiting at which gate.
+// Lifecycles: the stages builds are promoted through. The page opens on every
+// project and where it is; one lifecycle shows what is in each stage and what
+// is waiting at which gate. The URL says what is open, so it can be shared:
+//
+//   /lifecycles?q=&in=LIFECYCLE&status=&page=            the projects
+//   /lifecycles?lifecycle=NAME&project=NAME&stage=NAME   one lifecycle
 
-function HistoryList({ recent }) {
-  if (!recent.length) return <p className="text-sm text-gray-500">No promotions yet.</p>;
-  return (
-    <ol aria-label="Recent promotions" className="relative space-y-4 border-l border-gray-200 pl-5 dark:border-gray-700">
-      {recent.map((p) => (
-        <li key={p.id} className="relative">
-          <span aria-hidden="true" className="absolute -left-[1.6rem] top-1.5 h-2.5 w-2.5 rounded-full bg-gray-300 ring-4 ring-white dark:bg-gray-500 dark:ring-gray-900" />
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <PromotionBadge status={p.status} />
-            <span className="font-medium text-gray-900 dark:text-white">{buildLabel(p.build)} → {p.stage}</span>
-            {p.kind !== 'promote' && <span className="rounded bg-gray-100 px-1.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300">{p.kind}</span>}
-          </div>
-          <p className="text-xs text-gray-500 dark:text-gray-400">
-            {p.requested_by?.name || 'automation'} · <span title={when(p.decided_at || p.created_at)}>{ago(p.decided_at || p.created_at)}</span>
-            {p.reason && <> · “{p.reason}”</>}
-          </p>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function LifecycleView({ id, refreshKey, onChange, onEdit }) {
+function LifecycleView({ id, project, stage: stageOpen, onNavigate, refreshKey, onChange, onEdit }) {
   const { can } = useCurrentUser();
   const canPromote = can(ACCESS.CONTRIBUTE);
   const [board, setBoard] = useState(null);
+  const [shownProject, setShownProject] = useState(''); // of the board on the screen
   const [error, setError] = useState('');
   const [tab, setTab] = useState('overview');
   const [promoting, setPromoting] = useState(null);
-  const [stageOpen, setStageOpen] = useState(null);
+  const setStageOpen = (stage) => onNavigate({ stage });
   const [loadedAt, setLoadedAt] = useState(null);
-
-  const [project, setProject] = useState(''); // '': every project that shares the lifecycle
 
   const latest = useRef(0);
   const load = useCallback(() => {
@@ -53,7 +37,7 @@ function LifecycleView({ id, refreshKey, onChange, onEdit }) {
     // An answer for the project chosen before does not replace a newer one.
     const mine = (fn) => (v) => { if (request === latest.current) fn(v); };
     return lifecyclesService.board(id, project)
-      .then(mine((b) => { setBoard(b); setError(''); setLoadedAt(Date.now()); }))
+      .then(mine((b) => { setBoard(b); setShownProject(project); setError(''); setLoadedAt(Date.now()); }))
       .catch(mine((e) => setError(e.message)));
   }, [id, project]);
   useEffect(() => { load(); }, [load, refreshKey]);
@@ -85,9 +69,10 @@ function LifecycleView({ id, refreshKey, onChange, onEdit }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {board.projects.length > 1 && (
-            <select className={`${input} max-w-[14rem]`} value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project">
+          {(board.projects.length > 1 || project) && (
+            <select className={`${input} max-w-[14rem]`} value={project} onChange={(e) => onNavigate({ project: e.target.value })} aria-label="Project">
               <option value="">All projects</option>
+              {project && !board.projects.includes(project) && <option value={project}>{project}</option>}
               {board.projects.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           )}
@@ -116,12 +101,19 @@ function LifecycleView({ id, refreshKey, onChange, onEdit }) {
         <div className="space-y-6">
           <ReleaseTrack board={board} onOpenStage={setStageOpen} />
           <section aria-label="Builds by stage" className="space-y-2">
-            <h3 className={sectionTitle}>Builds</h3>
+            <div className="flex items-center justify-between">
+              <h3 className={sectionTitle}>Builds</h3>
+              {(project || board.projects.length === 1) && (
+                <Link to={`/builds?name=${encodeURIComponent(project || board.projects[0])}`} className="text-sm text-blue-600 hover:underline dark:text-blue-300">
+                  All builds of {project || board.projects[0]}
+                </Link>
+              )}
+            </div>
             <BuildMatrix board={board} onPromote={canPromote ? setPromoting : undefined} />
           </section>
         </div>
       ) : (
-        <HistoryList recent={board.recent} />
+        <HistoryList key={board.lifecycle.id + shownProject} recent={board.recent} lifecycleId={lifecycle.id} project={shownProject} />
       )}
 
       {promoting && <PromotePanel build={promoting} lifecycle={lifecycle} onClose={() => setPromoting(null)} onDone={changed} />}
@@ -133,12 +125,13 @@ function LifecycleView({ id, refreshKey, onChange, onEdit }) {
   );
 }
 
+const SEARCH_FROM = 8; // lifecycles before a search box helps
+
 export function LifecyclesPage() {
   // Lifecycles are defined by artifact admins and admins
   const { can } = useCurrentUser();
   const canDefine = can(ACCESS.MANAGE_REPOSITORIES);
   const [lifecycles, setLifecycles] = useState([]);
-  const [selected, setSelected] = useState(null);
   const [editing, setEditing] = useState(null); // 'new' or a lifecycle
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -146,13 +139,25 @@ export function LifecyclesPage() {
   const refresh = () => setRefreshKey((k) => k + 1);
 
   const load = useCallback(() => lifecyclesService.list()
-    .then((list) => {
-      setLifecycles(list);
-      setSelected((s) => (s && list.some((l) => l.id === s) ? s : list[0]?.id || null));
-    })
+    .then(setLifecycles)
     .catch((e) => setError(e.message))
     .finally(() => setLoaded(true)), []);
   useEffect(() => { load(); }, [load]);
+
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get('lifecycle') || '';
+  const one = wanted !== '' || params.get('view') === 'lifecycles'; // one lifecycle, not the projects
+  const selected = wanted ? lifecycles.find((l) => l.name === wanted || l.id === wanted) : lifecycles[0];
+  const project = params.get('project') || '';
+  const open = (next) => setParams(Object.fromEntries(Object.entries(next).filter(([, v]) => v)));
+  // A step within the lifecycle: another project closes the stage's panel.
+  const navigate = (next) => open({ lifecycle: selected.name, project, ...next });
+  const [find, setFind] = useState('');
+  const listed = lifecycles.filter((l) => l.name.toLowerCase().includes(find.trim().toLowerCase()));
+
+  const viewClass = (active) => `border-b-2 px-1 pb-2 text-sm font-medium ${active
+    ? 'border-blue-600 text-blue-700 dark:text-blue-300'
+    : 'border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'}`;
 
   return (
     <div className="space-y-5 p-6">
@@ -189,30 +194,54 @@ export function LifecyclesPage() {
           )}
         </div>
       ) : (
-        <div className="flex flex-col gap-6 lg:flex-row">
-          {lifecycles.length > 1 && (
-            <nav aria-label="Lifecycles" className="lg:w-56 lg:shrink-0">
-              <ul className="flex gap-2 overflow-x-auto lg:flex-col lg:gap-1">
-                {lifecycles.map((l) => (
-                  <li key={l.id}>
-                    <button type="button" aria-current={selected === l.id ? 'page' : undefined} onClick={() => setSelected(l.id)}
-                      className={`w-full whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm ${selected === l.id
-                        ? 'bg-blue-50 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-100'
-                        : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}>
-                      {l.name}
-                      <span className="block text-xs font-normal text-gray-500 dark:text-gray-400">{l.stages.map((s) => s.name).join(' → ')}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </nav>
+        <>
+          <nav aria-label="Views" className="flex gap-6 border-b border-gray-200 dark:border-gray-700">
+            <button type="button" aria-current={!one ? 'page' : undefined} className={viewClass(!one)} onClick={() => open({})}>Projects</button>
+            <button type="button" aria-current={one ? 'page' : undefined} className={viewClass(one)} onClick={() => { if (!one) open({ view: 'lifecycles' }); }}>Lifecycles</button>
+          </nav>
+          {!one && loaded && (
+            <ProjectsOverview lifecycles={lifecycles} params={params} setParams={setParams} refreshKey={refreshKey}
+              onOpen={(p, stage) => open({ lifecycle: p.lifecycle, project: p.name, stage })} />
           )}
-          {selected && (
-            <div className="min-w-0 flex-1">
-              <LifecycleView key={selected} id={selected} refreshKey={refreshKey} onChange={refresh} onEdit={canDefine ? (l) => setEditing(l) : undefined} />
+          {one && (
+            <div className="flex flex-col gap-6 lg:flex-row">
+              {lifecycles.length > 1 && (
+                <nav aria-label="Lifecycles" className="lg:w-56 lg:shrink-0">
+                  {lifecycles.length >= SEARCH_FROM && (
+                    <div className="relative mb-2">
+                      <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-gray-400" aria-hidden="true" />
+                      <input type="search" className={`${input} pl-8`} value={find} onChange={(e) => setFind(e.target.value)}
+                        placeholder={`Search ${lifecycles.length} lifecycles`} aria-label="Search lifecycles" />
+                    </div>
+                  )}
+                  <ul className="flex gap-2 overflow-x-auto lg:max-h-[70vh] lg:flex-col lg:gap-1 lg:overflow-y-auto">
+                    {listed.map((l) => (
+                      <li key={l.id}>
+                        <button type="button" aria-current={selected?.id === l.id ? 'page' : undefined} onClick={() => open({ lifecycle: l.name })}
+                          className={`w-full whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm ${selected?.id === l.id
+                            ? 'bg-blue-50 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-100'
+                            : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}>
+                          <span className="block truncate" title={l.name}>{l.name}</span>
+                          <span className="block truncate text-xs font-normal text-gray-500 dark:text-gray-400">{l.stages.map((s) => s.name).join(' → ')}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {listed.length === 0 && <p className="px-3 text-sm text-gray-500">No lifecycle matches.</p>}
+                </nav>
+              )}
+              {selected && (
+                <div className="min-w-0 flex-1">
+                  <LifecycleView key={selected.id} id={selected.id} project={project} stage={params.get('stage') || ''} onNavigate={navigate}
+                    refreshKey={refreshKey} onChange={refresh} onEdit={canDefine ? (l) => setEditing(l) : undefined} />
+                </div>
+              )}
+              {loaded && !selected && (
+                <p className="text-sm text-gray-600 dark:text-gray-300">There is no lifecycle named “{wanted}”. It may have been renamed or deleted.</p>
+              )}
             </div>
           )}
-        </div>
+        </>
       )}
 
       {editing && (
@@ -220,8 +249,8 @@ export function LifecyclesPage() {
           key={editing === 'new' ? 'new' : editing.id}
           lifecycle={editing === 'new' ? null : editing}
           onClose={() => setEditing(null)}
-          onSaved={(l) => { setEditing(null); setSelected(l.id); load(); refresh(); }}
-          onDeleted={() => { setEditing(null); setSelected(null); load(); }}
+          onSaved={(l) => { setEditing(null); load().then(() => open({ lifecycle: l.name })); refresh(); }}
+          onDeleted={() => { setEditing(null); open({ view: 'lifecycles' }); load(); }}
         />
       )}
     </div>

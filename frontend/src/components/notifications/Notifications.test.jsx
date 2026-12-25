@@ -47,6 +47,8 @@ beforeEach(() => {
 test('parseLink accepts only artifact and tab links', () => {
   expect(api.parseLink('artifact:abc')).toEqual({ kind: 'artifact', target: 'abc' });
   expect(api.parseLink('tab:cra-reporting')).toEqual({ kind: 'tab', target: 'cra-reporting' });
+  expect(api.parseLink('tab:lifecycles?lifecycle=standard&stage=qa')).toEqual({ kind: 'tab', target: 'lifecycles', search: '?lifecycle=standard&stage=qa' });
+  expect(api.parseLink('tab:?x=1')).toBeNull();
   expect(api.parseLink('javascript:alert(1)')).toBeNull();
   expect(api.parseLink('artifact:')).toBeNull();
   expect(api.parseLink('')).toBeNull();
