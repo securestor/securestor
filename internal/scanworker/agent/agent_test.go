@@ -11,8 +11,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -243,6 +245,11 @@ func TestStoppedWorkerGivesItsJobBack(t *testing.T) {
 
 func TestTimeLimitAndCrash(t *testing.T) {
 	marker := fmt.Sprintf("51515.%d", os.Getpid())
+	t.Cleanup(func() { // what outlives the killed process
+		for _, pid := range processesWith(marker) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
 	board, _ := startWorker(t, "case \"$file\" in *slow*) sleep "+marker+";; esac\necho ERROR: broken; exit 2\n")
 	res, err := board.Run(context.Background(), &scanner.Job{Kind: scanner.JobMalware}, artifact(t))
 	if err != nil || !strings.Contains(res.Error, "broken") {
@@ -255,7 +262,11 @@ func TestTimeLimitAndCrash(t *testing.T) {
 	}
 	go func() { // the kernel ends the job's process, as when memory runs out
 		waitFor(t, "the scanner to start", func() bool { return len(processesWith(marker)) > 0 })
+		mine := descendants(os.Getpid()) // not those of a second test run
 		for _, pid := range processesWith(RunJobCommand) {
+			if !slices.Contains(mine, pid) {
+				continue
+			}
 			if p, err := os.FindProcess(pid); err == nil {
 				_ = p.Kill()
 			}
@@ -322,7 +333,8 @@ func TestScansUseTheCurrentDatabases(t *testing.T) {
 
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	// Longer than the 15 seconds in which a worker notices a canceled job
+	for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if ok() {
 			return
 		}

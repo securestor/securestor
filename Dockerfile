@@ -119,7 +119,6 @@ RUN retry run npm install -g --prefix /opt/cdxgen "@cyclonedx/cdxgen@${CDXGEN_VE
 RUN retry run pip3 install --no-cache-dir --target /opt/python-tools \
     owasp-depscan==6.3.2 \
     bandit==1.9.4 \
-    safety==3.8.1 \
     PyYAML \
     requests \
     click \

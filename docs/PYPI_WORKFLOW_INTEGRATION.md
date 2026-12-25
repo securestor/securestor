@@ -26,8 +26,8 @@ This document explains how PyPI package scanning has been integrated with the ex
 Now implements the standard `Scanner` interface:
 - `Name()`: Returns "pypi"
 - `SupportedTypes()`: Returns ["python", "pypi", "wheel", "sdist"]
-- `Scan()`: Performs safety + bandit scans, returns standard `ScanResult`
-- `IsAvailable()`: Checks for safety/bandit dependencies
+- `Scan()`: Runs Bandit, returns standard `ScanResult`
+- `IsAvailable()`: Checks for Bandit
 - `Supports()`: Validates artifact type compatibility
 
 ### 2. Workflow Configuration (`configs/workflows.json`)
@@ -92,7 +92,7 @@ workflow := registry.Get("python")
 1. **Upload**: PyPI package uploaded via API
 2. **Workflow Selection**: System identifies artifact as "python" type
 3. **Scanner Execution**: 
-   - PyPI scanner runs (safety + bandit)
+   - PyPI scanner runs (Bandit)
    - Additional scanners run (syft, grype, etc.)
 4. **Policy Evaluation**: Combined results sent to OPA python_policy
 5. **Decision**: Allow/quarantine/block based on policy rules
