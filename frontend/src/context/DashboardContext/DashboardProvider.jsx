@@ -61,8 +61,9 @@ export const DashboardProvider = ({ children }) => {
     return repositories.find(repo => repo.name === route.repoName) || null;
   }, [route.repoName, repositories]);
 
-  const setActiveTab = useCallback((tab) => {
-    navigate(tabPath(tab));
+  // search, such as '?lifecycle=standard', opens one item of the screen.
+  const setActiveTab = useCallback((tab, search) => {
+    navigate(tabPath(tab) + (typeof search === 'string' ? search : ''));
   }, [navigate]);
 
   // setSelectedRepo(repo) opens a repository; setSelectedRepo(null) goes back

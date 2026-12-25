@@ -310,6 +310,7 @@ On the board, **Details** of the stage and then **Roll back** does the same.
 | A running build | Promote before `build finish` | `pending`, waiting for `build`; completes by itself once the build passes |
 | Promoting twice | Promote a build to a stage it is already in | `HTTP 409`: use a rollback to make it the current build again. The UI offers no **Promote** button once a build is in every stage |
 | A failed build | `build finish failed`, then promote | `failed`: `build: the CI build failed` |
+| Find a project | Open **Lifecycles**, search part of a name, then choose **Newer build not released** | Only matching projects are listed. Reload the page: the search and filter are still there |
 | Two projects, one lifecycle | Report and promote builds named `firmware` and `bootloader` with the same `--lifecycle` | Both are current in the stage. A rollback without `"build"` answers `HTTP 400`; with it, only that project goes back |
 | No artifacts | A build with no `upload --build current` | `failed`: `artifacts: no artifacts are linked to the build` |
 | Soak time | Set `"min_soak_seconds": 600` on `qa` (PUT the lifecycle) | `pending`, waiting for `soak` until 10 minutes after the build entered `nightly` |

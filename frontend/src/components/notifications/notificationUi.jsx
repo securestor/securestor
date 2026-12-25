@@ -57,7 +57,7 @@ export function useOpenLink() {
     const link = parseLink(notification?.link);
     if (!link) return false;
     if (link.kind === 'artifact') openArtifact(link.target);
-    else setActiveTab(link.target);
+    else setActiveTab(link.target, link.search);
     return true;
   }, [openArtifact, setActiveTab]);
 }

@@ -78,7 +78,7 @@ func loadApprovals(ctx context.Context, q querier, ids []uuid.UUID) (map[uuid.UU
 func (s *Store) promotions(ctx context.Context, where string, args []any, limit int) ([]Promotion, error) {
 	args = append(args, limit)
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+promotionColumns+promotionFrom+` WHERE `+where+
-		fmt.Sprintf(` ORDER BY p.created_at DESC LIMIT $%d`, len(args)), args...)
+		fmt.Sprintf(` ORDER BY p.created_at DESC, p.promotion_id DESC LIMIT $%d`, len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -119,12 +119,17 @@ func (s *Store) Promotion(ctx context.Context, tenantID, id uuid.UUID) (*Promoti
 	return &list[0], nil
 }
 
+// StatusDecided selects every promotion that is no longer pending.
+const StatusDecided = "decided"
+
 // PromotionFilter selects promotions.
 type PromotionFilter struct {
 	Status    string
 	BuildID   *uuid.UUID
 	Lifecycle *uuid.UUID
 	Stage     string
+	Build     string     // project: the build name
+	Before    *uuid.UUID // only promotions older than this one, for the next page
 	Limit     int
 }
 
@@ -132,7 +137,9 @@ type PromotionFilter struct {
 func (s *Store) Promotions(ctx context.Context, tenantID uuid.UUID, f PromotionFilter) ([]Promotion, error) {
 	where := []string{"p.tenant_id = $1"}
 	args := []any{tenantID}
-	if f.Status != "" {
+	if f.Status == StatusDecided {
+		where = append(where, "p.status <> 'pending'")
+	} else if f.Status != "" {
 		args = append(args, f.Status)
 		where = append(where, fmt.Sprintf("p.status = $%d", len(args)))
 	}
@@ -147,6 +154,15 @@ func (s *Store) Promotions(ctx context.Context, tenantID uuid.UUID, f PromotionF
 	if f.Stage != "" {
 		args = append(args, f.Stage)
 		where = append(where, fmt.Sprintf("st.name = $%d", len(args)))
+	}
+	if f.Build != "" {
+		args = append(args, f.Build)
+		where = append(where, fmt.Sprintf("b.name = $%d", len(args)))
+	}
+	if f.Before != nil {
+		args = append(args, *f.Before)
+		where = append(where, fmt.Sprintf(`(p.created_at, p.promotion_id) <
+			(SELECT o.created_at, o.promotion_id FROM promotions o WHERE o.tenant_id = $1 AND o.promotion_id = $%d)`, len(args)))
 	}
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 50

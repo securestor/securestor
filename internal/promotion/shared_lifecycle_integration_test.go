@@ -344,3 +344,91 @@ func TestBurstLeavesConnections(t *testing.T) {
 		f.must(err)
 	}
 }
+
+// The overview lists each project once, with its place in its own lifecycle.
+func TestProjectsOverview(t *testing.T) {
+	f := newFixture(t, StageInput{Name: "dev"}, StageInput{Name: "qa", Approvals: 1}, StageInput{Name: "release"})
+	_, err := f.store.Create(f.ctx, f.tenant, f.dev, LifecycleInput{Name: "short", Stages: []StageInput{{Name: "live"}}})
+	f.must(err)
+	list := func(q ProjectQuery) (string, int) {
+		t.Helper()
+		page, err := f.store.Projects(f.ctx, f.tenant, q)
+		f.must(err)
+		var out []string
+		for _, p := range page.Projects {
+			s := p.Name + "@" + p.Lifecycle + ":"
+			for _, st := range p.Stages {
+				s += " " + st.Name
+				if st.Current != nil {
+					s += "#" + st.Current.Number
+				}
+				if st.Waiting > 0 {
+					s += "!"
+				}
+			}
+			out = append(out, s)
+		}
+		return strings.Join(out, " | "), page.Total
+	}
+	expect := func(q ProjectQuery, want string, total int) {
+		t.Helper()
+		if got, n := list(q); got != want || n != total {
+			t.Fatalf("%+v:\n got %s (%d)\nwant %s (%d)", q, got, n, want, total)
+		}
+	}
+	expect(ProjectQuery{}, "", 0)
+
+	pay1, _ := f.build("payments", "1", "a.bin")
+	f.promote(pay1, "dev")
+	f.promote(pay1, "release")
+	portal1, _ := f.build("Portal", "1", "a.bin")
+	f.promote(portal1, "dev")
+	_, _, err = f.e.Request(f.ctx, f.tenant, Actor{UserID: f.dev}, portal1, RequestInput{Stage: "qa"})
+	f.must(err)
+	// a project that moved to another lifecycle shows only the new one
+	_, err = f.db.Exec(`INSERT INTO builds (tenant_id, name, number, status, finished_at, lifecycle_id) SELECT $1, n, x, 'passed', now(), l.lifecycle_id
+		FROM (VALUES ('moved', '1', 'standard'), ('moved', '2', 'short')) v(n, x, l0) JOIN lifecycles l ON l.name = v.l0 AND l.tenant_id = $1`, f.tenant)
+	f.must(err)
+	_, err = f.db.Exec(`UPDATE builds SET started_at = now() - interval '1 day' * (3 - number::int) WHERE tenant_id = $1 AND name = 'moved'`, f.tenant)
+	f.must(err)
+	_, err = f.db.Exec(`INSERT INTO builds (tenant_id, name, number, status, finished_at) VALUES ($1, 'loose', '1', 'passed', now())`, f.tenant)
+	f.must(err)
+
+	const pay, portal, moved = "payments@standard: dev#1 qa release#1", "Portal@standard: dev#1 qa! release", "moved@short: live"
+	expect(ProjectQuery{}, portal+" | "+pay+" | "+moved, 3)
+	expect(ProjectQuery{Search: " PORT "}, portal, 1)
+	expect(ProjectQuery{Search: "%"}, "", 0)
+	expect(ProjectQuery{Lifecycle: "short"}, moved, 1)
+	expect(ProjectQuery{Status: ProjectsWaiting}, portal, 1)
+	expect(ProjectQuery{Status: ProjectsUnreleased}, portal, 1)
+	expect(ProjectQuery{Limit: 1, Offset: 1}, pay, 3)
+	expect(ProjectQuery{Offset: 10}, "", 3)
+	if _, err := f.store.Projects(f.ctx, f.tenant, ProjectQuery{Status: "x"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown status: %v", err)
+	}
+	pay2, _ := f.build("payments", "2", "a.bin")
+	f.promote(pay2, "dev")
+	expect(ProjectQuery{Status: ProjectsUnreleased, Search: "pay"}, "payments@standard: dev#2 qa release#1", 1)
+	other, err := f.store.Projects(database.WithTenantScope(context.Background(), uuid.New()), uuid.New(), ProjectQuery{})
+	if err != nil || other.Total != 0 {
+		t.Fatalf("another tenant: %+v %v", other, err)
+	}
+
+	// The history of one project pages back to its first promotion.
+	var numbers []string
+	filter := PromotionFilter{Build: "payments", Status: StatusDecided, Limit: 2}
+	for {
+		page, err := f.store.Promotions(f.ctx, f.tenant, filter)
+		f.must(err)
+		for _, p := range page {
+			numbers = append(numbers, p.Build.Number+p.Stage)
+		}
+		if len(page) < filter.Limit {
+			break
+		}
+		filter.Before = &page[len(page)-1].ID
+	}
+	if got := strings.Join(numbers, " "); got != "2dev 1release 1dev" {
+		t.Fatalf("history: %s", got)
+	}
+}

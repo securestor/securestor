@@ -48,7 +48,7 @@ export const getPreferences = () => call('/preferences');
 export const savePreferences = (preferences) => call('/preferences', { method: 'PUT', body: { preferences } });
 
 // A notification's link: "artifact:<id>" opens the artifact's page,
-// "tab:<id>" a section of the app.
+// "tab:<id>" a section of the app, "tab:<id>?<query>" one item in it.
 export function parseLink(link) {
   if (!link) return null;
   const i = link.indexOf(':');
@@ -56,5 +56,7 @@ export function parseLink(link) {
   const kind = link.slice(0, i);
   const target = link.slice(i + 1);
   if (!target || (kind !== 'artifact' && kind !== 'tab')) return null;
-  return { kind, target };
+  const query = kind === 'tab' ? target.indexOf('?') : -1;
+  if (query === 0) return null;
+  return query > 0 ? { kind, target: target.slice(0, query), search: target.slice(query) } : { kind, target };
 }

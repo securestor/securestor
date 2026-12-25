@@ -7,14 +7,15 @@ import { BuildDetails, StatusBadge, VerifiedBadge, when } from './BuildDetails';
 const PAGE = 50;
 
 export function BuildsPage() {
-  const [filter, setFilter] = useState({ name: '', status: '', verified: '' });
   const [names, setNames] = useState([]);
   const [page, setPage] = useState({ builds: [], total: 0 });
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  // The open build is in the URL, so an artifact's page can link to it.
+  // The open build and the build name are in the URL, so an artifact's page and
+  // a project can link here.
   const [searchParams, setSearchParams] = useSearchParams();
+  const [filter, setFilter] = useState({ name: searchParams.get('name') || '', status: '', verified: '' });
   const open = searchParams.get('build');
   const setOpen = (id) => setSearchParams(id ? { build: id } : {}, { replace: true });
 
@@ -57,6 +58,7 @@ export function BuildsPage() {
           Build{' '}
           <select aria-label="Build name" value={filter.name} onChange={change('name')} className={select}>
             <option value="">All</option>
+            {filter.name && !names.includes(filter.name) && <option value={filter.name}>{filter.name}</option>}
             {names.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </label>
