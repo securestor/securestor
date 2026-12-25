@@ -22,6 +22,8 @@ spec:
       containers:
         - name: postgresql
           image: {{ .Values.postgresql.image }}
+          # Restoring a backup locks every table and index at once
+          args: ["-c", "max_locks_per_transaction=256"]
           env:
             - { name: POSTGRES_DB, value: securestor }
             - { name: POSTGRES_USER, value: securestor }

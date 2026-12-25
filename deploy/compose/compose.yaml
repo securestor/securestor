@@ -199,6 +199,9 @@ services:
       - ssl_min_protocol_version=TLSv1.2
       - -c
       - max_connections=200
+      # Restoring a backup locks every table and index at once
+      - -c
+      - max_locks_per_transaction=256
     shm_size: 256m
     volumes:
       - pgdata:/var/lib/postgresql/data
