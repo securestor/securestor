@@ -2,6 +2,10 @@
 
 **An artifact repository that scans, signs and documents what you ship.**
 
+[![CI](https://github.com/securestor/securestor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/securestor/securestor/actions/workflows/ci.yml)
+[![Code scanning](https://github.com/securestor/securestor/actions/workflows/code-scanning.yml/badge.svg?branch=main)](https://github.com/securestor/securestor/actions/workflows/code-scanning.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/securestor/securestor/badge)](https://scorecard.dev/viewer/?uri=github.com/securestor/securestor)
+
 SecureStor stores your packages, container images and firmware, scans everything that comes in, can refuse downloads with known vulnerabilities, and keeps the evidence the EU Cyber Resilience Act (CRA) asks for. You host it yourself.
 
 > **Status: beta.** Evaluate it before you rely on it. The `docker-compose.yml` in this folder is for evaluation and development only; see [Production](#production) for the rest.

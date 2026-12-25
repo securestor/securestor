@@ -13,6 +13,7 @@ on:
       - 'scripts/init-secrets.sh'
       - 'scripts/docker-entrypoint.sh'
       - 'scripts/smoke_e2e.sh'
+      - 'scripts/pictures/**'
       - 'internal/bootstrap/**'
       - 'internal/database/schema/**'
   workflow_dispatch:
@@ -44,6 +45,20 @@ jobs:
 
       - name: The web interface answers
         run: timeout 60 sh -c 'until curl -fs http://localhost:3000/ | grep -qi "<title>"; do sleep 3; done'
+
+      # The pictures of the README, from this installation while it is empty:
+      # download "pictures" from the page of the run to update docs/images
+      - name: Take the pictures
+        run: |
+          SECURESTOR_PASSWORD="$(sudo cat secrets/admin_password.txt)" \
+            node scripts/pictures/take.mjs http://localhost:3000 "$RUNNER_TEMP/pictures"
+
+      - name: Keep the pictures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 14
 
       # Through the web interface's address, as the browser does
       - name: Sign in, upload, scan and download
