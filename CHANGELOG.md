@@ -3,7 +3,10 @@
 Notable changes in each release. Versions follow [Semantic Versioning](https://semver.org);
 before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
-## Unreleased
+## 0.1.2
+
+Upgrade if you push container images. There are no database changes: build the images again and
+restart.
 
 - Fixes pushes of container images that now and then ended with error 500 when images with the
   same layers were deleted at the same moment ("deadlock detected" in the log).

@@ -23,7 +23,7 @@ has one file per tool and platform. You can also [build them with Go](#build-wit
 On Linux, with the version you want:
 
 ```bash
-VERSION=0.1.1
+VERSION=0.1.2
 FILE=securestor-cli_${VERSION}_linux_amd64.tar.gz
 URL=https://github.com/securestor/securestor/releases/download/v$VERSION
 curl -fLO "$URL/$FILE" && curl -fLO "$URL/SHA256SUMS"
@@ -50,8 +50,8 @@ gh attestation verify "$FILE" --repo securestor/securestor
 ## Build with Go
 
 ```bash
-go install github.com/securestor/securestor/cmd/securestor-cli@v0.1.1
-go install github.com/securestor/securestor/cmd/securestor-migrate@v0.1.1
+go install github.com/securestor/securestor/cmd/securestor-cli@v0.1.2
+go install github.com/securestor/securestor/cmd/securestor-migrate@v0.1.2
 ```
 
 This puts them into `$(go env GOPATH)/bin`. `@main` instead of the version
@@ -61,11 +61,11 @@ gives the latest development state. In a checkout of this repository,
 ## Making a release (maintainers)
 
 1. In a pull request, add the version's section to [CHANGELOG.md](../CHANGELOG.md) and set
-   `appVersion` in `charts/securestor/Chart.yaml`. `scripts/release_notes.sh 0.1.1` checks both.
+   `appVersion` in `charts/securestor/Chart.yaml`. `scripts/release_notes.sh 0.1.2` checks both.
 2. When it is merged and CI on `main` is green, tag that commit and push the tag:
-   `git tag -a v0.1.1 -m "SecureStor 0.1.1" && git push origin v0.1.1`.
+   `git tag -a v0.1.2 -m "SecureStor 0.1.2" && git push origin v0.1.2`.
 3. The workflow [release-tools.yml](../.github/workflows/release-tools.yml) builds
    the files and creates a draft release with the notes from the changelog.
 4. Check the draft and publish it. Then add the version to the security advisories it fixes.
 
-`scripts/build_tools.sh 0.1.1` builds the same files on your computer, in `dist/tools`.
+`scripts/build_tools.sh 0.1.2` builds the same files on your computer, in `dist/tools`.
