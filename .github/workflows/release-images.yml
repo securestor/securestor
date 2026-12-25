@@ -135,12 +135,12 @@ jobs:
           merge-multiple: true
 
       - name: Collect the sources
+        env:
+          GH_TOKEN: ${{ github.token }} # more requests an hour to read the recipes
         run: |
-          for list in installed/*.alpine; do
-            scripts/image_sources.py --alpine "$(cat "$list")" --installed "${list%.alpine}" --out sources
-          done
-          sort -u -o sources/PACKAGES.tsv sources/PACKAGES.tsv
-          scripts/image_sources.py --trufflehog "$(sed -n 's/^ARG TRUFFLEHOG_VERSION=//p' Dockerfile)" --out sources
+          lists=(); for f in installed/*.alpine; do lists+=("${f%.alpine}"); done
+          scripts/image_sources.py --installed "${lists[@]}" --out sources \
+            --trufflehog "$(sed -n 's/^ARG TRUFFLEHOG_VERSION=//p' Dockerfile)"
           du -sh sources; wc -l sources/PACKAGES.tsv
 
       - name: Build the source image

@@ -8,8 +8,9 @@ build recipe at the exact commit it was built from, and the source archives
 that recipe names, checked against its SHA-512 sums. TruffleHog, which is not
 an Alpine package, is saved with the libraries it is built from.
 
-  docker run --rm --entrypoint cat IMAGE /lib/apk/db/installed > installed
-  scripts/image_sources.py --alpine 3.22 --installed installed --out DIR
+  docker run --rm --entrypoint cat IMAGE /lib/apk/db/installed > api
+  docker run --rm --entrypoint cat IMAGE /etc/alpine-release > api.alpine
+  scripts/image_sources.py --installed api [more lists] --out DIR
   scripts/image_sources.py --trufflehog 3.100.1 --out DIR
 
 It stops with an error if anything is missing, so an image without its
@@ -17,11 +18,11 @@ sources is never published.
 """
 import argparse
 import hashlib
-import io
+import http.client
+import json
+import os
 import re
 import subprocess
-import sys
-import tarfile
 import time
 import urllib.error
 import urllib.parse
@@ -30,24 +31,32 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 COPYLEFT = re.compile(r"\b(A?GPL|LGPL|MPL|EPL|EUPL|CDDL|CPL|OSL|Sleepycat)\b|GPL-", re.I)
-APORTS = "https://gitlab.alpinelinux.org/alpine/aports/-/archive/{c}/aports-{c}.tar.gz?path={p}"
+# Alpine's own copy of its recipes on GitHub: its GitLab turns away cloud servers
+APORTS = "https://api.github.com/repos/alpinelinux/aports/contents/{p}?ref={c}"
 DISTFILES = "https://distfiles.alpinelinux.org/distfiles/{r}/{f}"
+
+
+class Failed(Exception):
+    """Something is missing; the message says what."""
 
 
 def fetch(url):
     """The content of an address, or None if there is nothing there."""
+    headers = {"User-Agent": "image-sources"}
+    if url.startswith("https://api.github.com/") and os.environ.get("GH_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
     for attempt in range(5):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "image-sources"}), timeout=120) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
             error = e
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (OSError, http.client.HTTPException) as e:  # dropped connections
             error = e
         time.sleep(3 * (attempt + 1))
-    raise SystemExit(f"{url}: {error}")
+    raise Failed(f"{url}: {error}")
 
 
 def packages(installed):
@@ -72,43 +81,43 @@ def sums(apkbuild):
     return {name: digest for digest, name in (line.split() for line in m.group(1).splitlines() if line.strip())}
 
 
-def save_package(key, entry, release, out):
-    origin, commit = key
+def recipe(path, commit):
+    """{file: content} of a recipe's folder at a commit, or None."""
+    listing = fetch(APORTS.format(p=urllib.parse.quote(path), c=commit))
+    if listing is None:
+        return None
+    files = {}
+    for item in json.loads(listing):
+        name = item["name"]
+        if "/" in name or name in ("", ".", ".."):
+            raise Failed(f"{path}: unexpected file name {name}")
+        if item["type"] == "dir":
+            files.update({f"{name}/{n}": d for n, d in recipe(f"{path}/{name}", commit).items()})
+        elif item["type"] == "file":
+            files[name] = fetch(item["download_url"])
+    return files
+
+
+def save_package(origin, commit, release, version, out):
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[A-Za-z0-9._+-]+", origin):
-        return f"{origin}: not built from a known commit of Alpine"
-    target = out / "alpine" / f"{origin}-{entry['version']}"
-    for part in ("main", "community"):
-        data = fetch(APORTS.format(c=commit, p=urllib.parse.quote(f"{part}/{origin}")))
-        if not data:
-            continue
-        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-            members = [m for m in tar.getmembers() if m.isfile()]
-            if not any(m.name.endswith(f"/{part}/{origin}/APKBUILD") for m in members):
-                continue
-            for m in members:
-                name = Path(m.name.split(f"/{part}/{origin}/", 1)[-1])
-                if name.is_absolute() or ".." in name.parts:
-                    return f"{origin}: unexpected path in the recipe"
-                (target / name).parent.mkdir(parents=True, exist_ok=True)
-                (target / name).write_bytes(tar.extractfile(m).read())
-        break
-    else:
-        return f"{origin}: no recipe at commit {commit}"
-    for name, digest in sums((target / "APKBUILD").read_text()).items():
-        file = target / name
-        if not file.exists():
+        raise Failed(f"{origin}: not built from a known commit of Alpine")
+    files = recipe(f"main/{origin}", commit) or recipe(f"community/{origin}", commit)
+    if not files or "APKBUILD" not in files:
+        raise Failed(f"{origin}: no recipe at commit {commit}")
+    for name, digest in sums(files["APKBUILD"].decode()).items():
+        if name not in files:
             if "/" in name:
-                return f"{origin}: unexpected file name {name}"
-            for r in (release, "edge"):
-                data = fetch(DISTFILES.format(r=r, f=urllib.parse.quote(name)))
-                if data:
-                    break
-            else:
-                return f"{origin}: source {name} not found"
-            file.write_bytes(data)
-        if hashlib.sha512(file.read_bytes()).hexdigest() != digest:
-            return f"{origin}: checksum of {name} differs"
-    return None
+                raise Failed(f"{origin}: unexpected file name {name}")
+            files[name] = (fetch(DISTFILES.format(r=f"v{release}", f=urllib.parse.quote(name)))
+                           or fetch(DISTFILES.format(r="edge", f=urllib.parse.quote(name))))
+            if files[name] is None:
+                raise Failed(f"{origin}: source {name} not found")
+        if hashlib.sha512(files[name]).hexdigest() != digest:
+            raise Failed(f"{origin}: checksum of {name} differs")
+    target = out / "alpine" / f"{origin}-{version}"
+    for name, data in files.items():
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_bytes(data)
 
 
 def save_trufflehog(version, out):
@@ -121,32 +130,43 @@ def save_trufflehog(version, out):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--installed", type=Path)
-    p.add_argument("--alpine", help="Alpine version, such as 3.22")
+    p.add_argument("--installed", type=Path, nargs="*", default=[], help="package lists, each with its Alpine version in FILE.alpine")
     p.add_argument("--trufflehog", metavar="VERSION")
     p.add_argument("--list", action="store_true", help="only list the packages")
     p.add_argument("--out", type=Path)
     a = p.parse_args()
-    if a.trufflehog:
-        save_trufflehog(a.trufflehog, a.out)
-    if not a.installed:
-        return
-    found = packages(a.installed.read_text())
-    if not found:
-        raise SystemExit("no copyleft packages found: this is not the package list of an Alpine image")
-    lines = [f"{o} {e['version']}\t{e['license']}\t{' '.join(sorted(e['names']))}\t{c}" for (o, c), e in sorted(found.items())]
+    found = {}
+    for file in a.installed:
+        release = ".".join(Path(f"{file}.alpine").read_text().strip().split(".")[:2])
+        these = packages(file.read_text())
+        if not these:
+            raise SystemExit(f"{file}: no copyleft packages, so this is not the package list of an Alpine image")
+        for (origin, commit), entry in these.items():
+            found.setdefault((origin, commit, release), entry)
+    lines = [f"{o} {e['version']}\t{e['license']}\t{' '.join(sorted(e['names']))}\tAlpine {r}\t{c}" for (o, c, r), e in sorted(found.items())]
     if a.list:
         print("\n".join(lines))
         return
     a.out.mkdir(parents=True, exist_ok=True)
+
+    def save(item):
+        (origin, commit, release), entry = item
+        try:
+            save_package(origin, commit, release, entry["version"], a.out)
+        except Failed as e:
+            # On GitHub, ::error:: shows the line on the page of the pull request
+            print(("::error::" if os.environ.get("GITHUB_ACTIONS") else "") + str(e), flush=True)
+            return False
+        return True
+
     with ThreadPoolExecutor(6) as pool:
-        errors = [e for e in pool.map(lambda i: save_package(*i, f"v{a.alpine}", a.out), found.items()) if e]
-    if errors:
-        print("\n".join(errors), file=sys.stderr)
-        raise SystemExit(f"{len(errors)} of {len(found)} packages have no complete source")
-    with (a.out / "PACKAGES.tsv").open("a") as f:
-        f.write("\n".join(lines) + "\n")
+        failed = list(pool.map(save, found.items())).count(False)
+    if failed:
+        raise SystemExit(f"{failed} of {len(found)} packages have no complete source")
+    (a.out / "PACKAGES.tsv").write_text("\n".join(lines) + "\n")
     print(f"sources of {len(found)} packages saved")
+    if a.trufflehog:
+        save_trufflehog(a.trufflehog, a.out)
 
 
 if __name__ == "__main__":
