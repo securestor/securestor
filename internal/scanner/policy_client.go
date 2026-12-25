@@ -4,10 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 )
+
+// ErrNoDecision means the policy gave no complete decision for the input.
+var ErrNoDecision = errors.New("the policy gave no decision")
+
+var policyActions = map[string]bool{"allow": true, "warn": true, "quarantine": true, "block": true}
 
 // OPA client with configurable policy path
 type OPAClient struct {
@@ -37,21 +43,22 @@ func (o *OPAClient) Evaluate(ctx context.Context, artifactMeta map[string]interf
 		return Decision{}, fmt.Errorf("opa error status: %d", resp.StatusCode)
 	}
 	var out struct {
-		Result map[string]interface{} `json:"result"`
+		Result *struct {
+			Allow     *bool   `json:"allow"`
+			Action    string  `json:"action"`
+			Reason    string  `json:"reason"`
+			RiskScore float64 `json:"risk_score"`
+			RiskLevel string  `json:"risk_level"`
+		} `json:"result"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return Decision{}, err
 	}
-	// map result to Decision
-	dec := Decision{Allow: true, Action: "allow", Reason: ""}
-	if a, ok := out.Result["allow"].(bool); ok {
-		dec.Allow = a
+	// OPA answers 200 without a result when the rules decide nothing. That is
+	// not a permission.
+	r := out.Result
+	if r == nil || r.Allow == nil || !policyActions[r.Action] {
+		return Decision{}, ErrNoDecision
 	}
-	if act, ok := out.Result["action"].(string); ok {
-		dec.Action = act
-	}
-	if r, ok := out.Result["reason"].(string); ok {
-		dec.Reason = r
-	}
-	return dec, nil
+	return Decision{Allow: *r.Allow, Action: r.Action, Reason: r.Reason, RiskScore: int(r.RiskScore), RiskLevel: r.RiskLevel}, nil
 }

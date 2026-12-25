@@ -118,7 +118,7 @@ market surveillance authority asks for.
 | `sboms.ndjson` | `sboms` | Each artifact's SBOM: format, counts, document SHA-256 |
 | `provenance.ndjson` | `provenance` | Provenance attestations and verification status |
 | `products.json` | `products` | Products with releases and support periods |
-| `policies.json` | `policies` | Compliance policies and rules |
+| `policies.json` | `policies` | Compliance policies: rules, reason for the last change, tags and earlier versions |
 | `legal_holds.json` | `legal_holds` | Legal holds with scope and approvals |
 | `erasure_requests.json` | `erasure_requests` | Requests in the period plus any still open, without the data subject's name, e-mail or ID |
 | `audit_logs.ndjson` | `audit_logs` | Audit entries in the period, with `chain_seq`, `prev_hash` and `entry_hash` |

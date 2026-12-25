@@ -65,6 +65,9 @@ type Decision struct {
 	Allow  bool   `json:"allow"`
 	Action string `json:"action"` // allow, warn, quarantine, block
 	Reason string `json:"reason"`
+
+	RiskScore int    `json:"risk_score"`
+	RiskLevel string `json:"risk_level"`
 }
 
 // ExtractCVE extracts CVE ID from vulnerability ID if it's a proper CVE

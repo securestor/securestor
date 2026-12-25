@@ -141,13 +141,10 @@ func (ps *PolicyService) EvaluateArtifactPolicy(ctx context.Context, input Artif
 	policyDecision := &PolicyDecision{
 		Allow:     decision.Allow,
 		Action:    decision.Action,
+		RiskScore: decision.RiskScore,
+		RiskLevel: decision.RiskLevel,
 		Reason:    decision.Reason,
 		Timestamp: time.Now().UnixNano(),
-	}
-
-	// Extract additional fields if available
-	if decision.Action != "" {
-		policyDecision.Action = decision.Action
 	}
 
 	slog.InfoContext(ctx, "opa policy decision", "component", "policy",
