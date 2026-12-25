@@ -75,7 +75,7 @@ Prices and trials: [securestor.io](https://securestor.io/#pricing) or sales@secu
 
 ## Quick start
 
-For evaluation, with Docker and Compose v2. The scanners need about 8 GB of memory. The first start builds the images, which takes 10 minutes or more.
+For evaluation, with Docker and Compose v2. The scanners need about 8 GB of memory. The first start builds the images, which takes about 5 to 15 minutes.
 
 ```bash
 git clone https://github.com/securestor/securestor.git

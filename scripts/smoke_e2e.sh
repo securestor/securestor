@@ -126,11 +126,11 @@ case "$status" in
 esac
 
 step "Replication"
-nodes=$(api GET /api/v1/settings/replication/nodes)
-count=$(jq '(.nodes // .) | length' <<<"$nodes")
+nodes=$(api GET /api/v1/settings/replication/nodes | jq 'if type == "object" then .nodes else . end // []')
+count=$(jq length <<<"$nodes")
 if [ "$count" -ge "$MIN_NODES" ]; then
   ok "$count storage nodes registered:"
-  jq -r '(.nodes // .)[] | "     \(.node_name)  \(.node_path)  active=\(.is_active)  healthy=\(.is_healthy)"' <<<"$nodes"
+  jq -r '.[] | "     \(.node_name)  \(.node_path)  active=\(.is_active)  healthy=\(.is_healthy)"' <<<"$nodes"
 else
   die "expected $MIN_NODES registered storage nodes, found $count (see the replication log lines in the api container)"
 fi
