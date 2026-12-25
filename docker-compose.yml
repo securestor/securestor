@@ -793,7 +793,7 @@ services:
       POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?KEYCLOAK_DB_PASSWORD is required}
       TZ: UTC
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - keycloak_data:/var/lib/postgresql/data
       - /etc/localtime:/etc/localtime:ro

@@ -75,14 +75,14 @@ Prices and trials: [securestor.io](https://securestor.io/#pricing) or sales@secu
 
 ## Quick start
 
-For evaluation, with Docker and Compose v2. The scanners need about 8 GB of memory.
+For evaluation, with Docker and Compose v2. The scanners need about 8 GB of memory. The first start builds the images, which takes about 5 to 15 minutes.
 
 ```bash
 git clone https://github.com/securestor/securestor.git
 cd securestor
 ./scripts/init-secrets.sh                      # creates passwords for this installation
 docker compose --env-file .env.compose up -d   # builds and starts everything
-curl http://localhost:8080/api/v1/health/ready
+until curl -fs http://localhost:8080/api/v1/health/ready; do sleep 5; done   # waits until it is ready
 cat secrets/admin_password.txt                 # password of the user "admin"
 ```
 
@@ -100,7 +100,7 @@ cat secrets/admin_password.txt   # the admin password
 docker compose --env-file .env.compose up -d
 ```
 
-`docker-compose.yml` mounts these as Docker secrets and passes `BOOTSTRAP_ADMIN_PASSWORD_FILE` / `BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE` to the API, so the password never appears in `.env` or logs. If a password is not supplied (e.g. non-compose runs), a strong one is generated and printed once: `docker compose logs api | grep -A8 "INITIAL CREDENTIALS"`.
+`docker-compose.yml` mounts these as Docker secrets and passes `BOOTSTRAP_ADMIN_PASSWORD_FILE` / `BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE` to the API, so the password never appears in `.env` or logs. If a password is not supplied (e.g. non-compose runs), a strong one is generated and printed once: `docker compose --env-file .env.compose logs api | grep -A8 "INITIAL CREDENTIALS"`.
 
 Log in, then change the password (a generated password is flagged as "must change").
 
@@ -125,13 +125,15 @@ Use the `*_FILE` variants with Docker/Kubernetes secrets rather than plain env v
 The same binary provides audited admin commands (written to `super_admin_actions`):
 
 ```bash
-docker compose exec api ./main admin status
-docker compose exec api ./main admin reset-password --username admin            # prints a new password once
-docker compose exec api ./main admin reset-password --username admin --password-file /run/secrets/pw
-docker compose exec api ./main admin grant-super-admin  --username ops
-docker compose exec api ./main admin revoke-super-admin --username admin
+docker compose --env-file .env.compose exec api ./main admin status
+docker compose --env-file .env.compose exec api ./main admin reset-password --username admin            # prints a new password once
+docker compose --env-file .env.compose exec api ./main admin reset-password --username admin --password-file /run/secrets/pw
+docker compose --env-file .env.compose exec api ./main admin grant-super-admin  --username ops
+docker compose --env-file .env.compose exec api ./main admin revoke-super-admin --username admin
 # add --tenant <slug-or-name> if the username is not in the default tenant ("admin")
 ```
+
+Every `docker compose` command in this folder needs `--env-file .env.compose`.
 
 Lost admin password: run `reset-password` as above; no SQL required.
 

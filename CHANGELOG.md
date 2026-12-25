@@ -3,6 +3,12 @@
 Notable changes in each release. Versions follow [Semantic Versioning](https://semver.org);
 before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
+## Unreleased
+
+- Fixes the quick start: `docker compose` stopped because the file `.env` was missing, and the
+  server could not read its passwords when `init-secrets.sh` was run as root. With 0.1.0, run
+  `touch .env && chmod 700 secrets && chmod 644 secrets/*.txt` after `init-secrets.sh`.
+
 ## 0.1.0
 
 The first release of SecureStor, an artifact repository that scans, signs and documents what

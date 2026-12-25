@@ -12,6 +12,7 @@
 #   SECURESTOR_URL     API base URL (default http://localhost:8080)
 #   SECURESTOR_TENANT  tenant slug for password sign-in (default admin)
 #   SCAN_TIMEOUT       seconds to wait for the scan (default 300)
+#   MIN_NODES          storage nodes that must be registered (default 3)
 #
 # Needs: curl, jq, zip, sha256sum. Exits non-zero on the first failure.
 set -euo pipefail
@@ -19,6 +20,7 @@ set -euo pipefail
 URL="${SECURESTOR_URL:-http://localhost:8080}"
 TENANT="${SECURESTOR_TENANT:-admin}"
 SCAN_TIMEOUT="${SCAN_TIMEOUT:-300}"
+MIN_NODES="${MIN_NODES:-3}"
 RUN="smoke-$(date +%s)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -124,13 +126,13 @@ case "$status" in
 esac
 
 step "Replication"
-nodes=$(api GET /api/v1/settings/replication/nodes)
-count=$(jq '(.nodes // .) | length' <<<"$nodes")
-if [ "$count" -ge 3 ]; then
+nodes=$(api GET /api/v1/settings/replication/nodes | jq 'if type == "object" then .nodes else . end // []')
+count=$(jq length <<<"$nodes")
+if [ "$count" -ge "$MIN_NODES" ]; then
   ok "$count storage nodes registered:"
-  jq -r '(.nodes // .)[] | "     \(.node_name)  \(.node_path)  active=\(.is_active)  healthy=\(.is_healthy)"' <<<"$nodes"
+  jq -r '.[] | "     \(.node_name)  \(.node_path)  active=\(.is_active)  healthy=\(.is_healthy)"' <<<"$nodes"
 else
-  die "expected 3 registered storage nodes, found $count (see the replication log lines in the api container)"
+  die "expected $MIN_NODES registered storage nodes, found $count (see the replication log lines in the api container)"
 fi
 
 printf '\nAll checks passed. Repository %s, artifact %s.\n' "$REPO_ID" "$ART_ID"
