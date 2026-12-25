@@ -19,10 +19,10 @@ sources is never published.
 import argparse
 import hashlib
 import http.client
-import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -32,7 +32,7 @@ from pathlib import Path
 
 COPYLEFT = re.compile(r"\b(A?GPL|LGPL|MPL|EPL|EUPL|CDDL|CPL|OSL|Sleepycat)\b|GPL-", re.I)
 # Alpine's own copy of its recipes on GitHub: its GitLab turns away cloud servers
-APORTS = "https://api.github.com/repos/alpinelinux/aports/contents/{p}?ref={c}"
+APORTS = "https://github.com/alpinelinux/aports.git"
 DISTFILES = "https://distfiles.alpinelinux.org/distfiles/{r}/{f}"
 
 
@@ -42,12 +42,9 @@ class Failed(Exception):
 
 def fetch(url):
     """The content of an address, or None if there is nothing there."""
-    headers = {"User-Agent": "image-sources"}
-    if url.startswith("https://api.github.com/") and os.environ.get("GH_TOKEN"):
-        headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
     for attempt in range(5):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "image-sources"}), timeout=120) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -81,27 +78,54 @@ def sums(apkbuild):
     return {name: digest for digest, name in (line.split() for line in m.group(1).splitlines() if line.strip())}
 
 
-def recipe(path, commit):
-    """{file: content} of a recipe's folder at a commit, or None."""
-    listing = fetch(APORTS.format(p=urllib.parse.quote(path), c=commit))
-    if listing is None:
-        return None
-    files = {}
-    for item in json.loads(listing):
-        name = item["name"]
-        if "/" in name or name in ("", ".", ".."):
-            raise Failed(f"{path}: unexpected file name {name}")
-        if item["type"] == "dir":
-            files.update({f"{name}/{n}": d for n, d in recipe(f"{path}/{name}", commit).items()})
-        elif item["type"] == "file":
-            files[name] = fetch(item["download_url"])
-    return files
+class Recipes:
+    """Alpine's build recipes, read with git: one request for all commits,
+    without their history, and one for the files of all recipes."""
+
+    def __init__(self, folder, wanted, source=APORTS):
+        """wanted: pairs of a package and the commit it was built from"""
+        self.repo = Path(folder) / "aports.git"
+        self.folder = Path(folder)
+        subprocess.run(["git", "init", "--quiet", "--bare", str(self.repo)], check=True)
+        for name, value in (("remote.origin.url", source), ("remote.origin.promisor", "true"),
+                            ("remote.origin.partialclonefilter", "blob:none"), ("core.symlinks", "false")):
+            self.git("config", name, value)
+        self.git("fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "origin", *sorted({c for _, c in wanted}), tries=5)
+        self.paths = {}
+        files = set()
+        for origin, commit in set(wanted):
+            for path in (f"main/{origin}", f"community/{origin}"):
+                listing = self.git("ls-tree", "-r", commit, "--", path)
+                if listing:
+                    self.paths[origin, commit] = path
+                    files.update(line.split()[2] for line in listing.splitlines() if line.split()[1] == "blob")
+                    break
+        # Without this, git would ask for the files one by one
+        if files:
+            self.git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin", *sorted(files), tries=5)
+
+    def git(self, *args, tries=1, tree=None):
+        command = ["git", f"--git-dir={self.repo}"] + ([f"--work-tree={tree}"] if tree else []) + list(args)
+        for attempt in range(tries):
+            done = subprocess.run(command, capture_output=True, text=True)
+            if done.returncode == 0:
+                return done.stdout
+            if attempt + 1 < tries:
+                time.sleep(5 * (attempt + 1))
+        raise Failed(f"git {args[0]}: {done.stderr.strip()[-300:]}")
+
+    def read(self, origin, commit):
+        """{file: content} of a package's recipe, or None."""
+        path = self.paths.get((origin, commit))
+        if not path:
+            return None
+        with tempfile.TemporaryDirectory(dir=self.folder) as tree:
+            self.git("checkout", "--quiet", "--force", commit, "--", path, tries=5, tree=tree)
+            top = Path(tree) / path
+            return {str(f.relative_to(top)): f.read_bytes() for f in sorted(top.rglob("*")) if f.is_file() and not f.is_symlink()}
 
 
-def save_package(origin, commit, release, version, out):
-    if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[A-Za-z0-9._+-]+", origin):
-        raise Failed(f"{origin}: not built from a known commit of Alpine")
-    files = recipe(f"main/{origin}", commit) or recipe(f"community/{origin}", commit)
+def save_package(files, origin, commit, release, version, out):
     if not files or "APKBUILD" not in files:
         raise Failed(f"{origin}: no recipe at commit {commit}")
     for name, digest in sums(files["APKBUILD"].decode()).items():
@@ -149,20 +173,34 @@ def main():
         return
     a.out.mkdir(parents=True, exist_ok=True)
 
-    def save(item):
-        (origin, commit, release), entry = item
-        try:
-            save_package(origin, commit, release, entry["version"], a.out)
-        except Failed as e:
-            # On GitHub, ::error:: shows the line on the page of the pull request
-            print(("::error::" if os.environ.get("GITHUB_ACTIONS") else "") + str(e), flush=True)
-            return False
-        return True
+    problems = []
 
-    with ThreadPoolExecutor(6) as pool:
-        failed = list(pool.map(save, found.items())).count(False)
-    if failed:
-        raise SystemExit(f"{failed} of {len(found)} packages have no complete source")
+    def problem(text):
+        # On GitHub, ::error:: shows the line on the page of the pull request
+        print(("::error::" if os.environ.get("GITHUB_ACTIONS") else "") + text, flush=True)
+        problems.append(text)
+
+    recipes = {}
+    for origin, commit, _ in found:
+        if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", origin):
+            problem(f"{origin}: not built from a known commit of Alpine")
+    if not problems:
+        with tempfile.TemporaryDirectory() as folder:
+            aports = Recipes(folder, [(origin, commit) for origin, commit, _ in found])
+            for origin, commit, _ in found:
+                recipes[origin, commit] = aports.read(origin, commit)
+
+        def save(item):
+            (origin, commit, release), entry = item
+            try:
+                save_package(recipes[origin, commit], origin, commit, release, entry["version"], a.out)
+            except Failed as e:
+                problem(str(e))
+
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(save, found.items()))
+    if problems:
+        raise SystemExit(f"{len(problems)} of {len(found)} packages have no complete source")
     (a.out / "PACKAGES.tsv").write_text("\n".join(lines) + "\n")
     print(f"sources of {len(found)} packages saved")
     if a.trufflehog:
@@ -170,4 +208,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Failed as e:
+        raise SystemExit(("::error::" if os.environ.get("GITHUB_ACTIONS") else "") + str(e))

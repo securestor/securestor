@@ -135,8 +135,6 @@ jobs:
           merge-multiple: true
 
       - name: Collect the sources
-        env:
-          GH_TOKEN: ${{ github.token }} # more requests an hour to read the recipes
         run: |
           lists=(); for f in installed/*.alpine; do lists+=("${f%.alpine}"); done
           scripts/image_sources.py --installed "${lists[@]}" --out sources \
