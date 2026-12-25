@@ -34,13 +34,13 @@ There are no ready-made images yet. On a computer with Docker, build them from t
 tag and push them to a registry your server can reach:
 
 ```bash
-git clone --branch v0.1.1 https://github.com/securestor/securestor.git && cd securestor
+git clone --branch v0.1.2 https://github.com/securestor/securestor.git && cd securestor
 REGISTRY=registry.example.com/securestor
-docker build --build-arg VERSION=0.1.1 -t $REGISTRY/securestor-api:0.1.1 .
-docker build -t $REGISTRY/securestor-frontend:0.1.1 frontend
-docker push $REGISTRY/securestor-api:0.1.1
-docker push $REGISTRY/securestor-frontend:0.1.1
-deploy/compose/package.sh 0.1.1 $REGISTRY   # the bundle: dist/securestor-compose-0.1.1.tar.gz
+docker build --build-arg VERSION=0.1.2 -t $REGISTRY/securestor-api:0.1.2 .
+docker build -t $REGISTRY/securestor-frontend:0.1.2 frontend
+docker push $REGISTRY/securestor-api:0.1.2
+docker push $REGISTRY/securestor-frontend:0.1.2
+deploy/compose/package.sh 0.1.2 $REGISTRY   # the bundle: dist/securestor-compose-0.1.2.tar.gz
 ```
 
 Without a registry, copy the images with `docker save` and `docker load`.
