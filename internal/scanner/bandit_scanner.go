@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/securestor/securestor/internal/toolenv"
+	"github.com/securestor/securestor/internal/unpack"
 )
 
 // BanditScanner implements Python code security scanning using Bandit
@@ -68,7 +69,7 @@ func (s *BanditScanner) Scan(ctx context.Context, artifactPath string, artifactT
 	// For Python packages (tar.gz, whl), extract first
 	if strings.HasSuffix(artifactPath, ".tar.gz") || strings.HasSuffix(artifactPath, ".whl") || artifactType == "pypi" {
 		var err error
-		tempDir, err = s.extractPythonPackage(artifactPath)
+		tempDir, err = s.extractPythonPackage(ctx, artifactPath)
 		if err != nil {
 			slog.ErrorContext(ctx, "bandit python package extraction failed", "artifact_path", artifactPath, "error", err)
 			return nil, fmt.Errorf("failed to extract Python package: %w", err)
@@ -263,7 +264,7 @@ func (s *BanditScanner) getVersion() string {
 }
 
 // extractPythonPackage extracts a Python package (tar.gz or whl) to a temporary directory for scanning
-func (s *BanditScanner) extractPythonPackage(packagePath string) (string, error) {
+func (s *BanditScanner) extractPythonPackage(ctx context.Context, packagePath string) (string, error) {
 	// Create temporary directory
 	tempDir, err := os.MkdirTemp("", "bandit-scan-")
 	if err != nil {
@@ -294,13 +295,13 @@ func (s *BanditScanner) extractPythonPackage(packagePath string) (string, error)
 	// Handle .whl files (which are ZIP archives) or files with ZIP magic
 	if strings.HasSuffix(packagePath, ".whl") || isZip {
 		slog.Debug("bandit extracting package as zip", "package_path", packagePath)
-		return tempDir, unpackZip(packagePath, tempDir)
+		return tempDir, unpack.File(ctx, packagePath, tempDir)
 	}
 
 	// Handle .tar.gz files or files with gzip magic
 	if strings.HasSuffix(packagePath, ".tar.gz") || isGzip {
 		slog.Debug("bandit extracting package as tar.gz", "package_path", packagePath)
-		return tempDir, unpackTarGz(packagePath, tempDir)
+		return tempDir, unpack.File(ctx, packagePath, tempDir)
 	}
 
 	slog.Warn("bandit found no extraction method for package, it is neither gzip nor zip", "package_path", packagePath)
