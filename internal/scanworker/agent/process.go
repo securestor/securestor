@@ -60,7 +60,7 @@ func (c *Config) runSandboxed(ctx context.Context, job *scanner.Job, scratch str
 	defer resultOut.Close()
 
 	var log tail
-	cmd := exec.Command(self, argv...)
+	cmd := exec.Command(self)
 	cmd.Dir = tmp
 	cmd.Env = scannerEnv(c.scanData(tmp))
 	cmd.Stdin = bytes.NewReader(spec)
@@ -69,6 +69,7 @@ func (c *Config) runSandboxed(ctx context.Context, job *scanner.Job, scratch str
 	if clamd != nil {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, clamd)
 	}
+	cmd.Args = append([]string{self, GuardJobCommand, strconv.Itoa(len(cmd.ExtraFiles))}, argv...)
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Start()
 	resultIn.Close()
@@ -90,8 +91,7 @@ func (c *Config) runSandboxed(ctx context.Context, job *scanner.Job, scratch str
 	case out = <-got:
 	case <-ctx.Done():
 	}
-	killTree(cmd.Process.Pid)
-	waitErr := cmd.Wait()
+	waitErr := endJob(cmd)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -108,8 +108,25 @@ func (c *Config) runSandboxed(ctx context.Context, job *scanner.Job, scratch str
 	return &res, nil
 }
 
-// killTree ends a process and everything it started. The process collects its
-// orphans (sandbox.Policy.Reaper), so none escapes by detaching.
+// endJob has the job's guard end everything of the job, and waits for it.
+func endJob(cmd *exec.Cmd) error {
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		return err
+	case <-time.After(guardPatience):
+		killTree(cmd.Process.Pid)
+		return <-ended
+	}
+}
+
+// guardPatience is how long a guard has to end its job.
+const guardPatience = 10 * time.Second
+
+// killTree ends a process and everything it started. The process adopts its
+// orphans (GuardJob), so none escapes by detaching.
 func killTree(pid int) {
 	_ = syscall.Kill(pid, syscall.SIGSTOP) // starts nothing more
 	for range 100 {

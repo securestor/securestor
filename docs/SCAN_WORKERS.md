@@ -97,7 +97,7 @@ restart it, switch the workers, then remove the old one.
    reads an artifact's contents.
 2. **Each job gets a process of its own** without the token, which can write only a
    scratch folder. That folder is deleted afterwards and every process the job
-   started is ended.
+   started is ended, also when the job's process itself is killed because memory ran out.
 3. **Each scanner program** is limited again: it cannot change the artifact and
    has no network, apart from the exceptions below.
 
