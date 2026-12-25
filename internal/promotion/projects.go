@@ -16,6 +16,7 @@ import (
 // lifecycle: the lifecycle of its newest build.
 type Project struct {
 	Name        string         `json:"name"`
+	Team        *Ref           `json:"team,omitempty"`
 	LifecycleID uuid.UUID      `json:"lifecycle_id"`
 	Lifecycle   string         `json:"lifecycle"`
 	Latest      BuildRef       `json:"latest"`     // the newest build, whether promoted or not
@@ -37,6 +38,7 @@ type ProjectStage struct {
 const (
 	ProjectsWaiting    = "waiting"    // a promotion waits at a gate
 	ProjectsUnreleased = "unreleased" // a newer build has not reached the last stage
+	ProjectsUnassigned = "unassigned" // the project is in no team
 
 	maxProjectPage = 100
 )
@@ -45,7 +47,8 @@ const (
 type ProjectQuery struct {
 	Search    string // part of the name, in any case
 	Lifecycle string // name or ID
-	Status    string // ProjectsWaiting, ProjectsUnreleased or empty
+	Status    string // ProjectsWaiting, ProjectsUnreleased, ProjectsUnassigned or empty
+	Team      *uuid.UUID
 	Limit     int
 	Offset    int
 }
@@ -70,7 +73,7 @@ const projectsCTE = `
 		FROM promotions p JOIN builds b ON b.build_id = p.build_id
 		WHERE p.tenant_id = $1 AND p.status = 'pending' GROUP BY b.name, p.lifecycle_id
 	), projects AS (
-		SELECT l.*, lc.name AS lifecycle, COALESCE(w.n, 0) AS waiting,
+		SELECT l.*, lc.name AS lifecycle, COALESCE(w.n, 0) AS waiting, t.team_id, t.name AS team,
 			-- the newest build in any stage is not the one in the last stage
 			COALESCE((SELECT s.position <> (SELECT MAX(position) FROM lifecycle_stages WHERE lifecycle_id = l.lifecycle_id)
 				FROM stage_current_builds c
@@ -85,6 +88,8 @@ const projectsCTE = `
 			ORDER BY b.started_at DESC LIMIT 1) l
 		JOIN lifecycles lc ON lc.lifecycle_id = l.lifecycle_id
 		LEFT JOIN waiting w ON w.name = l.name AND w.lifecycle_id = l.lifecycle_id
+		LEFT JOIN team_projects tp ON tp.tenant_id = $1 AND tp.build_name = l.name
+		LEFT JOIN project_teams t ON t.team_id = tp.team_id
 		WHERE n.name IS NOT NULL
 	), matching AS (
 		SELECT * FROM projects
@@ -92,6 +97,8 @@ const projectsCTE = `
 			AND ($3 = '' OR lifecycle = $3 OR lifecycle_id::text = $3)
 			AND ($4 <> 'waiting' OR waiting > 0)
 			AND ($4 <> 'unreleased' OR unreleased)
+			AND ($4 <> 'unassigned' OR team_id IS NULL)
+			AND ($7::uuid IS NULL OR team_id = $7)
 	)`
 
 // Projects lists the projects that follow a lifecycle and where each one is.
@@ -101,9 +108,9 @@ func (s *Store) Projects(ctx context.Context, tenantID uuid.UUID, q ProjectQuery
 		return nil, invalid("q is longer than 200 characters")
 	}
 	switch q.Status {
-	case "", ProjectsWaiting, ProjectsUnreleased:
+	case "", ProjectsWaiting, ProjectsUnreleased, ProjectsUnassigned:
 	default:
-		return nil, invalid("status must be %s or %s", ProjectsWaiting, ProjectsUnreleased)
+		return nil, invalid("status must be %s, %s or %s", ProjectsWaiting, ProjectsUnreleased, ProjectsUnassigned)
 	}
 	if q.Limit <= 0 || q.Limit > maxProjectPage {
 		q.Limit = maxProjectPage
@@ -114,24 +121,31 @@ func (s *Store) Projects(ctx context.Context, tenantID uuid.UUID, q ProjectQuery
 	rows, err := s.DB.QueryContext(ctx, projectsCTE+`
 		SELECT t.total, m.name IS NOT NULL, COALESCE(m.name, ''), COALESCE(m.lifecycle_id, $1), COALESCE(m.lifecycle, ''),
 			COALESCE(m.build_id, $1), COALESCE(m.number, ''), COALESCE(m.version, ''), COALESCE(m.status, ''),
-			COALESCE(m.ci_verified, false), COALESCE(m.started_at, now()), COALESCE(m.waiting, 0), COALESCE(m.unreleased, false)
+			COALESCE(m.ci_verified, false), COALESCE(m.started_at, now()), COALESCE(m.waiting, 0), COALESCE(m.unreleased, false),
+			m.team_id, COALESCE(m.team, '')
 		FROM (SELECT COUNT(*) AS total FROM matching) t
 		LEFT JOIN (SELECT * FROM matching ORDER BY started_at DESC, name LIMIT $5 OFFSET $6) m ON true
 		ORDER BY m.started_at DESC, m.name`,
-		tenantID, q.Search, q.Lifecycle, q.Status, q.Limit, q.Offset)
+		tenantID, q.Search, q.Lifecycle, q.Status, q.Limit, q.Offset, q.Team)
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
 	for rows.Next() {
 		p := Project{Stages: []ProjectStage{}}
 		var found bool
+		var teamID uuid.NullUUID
+		var teamName string
 		if err := rows.Scan(&page.Total, &found, &p.Name, &p.LifecycleID, &p.Lifecycle, &p.Latest.ID, &p.Latest.Number, &p.Latest.Version,
-			&p.Latest.Status, &p.Latest.CIVerified, &p.Latest.StartedAt, &p.Waiting, &p.Unreleased); err != nil {
+			&p.Latest.Status, &p.Latest.CIVerified, &p.Latest.StartedAt, &p.Waiting, &p.Unreleased,
+			&teamID, &teamName); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if found {
 			p.Latest.Name = p.Name
+			if teamID.Valid {
+				p.Team = &Ref{ID: teamID.UUID, Name: teamName}
+			}
 			page.Projects = append(page.Projects, p)
 		}
 	}

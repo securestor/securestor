@@ -78,6 +78,11 @@ func accessRouter(t *testing.T, account Account, found bool, lookupErr error) (*
 	api.POST("/promotions/:promotion_id/approvals", ok)
 	api.POST("/promotions/:promotion_id/cancel", ok)
 	api.PUT("/repositories/:id/stage-view", ok)
+	api.GET("/teams", ok)
+	api.POST("/teams", ok)
+	api.PUT("/teams/:team_id", ok)
+	api.DELETE("/teams/:team_id", ok)
+	api.PUT("/teams/:team_id/projects", ok)
 	return r, &calls
 }
 
@@ -283,6 +288,7 @@ func TestAccessGuardPromotion(t *testing.T) {
 	}{
 		{[]string{"viewer"}, map[string]int{
 			"GET /api/v1/lifecycles/firmware/board":       200,
+			"GET /api/v1/teams":                           200,
 			"POST /api/v1/promotions" + id + "/approvals": 200, // a QA approver may have no upload rights; the engine checks the group
 			"POST /api/v1/builds" + id + "/promote":       403,
 			"POST /api/v1/promotions" + id + "/cancel":    403,
@@ -293,10 +299,16 @@ func TestAccessGuardPromotion(t *testing.T) {
 			"POST /api/v1/lifecycles/firmware/stages/release/rollback": 200, // the engine requires the promoter group or an artifact admin
 			"POST /api/v1/lifecycles":                                  403,
 			"PUT /api/v1/lifecycles/firmware":                          403,
+			"POST /api/v1/teams":                                       403, // or a developer could make themselves an approver
+			"PUT /api/v1/teams" + id:                                   403,
+			"DELETE /api/v1/teams" + id:                                403,
+			"PUT /api/v1/teams" + id + "/projects":                     403,
 			"PUT /api/v1/repositories" + id + "/stage-view":            403,
 		}},
 		{[]string{"artifact_admin"}, map[string]int{
 			"POST /api/v1/lifecycles":                       200,
+			"POST /api/v1/teams":                            200,
+			"PUT /api/v1/teams" + id + "/projects":          200,
 			"PUT /api/v1/lifecycles/firmware":               200,
 			"PUT /api/v1/repositories" + id + "/stage-view": 200,
 		}},

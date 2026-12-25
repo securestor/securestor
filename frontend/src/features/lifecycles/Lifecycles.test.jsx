@@ -15,6 +15,7 @@ vi.mock('./lifecyclesService', async () => {
     lifecyclesService: {
       list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), board: vi.fn(), projects: vi.fn(), history: vi.fn(),
       check: vi.fn(), promote: vi.fn(), rollback: vi.fn(), awaitingMe: vi.fn(), decide: vi.fn(), cancel: vi.fn(), groups: vi.fn(),
+      teams: vi.fn(), team: vi.fn(), saveTeam: vi.fn(), removeTeam: vi.fn(), setTeamProjects: vi.fn(),
     },
   };
 });
@@ -53,7 +54,9 @@ const renderPage = (at = '/lifecycles?view=lifecycles') => render(<MemoryRouter 
 beforeEach(() => {
   lifecyclesService.list.mockResolvedValue([lifecycle]);
   lifecyclesService.board.mockResolvedValue(board);
-  lifecyclesService.awaitingMe.mockResolvedValue([pending]);
+  lifecyclesService.awaitingMe.mockResolvedValue({ promotions: [pending], total: 1 });
+  lifecyclesService.teams.mockResolvedValue([]);
+  lifecyclesService.projects.mockResolvedValue({ projects: [], total: 0 });
   lifecyclesService.groups.mockResolvedValue([{ id: 'g1', display_name: 'QA' }]);
   lifecyclesService.check.mockResolvedValue({ stage: 'qa', status: 'pending', waiting_for: ['approvals'], checks: [{ name: 'approvals', status: 'pending', detail: '0 of 1' }] });
   lifecyclesService.promote.mockResolvedValue({ ...pending, id: 'p10' });
@@ -120,13 +123,53 @@ describe('LifecyclesPage', () => {
     expect(screen.queryByRole('button', { name: /New lifecycle/ })).not.toBeInTheDocument();
   });
 
-  it('approves a promotion waiting for me from the inbox', async () => {
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: /1 promotion waiting for your approval/ }));
-    const mine = screen.getByRole('list', { name: 'Awaiting my approval' });
-    fireEvent.change(within(mine).getByLabelText('Comment on fw #42 to qa'), { target: { value: 'HIL green' } });
-    fireEvent.click(within(mine).getByRole('button', { name: 'Approve fw #42 to qa' }));
+  it('approves a promotion waiting for me', async () => {
+    renderPage('/lifecycles');
+    fireEvent.click(await screen.findByRole('button', { name: 'Approvals 1' }));
+    expect(url).toBe('/lifecycles?view=approvals');
+    const mine = await screen.findByRole('list', { name: 'Awaiting my approval' });
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    fireEvent.click(within(mine).getByRole('button', { name: 'Show checks of fw #42 to qa' }));
+    expect(within(mine).getByText('0 of 1')).toBeInTheDocument();
+    fireEvent.click(within(mine).getByRole('checkbox', { name: 'Select fw #42 to qa' }));
+    fireEvent.change(screen.getByLabelText('Comment'), { target: { value: 'HIL green' } });
+    lifecyclesService.awaitingMe.mockResolvedValue({ promotions: [], total: 0 });
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(lifecyclesService.decide).toHaveBeenCalledWith('p9', 'approve', 'HIL green'));
+    expect(await screen.findByText('Nothing waits for your approval.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('1 approved.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approvals' })).toBeInTheDocument());
+  });
+
+  it('decides on many at once, and keeps those that failed selected with the reason', async () => {
+    const many = ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => ({ ...pending, id: n, build: { ...b42, name: n }, team: 'Web' }));
+    lifecyclesService.awaitingMe.mockResolvedValue({ promotions: many, total: 120 });
+    lifecyclesService.decide.mockImplementation((id) => (id === 'c' ? Promise.reject(new Error('already cancelled')) : Promise.resolve({})));
+    renderPage('/lifecycles?view=approvals&q=pay');
+    await screen.findByRole('list', { name: 'Awaiting my approval' });
+    expect(lifecyclesService.awaitingMe).toHaveBeenCalledWith({ q: 'pay', offset: 0 });
+    expect(screen.getByText('1–6 of 120')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject 6' }));
+    expect(await screen.findByText('5 rejected, 1 not.')).toBeInTheDocument();
+    expect(lifecyclesService.decide).toHaveBeenCalledTimes(6);
+    expect(screen.getByRole('alert')).toHaveTextContent('already cancelled');
+  });
+
+  it('lets the lifecycle leave a stage to the project\'s team', async () => {
+    lifecyclesService.update.mockResolvedValue(lifecycle);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit firmware' }));
+    const form = screen.getByRole('form', { name: 'Edit firmware' });
+    fireEvent.click(within(form).getByRole('button', { name: 'Edit gate of stage 2' }));
+    fireEvent.click(within(form).getByRole('checkbox', { name: "Stage 2: the project's team approves" }));
+    fireEvent.click(within(form).getByRole('checkbox', { name: "Stage 2: only the project's team promotes" }));
+    expect(within(form).getByLabelText('Stage 2 promoters')).toHaveDisplayValue('Only administrators');
+    fireEvent.click(screen.getByRole('button', { name: 'Save lifecycle' }));
+    await waitFor(() => expect(lifecyclesService.update).toHaveBeenCalled());
+    const [first, second] = lifecyclesService.update.mock.calls[0][1].stages;
+    expect(first).toMatchObject({ team_approves: false, team_promotes: false });
+    expect(second).toMatchObject({ team_approves: true, team_promotes: true, approver_group_id: 'g1' });
   });
 
   it('promotes a build after showing its gate check', async () => {
@@ -301,14 +344,14 @@ describe('Projects overview', () => {
 
   it('keeps search, filters and page in the URL', async () => {
     renderPage('/lifecycles?page=2');
-    await waitFor(() => expect(lifecyclesService.projects).toHaveBeenLastCalledWith({ q: '', lifecycle: '', status: '', offset: 50 }));
+    await waitFor(() => expect(lifecyclesService.projects).toHaveBeenLastCalledWith({ q: '', lifecycle: '', team: '', status: '', offset: 50 }));
     fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(url).toBe('/lifecycles?page=3'));
     // a filter chosen before the search starts is kept, and both start at page 1
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search projects' }), { target: { value: 'pay' } });
     fireEvent.click(screen.getByRole('button', { name: 'Newer build not released' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Lifecycle' }), { target: { value: 'standard' } });
-    await waitFor(() => expect(lifecyclesService.projects).toHaveBeenLastCalledWith({ q: 'pay', lifecycle: 'standard', status: 'unreleased', offset: 0 }));
+    await waitFor(() => expect(lifecyclesService.projects).toHaveBeenLastCalledWith({ q: 'pay', lifecycle: 'standard', team: '', status: 'unreleased', offset: 0 }));
     expect(url).toBe('/lifecycles?status=unreleased&in=standard&q=pay');
   });
 
@@ -368,6 +411,66 @@ describe('Projects overview', () => {
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(78));
     expect(lifecyclesService.history).toHaveBeenLastCalledWith({ lifecycleId: 'l1', project: 'fw', before: 'h74' });
     expect(screen.queryByRole('button', { name: 'Show older promotions' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Teams', () => {
+  const team = { id: 't1', name: 'Payments', description: '', members: { id: 'g1', name: 'QA' }, project_count: 2 };
+  beforeEach(() => {
+    lifecyclesService.teams.mockResolvedValue([team, { id: 't2', name: 'Web', description: '', project_count: 0 }]);
+    lifecyclesService.team.mockResolvedValue({ ...team, projects: ['billing', 'payments'] });
+    lifecyclesService.saveTeam.mockReset().mockResolvedValue({ ...team, projects: ['billing', 'payments'] });
+    lifecyclesService.setTeamProjects.mockReset().mockResolvedValue(team);
+    lifecyclesService.projects.mockReset().mockResolvedValue({ projects: [{ name: 'portal', team: { id: 't2', name: 'Web' }, stages: [], latest: {} }], total: 1 });
+  });
+
+  it('shows who decides in each team, and its projects', async () => {
+    renderPage('/lifecycles?view=teams');
+    const table = await screen.findByRole('table', { name: 'Teams' });
+    expect(within(table).getByRole('row', { name: /Payments QA QA/ })).toBeInTheDocument();
+    expect(within(table).getByRole('row', { name: /Web No group The stage's own/ })).toBeInTheDocument();
+    fireEvent.click(within(table).getByRole('button', { name: 'Projects of Payments' }));
+    expect(url).toBe('/lifecycles?team=t1');
+    await waitFor(() => expect(lifecyclesService.projects).toHaveBeenLastCalledWith(expect.objectContaining({ team: 't1' })));
+  });
+
+  it('moves projects between teams and saves only what changed', async () => {
+    renderPage('/lifecycles?view=teams');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Payments' }));
+    const panel = await screen.findByRole('dialog', { name: 'Edit Payments' });
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Remove billing' }));
+    const add = await within(panel).findByRole('button', { name: 'Add portal' });
+    expect(add).toHaveTextContent('moves from Web');
+    fireEvent.click(add);
+    fireEvent.change(within(panel).getByRole('searchbox', { name: 'Find projects to add' }), { target: { value: 'new-service' } });
+    fireEvent.click(await within(panel).findByRole('button', { name: /Add “new-service”/ }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save team' }));
+    await waitFor(() => expect(lifecyclesService.setTeamProjects).toHaveBeenCalledWith('t1', { add: ['new-service', 'portal'], remove: ['billing'] }));
+    expect(lifecyclesService.saveTeam).toHaveBeenCalledWith('t1', { name: 'Payments', description: '', member_group_id: 'g1', approver_group_id: null });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('does not create a team twice when adding its projects failed', async () => {
+    lifecyclesService.saveTeam.mockResolvedValue({ id: 't3', name: 'New', projects: [] });
+    lifecyclesService.setTeamProjects.mockRejectedValueOnce(new Error('connection lost'));
+    renderPage('/lifecycles?view=teams');
+    fireEvent.click(await screen.findByRole('button', { name: 'New team' }));
+    const panel = screen.getByRole('dialog', { name: 'New team' });
+    fireEvent.change(within(panel).getByLabelText('Name'), { target: { value: 'New' } });
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Add portal' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Create team' }));
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('connection lost');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Create team' }));
+    await waitFor(() => expect(lifecyclesService.setTeamProjects).toHaveBeenCalledTimes(2));
+    expect(lifecyclesService.saveTeam.mock.calls.map((c) => c[0])).toEqual([undefined, 't3']);
+  });
+
+  it('lets only those who define lifecycles change teams', async () => {
+    setTestUser(currentUserAs('viewer'));
+    renderPage('/lifecycles?view=teams');
+    await screen.findByRole('table', { name: 'Teams' });
+    expect(screen.queryByRole('button', { name: 'New team' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit Payments' })).not.toBeInTheDocument();
   });
 });
 

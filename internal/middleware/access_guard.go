@@ -450,6 +450,11 @@ var writeRules = []accessRule{
 	{methods: "POST", path: "/lifecycles", level: levelRepoAdmin},
 	{methods: "PUT", path: "/lifecycles/:lifecycle", level: levelRepoAdmin},
 	{methods: "DELETE", path: "/lifecycles/:lifecycle", level: levelRepoAdmin},
+	// Teams say who approves and promotes which projects.
+	{methods: "POST", path: "/teams", level: levelRepoAdmin},
+	{methods: "PUT", path: "/teams/:team_id", level: levelRepoAdmin},
+	{methods: "DELETE", path: "/teams/:team_id", level: levelRepoAdmin},
+	{methods: "PUT", path: "/teams/:team_id/projects", level: levelRepoAdmin},
 	{methods: "POST", path: "/lifecycles/:lifecycle/stages/:stage/rollback", level: levelContribute},
 	{methods: "POST", path: "/builds/:build_id/promote", level: levelContribute},
 	{methods: "POST", path: "/promotions/:promotion_id/approvals", level: levelSelf},

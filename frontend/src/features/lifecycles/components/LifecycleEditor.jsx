@@ -29,6 +29,18 @@ function Chip({ on, onClick, children, label }) {
   );
 }
 
+function TeamChoice({ checked, onChange, label, text, note }) {
+  return (
+    <div className="mt-2">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} aria-label={label} />
+        {text}
+      </label>
+      {checked && <p className="ml-6 text-xs text-gray-500 dark:text-gray-400">{note}</p>}
+    </div>
+  );
+}
+
 function StageRow({ stage, index, stages, groups, open, onToggle, onChange, onRemove }) {
   const set = (key, value) => onChange({ ...stage, [key]: value });
   const toggle = (key, value) => set(key, stage[key].includes(value) ? stage[key].filter((v) => v !== value) : [...stage[key], value]);
@@ -76,29 +88,37 @@ function StageRow({ stage, index, stages, groups, open, onToggle, onChange, onRe
               ))}
             </div>
           </div>
-          <label className="block">
-            <span className={sectionTitle}>Approvals</span>
-            <div className="mt-1 flex gap-2">
-              <input className={`${input} w-20`} type="number" min={0} max={5} value={stage.approvals}
-                onChange={(e) => set('approvals', e.target.value)} aria-label={`Stage ${n} approvals`} />
-              <select className={input} value={stage.approver_group_id} onChange={(e) => set('approver_group_id', e.target.value)} aria-label={`Stage ${n} approvers`}>
-                <option value="">from administrators</option>
-                {groups.map((g) => <option key={g.id} value={g.id}>{g.display_name || g.name}</option>)}
-              </select>
-            </div>
-          </label>
+          <div>
+            <label className="block">
+              <span className={sectionTitle}>Approvals</span>
+              <div className="mt-1 flex gap-2">
+                <input className={`${input} w-20`} type="number" min={0} max={5} value={stage.approvals}
+                  onChange={(e) => set('approvals', e.target.value)} aria-label={`Stage ${n} approvals`} />
+                <select className={input} value={stage.approver_group_id} onChange={(e) => set('approver_group_id', e.target.value)} aria-label={`Stage ${n} approvers`}>
+                  <option value="">from administrators</option>
+                  {groups.map((g) => <option key={g.id} value={g.id}>{g.display_name || g.name}</option>)}
+                </select>
+              </div>
+            </label>
+            <TeamChoice checked={stage.team_approves} onChange={(v) => set('team_approves', v)} label={`Stage ${n}: the project's team approves`}
+              text="The project's team approves" note="The choice above counts for projects without a team." />
+          </div>
           <label className="block">
             <span className={sectionTitle}>Soak time in the stage before (hours)</span>
             <input className={`${input} mt-1 w-28`} type="number" min={0} max={2160} value={stage.min_soak_seconds / 3600}
               onChange={(e) => set('min_soak_seconds', Math.round(Number(e.target.value) * 3600))} aria-label={`Stage ${n} soak hours`} />
           </label>
-          <label className="block">
-            <span className={sectionTitle}>Who may promote</span>
-            <select className={`${input} mt-1`} value={stage.promoter_group_id} onChange={(e) => set('promoter_group_id', e.target.value)} aria-label={`Stage ${n} promoters`}>
-              <option value="">Anyone who may upload</option>
-              {groups.map((g) => <option key={g.id} value={g.id}>{g.display_name || g.name}</option>)}
-            </select>
-          </label>
+          <div>
+            <label className="block">
+              <span className={sectionTitle}>Who may promote</span>
+              <select className={`${input} mt-1`} value={stage.promoter_group_id} onChange={(e) => set('promoter_group_id', e.target.value)} aria-label={`Stage ${n} promoters`}>
+                <option value="">{stage.team_promotes ? 'Only administrators' : 'Anyone who may upload'}</option>
+                {groups.map((g) => <option key={g.id} value={g.id}>{g.display_name || g.name}</option>)}
+              </select>
+            </label>
+            <TeamChoice checked={stage.team_promotes} onChange={(v) => set('team_promotes', v)} label={`Stage ${n}: only the project's team promotes`}
+              text="Only the project's team promotes" note="The choice above counts for projects without a team." />
+          </div>
           <div className="space-y-2 pt-1">
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={stage.auto_promote} onChange={(e) => set('auto_promote', e.target.checked)} />

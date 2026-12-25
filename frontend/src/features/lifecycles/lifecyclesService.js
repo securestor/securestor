@@ -5,11 +5,14 @@ import { api } from '../../services/api';
 //   POST/PUT/DELETE /lifecycles…                                          artifact admins
 //   POST           /builds/:id/promote, /promotions/:id/cancel           uploaders (and the stage's promoter group)
 //   POST           /promotions/:id/approvals                             the stage's approvers
+//   GET            /teams, /teams/:id                                    any user
+//   POST/PUT/DELETE /teams…                                               artifact admins
 //   POST           /lifecycles/:l/stages/:s/rollback                     release managers, promoter group
 
 const enc = encodeURIComponent;
 export const PROJECTS_PAGE = 50;
 export const HISTORY_PAGE = 50;
+export const APPROVALS_PAGE = 50;
 export const BOARD_HISTORY = 25; // decided promotions on the board
 
 export const lifecyclesService = {
@@ -22,10 +25,11 @@ export const lifecyclesService = {
   board: (id, project) => api.get(`/lifecycles/${enc(id)}/board${project ? `?build=${enc(project)}` : ''}`).then((d) => d.board),
 
   // Where each project (build name) is: { projects, total }
-  projects: ({ q, lifecycle, status, limit = PROJECTS_PAGE, offset = 0 } = {}) => {
+  projects: ({ q, lifecycle, team, status, limit = PROJECTS_PAGE, offset = 0 } = {}) => {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (q) params.set('q', q);
     if (lifecycle) params.set('lifecycle', lifecycle);
+    if (team) params.set('team', team);
     if (status) params.set('status', status);
     return api.get(`/projects?${params}`).then((d) => ({ projects: d.projects || [], total: d.total || 0 }));
   },
@@ -40,9 +44,20 @@ export const lifecyclesService = {
   // The server answers 409 when the promotion failed; the promotion is in the body.
   promote: (buildId, input) => api.post(`/builds/${enc(buildId)}/promote`, input).then((d) => d.promotion),
   rollback: (lifecycle, stage, input) => api.post(`/lifecycles/${enc(lifecycle)}/stages/${enc(stage)}/rollback`, input).then((d) => d.promotion),
-  awaitingMe: () => api.get('/promotions?awaiting=me').then((d) => d.promotions || []),
+  // What waits for my approval, the longest waiting first: { promotions, total }
+  awaitingMe: ({ q, limit = APPROVALS_PAGE, offset = 0 } = {}) => {
+    const params = new URLSearchParams({ awaiting: 'me', limit: String(limit), offset: String(offset) });
+    if (q) params.set('q', q);
+    return api.get(`/promotions?${params}`).then((d) => ({ promotions: d.promotions || [], total: d.total || 0 }));
+  },
   decide: (id, decision, comment) => api.post(`/promotions/${enc(id)}/approvals`, { decision, comment }).then((d) => d.promotion),
   cancel: (id) => api.post(`/promotions/${enc(id)}/cancel`, {}).then((d) => d.promotion),
+
+  teams: () => api.get('/teams').then((d) => d.teams || []),
+  team: (id) => api.get(`/teams/${enc(id)}`).then((d) => d.team),
+  saveTeam: (id, input) => (id ? api.put(`/teams/${enc(id)}`, input) : api.post('/teams', input)).then((d) => d.team),
+  removeTeam: (id) => api.delete(`/teams/${enc(id)}`),
+  setTeamProjects: (id, change) => api.put(`/teams/${enc(id)}/projects`, change).then((d) => d.team),
 
   groups: () => api.get('/groups').then((d) => d.groups || []),
 };
@@ -82,6 +97,8 @@ export const newStage = (stages) => ({
   promoter_group_id: '',
   separate_duties: true,
   auto_promote: false,
+  team_approves: false,
+  team_promotes: false,
 });
 
 export const stageInputOf = (s) => ({
@@ -95,6 +112,8 @@ export const stageInputOf = (s) => ({
   promoter_group_id: s.promoter_group?.id || '',
   separate_duties: s.separate_duties !== false,
   auto_promote: !!s.auto_promote,
+  team_approves: !!s.team_approves,
+  team_promotes: !!s.team_promotes,
 });
 
 // The body the server expects: empty group IDs are null, numbers are numbers.
@@ -144,6 +163,16 @@ export const checkLabel = (name) => (name.startsWith('policy: ') ? `Policy · ${
 
 const requirementLabel = (id) => REQUIREMENTS.find((r) => r.id === id)?.label || id;
 
+// Who decides; "or" names who does for projects without a team.
+const approversOf = (stage) => {
+  const group = stage.approver_group?.name || 'administrators';
+  return stage.team_approves ? `the project's team, or ${group}` : group;
+};
+const promotersOf = (stage) => {
+  if (stage.team_promotes) return `the project's team, or ${stage.promoter_group?.name || 'administrators'}`;
+  return stage.promoter_group?.name || 'anyone who may upload';
+};
+
 // The rules of a stage's entry gate, one line each. The upstream rule is left
 // out when it is only "the stage before", which the track already shows.
 export function gateRules(stage, previousName, { full = false } = {}) {
@@ -156,13 +185,13 @@ export function gateRules(stage, previousName, { full = false } = {}) {
   if (stage.approvals) {
     rules.push({
       kind: 'approval',
-      label: `${stage.approvals} approval${stage.approvals > 1 ? 's' : ''} · ${stage.approver_group?.name || 'administrators'}`,
+      label: `${stage.approvals} approval${stage.approvals > 1 ? 's' : ''} · ${approversOf(stage)}`,
     });
   }
   if (stage.min_soak_seconds) rules.push({ kind: 'soak', label: `Soak ${soakLabel(stage.min_soak_seconds)}` });
   if (stage.auto_promote) rules.push({ kind: 'auto', label: 'Promotes automatically' });
   if (full) {
-    rules.push({ kind: 'promoter', label: `Promoted by ${stage.promoter_group?.name || 'anyone who may upload'}` });
+    rules.push({ kind: 'promoter', label: `Promoted by ${promotersOf(stage)}` });
     if (stage.approvals) {
       rules.push({ kind: 'duties', label: stage.separate_duties ? 'Approvers cannot approve their own builds' : 'Approvers may approve their own builds' });
     }

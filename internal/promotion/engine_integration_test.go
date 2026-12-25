@@ -132,7 +132,7 @@ func TestPromotionLifecycle(t *testing.T) {
 	if _, err := e.Decide(ctx, tenant, Actor{UserID: dev}, p.ID, "approve", ""); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "asked for") {
 		t.Fatalf("the requester approving: %v", err)
 	}
-	if aw, _ := e.AwaitingApproval(ctx, tenant, Actor{UserID: qa}); len(aw) != 1 {
+	if aw, _, _ := e.AwaitingApproval(ctx, tenant, Actor{UserID: qa}, AwaitingQuery{}); len(aw) != 1 {
 		t.Fatalf("qa should see one promotion to approve, got %d", len(aw))
 	}
 	p, err = e.Decide(ctx, tenant, Actor{UserID: qa}, p.ID, "approve", "HIL tests green")
