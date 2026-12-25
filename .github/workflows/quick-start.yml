@@ -1,0 +1,61 @@
+name: Quick start
+
+# Follows the quick start of the README on an empty machine: build, start, sign
+# in. It takes a while, so it runs only when something it depends on changes.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/quick-start.yml'
+      - 'docker-compose.yml'
+      - 'Dockerfile'
+      - 'frontend/Dockerfile'
+      - 'frontend/nginx.conf'
+      - 'scripts/init-secrets.sh'
+      - 'scripts/docker-entrypoint.sh'
+      - 'scripts/smoke_e2e.sh'
+      - 'internal/bootstrap/**'
+      - 'internal/database/schema/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quick-start:
+    name: Quick start
+    if: github.repository == 'securestor/securestor'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # As root: the case that needs the most care with file permissions
+      - name: Create passwords
+        run: sudo ./scripts/init-secrets.sh
+
+      - name: Build and start
+        run: sudo docker compose --env-file .env.compose up -d
+
+      - name: Wait until it is ready
+        run: timeout 300 sh -c 'until curl -fs http://localhost:8080/api/v1/health/ready; do sleep 5; done'
+
+      - name: The web interface answers
+        run: timeout 60 sh -c 'until curl -fs http://localhost:3000/ | grep -qi "<title>"; do sleep 3; done'
+
+      # Through the web interface's address, as the browser does
+      - name: Sign in, upload, scan and download
+        run: |
+          SECURESTOR_USER=admin SECURESTOR_PASSWORD="$(sudo cat secrets/admin_password.txt)" SECURESTOR_URL=http://localhost:3000 \
+            SCAN_TIMEOUT=900 MIN_NODES=0 ./scripts/smoke_e2e.sh
+
+      - name: The documented admin command works
+        run: sudo docker compose --env-file .env.compose exec -T api ./main admin status
+
+      - name: Logs
+        if: failure()
+        run: |
+          sudo docker compose --env-file .env.compose ps -a
+          sudo docker compose --env-file .env.compose logs --tail 100 api frontend postgres

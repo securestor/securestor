@@ -6,6 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 mkdir -p secrets
+# The folder keeps other users of this computer out. The files in it are
+# readable, because the server in the container is user 1000, whoever runs this.
+chmod 700 secrets
 
 for name in admin_password super_admin_password; do
   f="secrets/${name}.txt"
@@ -15,9 +18,9 @@ for name in admin_password super_admin_password; do
     # 24 chars from a policy-friendly alphabet plus guaranteed upper/lower/digit/symbol
     base=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 20)
     printf '%sAa1!' "$base" > "$f"
-    chmod 600 "$f"
     echo "create $f"
   fi
+  chmod 644 "$f"
 done
 
 compose_env=".env.compose"
@@ -56,6 +59,12 @@ HA_ENVIRONMENT=ha
 EOF
   chmod 600 "$compose_env"
   echo "create $compose_env"
+fi
+
+# Your own settings go here; docker-compose.yml needs the file
+if [ ! -e .env ]; then
+  : > .env
+  echo "create .env (empty)"
 fi
 
 echo
