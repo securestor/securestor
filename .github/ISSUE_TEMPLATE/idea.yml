@@ -1,0 +1,33 @@
+name: Idea for SecureStor
+description: Something it cannot do yet, or could do better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Not sure yet what you need? [Start a discussion](https://github.com/securestor/securestor/discussions) instead.
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to get done?
+      description: The task and who does it. This helps more than a finished design.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+      description: A workaround, another tool, or not at all.
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could SecureStor help?
+      description: For a new package format or scanner, link its documentation.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you work on it?
+      options:
+        - label: I would like to write this myself, with some guidance
