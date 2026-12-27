@@ -3,6 +3,11 @@
 Notable changes in each release. Versions follow [Semantic Versioning](https://semver.org);
 before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
+## Unreleased
+
+- Scan workers: when the system kills the process of a scan, for example because memory runs out,
+  the scanner programs it had started end with it. They could keep running and use memory.
+
 ## 0.1.2
 
 Upgrade if you push container images. There are no database changes: build the images again and

@@ -22,6 +22,8 @@ func main() {
 		switch os.Args[1] {
 		case sandbox.Command:
 			err = sandbox.Main(os.Args[2:])
+		case agent.GuardJobCommand:
+			err = agent.GuardJob(os.Args[2:])
 		case agent.RunJobCommand:
 			err = agent.RunJob()
 		default:

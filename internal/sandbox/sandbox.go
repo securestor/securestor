@@ -28,9 +28,6 @@ type Policy struct {
 	List  []string `json:"list,omitempty"`  // directories whose names, not contents, may be seen
 	// NoNetwork refuses every socket except local (Unix) ones.
 	NoNetwork bool `json:"no_network,omitempty"`
-	// Reaper makes the program the parent of orphans among its descendants, so
-	// it can end them all.
-	Reaper bool `json:"reaper,omitempty"`
 	// OOMScore makes the kernel end this program before others when memory runs
 	// out (0 to 1000).
 	OOMScore int `json:"oom_score,omitempty"`
