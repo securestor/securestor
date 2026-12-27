@@ -10,11 +10,21 @@ Bug reports, ideas, documentation and code are welcome.
 
 ## Before your first pull request
 
-Code can only be merged after you agree to the
-[Contributor License Agreement](CLA.md). SecureStor is published under the
-AGPL-3.0 and also sold under a commercial license, so the project needs your
-permission for both. You keep your copyright. The agreement is still a draft;
-until it is final, code from outside is reviewed but not merged.
+There is no contributor agreement to sign. You keep your copyright, and your
+contribution is licensed under the [Apache License 2.0](LICENSE), like the rest of
+this repository. That license also allows its use in the paid editions.
+
+Sign off every commit. With this line you confirm the
+[Developer Certificate of Origin](DCO): that you wrote the change, or may pass it
+on under this license.
+
+```bash
+git commit -s -m "Fix the typo"     # adds: Signed-off-by: Your Name <you@example.com>
+git rebase --signoff origin/main    # adds it to all commits of your branch
+```
+
+Name and email must be those of the commit's author; Git takes both from your
+settings. They stay public in the history. CI checks the line.
 
 Only contribute what you wrote yourself or are allowed to pass on, and name the
 source and license of anything you copied.

@@ -1,0 +1,6 @@
+SecureStor
+Copyright 2025-2026 The SecureStor Authors
+
+This product includes software from OSV-Scanner
+(https://github.com/google/osv-scanner), licensed under the Apache License,
+Version 2.0. It is in internal/vulndb/semantic.

@@ -11,6 +11,26 @@ permissions:
   contents: read
 
 jobs:
+  # Every commit has a "Signed-off-by" line of its author (CONTRIBUTING.md)
+  dco:
+    name: Sign-off
+    if: >-
+      github.repository == 'securestor/securestor' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Commits are signed off
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: ./scripts/check-dco.sh "$BASE" "$HEAD"
+
   server:
     name: Server
     if: github.repository == 'securestor/securestor'

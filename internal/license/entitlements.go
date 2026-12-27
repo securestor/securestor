@@ -2,7 +2,7 @@ package license
 
 // Plan names on the website map to license tiers:
 //
-//	Community  -> community   (free, AGPL)
+//	Community  -> community   (free, Apache-2.0)
 //	Team       -> professional
 //	Enterprise -> enterprise  (ultimate includes everything in enterprise)
 //

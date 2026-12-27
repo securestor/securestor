@@ -6,7 +6,7 @@ Briefly describe what this PR does.
 - 
 
 ## Checklist
-- [ ] I wrote this myself or may pass it on, and I agree to the [Contributor License Agreement](../CLA.md)
+- [ ] Every commit is signed off (`git commit -s`), see [CONTRIBUTING.md](https://github.com/securestor/securestor/blob/main/CONTRIBUTING.md)
 - [ ] Code follows project style guidelines
 - [ ] Tests added or updated (if applicable)
 - [ ] Documentation updated (if applicable)

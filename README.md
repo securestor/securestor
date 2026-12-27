@@ -65,7 +65,7 @@ With Helm, set `scanWorkers.enabled=true`. See the [scan worker guide](docs/SCAN
 
 ## Editions
 
-This is an open-core project. The Community edition is complete and not limited in users, repositories or storage. Paid plans add features for larger organizations, a commercial license and support.
+This is an open-core project. The Community edition is complete and not limited in users, repositories or storage. Paid plans add features for larger organizations, and support.
 
 | | Community | Team | Enterprise |
 |---|---|---|---|
@@ -76,7 +76,7 @@ This is an open-core project. The Community edition is complete and not limited 
 | CRA reports, technical file, CSAF advisories, evidence export | | | ✓ |
 | Signed transfer bundles for sites without a network | | | ✓ |
 | Replication settings: copies on more storage nodes | | | ✓ |
-| License | AGPL-3.0 | Commercial | Commercial |
+| License | Apache-2.0 | Apache-2.0, paid features commercial | Apache-2.0, paid features commercial |
 
 - Compliance policies can stop a build at a promotion, and are kept as evidence for your audits. They do not block downloads: the download gate does, and that is free.
 - Protections stay free on purpose: a plan that ends never switches off the gate, signature checks, encryption or erasure. Your data stays readable.
@@ -205,11 +205,12 @@ This tool and `securestor-cli`, for build pipelines, run on Linux, macOS and Win
 
 - Bugs: [issues](https://github.com/securestor/securestor/issues). Questions and ideas: [discussions](https://github.com/securestor/securestor/discussions).
 - Security problems: privately, see [SECURITY.md](SECURITY.md).
-- Code: read [CONTRIBUTING.md](CONTRIBUTING.md) first; it explains the contributor agreement.
+- Code: read [CONTRIBUTING.md](CONTRIBUTING.md) first. There is no contributor agreement: sign off your commits with `git commit -s`.
 - Paid plans: support@securestor.io
 
 ## License
 
-- The open-source core is licensed under the [GNU AGPL, version 3](LICENSE). You may use it for free, also in a company. If you change it and let others use it over a network, you have to offer them your changed source code.
-- Paid features have a commercial license and are not part of the public repository. Subscriptions can also cover the core, for organizations that cannot use AGPL software.
+- The open-source core is licensed under the [Apache License 2.0](LICENSE). You may use, change and pass it on for free, also in a company and in commercial products. If you pass it on, keep the license and the [notices](NOTICE). The license does not cover the name and logo of SecureStor.
+- Paid features have a commercial license and are not part of the public repository.
+- Versions published before this change stay available under the AGPL-3.0.
 - Bundled scanners and libraries keep their own licenses: [third-party software](docs/THIRD_PARTY_SOFTWARE.md).

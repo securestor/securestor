@@ -5,6 +5,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **The license changes from AGPL-3.0 to Apache-2.0.** You may use, change and pass on the core
+  also as part of closed products, as long as you keep the license and the notices. Versions
+  released before stay under the AGPL-3.0.
+- Contributors no longer sign an agreement. They sign off their commits instead
+  (`git commit -s`), see [CONTRIBUTING.md](CONTRIBUTING.md).
 - Scan workers: when the system kills the process of a scan, for example because memory runs out,
   the scanner programs it had started end with it. They could keep running and use memory.
 - Fixes two-step verification: turning it on stopped with "Something went wrong on our side".

@@ -52,10 +52,10 @@ for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64;
     exe="$tool"
     if [ "$GOOS" = windows ]; then exe="$tool.exe"; fi
     go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$dir/$exe" "./cmd/$tool"
-    cp LICENSE "$dir/LICENSE"
+    cp LICENSE NOTICE "$dir/"
     third_party_licenses "./cmd/$tool" > "$dir/THIRD_PARTY_LICENSES.txt"
     chmod 755 "$dir" "$dir/$exe"
-    chmod 644 "$dir/LICENSE" "$dir/THIRD_PARTY_LICENSES.txt"
+    chmod 644 "$dir/LICENSE" "$dir/NOTICE" "$dir/THIRD_PARTY_LICENSES.txt"
     find "$dir" -exec touch -d "$stamp" {} +
     if [ "$GOOS" = windows ]; then
       (cd "$work" && python3 -m zipfile -c "$out/$name.zip" "$name/")
