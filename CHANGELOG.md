@@ -3,8 +3,14 @@
 Notable changes in each release. Versions follow [Semantic Versioning](https://semver.org);
 before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
-## Unreleased
+## 0.2.0
 
+SecureStor is now under the Apache License 2.0, refuses packages that are known malware, and has
+ready-made container images. **Before you upgrade,** make a backup, and read the notes in bold about
+API keys, retention rules and time zones. The database is updated at the first start.
+
+- Ready-made images for Intel/AMD and ARM on `ghcr.io/securestor`, with signed provenance and the
+  source code of the copyleft programs in them. See [Container images](docs/IMAGES.md).
 - For contributors: `scripts/light.sh` runs the server from source with only PostgreSQL and Redis
   in containers, and a guide explains how to [add a scanner](docs/ADDING_A_SCANNER.md).
 - **The license changes from AGPL-3.0 to Apache-2.0.** You may use, change and pass on the core

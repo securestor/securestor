@@ -27,7 +27,7 @@ body:
     attributes:
       label: SecureStor version
       description: The release, image tag or commit.
-      placeholder: 0.1.2
+      placeholder: 0.2.0
     validations:
       required: true
   - type: dropdown
