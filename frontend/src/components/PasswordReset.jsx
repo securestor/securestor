@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { API_BASE_URL } from '../constants';
+import AuthLayout from './auth/AuthLayout';
+import { errorClass, inputClass, labelClass, linkClass, primaryButtonClass } from './auth/styles';
 
 // Self-service password reset.
 //   /forgot-password          ask for a reset link
@@ -18,21 +20,13 @@ const post = async (path, body) => {
 };
 
 const Shell = ({ title, children }) => (
-  <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4">
-    <div className="max-w-md w-full space-y-6 bg-white p-8 rounded-lg shadow">
-      <h2 className="text-center text-2xl font-bold text-gray-900">{title}</h2>
+  <AuthLayout title={title}>
+    <div className="space-y-5">
       {children}
-      <p className="text-center text-sm">
-        <a href="/" className="text-blue-600 hover:text-blue-700">Back to sign in</a>
-      </p>
+      <p><a href="/" className={linkClass}>Back to sign in</a></p>
     </div>
-  </div>
+  </AuthLayout>
 );
-
-const inputClass =
-  'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
-const buttonClass =
-  'flex w-full justify-center rounded-lg bg-blue-600 py-2 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50';
 
 export const ForgotPassword = () => {
   const [identifier, setIdentifier] = useState('');
@@ -53,16 +47,16 @@ export const ForgotPassword = () => {
   return (
     <Shell title="Reset your password">
       {message ? (
-        <p className="text-sm text-gray-700" role="status">{message}</p>
+        <p className="text-gray-700" role="status">{message}</p>
       ) : (
-        <form onSubmit={submit} className="space-y-4">
-          <label className="block text-sm font-medium text-gray-700">
+        <form onSubmit={submit} className="space-y-5">
+          <label className={labelClass}>
             Username or email
             <input className={inputClass} value={identifier} onChange={(e) => setIdentifier(e.target.value)}
               autoComplete="username" required />
           </label>
-          {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
-          <button type="submit" className={buttonClass} disabled={busy || !identifier.trim()}>
+          {error && <p className={errorClass} role="alert">{error}</p>}
+          <button type="submit" className={primaryButtonClass} disabled={busy || !identifier.trim()}>
             {busy ? 'Sending…' : 'Send reset link'}
           </button>
         </form>
@@ -104,33 +98,33 @@ export const ResetPassword = () => {
     }
   };
 
-  if (valid === null) return <Shell title="Reset your password"><p className="text-sm text-gray-600">Checking the link…</p></Shell>;
+  if (valid === null) return <Shell title="Reset your password"><p className="text-gray-600">Checking the link…</p></Shell>;
   if (!valid) {
     return (
       <Shell title="Link expired">
-        <p className="text-sm text-gray-700">This reset link is invalid, was already used or has expired.</p>
-        <a href="/forgot-password" className={buttonClass}>Request a new link</a>
+        <p className="text-gray-700">This reset link is invalid, was already used or has expired.</p>
+        <a href="/forgot-password" className={primaryButtonClass}>Request a new link</a>
       </Shell>
     );
   }
   return (
     <Shell title="Choose a new password">
       {done ? (
-        <p className="text-sm text-gray-700" role="status">{done}</p>
+        <p className="text-gray-700" role="status">{done}</p>
       ) : (
-        <form onSubmit={submit} className="space-y-4">
-          <label className="block text-sm font-medium text-gray-700">
+        <form onSubmit={submit} className="space-y-5">
+          <label className={labelClass}>
             New password
             <input type="password" className={inputClass} value={password} autoComplete="new-password"
               onChange={(e) => setPassword(e.target.value)} required />
           </label>
-          <label className="block text-sm font-medium text-gray-700">
+          <label className={labelClass}>
             Confirm new password
             <input type="password" className={inputClass} value={confirm} autoComplete="new-password"
               onChange={(e) => setConfirm(e.target.value)} required />
           </label>
-          {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
-          <button type="submit" className={buttonClass} disabled={busy || !password}>
+          {error && <p className={errorClass} role="alert">{error}</p>}
+          <button type="submit" className={primaryButtonClass} disabled={busy || !password}>
             {busy ? 'Saving…' : 'Set new password'}
           </button>
         </form>
