@@ -7,6 +7,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 - Scan workers: when the system kills the process of a scan, for example because memory runs out,
   the scanner programs it had started end with it. They could keep running and use memory.
+- Fixes two-step verification: turning it on stopped with "Something went wrong on our side".
+  This adds a column to the database, which happens by itself at the next start.
 
 ## 0.1.2
 
