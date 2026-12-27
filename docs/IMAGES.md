@@ -1,8 +1,8 @@
 # Container images
 
-> **Not published yet.** Until they are, build the images yourself: see
-> [Build the images](../deploy/compose/README.md#build-the-images). This page describes how
-> they are made and what a maintainer does to publish them.
+Ready-made images exist from version 0.2.0 on. To run them on a server, see
+[Docker Compose](../deploy/compose/README.md). You can also
+[build them yourself](../deploy/compose/README.md#build-the-images).
 
 ## The images
 
@@ -42,9 +42,9 @@ If you pass our images on, or offer them in your own registry, pass this image o
 ## For maintainers
 
 `.github/workflows/release-images.yml` builds everything on pull requests that change it and
-publishes nothing. To publish, once the decision to offer images is made:
+publishes nothing. To publish a version:
 
-1. Under **Settings > Secrets and variables > Actions > Variables**, set `PUBLISH_IMAGES` to `true`.
+1. Once: under **Settings > Secrets and variables > Actions > Variables**, set `PUBLISH_IMAGES` to `true`.
 2. Publish the release, then run **Actions > Release images** with its version.
 3. The first time, make the three packages public under **Packages** of the organization.
 
