@@ -2,11 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from '../../context/AuthContext';
 import RecoveryCodesList from './RecoveryCodesList';
+import { errorClass, inputClass, labelClass, linkClass, primaryButtonClass, titleClass } from '../auth/styles';
 
-const inputClass =
-  'mt-1 block w-full appearance-none rounded-lg border border-gray-300 px-3 py-2 text-center font-mono tracking-widest placeholder-gray-400 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-blue-500 sm:text-sm';
-const primaryClass =
-  'flex w-full justify-center rounded-lg bg-blue-600 py-2 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed';
+const codeClass = `${inputClass} text-center font-mono tracking-widest`;
+
 
 // The step after a correct password: enter a code (mode "verify"), or set up
 // an authenticator first when the organization requires it (mode "enroll").
@@ -55,9 +54,9 @@ const MFASignInStep = ({ mode, mfaToken, onRestart }) => {
   if (saved) {
     return (
       <div className="space-y-4">
-        <h3 className="text-lg font-semibold text-gray-900">Two-step verification is on</h3>
+        <h1 className={titleClass}>Two-step verification is on</h1>
         <RecoveryCodesList codes={saved.recoveryCodes} />
-        <button type="button" className={primaryClass} onClick={() => completeSignIn(saved.session)}>
+        <button type="button" className={primaryButtonClass} onClick={() => completeSignIn(saved.session)}>
           I saved my codes, continue
         </button>
       </div>
@@ -65,11 +64,11 @@ const MFASignInStep = ({ mode, mfaToken, onRestart }) => {
   }
 
   return (
-    <form className="space-y-4" onSubmit={submit} autoComplete="off">
+    <form className="space-y-5" onSubmit={submit} autoComplete="off">
       {mode === 'enroll' ? (
         <>
-          <h3 className="text-lg font-semibold text-gray-900">Set up two-step verification</h3>
-          <p className="text-sm text-gray-600">
+          <h1 className={titleClass}>Set up two-step verification</h1>
+          <p className="text-gray-600">
             Your organization requires a code from an authenticator app at sign-in. Scan this with
             Microsoft Authenticator, Google Authenticator, 1Password or a similar app.
           </p>
@@ -85,8 +84,8 @@ const MFASignInStep = ({ mode, mfaToken, onRestart }) => {
         </>
       ) : (
         <>
-          <h3 className="text-lg font-semibold text-gray-900">Two-step verification</h3>
-          <p className="text-sm text-gray-600">
+          <h1 className={titleClass}>Two-step verification</h1>
+          <p className="text-gray-600">
             {useRecovery
               ? 'Enter one of your recovery codes. Each code works once.'
               : 'Enter the 6-digit code from your authenticator app.'}
@@ -94,10 +93,10 @@ const MFASignInStep = ({ mode, mfaToken, onRestart }) => {
         </>
       )}
 
-      {error && <div role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+      {error && <div role="alert" className={errorClass}>{error}</div>}
 
       <div>
-        <label htmlFor="mfa-code" className="block text-sm font-medium text-gray-700">
+        <label htmlFor="mfa-code" className={labelClass}>
           {useRecovery ? 'Recovery code' : 'Verification code'}
         </label>
         <input
@@ -111,17 +110,17 @@ const MFASignInStep = ({ mode, mfaToken, onRestart }) => {
           placeholder={useRecovery ? 'xxxxx-xxxxx' : '123456'}
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          className={inputClass}
+          className={codeClass}
         />
       </div>
 
-      <button type="submit" disabled={busy || !code.trim() || (mode === 'enroll' && !setup)} className={primaryClass}>
+      <button type="submit" disabled={busy || !code.trim() || (mode === 'enroll' && !setup)} className={primaryButtonClass}>
         {busy ? 'Checking…' : mode === 'enroll' ? 'Turn on and sign in' : 'Verify'}
       </button>
 
       <div className="flex justify-between text-sm">
         {mode === 'verify' ? (
-          <button type="button" className="text-blue-600 hover:text-blue-700" onClick={() => { setUseRecovery(!useRecovery); setCode(''); setError(''); }}>
+          <button type="button" className={linkClass} onClick={() => { setUseRecovery(!useRecovery); setCode(''); setError(''); }}>
             {useRecovery ? 'Use authenticator code' : 'Use a recovery code'}
           </button>
         ) : <span />}

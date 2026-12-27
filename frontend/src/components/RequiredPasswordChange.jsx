@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-
-const FIELD = 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500';
+import AuthLayout from './auth/AuthLayout';
+import { errorClass, inputClass, labelClass, primaryButtonClass } from './auth/styles';
 
 // Shown instead of the application while the password is still the one the
 // user was given: the server refuses everything else until it is changed.
@@ -29,33 +29,32 @@ const RequiredPasswordChange = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-      <form onSubmit={submit} className="bg-white rounded-lg shadow p-8 w-full max-w-md space-y-4">
-        <h1 className="text-xl font-semibold text-gray-900">Choose your own password</h1>
-        <p className="text-sm text-gray-600">
-          The account {user?.username} still uses the password it was created with. Change it to continue.
-        </p>
-        {error && <p role="alert" className="text-sm text-red-700 bg-red-50 rounded p-3">{error}</p>}
-        <label className="block text-sm font-medium text-gray-700">
+    <AuthLayout
+      title="Choose your own password"
+      subtitle={`The account ${user?.username} still uses the password it was created with. Change it to continue.`}
+    >
+      <form onSubmit={submit} className="space-y-5">
+        {error && <p role="alert" className={errorClass}>{error}</p>}
+        <label className={labelClass}>
           Current password
-          <input type="password" autoComplete="current-password" required value={form.current} onChange={set('current')} className={FIELD} />
+          <input type="password" autoComplete="current-password" required value={form.current} onChange={set('current')} className={inputClass} />
         </label>
-        <label className="block text-sm font-medium text-gray-700">
+        <label className={labelClass}>
           New password
-          <input type="password" autoComplete="new-password" required value={form.next} onChange={set('next')} className={FIELD} />
+          <input type="password" autoComplete="new-password" required value={form.next} onChange={set('next')} className={inputClass} />
         </label>
-        <label className="block text-sm font-medium text-gray-700">
+        <label className={labelClass}>
           New password again
-          <input type="password" autoComplete="new-password" required value={form.again} onChange={set('again')} className={FIELD} />
+          <input type="password" autoComplete="new-password" required value={form.again} onChange={set('again')} className={inputClass} />
         </label>
-        <button type="submit" disabled={busy} className="w-full py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+        <button type="submit" disabled={busy} className={primaryButtonClass}>
           Change password
         </button>
         <button type="button" onClick={logout} className="w-full text-sm text-gray-600 hover:text-gray-900">
           Sign out
         </button>
       </form>
-    </div>
+    </AuthLayout>
   );
 };
 
