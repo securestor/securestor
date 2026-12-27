@@ -50,6 +50,10 @@
     "closeDetails": "Close details",
     "download": "Download",
     "scan": "Run security scan",
+    "delete": "Delete",
+    "deleteLabel": "Delete {{name}} version {{version}}",
+    "deleteConfirm": "Delete {{name}}:{{version}}? This removes the stored file and cannot be undone.",
+    "deletePartConfirm": "Delete {{name}}:{{version}}? It may be one platform of a tagged image, which can then no longer be pulled on that platform. This cannot be undone.",
     "stats": {
       "total": "Total Artifacts",
       "size": "Total Size",

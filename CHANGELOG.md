@@ -13,6 +13,12 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   administrator can; they were refused. Only administrators can create such keys from now on.
   **Check your existing keys with this scope:** after the upgrade they have administrator rights
   if their owner is an administrator. Revoke those that should not.
+- Artifacts can be deleted on the repository screen too, not only under Artifacts.
+- **Fixes retention rules that broke multi-platform container images.** A rule in delete mode could
+  keep a tag and delete the images of its platforms, which are stored on their own; the tag could
+  then no longer be pulled. They now stay as long as a tag refers to them, and no longer count as
+  versions. After the tag is deleted, a later daily run removes them. If such a rule has run on a
+  repository with multi-platform images, pull those tags to check them and push broken ones again.
 
 ## 0.1.2
 
