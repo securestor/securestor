@@ -5,6 +5,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- For contributors: `scripts/light.sh` runs the server from source with only PostgreSQL and Redis
+  in containers, and a guide explains how to [add a scanner](docs/ADDING_A_SCANNER.md).
 - **The license changes from AGPL-3.0 to Apache-2.0.** You may use, change and pass on the core
   also as part of closed products, as long as you keep the license and the notices. Versions
   released before stay under the AGPL-3.0.

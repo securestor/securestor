@@ -1,0 +1,37 @@
+# The two services the server needs, for development with scripts/light.sh.
+# The server and the web interface run from your source code, not in containers.
+# The ports differ from docker-compose.yml, so that both can run side by side,
+# and are open on this computer only. That is why the passwords can be fixed.
+name: securestor-light
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: securestor
+      POSTGRES_USER: securestor_owner
+      POSTGRES_PASSWORD: light-development-only
+    command: postgres -c max_locks_per_transaction=256
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server of the first start only has a socket
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "securestor_owner", "-d", "securestor"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  postgres_data:

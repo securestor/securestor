@@ -28,10 +28,11 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 3000,
       proxy: {
-        // To the API on port 80 of the host in the address bar, so tenant
-        // subdomains such as alpha.localhost:3000 work in development
+        // To the API on port 80, or DEV_API_URL (scripts/light.sh). It gets the
+        // host in the address bar, so tenant subdomains such as
+        // alpha.localhost:3000 work in development
         '/api': {
-          target: 'http://localhost',
+          target: process.env.DEV_API_URL || 'http://localhost',
           ws: true,
           changeOrigin: false,
           configure: (proxy) => {

@@ -66,3 +66,6 @@ secrets/
 
 # Deployment bundles built by deploy/compose/package.sh
 /dist/
+
+# Data of scripts/light.sh
+.light/
