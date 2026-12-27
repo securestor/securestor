@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Package, Bell, LogOut, User, Menu } from 'lucide-react';
+import { Bell, LogOut, User, Menu } from 'lucide-react';
+import LogoMark from '../../components/common/LogoMark';
 import { NotificationsCenter } from '../../components/notifications/NotificationsCenter';
 import { useAuth } from '../../context/AuthContext';
 import { useDashboard } from '../../context/DashboardContext';
@@ -94,7 +95,7 @@ export const Header = () => {
               </button>
 
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <Package className="w-6 h-6 sm:w-8 sm:h-8 text-blue-600 flex-shrink-0" />
+                <LogoMark className="w-7 h-7 sm:w-9 sm:h-9 flex-shrink-0" />
                 <h1 className="text-lg sm:text-xl lg:text-2xl font-bold text-gray-900 truncate">SecureStor</h1>
               </div>
             </div>
