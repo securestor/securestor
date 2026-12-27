@@ -26,20 +26,23 @@ type ScannerFinding struct {
 
 // Why only one side found something.
 const (
-	ReasonMalicious    = "malicious_package" // scanners do not look for these
+	ReasonMalicious    = "malicious_package" // blocks the download
 	ReasonNewer        = "newer_advisory"    // published after the scanners' data
 	ReasonMissed       = "not_reported"
 	ReasonNotInOSV     = "not_in_osv"
 	ReasonOtherVersion = "other_versions" // OSV says this version is not affected
 )
 
-// Difference is a vulnerability only one side found.
+// Difference is a vulnerability only one side found, or a malicious package
+// (whoever found it): the download gate reads those from here.
 type Difference struct {
 	IDs      []string `json:"ids"`
 	Package  string   `json:"package"`
 	Version  string   `json:"version"`
 	Scanners []string `json:"scanners,omitempty"` // empty: only the database
 	Reason   string   `json:"reason"`
+	// WholePackage: a malicious package of which every version is malware.
+	WholePackage bool `json:"whole_package,omitempty"`
 }
 
 // ScannerScore compares one scanner with the database and the other scanners.
@@ -70,6 +73,8 @@ type finding struct {
 	inDB      bool
 	published time.Time
 	scanners  map[string]bool
+	malicious bool
+	whole     bool // malicious in every version
 }
 
 // findings merges reports of the same vulnerability in the same package,
@@ -98,6 +103,8 @@ func (f *findings) add(pkg int, ids []string) *finding {
 			into.scanners[s] = true
 		}
 		into.inDB = into.inDB || old.inDB
+		into.malicious = into.malicious || old.malicious
+		into.whole = into.whole || old.whole
 		if into.published.IsZero() || !old.published.IsZero() && old.published.Before(into.published) {
 			into.published = old.published
 		}
@@ -136,6 +143,10 @@ func compare(results []Result, names []string, scanners []ScannerFindings, scann
 		for _, m := range r.Matches {
 			f := all.add(i, append([]string{m.AdvisoryID}, m.Aliases...))
 			f.inDB = true
+			if malicious(m.AdvisoryID) {
+				f.whole = m.WholePackage && (!f.malicious || f.whole) // one that names this version wins
+				f.malicious = true
+			}
 			if f.published.IsZero() || m.Published.Before(f.published) {
 				f.published = m.Published
 			}
@@ -170,19 +181,21 @@ func compare(results []Result, names []string, scanners []ScannerFindings, scann
 		}
 		if f.inDB && len(f.scanners) > 0 {
 			c.Both++
-			continue
+			if !f.malicious {
+				continue
+			}
 		}
 		d := Difference{IDs: keys(f.ids), Package: results[f.pkg].Name, Version: results[f.pkg].Version, Scanners: keys(f.scanners)}
-		if f.inDB {
+		if f.malicious {
+			d.Reason, d.WholePackage = ReasonMalicious, f.whole
+			if len(f.scanners) == 0 {
+				c.DatabaseOnly++
+			}
+		} else if f.inDB {
 			c.DatabaseOnly++
 			d.Reason = ReasonMissed
 			if !scannerData.IsZero() && f.published.After(scannerData) {
 				d.Reason = ReasonNewer
-			}
-			for id := range f.ids {
-				if malicious(id) {
-					d.Reason = ReasonMalicious
-				}
 			}
 		} else {
 			c.ScannersOnly++
@@ -197,6 +210,9 @@ func compare(results []Result, names []string, scanners []ScannerFindings, scann
 	}
 	sort.Slice(c.Differences, func(i, j int) bool {
 		a, b := c.Differences[i], c.Differences[j]
+		if am, bm := a.Reason == ReasonMalicious, b.Reason == ReasonMalicious; am != bm {
+			return am // never cut off below
+		}
 		if a.Package != b.Package {
 			return a.Package < b.Package
 		}

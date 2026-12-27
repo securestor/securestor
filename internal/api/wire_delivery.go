@@ -77,6 +77,9 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		remoteProxyHandler = handlers.NewRemoteProxyHandler(scannerManager, repository.NewRemoteProxyRepository(db), repository.NewDownloadGateRepository(db))
 		remoteProxyHandler.SetReplicationMixin(replicationMixin)
 		remoteProxyHandler.SetDownloadGate(downloadGate)
+		if sc.vulnDB.Enabled() {
+			remoteProxyHandler.SetVulnerabilityDatabase(sc.vulnDB)
+		}
 		enableProxySharedCache(remoteProxyHandler, blobStorage.ObjectStore())
 		cacheHandler = handlers.NewCacheHandler(remoteProxyHandler, scannerManager, repository.NewCacheRepository(db))
 		cacheHandler.SetDownloadGate(downloadGate)
@@ -91,7 +94,7 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 
 	// Installed scanners, how often scans used them, and the settings in use
 	securityToolsHandler := handlers.NewSecurityToolsHandler(repository.NewSecurityToolsRepository(db), scannerManager,
-		scanSettings(g.downloadGate.Policy(), scanService, remoteProxyHandler, sc.scanWorkers))
+		scanSettings(g.downloadGate.Policy(), sc.vulnDB, scanService, remoteProxyHandler, sc.scanWorkers))
 	if sc.vulnDB.Enabled() {
 		securityToolsHandler.SetVulnerabilityDatabase(sc.vulnDB)
 	}

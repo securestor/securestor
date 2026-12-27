@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -245,6 +246,9 @@ type RemoteProxyHandler struct {
 	scanSlots chan struct{}
 	// lookupHostedImage finds a hosted (scanned) Docker manifest with the given digest.
 	lookupHostedImage func(ctx context.Context, tenantID uuid.UUID, digest string) (*models.Artifact, error)
+	// advisories names known malicious packages; nil without the vulnerability database.
+	advisories   func(ctx context.Context, format, name string) (packageAdvisories, error)
+	releaseDates releaseDates
 }
 
 // NewRemoteProxyHandler creates a new unified remote proxy handler. repo
@@ -749,7 +753,7 @@ func (h *RemoteProxyHandler) ProxyPyPI(c *gin.Context) {
 				}
 			},
 			rewrite: func(c *gin.Context, body []byte) ([]byte, string) {
-				return rewritePyPISimple(body, filesBase, h.proxyBase(c)+"/packages"), ""
+				return rewritePyPISimple(h.filterPyPISimple(c, project, body), filesBase, h.proxyBase(c)+"/packages"), ""
 			},
 		})
 		return
@@ -905,45 +909,60 @@ func (h *RemoteProxyHandler) ProxyNpm(c *gin.Context) {
 			maxBytes: h.cfg.maxMetadataBytes, mutable: true, skipGate: true,
 		})
 	default:
-		// Packument: dist.tarball is rewritten so installs download through this proxy.
-		spec := &proxySpec{
-			artifactType: "npm",
-			artifactPath: artifactPath,
-			remoteURL:    remoteURL,
-			accept:       "application/json",
-			maxBytes:     h.cfg.maxMetadataBytes,
-			mutable:      true,
-			skipGate:     true,
-			contentType:  "application/json",
+		abbreviated := strings.Contains(c.GetHeader("Accept"), npmAbbreviatedAccept)
+		h.proxyArtifact(c, h.npmPackumentSpec(artifactPath, abbreviated))
+	}
+}
+
+// npmPackumentSpec fetches a package's document; dist.tarball is rewritten so
+// installs download through this proxy.
+func (h *RemoteProxyHandler) npmPackumentSpec(artifactPath string, abbreviated bool) *proxySpec {
+	spec := &proxySpec{
+		artifactType: "npm",
+		artifactPath: artifactPath,
+		remoteURL:    h.cfg.upstreams.npm + "/" + artifactPath,
+		accept:       "application/json",
+		maxBytes:     h.cfg.maxMetadataBytes,
+		mutable:      true,
+		skipGate:     true,
+		contentType:  "application/json",
+	}
+	if abbreviated {
+		spec.variant = "abbreviated"
+		spec.accept = npmAbbreviatedAccept + ", application/json;q=0.8"
+		spec.contentType = npmAbbreviatedAccept
+	}
+	npmBase := h.cfg.upstreams.npm
+	spec.afterFetch = func(file string) {
+		data, err := readFileLimited(file, h.cfg.maxMetadataBytes)
+		if err != nil {
+			return
 		}
-		if strings.Contains(c.GetHeader("Accept"), npmAbbreviatedAccept) {
-			spec.variant = "abbreviated"
-			spec.accept = npmAbbreviatedAccept + ", application/json;q=0.8"
-			spec.contentType = npmAbbreviatedAccept
+		_, dists, err := rewriteNpmPackument(data, npmBase, "")
+		if err != nil {
+			return
 		}
-		npmBase := h.cfg.upstreams.npm
-		spec.afterFetch = func(file string) {
-			data, err := readFileLimited(file, h.cfg.maxMetadataBytes)
-			if err != nil {
-				return
-			}
-			_, dists, err := rewriteNpmPackument(data, npmBase, "")
-			if err != nil {
-				return
-			}
-			for _, d := range dists {
-				h.store.putHint("npm:"+d.path, integrityHint{Integrity: d.integrity, Shasum: d.shasum})
-			}
+		for _, d := range dists {
+			h.store.putHint("npm:"+d.path, integrityHint{Integrity: d.integrity, Shasum: d.shasum})
 		}
-		spec.rewrite = func(c *gin.Context, body []byte) ([]byte, string) {
-			out, _, err := rewriteNpmPackument(body, npmBase, h.proxyBase(c))
-			if err != nil {
-				slog.WarnContext(c.Request.Context(), "npm packument not rewritten", "artifact_path", artifactPath, "error", err)
-				return body, ""
-			}
-			return out, ""
+	}
+	spec.rewrite = func(c *gin.Context, body []byte) ([]byte, string) {
+		out, _, err := rewriteNpmPackument(h.filterNpmPackument(c, artifactPath, body), npmBase, h.proxyBase(c))
+		if err != nil {
+			slog.WarnContext(c.Request.Context(), "npm packument not rewritten", "artifact_path", artifactPath, "error", err)
+			return body, ""
 		}
-		h.proxyArtifact(c, spec)
+		return out, ""
+	}
+	return spec
+}
+
+// nugetMetadataSpec fetches a NuGet document.
+func (h *RemoteProxyHandler) nugetMetadataSpec(path, remoteURL string, mutable bool) *proxySpec {
+	return &proxySpec{
+		artifactType: "nuget", artifactPath: path, remoteURL: remoteURL,
+		accept: "application/json", maxBytes: h.cfg.maxMetadataBytes,
+		mutable: mutable, skipGate: true, contentType: "application/json",
 	}
 }
 
@@ -979,13 +998,7 @@ func (h *RemoteProxyHandler) ProxyNuGet(c *gin.Context) {
 	rewrite := func(c *gin.Context, body []byte) ([]byte, string) {
 		return rewriteNuGetLinks(body, up.nugetAPI, h.proxyBase(c)), ""
 	}
-	metadata := func(path, remoteURL string, mutable bool) *proxySpec {
-		return &proxySpec{
-			artifactType: "nuget", artifactPath: path, remoteURL: remoteURL,
-			accept: "application/json", maxBytes: h.cfg.maxMetadataBytes,
-			mutable: mutable, skipGate: true, contentType: "application/json",
-		}
-	}
+	metadata := h.nugetMetadataSpec
 
 	if artifactPath == "v3/search" {
 		q := url.Values{}
@@ -1009,7 +1022,9 @@ func (h *RemoteProxyHandler) ProxyNuGet(c *gin.Context) {
 		remoteURL := up.nugetAPI + "/v3-flatcontainer/" + strings.TrimPrefix(artifactPath, "v3/flatcontainer/")
 		switch {
 		case version == "":
-			h.proxyArtifact(c, metadata(artifactPath, remoteURL, true)) // version list
+			spec := metadata(artifactPath, remoteURL, true) // version list
+			spec.rewrite = func(c *gin.Context, body []byte) ([]byte, string) { return h.filterNuGet(c, id, body), "" }
+			h.proxyArtifact(c, spec)
 		case file == id+"."+version+".nupkg":
 			h.proxyArtifact(c, &proxySpec{
 				artifactType: "nuget", artifactPath: artifactPath, remoteURL: remoteURL,
@@ -1024,10 +1039,10 @@ func (h *RemoteProxyHandler) ProxyNuGet(c *gin.Context) {
 		}
 		return
 	}
-	if nugetRegRe.MatchString(artifactPath) {
+	if m := nugetRegRe.FindStringSubmatch(artifactPath); m != nil {
 		// The SemVer 2.0 hive lists every version; nuget.org serves it gzip-compressed
 		spec := metadata(artifactPath, up.nugetAPI+"/v3/registration5-gz-semver2/"+strings.TrimPrefix(artifactPath, "v3/registration/"), true)
-		spec.rewrite = rewrite
+		spec.rewrite = func(c *gin.Context, body []byte) ([]byte, string) { return rewrite(c, h.filterNuGet(c, m[1], body)) }
 		h.proxyArtifact(c, spec)
 		return
 	}
@@ -1068,6 +1083,12 @@ func (h *RemoteProxyHandler) proxyArtifact(c *gin.Context, spec *proxySpec) {
 		if id, ok := v.(uuid.UUID); ok {
 			spec.repositoryID = id
 		}
+	}
+
+	// Known malware and versions that are too new are refused before anything is fetched
+	if h.respondIfBlocked(c, h.screen(ctx, tenantID, spec, cacheKey)) {
+		h.recordDownload(ctx, artifactType, artifactPath, false, "blocked", time.Since(startTime))
+		return
 	}
 
 	// Step 1: on-disk cache (shared by tenants: it holds public upstream content)
@@ -1510,6 +1531,7 @@ func parseSRI(sri string) (integrityCheck, bool) {
 }
 
 type fetchRequest struct {
+	method                   string // GET when empty
 	url                      string
 	accept                   string
 	dockerRepo               string
@@ -1648,7 +1670,7 @@ func (h *RemoteProxyHandler) doUpstream(ctx context.Context, fr fetchRequest) (*
 	}
 
 	send := func(token string) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fr.url, nil)
+		req, err := http.NewRequestWithContext(ctx, cmp.Or(fr.method, http.MethodGet), fr.url, nil)
 		if err != nil {
 			return nil, err
 		}

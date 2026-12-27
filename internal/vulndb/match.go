@@ -24,6 +24,8 @@ type Match struct {
 	CVSS       string
 	Published  time.Time
 	FixedIn    string // the first fixed version after this one, if known
+	// WholePackage: the advisory is about every version of the package.
+	WholePackage bool
 }
 
 // Result is what the database says about a package version.
@@ -98,6 +100,7 @@ func (d *DB) Match(ctx context.Context, packages []Package) ([]Result, error) {
 			if hit, fixed := affects(list, packages[i].Version, versions[i], key.ecosystem); hit {
 				m := m
 				m.FixedIn = fixed
+				m.WholePackage = wholePackage(list)
 				results[i].Matches = append(results[i].Matches, m)
 			} else {
 				results[i].Others = append(append(results[i].Others, m.AdvisoryID), m.Aliases...)

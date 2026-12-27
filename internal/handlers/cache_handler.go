@@ -469,6 +469,13 @@ func (h *CacheHandler) DownloadCacheItem(c *gin.Context) {
 		if err != nil {
 			slog.WarnContext(c.Request.Context(), "download gate could not read scan state", "cache_key", item.CacheKey, "error", err)
 		}
+		if p, ok := h.proxy.(interface {
+			KnownMalicious(ctx context.Context, cacheKey string) (string, error)
+		}); ok {
+			if state.KnownMalicious, err = p.KnownMalicious(c.Request.Context(), item.CacheKey); err != nil {
+				state.ScanFailed = true
+			}
+		}
 		if respondToVerdict(c, h.gate.Policy().Evaluate(state)) {
 			return
 		}

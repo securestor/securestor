@@ -215,6 +215,9 @@ downloadGate:
   maxHigh: -1
   blockUnscanned: false
   blockFailed: true
+  blockMalicious: true     # packages known as malware, and artifacts that contain one
+  minAgeDays: 0            # days a public version must exist before it is served; 3 is a good start
+  exceptions: []           # packages that need not wait: ["@acme/*", "npm:react"]
 
 # Post-release monitoring (CRA): CISA Known Exploited Vulnerabilities matching
 # and re-scans of artifacts whose last scan is old

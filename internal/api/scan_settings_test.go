@@ -17,7 +17,7 @@ func TestScanSettingsShowValuesInUse(t *testing.T) {
 	policy := downloadgate.DefaultPolicy()
 
 	got := map[string]string{}
-	for _, g := range scanSettings(policy, scans, nil, nil)() {
+	for _, g := range scanSettings(policy, nil, scans, nil, nil)() {
 		for _, s := range g.Items {
 			got[s.Label] = s.Value
 			if s.Key != "" {

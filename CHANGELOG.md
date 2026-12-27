@@ -27,6 +27,14 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - The form for retention rules is easier to use. It offers the artifact types and names you have
   (firmware, for example, could not be chosen), says why a rule matches nothing, and when the first
   version will be old enough.
+- **Known malicious packages are refused.** Remote repositories no longer serve npm, PyPI, NuGet and
+  Maven versions that are known as malware, and leave them out of version lists. Stored artifacts
+  that contain one cannot be downloaded either. This is on by default when the download gate blocks;
+  `DOWNLOAD_GATE_BLOCK_MALICIOUS=false` turns it off.
+- Brand-new public versions can be held back for some days, which stops most hijacked releases:
+  `DOWNLOAD_GATE_MIN_AGE_DAYS=3`. Clients get the newest version that is old enough. A version that
+  fixes a known vulnerability does not wait. Off by default. See
+  [Malicious and brand-new packages](docs/MALICIOUS_PACKAGES.md).
 
 ## 0.1.2
 

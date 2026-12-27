@@ -31,6 +31,7 @@
 - [What a scan finds in an archive](SCANNING_ARCHIVES.md)
 - [Scan workers: scanners in a separate, sandboxed container](SCAN_WORKERS.md)
 - [SecureStor's own vulnerability database (trial)](VULNERABILITY_DATABASE.md)
+- [Malicious and brand-new packages](MALICIOUS_PACKAGES.md)
 - [Design: updatable and extensible scanners (proposal)](design/SCANNER_PLATFORM_ARCHITECTURE.md)
 
 ## Cyber Resilience Act

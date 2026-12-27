@@ -3,8 +3,9 @@
 // SecureStor stores. It is kept current in the background and matched against
 // the packages an SBOM lists, without running a scanner.
 //
-// For now it runs beside the scanners: after each scan its findings are
-// compared with theirs (compare.go). It changes no scan result.
+// The download gate uses it to refuse known malicious packages (known.go,
+// compare.go). For vulnerabilities it runs beside the scanners for now: after
+// each scan its findings are compared with theirs, and change no scan result.
 package vulndb
 
 import (

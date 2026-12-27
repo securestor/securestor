@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/securestor/securestor/internal/config"
@@ -14,12 +15,13 @@ import (
 	"github.com/securestor/securestor/internal/scanner"
 	"github.com/securestor/securestor/internal/scanworker"
 	"github.com/securestor/securestor/internal/service"
+	"github.com/securestor/securestor/internal/vulndb"
 )
 
 // scanSettings lists the scan settings in use, defaults and corrections of
 // invalid values included, for the Scanners page. It shows no secrets: leave
 // out URLs, which can carry credentials.
-func scanSettings(policy downloadgate.Policy, scans *service.ScanService, proxy *handlers.RemoteProxyHandler, workers *scanworker.Server) func() []handlers.SettingGroup {
+func scanSettings(policy downloadgate.Policy, vulnDB *vulndb.DB, scans *service.ScanService, proxy *handlers.RemoteProxyHandler, workers *scanworker.Server) func() []handlers.SettingGroup {
 	monitor := monitoring.ConfigFromEnv(config.GetEnvWithFallback)
 	sbomConfig := sbom.GeneratorConfigFromEnv("")
 	malware := scanner.NewMalwareEngineFromEnv()
@@ -42,9 +44,21 @@ func scanSettings(policy downloadgate.Policy, scans *service.ScanService, proxy 
 			{Label: "High findings allowed", Value: limit(policy.MaxHigh), Key: "DOWNLOAD_GATE_MAX_HIGH"},
 			{Label: "Refuse artifacts not scanned yet", Value: yesNo(policy.BlockUnscanned), Key: "DOWNLOAD_GATE_BLOCK_UNSCANNED"},
 			{Label: "Refuse artifacts whose scan failed", Value: yesNo(policy.BlockFailed), Key: "DOWNLOAD_GATE_BLOCK_FAILED"},
+			maliciousSetting(policy, vulnDB),
 		}}
 		if proxy != nil {
+			exceptions := "None"
+			if len(policy.Exceptions) > 0 {
+				exceptions = strings.Join(policy.Exceptions, ", ")
+			}
+			wait := "No wait"
+			if policy.MinAge > 0 {
+				wait = duration(policy.MinAge)
+			}
 			gate.Items = append(gate.Items,
+				handlers.Setting{Label: "New versions from remote repositories wait", Value: wait, Key: "DOWNLOAD_GATE_MIN_AGE_DAYS",
+					Help: "Hijacked releases are mostly found within days. A version that fixes a known vulnerability does not wait."},
+				handlers.Setting{Label: "Packages that need not wait", Value: exceptions, Key: "DOWNLOAD_GATE_EXCEPTIONS"},
 				handlers.Setting{Label: "Remote packages scanned at once", Value: strconv.Itoa(proxy.ScanConcurrency()), Key: "DOWNLOAD_GATE_SCAN_CONCURRENCY",
 					Help: "Packages from remote repositories are scanned before their first download."},
 				handlers.Setting{Label: "Time limit for a remote package's scan", Value: duration(policy.ScanTimeout), Key: "DOWNLOAD_GATE_SCAN_TIMEOUT"})
@@ -116,6 +130,36 @@ func executionSettings(workers *scanworker.Server) handlers.SettingGroup {
 		group.Items = append(group.Items, handlers.Setting{Label: "Scan workers", Value: "None connected", Help: "Scans wait until one connects."})
 	}
 	return group
+}
+
+// maliciousSetting also says when the check cannot work: its data is missing.
+func maliciousSetting(policy downloadgate.Policy, db *vulndb.DB) handlers.Setting {
+	s := handlers.Setting{Label: "Refuse known malicious packages", Value: yesNo(policy.BlockMalicious), Key: "DOWNLOAD_GATE_BLOCK_MALICIOUS",
+		Help: "Also refuses artifacts that contain one, as found by their last scan."}
+	if !policy.BlockMalicious {
+		return s
+	}
+	if !db.Enabled() {
+		s.Value, s.Help = "Not working", "It needs the vulnerability database (VULNDB_ENABLED)."
+		return s
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sources, err := db.Sources(ctx)
+	if err != nil {
+		s.Value, s.Help = "Unknown", "The state of the vulnerability database could not be read."
+		return s
+	}
+	var missing []string
+	for _, src := range sources {
+		if src.LastSuccess == nil {
+			missing = append(missing, src.Ecosystem)
+		}
+	}
+	if len(missing) > 0 {
+		s.Value, s.Help = "Yes, once its data is downloaded", "Not downloaded yet: "+strings.Join(missing, ", ")+"."
+	}
+	return s
 }
 
 func gateMode(m downloadgate.Mode) string {

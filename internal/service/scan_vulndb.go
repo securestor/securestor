@@ -53,7 +53,7 @@ func (s *ScanService) compareInBackground(ctx context.Context, artifact *models.
 		log.InfoContext(ctx, "vulnerability database compared", "packages", c.Packages, "both", c.Both,
 			"database_only", c.DatabaseOnly, "scanners_only", c.ScannersOnly)
 		for _, d := range c.Differences {
-			if d.Reason == vulndb.ReasonMalicious {
+			if d.Reason == vulndb.ReasonMalicious { // the download gate refuses the artifact
 				log.WarnContext(ctx, "known malicious package in artifact", "package", d.Package, "version", d.Version, "advisories", d.IDs)
 			}
 		}
