@@ -17,7 +17,8 @@ import {
   HardDrive,
   Cloud,
   Network,
-  Upload
+  Upload,
+  Trash2
 } from 'lucide-react';
 import { Card, CardHeader, CardContent, Badge } from '../../../components/common';
 import ArtifactDetailsPanel from '../../artifacts/components/ArtifactDetailsPanel';
@@ -39,11 +40,12 @@ import logger from '../../../utils/logger';
 
 export const RepositoryArtifactsView = ({ repository, onBack }) => {
   const { t } = useTranslation('repositories');
-  // Uploading and scanning: developers and up (viewers and auditors read)
+  // Uploading, scanning and deleting: developers and up (viewers and auditors read)
   const { can } = useCurrentUser();
   const canContribute = can(ACCESS.CONTRIBUTE);
   const [artifacts, setArtifacts] = useState([]);
   const [selectedArtifactId, setSelectedArtifactId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
   const [stats, setStats] = useState(null);
   const [pagination, setPagination] = useState({});
   const [loading, setLoading] = useState(true);
@@ -242,6 +244,24 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
         return;
       }
       showError(`Failed to start scan: ${err.message}`);
+    }
+  };
+
+  const handleDelete = async (artifact) => {
+    // A version named by its digest can be one platform of a tagged image
+    const question = /^sha256:/.test(artifact.version) ? 'artifactsView.deletePartConfirm' : 'artifactsView.deleteConfirm';
+    if (!window.confirm(t(question, { name: artifact.name, version: artifact.version }))) return;
+    setDeletingId(artifact.id);
+    try {
+      await repositoryArtifactsAPI.deleteArtifact(artifact.id);
+      showSuccess(t('artifactsView.messages.deleteSuccess'));
+      setSelectedArtifactId(null);
+      if (artifacts.length === 1 && filters.page > 1) handlePageChange(filters.page - 1); // the page is empty now
+      else fetchArtifacts();
+    } catch (err) {
+      showError(`${t('artifactsView.messages.deleteFailed')}: ${err.message}`);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -694,6 +714,18 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                           >
                             <Eye className="w-4 h-4 text-gray-600" />
                           </button>
+                          {canContribute && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(artifact)}
+                              disabled={deletingId === artifact.id}
+                              className="p-1 hover:bg-red-50 rounded transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50"
+                              title={t('artifactsView.delete')}
+                              aria-label={t('artifactsView.deleteLabel', { name: artifact.name, version: artifact.version })}
+                            >
+                              <Trash2 className="w-4 h-4 text-red-600" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -751,6 +783,16 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                   </button>
                 )}
               </div>
+              {canContribute && (
+                <button
+                  type="button"
+                  onClick={() => handleDelete(selectedArtifact)}
+                  disabled={deletingId === selectedArtifact.id}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" /> {t('artifactsView.delete')}
+                </button>
+              )}
             </ArtifactDetailsPanel>
           </CardContent>
         </Card>

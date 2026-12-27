@@ -276,14 +276,36 @@ type Candidate struct {
 	Size           int64     `json:"size"`
 	Checksum       string    `json:"checksum,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
-	// Rank is 1 for the newest version of the name in its repository.
+	// Rank is 1 for the newest version of the name in its repository, with
+	// images that have no tag after those that do.
 	Rank int `json:"rank"`
 	// Protection is why the version must stay ("legal_hold", "release",
 	// "promoted_build"), or "" when it may be deleted.
 	Protection string `json:"protection,omitempty"`
 }
 
-// Candidates returns the versions a rule matches, oldest first.
+// A multi-platform image is one version to its users but several records: the
+// tag, whose child_digests name the platform images, and each of those under
+// its digest, pushed before the tag. Retention treats them as one: a platform
+// image stays as long as a version of the image refers to it.
+const (
+	// partOfImage holds for a record a that another record of the image names.
+	partOfImage = `EXISTS (SELECT 1 FROM artifacts idx
+		WHERE idx.tenant_id = a.tenant_id AND idx.repository_id = a.repository_id AND idx.name = a.name
+		  AND idx.artifact_id <> a.artifact_id
+		  AND idx.metadata @> jsonb_build_object('child_digests', jsonb_build_array(a.checksum)))`
+	// untagged holds for an image record a without a tag of its own.
+	untagged = `(a.metadata ? 'manifest_digest' AND a.version ~ '^sha256:[0-9a-f]{64}$')`
+)
+
+// untaggedGrace leaves a push time to finish: platform images arrive first,
+// the tag that refers to them last.
+const untaggedGrace = 24 * time.Hour
+
+// Candidates returns the versions a rule matches, oldest first. Platform
+// images that a version refers to are not versions themselves. Images without
+// a tag count after all tagged ones, so they never push a tag out of the
+// newest N.
 func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.UUID, r RetentionRule, now time.Time) ([]Candidate, error) {
 	var cutoff interface{}
 	if r.MaxAgeDays != nil {
@@ -297,13 +319,15 @@ func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.
 		WITH scoped AS (
 			SELECT a.artifact_id, a.repository_id, rp.name AS repo_name, a.name, a.version, a.type, a.size,
 			       COALESCE(a.checksum, '') AS checksum, a.created_at,
-			       row_number() OVER (PARTITION BY a.repository_id, a.name ORDER BY a.created_at DESC, a.artifact_id) AS rank
+			       `+untagged+` AS untagged,
+			       row_number() OVER (PARTITION BY a.repository_id, a.name ORDER BY `+untagged+`, a.created_at DESC, a.artifact_id) AS rank
 			FROM artifacts a
 			JOIN repositories rp ON rp.repository_id = a.repository_id
 			WHERE a.tenant_id = $1
 			  AND ($2::uuid IS NULL OR a.repository_id = $2)
 			  AND (cardinality($3::text[]) = 0 OR lower(a.type) = ANY($3))
 			  AND ($4 = '' OR a.name LIKE $4)
+			  AND NOT `+partOfImage+`
 		)
 		SELECT s.artifact_id, s.repository_id, s.repo_name, s.name, s.version, s.type, s.size, s.checksum, s.created_at, s.rank,
 		       CASE
@@ -316,9 +340,10 @@ func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.
 		FROM scoped s
 		WHERE ($5::timestamptz IS NULL OR s.created_at < $5)
 		  AND ($6::int IS NULL OR s.rank > $6)
+		  AND NOT (s.untagged AND s.created_at > $9)
 		ORDER BY s.created_at, s.artifact_id`,
 		tenantID, r.RepositoryID, pq.Array(cleanTypes(r.ArtifactTypes)), likePattern(r.NamePattern),
-		cutoff, keep, r.ProtectReleased, r.ProtectPromoted)
+		cutoff, keep, r.ProtectReleased, r.ProtectPromoted, now.Add(-untaggedGrace))
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +363,8 @@ func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.
 // DeleteCandidate deletes one version in its own transaction and returns
 // the stored content no other version points at, for the caller to purge
 // after the commit. ErrUnderLegalHold means a hold covers it (placed since
-// it was matched, perhaps): nothing was deleted.
+// it was matched, perhaps): nothing was deleted. ErrNotFound means it is gone,
+// or a tag pushed since then refers to it.
 func (s *RetentionRuleRepository) DeleteCandidate(ctx context.Context, tenantID uuid.UUID, c Candidate) ([]StoredContent, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -356,7 +382,7 @@ func (s *RetentionRuleRepository) DeleteCandidate(ctx context.Context, tenantID 
 	if err != nil {
 		return nil, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM artifacts WHERE tenant_id = $1 AND artifact_id = $2`, tenantID, c.ArtifactID)
+	res, err := tx.ExecContext(ctx, `DELETE FROM artifacts a WHERE a.tenant_id = $1 AND a.artifact_id = $2 AND NOT `+partOfImage, tenantID, c.ArtifactID)
 	if IsLegalHoldViolation(err) {
 		return nil, ErrUnderLegalHold
 	}

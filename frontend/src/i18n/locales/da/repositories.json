@@ -50,6 +50,10 @@
     "closeDetails": "Luk detaljer",
     "download": "Download",
     "scan": "Kør sikkerhedsscanning",
+    "delete": "Slet",
+    "deleteLabel": "Slet {{name}} version {{version}}",
+    "deleteConfirm": "Slet {{name}}:{{version}}? Den gemte fil fjernes, og det kan ikke fortrydes.",
+    "deletePartConfirm": "Slet {{name}}:{{version}}? Den kan være én platform af et tagget image, som så ikke længere kan hentes på den platform. Det kan ikke fortrydes.",
     "stats": {
       "total": "Samlede Artefakter",
       "size": "Samlet Størrelse",
