@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
+  local Maven repositories, and to virtual ones with a deploy repository. Published versions are
+  immutable, and checksums are compared on arrival. See
+  [Maven](docs/NATIVE_REGISTRIES.md#maven).
 - For contributors: `scripts/light.sh` runs the server from source with only PostgreSQL and Redis
   in containers, and a guide explains how to [add a scanner](docs/ADDING_A_SCANNER.md).
 - **The license changes from AGPL-3.0 to Apache-2.0.** You may use, change and pass on the core

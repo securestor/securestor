@@ -24,20 +24,21 @@ import (
 	"github.com/securestor/securestor/internal/models"
 )
 
-// Maven on /maven/<repository>/: reads for Maven, Gradle and the like. A
+// Maven on /maven/<repository>/: for Maven, Gradle and the like. A
 // remote repository is served from Maven Central through the proxy:
 //
 //	<mirror><url>https://<host>/maven/<repository>/</url></mirror>  (with an API key as the password)
 //
 // A hosted repository serves the artifacts whose name is their path in the
 // Maven layout (com/acme/core/1.0.0/core-1.0.0.jar), as securestor-migrate
-// stores them. Checksum files and maven-metadata.xml are generated. Uploads go
-// through the REST API; `mvn deploy` is not supported.
+// and `mvn deploy` (maven_deploy.go) store them. Checksum files and
+// maven-metadata.xml are generated.
 
-// RegisterMaven mounts the Maven read endpoint.
+// RegisterMaven mounts the Maven endpoint.
 func (s *Service) RegisterMaven(r gin.IRoutes) {
 	r.GET("/maven/:repo/*path", s.maven)
 	r.HEAD("/maven/:repo/*path", s.maven)
+	r.PUT("/maven/:repo/*path", s.mavenPut)
 }
 
 func mavenError(c *gin.Context, status int, msg string) {
@@ -111,6 +112,12 @@ func (s *Service) mavenLocal(c *gin.Context, repo *models.Repository, file strin
 			c.Header("X-SecureStor-Policy", "blocked")
 			mavenError(c, http.StatusForbidden, "blocked by SecureStor security policy: "+err.Error())
 			return
+		}
+		if sum != nil {
+			if known := storedMavenChecksum(a, path.Ext(file)); known != "" {
+				c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(known))
+				return
+			}
 		}
 		blob, err := s.openArtifact(ctx, repo, a)
 		if err != nil {
