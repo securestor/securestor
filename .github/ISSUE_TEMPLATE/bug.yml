@@ -1,0 +1,68 @@
+name: Something is broken
+description: SecureStor does not do what it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Found a security problem?** Please do not write it here. [Report it privately](https://github.com/securestor/securestor/security/advisories/new).
+
+        Remove passwords, API keys, license keys and customer names from everything you paste.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong?
+      description: What you saw, including the exact error message, and what should have happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we make it happen?
+      description: The commands or clicks, starting from a fresh installation if you can. Say so if it happens only sometimes.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SecureStor version
+      description: The release, image tag or commit.
+      placeholder: 0.1.2
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: How do you run it?
+      options:
+        - Docker Compose, quick start
+        - Docker Compose, production setup
+        - Kubernetes or Helm
+        - Built from source
+        - Only the command line tools
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part is affected?
+      multiple: true
+      options:
+        - Pushing or pulling packages and images
+        - Scanning and findings
+        - SBOMs, signatures and provenance
+        - Download gate and promotions
+        - Sign-in, users and API keys
+        - Proxy of other registries
+        - Storage, backup and encryption
+        - Web interface
+        - Installation and upgrade
+        - Command line tools
+        - Documentation
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server log
+      description: The lines from around the time it happened, for example from `docker compose logs api`.
+      render: text

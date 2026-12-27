@@ -1,5 +1,9 @@
-blank_issues_enabled: true
+# What people can choose under "New issue", next to the forms in this folder
+blank_issues_enabled: false
 contact_links:
-  - name: 📖 Documentation
-    url: https://github.com/securestor/securestor/blob/main/README.md
-    about: Please read the documentation before opening an issue.
+  - name: Security problem
+    url: https://github.com/securestor/securestor/security/advisories/new
+    about: Report it privately, so that it can be fixed before others learn of it.
+  - name: Question
+    url: https://github.com/securestor/securestor/discussions
+    about: Ask how something works, or show what you built.

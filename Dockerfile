@@ -184,6 +184,9 @@ COPY --from=server /app/blobcopy /app/blobcopy
 # docs/SCAN_WORKERS.md): the same image, started with this program
 COPY --from=server /app/scan-worker /app/scan-worker
 
+# License of SecureStor itself; the scanners below have their own
+COPY LICENSE NOTICE /usr/share/licenses/securestor/
+
 # Copy all security scanning tools
 COPY --from=builder /usr/local/bin/syft /usr/local/bin/
 COPY --from=builder /usr/local/bin/grype /usr/local/bin/
