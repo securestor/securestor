@@ -17,20 +17,23 @@ func RequestScopeEnabled() bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv("TENANT_RLS_SCOPE")), "false")
 }
 
+// Open returns a database whose sessions run in UTC, whatever the time zone of
+// the PostgreSQL server or of this process. Many columns are TIMESTAMP without
+// time zone and are filled both by CURRENT_TIMESTAMP and from Go; the two agree
+// only when both are in UTC. Open does not connect yet.
+func Open(databaseURL string) (*sql.DB, error) {
+	connector, err := pq.NewConnector(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("error opening database: %w", err)
+	}
+	return sql.OpenDB(&scopedConnector{base: connector, noScope: !RequestScopeEnabled()}), nil
+}
+
+// NewPostgresDB opens the database, checks the connection and sizes the pool.
 func NewPostgresDB(databaseURL string) (*sql.DB, error) {
-	var db *sql.DB
-	if RequestScopeEnabled() {
-		connector, err := pq.NewConnector(databaseURL)
-		if err != nil {
-			return nil, fmt.Errorf("error opening database: %w", err)
-		}
-		db = sql.OpenDB(NewScopedConnector(connector))
-	} else {
-		var err error
-		db, err = sql.Open("postgres", databaseURL)
-		if err != nil {
-			return nil, fmt.Errorf("error opening database: %w", err)
-		}
+	db, err := Open(databaseURL)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := db.Ping(); err != nil {

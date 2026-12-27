@@ -37,6 +37,14 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `DOWNLOAD_GATE_MIN_AGE_DAYS=3`. Clients get the newest version that is old enough. A version that
   fixes a known vulnerability does not wait. Off by default. See
   [Malicious and brand-new packages](docs/MALICIOUS_PACKAGES.md).
+- **Fixes times when PostgreSQL or the server is not in UTC.** Sign-in with OpenID Connect failed
+  with "failed to store session state" when the database's time zone was ahead of the server's, and
+  invitations, API keys and temporary roles could expire hours early or late. The server now always
+  uses UTC with the database. The bundled Compose files already set both to UTC; nothing changes there.
+  **If your own database or server runs in another time zone:** stored times are not rewritten,
+  because it is not recorded which clock wrote them. Times from before the upgrade can be off by the
+  difference to UTC, so check expiry dates that matter, such as those of API keys. Daily figures now
+  start at midnight UTC.
 
 ## 0.1.2
 

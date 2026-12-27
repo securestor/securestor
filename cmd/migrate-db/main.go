@@ -38,7 +38,7 @@ func main() {
 	}
 
 	// Connect to database
-	db, err := sql.Open("postgres", *dbURL)
+	db, err := database.Open(*dbURL)
 	if err != nil {
 		fatal("failed to open database", err)
 	}
