@@ -202,6 +202,8 @@ Limits:
   repository signatures are not verified yet. In a virtual repository, a package ID
   found in a hosted member is answered from there only, so a public package with the
   same ID cannot replace it (dependency confusion).
+- Known malicious packages are refused, and versions that are too new can be held
+  back: see [Malicious and brand-new packages](MALICIOUS_PACKAGES.md).
 - With the download gate on, the first download of a package waits for its scan
   (about 20 seconds on a small server); later ones are immediate. A client that
   gives up and retries, as pip does after 15 seconds, joins the running scan. If

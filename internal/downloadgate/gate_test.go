@@ -3,6 +3,7 @@ package downloadgate
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -64,6 +65,9 @@ func TestPolicyFromEnv(t *testing.T) {
 		"DOWNLOAD_GATE_MAX_HIGH":        "10",
 		"DOWNLOAD_GATE_BLOCK_UNSCANNED": "true",
 		"DOWNLOAD_GATE_SCAN_TIMEOUT":    "30s",
+		"DOWNLOAD_GATE_BLOCK_MALICIOUS": "false",
+		"DOWNLOAD_GATE_MIN_AGE_DAYS":    "3",
+		"DOWNLOAD_GATE_EXCEPTIONS":      "@acme/*, left-pad@1.3.0,",
 	}
 	lookup := func(k, fallback string) string {
 		if v, ok := env[k]; ok {
@@ -72,13 +76,14 @@ func TestPolicyFromEnv(t *testing.T) {
 		return fallback
 	}
 	got := PolicyFromEnv(lookup)
-	want := Policy{Mode: ModeWarn, MaxCritical: 2, MaxHigh: 10, BlockUnscanned: true, BlockFailed: true, ScanTimeout: 30 * time.Second}
-	if got != want {
+	want := Policy{Mode: ModeWarn, MaxCritical: 2, MaxHigh: 10, BlockUnscanned: true, BlockFailed: true, ScanTimeout: 30 * time.Second,
+		MinAge: 72 * time.Hour, Exceptions: []string{"@acme/*", "left-pad@1.3.0"}}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("PolicyFromEnv() = %+v, want %+v", got, want)
 	}
 
 	defaults := PolicyFromEnv(func(_, fallback string) string { return fallback })
-	if defaults != DefaultPolicy() {
+	if !reflect.DeepEqual(defaults, DefaultPolicy()) {
 		t.Fatalf("defaults = %+v, want %+v", defaults, DefaultPolicy())
 	}
 
@@ -180,5 +185,47 @@ func TestWaivedFindingsDoNotCount(t *testing.T) {
 	all := func(string, string) bool { return true }
 	if v := DefaultPolicy().Evaluate(ScanState{Scanned: true, Counts: stored.Minus(WaivedCounts(findings, all))}); v.Blocked {
 		t.Errorf("fully waived artifact blocked: %s", v.Reason)
+	}
+}
+
+func TestExceptions(t *testing.T) {
+	p := Policy{Exceptions: []string{"@acme/*", "npm:react", "left-pad@1.3.0", "@s/one@2.0.0", "org.acme:*", "bad*@1.0.0"}}
+	for _, tc := range []struct {
+		format, name, version string
+		age, malicious        bool
+	}{
+		{"npm", "@acme/ui", "1.0.0", true, false},
+		{"npm", "@acme-evil/ui", "1.0.0", false, false},
+		{"npm", "react", "1.0.0", true, false},
+		{"pypi", "react", "1.0.0", false, false},
+		{"npm", "left-pad", "1.3.0", true, true},
+		{"npm", "left-pad", "1.3.1", false, false},
+		{"npm", "@s/one", "2.0.0", true, true},
+		{"npm", "@s/one", "2.0.1", false, false},
+		{"maven", "org.acme:core", "1", true, false},
+		{"npm", "badger", "1.0.0", true, false}, // a pattern never lets malware through
+	} {
+		if got := p.ExemptFromAge(tc.format, tc.name, tc.version); got != tc.age {
+			t.Errorf("age %+v: %v", tc, got)
+		}
+		if got := p.ExemptFromMalicious(tc.format, tc.name, tc.version); got != tc.malicious {
+			t.Errorf("malicious %+v: %v", tc, got)
+		}
+	}
+}
+
+func TestKnownMaliciousIsRefused(t *testing.T) {
+	p := DefaultPolicy()
+	s := ScanState{Scanned: true, KnownMalicious: "evil 1.0.0 (MAL-1)"}
+	if v := p.Evaluate(s); !v.Blocked || v.Reason != "known malicious package: evil 1.0.0 (MAL-1)" {
+		t.Errorf("%+v", v)
+	}
+	p.Mode = ModeWarn
+	if v := p.Evaluate(s); v.Blocked || !v.Warning {
+		t.Errorf("warn: %+v", v)
+	}
+	p.BlockMalicious = false
+	if v := p.Evaluate(s); v != (Verdict{}) {
+		t.Errorf("switched off: %+v", v)
 	}
 }

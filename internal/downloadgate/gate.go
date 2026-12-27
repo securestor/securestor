@@ -9,6 +9,13 @@
 //	DOWNLOAD_GATE_BLOCK_UNSCANNED  refuse artifacts whose scan has not finished (default: false)
 //	DOWNLOAD_GATE_BLOCK_FAILED     refuse artifacts whose latest scan failed, for example
 //	                               because no scanner could run (default: true)
+//	DOWNLOAD_GATE_BLOCK_MALICIOUS  refuse packages the vulnerability database knows as
+//	                               malware, and artifacts that contain one (default: true)
+//	DOWNLOAD_GATE_MIN_AGE_DAYS     days a version must have been public before a remote
+//	                               repository serves it; 0 = no wait (default: 0)
+//	DOWNLOAD_GATE_EXCEPTIONS       comma-separated packages that need not wait, such as
+//	                               "@acme/*,npm:react"; with an exact version ("left-pad@1.3.0")
+//	                               also one that is listed as malware by mistake
 //	DOWNLOAD_GATE_SCAN_TIMEOUT     max time to scan a proxied artifact before serving it (default: 2m)
 //	DOWNLOAD_GATE_SCAN_CONCURRENCY proxied artifacts scanned at once, the rest wait; read by the
 //	                               proxy (default: a quarter of the CPUs, at least 2)
@@ -48,11 +55,19 @@ type Policy struct {
 	// clean; failing closed also makes a broken scanner setup visible at once.
 	BlockFailed bool
 	ScanTimeout time.Duration
+	// BlockMalicious refuses packages known as malware, and artifacts that
+	// contain one.
+	BlockMalicious bool
+	// MinAge is how long a version must have been public before a remote
+	// repository serves it. Hijacked releases are mostly found within days.
+	MinAge time.Duration
+	// Exceptions are package patterns; see DOWNLOAD_GATE_EXCEPTIONS.
+	Exceptions []string
 }
 
 // DefaultPolicy blocks any artifact with a critical vulnerability.
 func DefaultPolicy() Policy {
-	return Policy{Mode: ModeBlock, MaxCritical: 0, MaxHigh: -1, BlockFailed: true, ScanTimeout: 2 * time.Minute}
+	return Policy{Mode: ModeBlock, MaxCritical: 0, MaxHigh: -1, BlockFailed: true, ScanTimeout: 2 * time.Minute, BlockMalicious: true}
 }
 
 // PolicyFromEnv builds a policy from environment variables, falling back to
@@ -86,7 +101,73 @@ func PolicyFromEnv(lookup func(key, fallback string) string) Policy {
 	if v, err := time.ParseDuration(lookup("DOWNLOAD_GATE_SCAN_TIMEOUT", p.ScanTimeout.String())); err == nil && v > 0 {
 		p.ScanTimeout = v
 	}
+	if v, err := strconv.ParseBool(lookup("DOWNLOAD_GATE_BLOCK_MALICIOUS", strconv.FormatBool(p.BlockMalicious))); err == nil {
+		p.BlockMalicious = v
+	}
+	if raw := strings.TrimSpace(lookup("DOWNLOAD_GATE_MIN_AGE_DAYS", "0")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 0 && v <= maxMinAgeDays {
+			p.MinAge = time.Duration(v) * 24 * time.Hour
+		} else {
+			slog.Warn("invalid DOWNLOAD_GATE_MIN_AGE_DAYS, new versions do not wait", "value", raw)
+		}
+	}
+	for _, e := range strings.Split(lookup("DOWNLOAD_GATE_EXCEPTIONS", ""), ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			p.Exceptions = append(p.Exceptions, e)
+		}
+	}
 	return p
+}
+
+const maxMinAgeDays = 365
+
+// ExemptFromAge reports whether an exception lets this version of a package
+// through without waiting.
+func (p Policy) ExemptFromAge(format, name, version string) bool {
+	return p.excepted(format, name, version, false)
+}
+
+// ExemptFromMalicious reports whether an exception names exactly this version.
+// A pattern is not enough: it would also let a hijacked release through.
+func (p Policy) ExemptFromMalicious(format, name, version string) bool {
+	return p.excepted(format, name, version, true)
+}
+
+func (p Policy) excepted(format, name, version string, exact bool) bool {
+	for _, e := range p.Exceptions {
+		pattern, only := e, ""
+		if at := strings.LastIndex(e, "@"); at > 0 { // at 0 it starts an npm scope
+			pattern, only = e[:at], e[at+1:]
+		}
+		if exact && (only == "" || strings.Contains(pattern, "*")) || only != "" && only != version {
+			continue
+		}
+		if wildcard(pattern, name) || format != "" && wildcard(pattern, format+":"+name) {
+			return true
+		}
+	}
+	return false
+}
+
+// wildcard matches s against a pattern in which * stands for any text.
+func wildcard(pattern, s string) bool {
+	parts := strings.Split(strings.ToLower(pattern), "*")
+	s = strings.ToLower(s)
+	if len(parts) == 1 {
+		return s == parts[0]
+	}
+	if !strings.HasPrefix(s, parts[0]) {
+		return false
+	}
+	s = s[len(parts[0]):]
+	for _, part := range parts[1 : len(parts)-1] {
+		i := strings.Index(s, part)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(part):]
+	}
+	return strings.HasSuffix(s, parts[len(parts)-1])
 }
 
 // Enabled reports whether downloads are checked at all.
@@ -162,9 +243,12 @@ type ScanState struct {
 	Scanned     bool
 	ScanFailed  bool // the latest scan could not run; Counts mean nothing
 	Quarantined bool
-	Malware     int    // malware detections in the latest scan; never waivable
-	Counts      Counts // findings that count against the policy (waived ones excluded)
-	Waived      Counts // findings accepted by a risk waiver
+	Malware     int // malware detections in the latest scan; never waivable
+	// KnownMalicious names a package known as malware, such as
+	// "evil 1.0.0 (MAL-2026-1)"; never waivable.
+	KnownMalicious string
+	Counts         Counts // findings that count against the policy (waived ones excluded)
+	Waived         Counts // findings accepted by a risk waiver
 	// ScannedAt is when the latest finished scan ended.
 	ScannedAt time.Time
 	// WorkflowID and WorkflowVersion name the scan workflow the latest
@@ -192,6 +276,8 @@ func (p Policy) Evaluate(s ScanState) Verdict {
 		reason = "artifact is quarantined"
 	case s.Malware > 0:
 		reason = fmt.Sprintf("malware detected (%d detection(s))", s.Malware)
+	case s.KnownMalicious != "" && p.BlockMalicious:
+		reason = "known malicious package: " + s.KnownMalicious
 	case s.ScanFailed:
 		if p.BlockFailed {
 			reason = "the latest security scan of this artifact failed"
@@ -206,7 +292,12 @@ func (p Policy) Evaluate(s ScanState) Verdict {
 		reason = fmt.Sprintf("%d high vulnerabilities (policy allows %d)", s.Counts.High, p.MaxHigh)
 	}
 
-	if reason == "" {
+	return p.Refuse(reason)
+}
+
+// Refuse is the verdict for a violation in the policy's mode; "" is none.
+func (p Policy) Refuse(reason string) Verdict {
+	if reason == "" || !p.Enabled() {
 		return Verdict{}
 	}
 	if p.Mode == ModeBlock {
@@ -317,6 +408,55 @@ func (g *Gate) Assess(ctx context.Context, artifact *models.Artifact) (ScanState
 }
 
 func (g *Gate) artifactScanState(ctx context.Context, tenantID, artifactID uuid.UUID) (ScanState, error) {
+	state, err := g.latestScan(ctx, tenantID, artifactID)
+	if err != nil || !g.policy.BlockMalicious {
+		return state, err
+	}
+	state.KnownMalicious, err = g.maliciousIn(ctx, tenantID, artifactID)
+	return state, err
+}
+
+// maliciousIn names a known malicious package in an artifact, as found when it
+// was last scanned (vulndb.Compare).
+//
+// A package the tenant publishes itself is left out when the advisory is about
+// every version: attackers register the names of companies' private packages on
+// public registries, and such an advisory is about their package.
+func (g *Gate) maliciousIn(ctx context.Context, tenantID, artifactID uuid.UUID) (string, error) {
+	rows, err := g.db.QueryContext(ctx, `
+		SELECT COALESCE(d->>'package', ''), COALESCE(d->>'version', ''), COALESCE(
+			(SELECT i FROM jsonb_array_elements_text(d->'ids') i WHERE i LIKE 'MAL-%' LIMIT 1), d->'ids'->>0, '')
+		FROM vulndb_comparisons c
+		CROSS JOIN LATERAL jsonb_array_elements(
+			CASE WHEN jsonb_typeof(c.differences) = 'array' THEN c.differences ELSE '[]'::jsonb END) AS d
+		WHERE c.artifact_id = $1 AND c.tenant_id = $2 AND d->>'reason' = 'malicious_package'
+		  AND NOT (COALESCE((d->>'whole_package')::boolean, false) AND EXISTS (
+			SELECT 1 FROM artifacts a WHERE a.tenant_id = $2
+			  AND regexp_replace(lower(a.name), '[-_.]+', '-', 'g') = regexp_replace(lower(d->>'package'), '[-_.]+', '-', 'g')))`,
+		artifactID, tenantID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	found := ""
+	for rows.Next() {
+		var name, version, id string
+		if err := rows.Scan(&name, &version, &id); err != nil {
+			return "", err
+		}
+		if found == "" && !g.policy.ExemptFromMalicious("", name, version) {
+			found = MaliciousPackage(name, version, id)
+		}
+	}
+	return found, rows.Err()
+}
+
+// MaliciousPackage is the text for ScanState.KnownMalicious.
+func MaliciousPackage(name, version, advisory string) string {
+	return fmt.Sprintf("%s %s (%s)", name, version, advisory)
+}
+
+func (g *Gate) latestScan(ctx context.Context, tenantID, artifactID uuid.UUID) (ScanState, error) {
 	// The latest finished scan decides: a failed one is not a clean one.
 	// Scans of replaced content are marked 'superseded' and ignored.
 	var status string

@@ -52,7 +52,7 @@ With Helm, set `scanWorkers.enabled=true`. See the [scan worker guide](docs/SCAN
 | **Native clients** | `docker`, `npm`, `pip`, `twine` and `dotnet` work directly ([guide](docs/NATIVE_REGISTRIES.md)) |
 | **Repositories** | Local, remote (caches a public registry) and virtual (several behind one address) |
 | **Scanning** | Vulnerabilities, malware, secrets and licenses, with Trivy, Grype, OSV-Scanner, dep-scan, Blint, TruffleHog and ClamAV |
-| **Download gate** | Refuses artifacts with more critical or high findings than you allow, also through the proxy |
+| **Download gate** | Refuses artifacts with more critical or high findings than you allow, also through the proxy. Refuses [known malicious packages](docs/MALICIOUS_PACKAGES.md), and can hold back brand-new public versions |
 | **Supply chain** | SBOMs (CycloneDX, SPDX), signatures, provenance, VEX, and a [CI/CD gate](docs/CI_CD_INTEGRATION.md) |
 | **Promotion** | Builds and lifecycles that move artifacts from stage to stage |
 | **Access** | Tenants, roles, API keys, two-step verification, OIDC sign-in |
@@ -171,6 +171,10 @@ SCAN_WORKERS=4
 DOWNLOAD_GATE_MODE=block
 DOWNLOAD_GATE_MAX_CRITICAL=0
 DOWNLOAD_GATE_MAX_HIGH=-1
+
+# Remote repositories serve a public version only when it is this many days old
+# (default 0). Known malware is always refused.
+DOWNLOAD_GATE_MIN_AGE_DAYS=3
 
 # Keep ClamAV's signatures in memory: about 1 GB, saves about 40 seconds per scan.
 # Automatic on servers with 3 GB of memory or more; true forces it.
