@@ -27,7 +27,7 @@ the cloud. For a single Docker server, follow
 - **Release images:** `securestor-api` and `securestor-frontend` for the same
   version, signed with cosign. Mirror them into the customer's registry, or
   ship them as a `docker save` archive for offline sites. Without a contract,
-  [build them yourself](../deploy/compose/README.md#build-the-images).
+  use the [public images](IMAGES.md).
 
 ## 2. Before installing (all models)
 

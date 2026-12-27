@@ -28,19 +28,30 @@ certificate-verified TLS.
   service, and AWS KMS is currently the only supported KMS.
 - `openssl` for `init.sh`.
 
-## Build the images
+## Get the images
 
-There are no ready-made images yet. On a computer with Docker, build them from the release's
-tag and push them to a registry your server can reach:
+Ready-made images are on `ghcr.io/securestor`, for Intel/AMD and ARM: see
+[Container images](https://github.com/securestor/securestor/blob/main/docs/IMAGES.md). `.env.example`
+names them already, so there is nothing to build. Make the bundle for your server from the
+release's tag:
 
 ```bash
-git clone --branch v0.1.2 https://github.com/securestor/securestor.git && cd securestor
+git clone --branch v0.2.0 https://github.com/securestor/securestor.git && cd securestor
+deploy/compose/package.sh 0.2.0   # the bundle: dist/securestor-compose-0.2.0.tar.gz
+```
+
+### Build the images
+
+To build them yourself, use a computer with Docker, and push them to a registry your server can
+reach. Do this in the folder from above:
+
+```bash
 REGISTRY=registry.example.com/securestor
-docker build --build-arg VERSION=0.1.2 -t $REGISTRY/securestor-api:0.1.2 .
-docker build -t $REGISTRY/securestor-frontend:0.1.2 frontend
-docker push $REGISTRY/securestor-api:0.1.2
-docker push $REGISTRY/securestor-frontend:0.1.2
-deploy/compose/package.sh 0.1.2 $REGISTRY   # the bundle: dist/securestor-compose-0.1.2.tar.gz
+docker build --build-arg VERSION=0.2.0 -t $REGISTRY/securestor-api:0.2.0 .
+docker build -t $REGISTRY/securestor-frontend:0.2.0 frontend
+docker push $REGISTRY/securestor-api:0.2.0
+docker push $REGISTRY/securestor-frontend:0.2.0
+deploy/compose/package.sh 0.2.0 $REGISTRY   # the bundle with your registry preset
 ```
 
 Without a registry, copy the images with `docker save` and `docker load`.
