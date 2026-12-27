@@ -44,6 +44,9 @@ func TestAPIKeyCeiling(t *testing.T) {
 		{[]string{"security:scan"}, ceilingWrite},
 		{[]string{"spread"}, ceilingWrite}, // not the word "read"
 		{[]string{"read", "admin"}, ceilingAdmin},
+		{[]string{"admin:all"}, ceilingAdmin}, // offered as "Full administrative access"
+		{[]string{"artifacts:read", " Admin:All "}, ceilingAdmin},
+		{[]string{"artifacts:all"}, ceilingWrite}, // ":all" alone is no administration
 		{[]string{""}, ""},
 	}
 	for _, tc := range cases {
@@ -117,9 +120,11 @@ func TestAPIKeysOnAPIv1(t *testing.T) {
 		t.Fatalf("write key on an admin route: %d", code)
 	}
 
-	r, key = keyRouter(t, []string{"admin"})
-	if code := doBearer(r, "DELETE", "/api/v1/tenants/x", key); code != 200 {
-		t.Fatalf("admin key: %d", code)
+	for _, scope := range []string{"admin", "admin:all"} {
+		r, key = keyRouter(t, []string{scope})
+		if code := doBearer(r, "DELETE", "/api/v1/tenants/x", key); code != 200 {
+			t.Fatalf("%s key: %d", scope, code)
+		}
 	}
 }
 
