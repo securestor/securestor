@@ -10,6 +10,7 @@
 - [Secret handling and Git history purge](SECRET_HANDLING_AND_HISTORY_PURGE.md)
 - [Security policy](../SECURITY.md)
 - [Contributing](../CONTRIBUTING.md)
+- [Add a scanner](ADDING_A_SCANNER.md)
 - [Third-party software and its licenses](THIRD_PARTY_SOFTWARE.md)
 
 ## Architecture and implementation

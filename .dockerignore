@@ -23,6 +23,7 @@ deploy/compose/certs/
 
 # Not part of the API build
 .git/
+.light/
 frontend/
 docs/
 charts/
