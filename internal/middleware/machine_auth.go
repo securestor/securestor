@@ -99,14 +99,14 @@ const (
 const ContextAPIKeyCeiling = "api_key_ceiling"
 
 // scopeCeiling is what one API key scope allows on /api/v1. "*", "admin",
-// "…:admin" and "…:*" are admin. A scope whose last word is "read" only reads,
+// "admin:all", "…:admin" and "…:*" are admin. A scope whose last word is "read" only reads,
 // also the general scope "read" itself. Anything else writes.
 func scopeCeiling(scope string) string {
 	s := strings.ToLower(strings.TrimSpace(scope))
 	switch {
 	case s == "":
 		return ""
-	case s == "*" || s == "admin" || strings.HasSuffix(s, ":admin") || strings.HasSuffix(s, ".admin") || strings.HasSuffix(s, ":*"):
+	case s == "*" || s == "admin" || s == "admin:all" || strings.HasSuffix(s, ":admin") || strings.HasSuffix(s, ".admin") || strings.HasSuffix(s, ":*"):
 		return ceilingAdmin
 	case s[strings.LastIndexAny(s, ":._-")+1:] == "read":
 		return ceilingRead

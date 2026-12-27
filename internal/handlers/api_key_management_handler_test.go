@@ -52,8 +52,10 @@ func TestScopeRefusalExplainsReadOnlyRoles(t *testing.T) {
 	if got := scopeRefusal(c, "artifacts:write"); !strings.Contains(got, "read-only keys") || !strings.Contains(got, `"artifacts:write"`) {
 		t.Fatalf("write scope message = %q", got)
 	}
-	if got := scopeRefusal(c, "admin"); !strings.Contains(got, "Only administrators") {
-		t.Fatalf("admin scope message = %q", got)
+	for _, scope := range []string{"admin", "admin:all"} {
+		if got := scopeRefusal(c, scope); !strings.Contains(got, "Only administrators") {
+			t.Fatalf("%s scope message = %q", scope, got)
+		}
 	}
 	if scope, ok := scopesAllowedFor(c, []string{"artifacts:read", "artifacts:write"}); ok || scope != "artifacts:write" {
 		t.Fatalf("scopesAllowedFor = %q, %v", scope, ok)
