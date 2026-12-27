@@ -13,7 +13,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -71,7 +70,7 @@ func main() {
 	if _, err := url.Parse(*dbURL); err != nil {
 		fatal("invalid database URL", err)
 	}
-	db, err := sql.Open("postgres", *dbURL)
+	db, err := database.Open(*dbURL)
 	if err != nil {
 		fatal("failed to open database", err)
 	}

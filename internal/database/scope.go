@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -75,9 +76,13 @@ func UnscopedStatements() int64 { return unscopedStatements.Load() }
 
 const setScopeSQL = `SELECT set_config('app.tenant_id', $1, false), set_config('app.bypass_rls', $2, false)`
 
-// scopedConnector wraps another connector so its connections follow ctx scope.
+const setUTCSQL = `SET TIME ZONE 'UTC'`
+
+// scopedConnector wraps another connector so its connections run in UTC (see
+// Open) and follow ctx scope.
 type scopedConnector struct {
-	base driver.Connector
+	base    driver.Connector
+	noScope bool // TENANT_RLS_SCOPE=false: UTC only
 }
 
 // NewScopedConnector wraps base; use with sql.OpenDB.
@@ -90,7 +95,16 @@ func (c *scopedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &scopedConn{base: conn}, nil
+	ex, ok := conn.(driver.ExecerContext)
+	if !ok {
+		conn.Close()
+		return nil, errNoContextExec
+	}
+	if _, err := ex.ExecContext(ctx, setUTCSQL, nil); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return &scopedConn{base: conn, noScope: c.noScope}, nil
 }
 
 func (c *scopedConnector) Driver() driver.Driver { return c.base.Driver() }
@@ -98,11 +112,12 @@ func (c *scopedConnector) Driver() driver.Driver { return c.base.Driver() }
 // scopedConn tracks the scope its session currently has. database/sql uses a
 // connection from one goroutine at a time, so no locking is needed.
 type scopedConn struct {
-	base  driver.Conn
-	known bool  // cur reflects the session
-	cur   scope // the session's scope when known
-	inTx  bool
-	dirty bool // scope changed inside a transaction: a rollback would undo it
+	base    driver.Conn
+	noScope bool  // leave the scope settings alone
+	known   bool  // cur reflects the session
+	cur     scope // the session's scope when known
+	inTx    bool
+	dirty   bool // scope changed inside a transaction: a rollback would undo it
 }
 
 var errNoContextExec = errors.New("database: driver cannot execute with a context")
@@ -110,6 +125,9 @@ var errNoContextExec = errors.New("database: driver cannot execute with a contex
 // apply gives the session ctx's scope. It fails closed: when the scope cannot
 // be set, the statement is not run.
 func (c *scopedConn) apply(ctx context.Context) error {
+	if c.noScope {
+		return nil
+	}
 	want := scopeOf(ctx)
 	if !want.system && want.tenant == "" {
 		unscopedStatements.Add(1)
@@ -138,6 +156,21 @@ func (c *scopedConn) apply(ctx context.Context) error {
 	if c.inTx {
 		c.dirty = true
 	}
+	return nil
+}
+
+// CheckNamedValue converts arguments as database/sql does by default, and times
+// to UTC: PostgreSQL drops the offset of a value for a TIMESTAMP column, so a
+// local time would be stored as the local wall clock.
+func (c *scopedConn) CheckNamedValue(nv *driver.NamedValue) error {
+	v, err := driver.DefaultParameterConverter.ConvertValue(nv.Value)
+	if err != nil {
+		return err
+	}
+	if t, ok := v.(time.Time); ok {
+		v = t.UTC()
+	}
+	nv.Value = v
 	return nil
 }
 
@@ -318,6 +351,7 @@ var (
 	_ driver.SessionResetter    = (*scopedConn)(nil)
 	_ driver.Validator          = (*scopedConn)(nil)
 	_ driver.Pinger             = (*scopedConn)(nil)
+	_ driver.NamedValueChecker  = (*scopedConn)(nil)
 	_ driver.StmtExecContext    = (*scopedStmt)(nil)
 	_ driver.StmtQueryContext   = (*scopedStmt)(nil)
 	_                           = sql.ErrNoRows

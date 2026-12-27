@@ -96,7 +96,7 @@ func TestOIDCLogin(t *testing.T) {
 	if u, err := url.Parse(dsn); err != nil || !strings.HasPrefix(strings.TrimPrefix(u.Path, "/"), "securestor_test") {
 		t.Fatal("TEST_DATABASE_URL must name a securestor_test* database")
 	}
-	db, err := sql.Open("postgres", dsn)
+	db, err := database.NewPostgresDB(dsn) // as the server does: the database may be in another time zone
 	if err != nil {
 		t.Fatal(err)
 	}

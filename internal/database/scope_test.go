@@ -62,6 +62,9 @@ func (c *fakeConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error)
 }
 
 func (c *fakeConn) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	if q == setUTCSQL {
+		return driver.RowsAffected(0), nil
+	}
 	if q == setScopeSQL {
 		if c.db.failSet {
 			return nil, errors.New("connection reset")
