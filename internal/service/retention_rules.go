@@ -40,6 +40,7 @@ type Preview struct {
 	NextRunDelete int                    `json:"next_run_would_delete"`
 	Sample        []repository.Candidate `json:"sample"`
 	Truncated     bool                   `json:"truncated"`
+	Scope         *repository.RuleScope  `json:"scope"`
 }
 
 const previewSample = 200
@@ -50,7 +51,11 @@ func (e *RetentionEngine) Preview(ctx context.Context, tenantID uuid.UUID, r rep
 	if err != nil {
 		return nil, err
 	}
-	p := &Preview{Matched: len(cands), Protected: map[string]int{}, Sample: []repository.Candidate{}}
+	scope, err := e.Rules.Scope(ctx, tenantID, r, e.Now())
+	if err != nil {
+		return nil, err
+	}
+	p := &Preview{Matched: len(cands), Protected: map[string]int{}, Sample: []repository.Candidate{}, Scope: scope}
 	for _, c := range cands {
 		if c.Protection != "" {
 			p.Protected[c.Protection]++

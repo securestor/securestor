@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -358,6 +359,68 @@ func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// NameCount is an artifact name and how many versions it has.
+type NameCount struct {
+	Name     string `json:"name"`
+	Versions int    `json:"versions"`
+}
+
+// RuleScope says what a rule looks at, step by step, so that a rule that
+// matches nothing can be explained. Platform images of a multi-platform image
+// do not count, as in Candidates.
+type RuleScope struct {
+	InRepository int         `json:"in_repository"` // versions in the repository, or in all
+	OfType       int         `json:"of_type"`       // of those, of the rule's types
+	Named        int         `json:"named"`         // of those, with a name the pattern matches
+	OldEnough    int         `json:"old_enough"`    // of those, past the age limit (all without one)
+	BeyondNewest int         `json:"beyond_newest"` // of Named, not among the newest N (all without N)
+	OldestAt     *time.Time  `json:"oldest_at,omitempty"`
+	Types        []string    `json:"types"` // types in the repository
+	Names        []NameCount `json:"names"` // names of the rule's types, most versions first
+}
+
+const maxScopeNames = 12
+
+// Scope counts what the rule looks at.
+func (s *RetentionRuleRepository) Scope(ctx context.Context, tenantID uuid.UUID, r RetentionRule, now time.Time) (*RuleScope, error) {
+	var cutoff, keep interface{}
+	if r.MaxAgeDays != nil {
+		cutoff = now.Add(-time.Duration(*r.MaxAgeDays) * 24 * time.Hour)
+	}
+	if r.KeepLatest != nil {
+		keep = *r.KeepLatest
+	}
+	out := RuleScope{Types: []string{}, Names: []NameCount{}}
+	var oldest sql.NullTime
+	var names []byte
+	err := s.db.QueryRowContext(ctx, `
+		WITH versions AS (
+			SELECT a.name, lower(a.type) AS type, a.created_at,
+			       cardinality($3::text[]) = 0 OR lower(a.type) = ANY($3) AS of_type,
+			       $4 = '' OR a.name LIKE $4 AS named,
+			       row_number() OVER (PARTITION BY a.repository_id, a.name ORDER BY `+untagged+`, a.created_at DESC, a.artifact_id) AS rank
+			FROM artifacts a
+			WHERE a.tenant_id = $1 AND ($2::uuid IS NULL OR a.repository_id = $2) AND NOT `+partOfImage+`
+		)
+		SELECT count(*), count(*) FILTER (WHERE of_type), count(*) FILTER (WHERE of_type AND named),
+		       count(*) FILTER (WHERE of_type AND named AND ($5::timestamptz IS NULL OR created_at < $5)),
+		       count(*) FILTER (WHERE of_type AND named AND ($6::int IS NULL OR rank > $6)),
+		       min(created_at) FILTER (WHERE of_type AND named),
+		       COALESCE(array_agg(DISTINCT type) FILTER (WHERE type <> ''), '{}'),
+		       COALESCE((SELECT json_agg(n) FROM (
+		           SELECT name, count(*) AS versions FROM versions WHERE of_type GROUP BY name ORDER BY count(*) DESC, name LIMIT $7) n), '[]')
+		FROM versions`,
+		tenantID, r.RepositoryID, pq.Array(cleanTypes(r.ArtifactTypes)), likePattern(r.NamePattern), cutoff, keep, maxScopeNames,
+	).Scan(&out.InRepository, &out.OfType, &out.Named, &out.OldEnough, &out.BeyondNewest, &oldest, pq.Array(&out.Types), &names)
+	if err != nil {
+		return nil, err
+	}
+	if oldest.Valid {
+		out.OldestAt = &oldest.Time
+	}
+	return &out, json.Unmarshal(names, &out.Names)
 }
 
 // DeleteCandidate deletes one version in its own transaction and returns

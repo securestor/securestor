@@ -1,25 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle, Archive, Clock, Eye, History, Lock, Pencil, Play, Plus, RefreshCw, ShieldCheck, Trash2,
+  Archive, Clock, Eye, History, Pencil, Play, Plus, RefreshCw, Trash2,
 } from 'lucide-react';
 import { useToast } from '../../../context/ToastContext';
 import complianceAPI from '../../../services/api/complianceAPI';
-import repositoryAPI from '../../../services/api/repositoryAPI';
-import { Drawer, button, danger, input, primary, sectionTitle, when } from '../../lifecycles/components/ui';
+import { Drawer, button, danger, primary, sectionTitle, when } from '../../lifecycles/components/ui';
 import { IfAllowed } from '../../access/IfAllowed';
 import { ACCESS } from '../../access/screenAccess';
+import { RuleDrawer } from './RetentionRuleDrawer';
+import { PROTECTION_LABELS, describeRule, humanBytes, runSummary } from './retentionRules';
+
+export { humanBytes }; // used by the erasure screen
 
 // Retention rules decide which artifact versions may be deleted: older than
 // an age, beyond the newest N versions, or both. A rule starts in report
 // mode (it lists what it would delete); switched to delete mode it deletes on
 // its daily run. Versions under a legal hold are never deleted; released and
 // promoted versions are kept unless the rule says otherwise.
-
-export const PROTECTION_LABELS = {
-  legal_hold: 'Under legal hold',
-  release: 'In a product release',
-  promoted_build: 'In a promoted build',
-};
 
 const OUTCOME_LABELS = {
   deleted: 'Deleted',
@@ -28,29 +25,6 @@ const OUTCOME_LABELS = {
   failed: 'Failed',
   deferred: 'Left for the next run',
 };
-
-const ARTIFACT_TYPES = ['docker', 'maven', 'npm', 'pypi', 'helm', 'nuget', 'generic'];
-
-export function humanBytes(n) {
-  if (!n) return '0 B';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
-  return i === 0 ? `${v} B` : `${v.toFixed(1)} ${units[i]}`;
-}
-
-// describeRule says in words what a rule does.
-export function describeRule(rule) {
-  const parts = [];
-  if (rule.max_age_days) parts.push(`older than ${rule.max_age_days} day${rule.max_age_days === 1 ? '' : 's'}`);
-  if (rule.keep_latest) parts.push(`beyond the newest ${rule.keep_latest} of each artifact`);
-  if (!parts.length) return '';
-  let where = rule.repository_name ? ` in ${rule.repository_name}` : ' in every repository';
-  if (rule.artifact_types?.length) where += ` (${rule.artifact_types.join(', ')})`;
-  if (rule.name_pattern) where += ` named ${rule.name_pattern}`;
-  return `Versions ${parts.join(' and ')}${where}.`;
-}
 
 function ModeBadge({ rule }) {
   if (!rule.enabled) {
@@ -70,19 +44,6 @@ function ModeBadge({ rule }) {
 function RunStatus({ run }) {
   const tone = { completed: 'text-emerald-700 dark:text-emerald-300', failed: 'text-red-700 dark:text-red-300', running: 'text-blue-700 dark:text-blue-300' };
   return <span className={`text-xs font-medium ${tone[run.status] || ''}`}>{run.status}</span>;
-}
-
-// runSummary says in a line what a run did.
-export function runSummary(run) {
-  if (run.status === 'failed') return run.error || 'The run failed.';
-  const done = run.mode === 'delete'
-    ? `${run.deleted} deleted (${humanBytes(run.bytes_freed)})`
-    : `${run.matched - run.protected} would be deleted`;
-  const extra = [];
-  if (run.protected) extra.push(`${run.protected} protected`);
-  if (run.deferred) extra.push(`${run.deferred} left for the next run`);
-  if (run.failed) extra.push(`${run.failed} failed`);
-  return extra.length ? `${done}; ${extra.join(', ')}` : done;
 }
 
 const DataRetentionPolicies = () => {
@@ -239,7 +200,10 @@ const DataRetentionPolicies = () => {
         <RuleDrawer rule={editing.id ? editing : null} onClose={() => setEditing(null)}
           onSaved={(msg) => { setEditing(null); showSuccess(msg); load(); }} />
       )}
-      {runId && <RunDrawer runId={runId} onClose={() => setRunId(null)} />}
+      {runId && (
+        <RunDrawer runId={runId} rules={rules} onClose={() => setRunId(null)}
+          onOpenRule={(rule) => { setRunId(null); setEditing(rule); }} />
+      )}
       {confirming && (
         <Drawer title={`Run ${confirming.name} now?`} subtitle="This rule deletes artifacts." onClose={() => setConfirming(null)}
           footer={(
@@ -258,255 +222,7 @@ const DataRetentionPolicies = () => {
   );
 };
 
-const emptyForm = {
-  name: '', description: '', mode: 'report', enabled: true, repository_id: '', artifact_types: [], name_pattern: '',
-  max_age_days: '90', keep_latest: '', protect_released: true, protect_promoted: true, max_deletions_per_run: '500',
-};
-
-export function ruleBody(form) {
-  const num = (v) => (v === '' || v === null || v === undefined ? undefined : Number(v));
-  return {
-    name: form.name.trim(), description: form.description.trim(), mode: form.mode, enabled: form.enabled,
-    repository_id: form.repository_id || undefined, artifact_types: form.artifact_types, name_pattern: form.name_pattern.trim(),
-    max_age_days: num(form.max_age_days), keep_latest: num(form.keep_latest),
-    protect_released: form.protect_released, protect_promoted: form.protect_promoted,
-    max_deletions_per_run: num(form.max_deletions_per_run),
-  };
-}
-
-export function RuleDrawer({ rule, onClose, onSaved }) {
-  const [form, setForm] = useState(() => (rule ? {
-    ...emptyForm, ...rule,
-    repository_id: rule.repository_id || '',
-    max_age_days: rule.max_age_days ? String(rule.max_age_days) : '',
-    keep_latest: rule.keep_latest ? String(rule.keep_latest) : '',
-    max_deletions_per_run: String(rule.max_deletions_per_run || 500),
-    artifact_types: rule.artifact_types || [],
-    description: rule.description || '',
-    name_pattern: rule.name_pattern || '',
-  } : emptyForm));
-  const [repositories, setRepositories] = useState([]);
-  const [preview, setPreview] = useState(null);
-  const [previewError, setPreviewError] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
-
-  useEffect(() => {
-    repositoryAPI.listRepositories()
-      .then((d) => setRepositories(Array.isArray(d) ? d : d?.repositories || []))
-      .catch(() => setRepositories([]));
-  }, []);
-
-  const missing = [];
-  if (!form.name.trim()) missing.push('a name');
-  if (!form.max_age_days && !form.keep_latest) missing.push('an age limit or a number of versions to keep');
-
-  // The preview follows the form, a moment after typing stops.
-  const body = ruleBody(form);
-  const key = JSON.stringify({ ...body, name: '', description: '', enabled: true });
-  useEffect(() => {
-    if (!form.max_age_days && !form.keep_latest) { setPreview(null); return undefined; }
-    const t = setTimeout(() => {
-      complianceAPI.previewRetentionRule({ ...JSON.parse(key), name: 'preview' })
-        .then((d) => { setPreview(d.preview); setPreviewError(''); })
-        .catch((err) => { setPreview(null); setPreviewError(err.message); });
-    }, 400);
-    return () => clearTimeout(t);
-  }, [key, form.max_age_days, form.keep_latest]);
-
-  const save = async (e) => {
-    e.preventDefault();
-    if (missing.length) return;
-    setSaving(true);
-    setError('');
-    try {
-      if (rule) await complianceAPI.updateRetentionRule(rule.id, body);
-      else await complianceAPI.createRetentionRule(body);
-      onSaved(rule ? `Rule ${body.name} saved.` : `Rule ${body.name} created.`);
-    } catch (err) {
-      setError(err.status === 403 ? 'Only security administrators can change retention rules.' : err.message);
-      setSaving(false);
-    }
-  };
-
-  const remove = async () => {
-    setSaving(true);
-    try {
-      await complianceAPI.deleteRetentionRule(rule.id);
-      onSaved(`Rule ${rule.name} deleted. Its past runs are kept.`);
-    } catch (err) {
-      setError(err.message);
-      setSaving(false);
-    }
-  };
-
-  const toggleType = (t) => setForm((f) => ({
-    ...f, artifact_types: f.artifact_types.includes(t) ? f.artifact_types.filter((x) => x !== t) : [...f.artifact_types, t],
-  }));
-
-  return (
-    <Drawer wide title={rule ? `Edit ${rule.name}` : 'New retention rule'} subtitle="The preview shows what the rule matches now." onClose={onClose}
-      footer={(
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            {rule && !removing && <button type="button" className={button} onClick={() => setRemoving(true)}><Trash2 className="h-4 w-4" aria-hidden="true" /> Delete rule</button>}
-            {rule && removing && <button type="button" className={danger} onClick={remove} disabled={saving}>Confirm delete</button>}
-          </div>
-          <div className="flex items-center gap-2">
-            {missing.length > 0 && <span className="text-xs text-gray-500">Needs {missing.join(' and ')}</span>}
-            <button type="button" className={button} onClick={onClose}>Cancel</button>
-            <button type="submit" form="retention-rule" className={form.mode === 'delete' ? danger : primary} disabled={saving || missing.length > 0}>
-              {saving ? 'Saving…' : rule ? 'Save' : 'Create rule'}
-            </button>
-          </div>
-        </div>
-      )}>
-      <form id="retention-rule" onSubmit={save} className="grid gap-6 md:grid-cols-2">
-        <div className="space-y-4">
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700 dark:text-gray-300">Name</span>
-            <input className={`${input} mt-1`} value={form.name} onChange={set('name')} placeholder="Nightly builds: keep 30 days" />
-          </label>
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700 dark:text-gray-300">Description</span>
-            <input className={`${input} mt-1`} value={form.description} onChange={set('description')} placeholder="Optional" />
-          </label>
-
-          <fieldset className="space-y-2">
-            <legend className={sectionTitle}>Applies to</legend>
-            <label className="block text-sm">
-              <span className="text-gray-700 dark:text-gray-300">Repository</span>
-              <select className={`${input} mt-1`} value={form.repository_id} onChange={set('repository_id')}>
-                <option value="">Every repository</option>
-                {repositories.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-              </select>
-            </label>
-            <div className="text-sm">
-              <span className="text-gray-700 dark:text-gray-300">Artifact types</span>
-              <div className="mt-1 flex flex-wrap gap-1.5">
-                {ARTIFACT_TYPES.map((t) => (
-                  <button key={t} type="button" aria-pressed={form.artifact_types.includes(t)} onClick={() => toggleType(t)}
-                    className={`rounded-full border px-2 py-0.5 text-xs ${form.artifact_types.includes(t) ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-300'}`}>
-                    {t}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-1 text-xs text-gray-500">None chosen means every type.</p>
-            </div>
-            <label className="block text-sm">
-              <span className="text-gray-700 dark:text-gray-300">Name pattern</span>
-              <input className={`${input} mt-1`} value={form.name_pattern} onChange={set('name_pattern')} placeholder="e.g. app-* (empty for every name)" />
-            </label>
-          </fieldset>
-
-          <fieldset className="space-y-2">
-            <legend className={sectionTitle}>Delete versions</legend>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm">
-                <span className="text-gray-700 dark:text-gray-300">Older than (days)</span>
-                <input type="number" min="1" className={`${input} mt-1`} value={form.max_age_days} onChange={set('max_age_days')} />
-              </label>
-              <label className="block text-sm">
-                <span className="text-gray-700 dark:text-gray-300">Keep newest</span>
-                <input type="number" min="1" className={`${input} mt-1`} value={form.keep_latest} onChange={set('keep_latest')} placeholder="versions" />
-              </label>
-            </div>
-            <p className="text-xs text-gray-500">With both, a version is deleted only when it is old enough and not among the newest.</p>
-          </fieldset>
-
-          <fieldset className="space-y-1.5 text-sm">
-            <legend className={sectionTitle}>Always keep</legend>
-            <p className="flex items-center gap-2 text-gray-700 dark:text-gray-300"><Lock className="h-4 w-4 text-amber-600" aria-hidden="true" /> Versions under a legal hold</p>
-            <label className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
-              <input type="checkbox" checked={form.protect_released} onChange={set('protect_released')} /> Versions in a product release
-            </label>
-            <label className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
-              <input type="checkbox" checked={form.protect_promoted} onChange={set('protect_promoted')} /> Versions in a promoted build
-            </label>
-          </fieldset>
-
-          <fieldset className="space-y-2">
-            <legend className={sectionTitle}>When it runs</legend>
-            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Mode">
-              {[
-                ['report', 'Report only', 'Lists what it would delete. Nothing is removed.'],
-                ['delete', 'Delete', 'Deletes matching versions on its daily run.'],
-              ].map(([id, label, help]) => (
-                <label key={id} className={`cursor-pointer rounded-md border p-2 text-sm ${form.mode === id ? (id === 'delete' ? 'border-red-500 bg-red-50 dark:bg-red-900/20' : 'border-blue-500 bg-blue-50 dark:bg-blue-900/20') : 'border-gray-300 dark:border-gray-600'}`}>
-                  <input type="radio" name="mode" value={id} checked={form.mode === id} onChange={set('mode')} className="sr-only" />
-                  <span className="font-medium text-gray-900 dark:text-white">{label}</span>
-                  <span className="block text-xs text-gray-500">{help}</span>
-                </label>
-              ))}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm">
-                <span className="text-gray-700 dark:text-gray-300">At most per run</span>
-                <input type="number" min="1" max="10000" className={`${input} mt-1`} value={form.max_deletions_per_run} onChange={set('max_deletions_per_run')} />
-              </label>
-              <label className="mt-6 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-                <input type="checkbox" checked={form.enabled} onChange={set('enabled')} /> Enabled
-              </label>
-            </div>
-          </fieldset>
-          {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
-        </div>
-
-        <PreviewPanel preview={preview} error={previewError} mode={form.mode} />
-      </form>
-    </Drawer>
-  );
-}
-
-function PreviewPanel({ preview, error, mode }) {
-  if (error) return <div className="rounded-lg border border-red-200 p-4 text-sm text-red-700">{error}</div>;
-  if (!preview) {
-    return <div className="rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500 dark:border-gray-600">Set an age limit or a number of versions to keep to see what the rule matches.</div>;
-  }
-  const protectedTotal = Object.values(preview.protected || {}).reduce((a, b) => a + b, 0);
-  return (
-    <section aria-label="Preview" className="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-      <h3 className={sectionTitle}>Matches now</h3>
-      <p className="text-2xl font-semibold text-gray-900 dark:text-white">
-        {preview.would_delete} <span className="text-sm font-normal text-gray-500">version{preview.would_delete === 1 ? '' : 's'}, {humanBytes(preview.bytes_to_free)}</span>
-      </p>
-      <p className="text-xs text-gray-500">
-        {mode === 'delete'
-          ? `The next run deletes ${preview.next_run_would_delete}${preview.next_run_would_delete < preview.would_delete ? '; later runs take the rest' : ''}.`
-          : 'Report only: these are listed, not deleted.'}
-      </p>
-      {protectedTotal > 0 && (
-        <ul className="space-y-1 text-sm">
-          {Object.entries(preview.protected).map(([why, n]) => (
-            <li key={why} className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
-              <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" /> {n} kept: {PROTECTION_LABELS[why] || why}
-            </li>
-          ))}
-        </ul>
-      )}
-      {preview.sample?.length > 0 && (
-        <ul className="max-h-80 divide-y divide-gray-100 overflow-y-auto text-sm dark:divide-gray-700" aria-label="Matching versions">
-          {preview.sample.map((c) => (
-            <li key={c.artifact_id} className="flex items-center gap-2 py-1">
-              {c.protection ? <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-label={PROTECTION_LABELS[c.protection]} /> : <Trash2 className="h-3.5 w-3.5 text-red-500" aria-hidden="true" />}
-              <span className="flex-1 truncate text-gray-900 dark:text-white">{c.name} <span className="text-gray-500">{c.version}</span></span>
-              <span className="text-xs text-gray-400">{c.repository}</span>
-              <span className="w-16 text-right text-xs text-gray-500">{humanBytes(c.size)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {preview.truncated && <p className="text-xs text-gray-500">Showing the first {preview.sample.length}.</p>}
-      {preview.would_delete > 1000 && (
-        <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-300"><AlertTriangle className="mt-0.5 h-3.5 w-3.5" aria-hidden="true" /> A large first clean-up: check the list before switching to delete.</p>
-      )}
-    </section>
-  );
-}
-
-export function RunDrawer({ runId, onClose }) {
+export function RunDrawer({ runId, rules = [], onClose, onOpenRule }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
@@ -514,6 +230,7 @@ export function RunDrawer({ runId, onClose }) {
     complianceAPI.getRetentionRun(runId).then(setData).catch((err) => setError(err.message));
   }, [runId]);
   const run = data?.run;
+  const rule = rules.find((r) => r.id === run?.rule_id);
   const items = (data?.items || []).filter((i) => !filter || i.outcome === filter);
   return (
     <Drawer wide title={run ? `Run of ${run.rule_name}` : 'Retention run'} subtitle={run ? when(run.started_at) : ''} onClose={onClose}>
@@ -529,7 +246,7 @@ export function RunDrawer({ runId, onClose }) {
             {run.mode === 'delete' ? 'Delete mode' : 'Report only'} · {run.trigger === 'manual' ? `run by ${run.triggered_by || 'a user'}` : 'daily schedule'} · <RunStatus run={run} />
             {run.error && <span className="block text-red-700">{run.error}</span>}
           </p>
-          <div className="flex flex-wrap gap-1.5">
+          <div className={run.matched === 0 ? 'hidden' : 'flex flex-wrap gap-1.5'}>
             {['', ...Object.keys(OUTCOME_LABELS)].map((o) => (
               <button key={o || 'all'} type="button" aria-pressed={filter === o} onClick={() => setFilter(o)}
                 className={`rounded-full border px-2 py-0.5 text-xs ${filter === o ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-300'}`}>
@@ -537,7 +254,12 @@ export function RunDrawer({ runId, onClose }) {
               </button>
             ))}
           </div>
-          {items.length === 0 ? <p className="text-sm text-gray-500">Nothing here.</p> : (
+          {run.matched === 0 ? (
+            <div className="rounded-lg border border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-600 dark:border-gray-600 dark:text-gray-300">
+              <p>No version met the rule’s conditions, so nothing {run.mode === 'delete' ? 'was deleted' : 'is listed'}.</p>
+              {rule && <IfAllowed need={ACCESS.MANAGE_SECURITY}><button type="button" className={`${button} mt-3`} onClick={() => onOpenRule(rule)}>See why in the rule</button></IfAllowed>}
+            </div>
+          ) : items.length === 0 ? <p className="text-sm text-gray-500">No version has this outcome.</p> : (
             <table className="min-w-full text-sm">
               <thead className="text-left text-xs text-gray-500"><tr><th className="py-1">Version</th><th className="py-1">Size</th><th className="py-1">Outcome</th><th className="py-1">Why</th></tr></thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
