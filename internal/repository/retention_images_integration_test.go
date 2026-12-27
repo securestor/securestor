@@ -107,3 +107,68 @@ func TestRetentionKeepsThePlatformsOfAnImageIntegration(t *testing.T) {
 		}
 	}
 }
+
+// Scope says at which step a rule loses its versions.
+func TestRetentionScopeExplainsARuleIntegration(t *testing.T) {
+	db := complianceTestDB(t)
+	ctx := context.Background()
+	f, other := seedComplianceTenant(t, db), seedComplianceTenant(t, db)
+	seedArtifact(t, db, other, "not-ours", 1)
+	now := time.Now()
+	add := func(name, version string, age time.Duration) {
+		t.Helper()
+		if _, err := db.Exec(`
+			INSERT INTO artifacts (tenant_id, repository_id, name, version, type, size, checksum, uploaded_by, created_at)
+			VALUES ($1, $2, $3, $4, 'firmware', 1, 'sha256:x', $5, $6)`, f.tenant, f.repo, name, version, f.user, now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const day = 24 * time.Hour
+	add("nightly", "1", 40*day)
+	add("nightly", "2", 10*day)
+	add("nightly", "3", day)
+	add("tool", "1", 5*day)
+	number := func(n int) *int { return &n }
+
+	for name, tc := range map[string]struct {
+		rule                                      RetentionRule
+		repo, ofType, named, oldEnough, notNewest int
+	}{
+		"everything":    {RetentionRule{}, 4, 4, 4, 4, 4},
+		"another type":  {RetentionRule{ArtifactTypes: []string{"generic"}}, 4, 0, 0, 0, 0},
+		"unknown name":  {RetentionRule{NamePattern: "retention-test"}, 4, 4, 0, 0, 0},
+		"pattern":       {RetentionRule{NamePattern: "night*"}, 4, 4, 3, 3, 3},
+		"age":           {RetentionRule{NamePattern: "nightly", MaxAgeDays: number(30)}, 4, 4, 3, 1, 3},
+		"newest":        {RetentionRule{KeepLatest: number(1)}, 4, 4, 4, 4, 2},
+		"age and count": {RetentionRule{MaxAgeDays: number(90), KeepLatest: number(1)}, 4, 4, 4, 0, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.rule.RepositoryID = &f.repo
+			got, err := NewRetentionRuleRepository(db).Scope(ctx, f.tenant, tc.rule, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.InRepository != tc.repo || got.OfType != tc.ofType || got.Named != tc.named || got.OldEnough != tc.oldEnough || got.BeyondNewest != tc.notNewest {
+				t.Errorf("%+v", got)
+			}
+			if !reflect.DeepEqual(got.Types, []string{"firmware"}) {
+				t.Errorf("types %v", got.Types)
+			}
+			if tc.ofType > 0 && !reflect.DeepEqual(got.Names, []NameCount{{"nightly", 3}, {"tool", 1}}) {
+				t.Errorf("names %v", got.Names)
+			}
+			if (got.OldestAt != nil) != (tc.named > 0) {
+				t.Errorf("oldest %v", got.OldestAt)
+			}
+		})
+	}
+	// Nothing at all, and nothing of another tenant
+	empty := uuid.New()
+	got, err := NewRetentionRuleRepository(db).Scope(ctx, f.tenant, RetentionRule{RepositoryID: &empty}, now)
+	if err != nil || got.InRepository != 0 || len(got.Types) != 0 || len(got.Names) != 0 || got.OldestAt != nil {
+		t.Errorf("empty repository: %+v, %v", got, err)
+	}
+	if all, err := NewRetentionRuleRepository(db).Scope(ctx, f.tenant, RetentionRule{}, now); err != nil || all.InRepository != 4 {
+		t.Errorf("every repository: %+v, %v", all, err)
+	}
+}

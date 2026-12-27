@@ -19,6 +19,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   then no longer be pulled. They now stay as long as a tag refers to them, and no longer count as
   versions. After the tag is deleted, a later daily run removes them. If such a rule has run on a
   repository with multi-platform images, pull those tags to check them and push broken ones again.
+- The form for retention rules is easier to use. It offers the artifact types and names you have
+  (firmware, for example, could not be chosen), says why a rule matches nothing, and when the first
+  version will be old enough.
 
 ## 0.1.2
 
