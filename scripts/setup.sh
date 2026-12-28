@@ -23,7 +23,7 @@ case "$COMMAND" in
     run)
         echo "🚀 Starting SecureStor API..."
         cd "$(dirname "$0")/.." || exit 1
-        go run cmd/api/main.go
+        go run ./cmd/api
         exit 0
         ;;
     dev)
