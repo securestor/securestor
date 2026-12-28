@@ -536,6 +536,8 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit, defaultReposito
                         ? 'Python wheel (.whl) or source distribution'
                         : selectedRepository?.type === 'nuget'
                         ? 'NuGet package (.nupkg)'
+                        : selectedRepository?.type === 'go'
+                        ? 'Go module zip from git archive. The name is the module path'
                         : selectedRepository?.type === 'helm'
                         ? 'Helm chart (.tgz)'
                         : 'JAR, WAR, ZIP, TAR.GZ, or any file type'

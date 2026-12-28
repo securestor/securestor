@@ -579,7 +579,8 @@ func (s *Server) setupRoutes() {
 		s.registryService.RegisterPyPI(s.ginRouter)
 		s.registryService.RegisterMaven(s.ginRouter)
 		s.registryService.RegisterNuGet(s.ginRouter)
-		slog.Info("native registries mounted", "component", "registry", "docker", "/v2/", "npm", "/npm/<repo>/", "pypi", "/pypi/<repo>/", "maven", "/maven/<repo>/", "nuget", "/nuget/<repo>/v3/index.json")
+		s.registryService.RegisterGo(s.ginRouter)
+		slog.Info("native registries mounted", "component", "registry", "docker", "/v2/", "npm", "/npm/<repo>/", "pypi", "/pypi/<repo>/", "maven", "/maven/<repo>/", "nuget", "/nuget/<repo>/v3/index.json", "go", "/go/<repo>/")
 	}
 
 	// Register SSO routes (Enterprise SSO)

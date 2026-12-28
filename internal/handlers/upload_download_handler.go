@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/securestor/securestor/internal/artifacttypes"
 	"github.com/securestor/securestor/internal/embedded"
 	"github.com/securestor/securestor/internal/encrypt"
+	"github.com/securestor/securestor/internal/gomodule"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/repoaccess"
 	"github.com/securestor/securestor/internal/repository"
@@ -153,6 +155,7 @@ var serverMetadata = map[string]bool{
 	"registry": true, "artifact_type": true, "media_type": true, "manifest_digest": true, "layer_digests": true,
 	"child_digests": true, "image": true, "npm_manifest": true, "npm_shasum": true, "npm_integrity": true,
 	"npm_dist_tags": true, "nuget_id": true, "nuget_version": true, "nuget_manifest": true, "nuget_listed": true,
+	gomodule.MetaGoMod: true, gomodule.MetaSum: true, gomodule.MetaGoModSum: true, gomodule.MetaTime: true,
 	"storage_id": true, "storage_type": true, "file_path": true,
 }
 
@@ -334,6 +337,27 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 		return
 	}
 
+	// A Go module is stored as the go command would write it, like one sent to /go/
+	var goModule *gomodule.Module
+	if repo.Type == "go" {
+		built, err := os.CreateTemp("", "go-module-*.zip")
+		if err != nil {
+			respondInternal(c, err, "Failed to store artifact")
+			return
+		}
+		defer os.Remove(built.Name())
+		defer built.Close()
+		if goModule, err = gomodule.Build(built, file, header.Size, name, version); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Go module: " + err.Error()})
+			return
+		}
+		if _, err := built.Seek(0, io.SeekStart); err != nil {
+			respondInternal(c, err, "Failed to store artifact")
+			return
+		}
+		file = built
+	}
+
 	// The stored file's ID is unique to this upload, so a refused upload can remove its own
 	// file without touching another's of the same name and version.
 	artifactID := "upload-" + uuid.NewString()
@@ -427,6 +451,9 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 	artifact.Metadata["data_shards"] = h.config.ErasureDataShards
 	artifact.Metadata["parity_shards"] = h.config.ErasureParityShards
 
+	if goModule != nil {
+		maps.Copy(artifact.Metadata, goModule.Metadata(time.Now()))
+	}
 	if repo.Type == "npm" {
 		artifact.Metadata["npm_shasum"] = hex.EncodeToString(npmSHA1.Sum(nil))
 		artifact.Metadata["npm_integrity"] = "sha512-" + base64.StdEncoding.EncodeToString(npmSHA512.Sum(nil))

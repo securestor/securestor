@@ -1,6 +1,6 @@
 // Client setup instructions for a repository, as shown on its "Set me up"
 // tab. The commands follow docs/NATIVE_REGISTRIES.md: Docker, npm, PyPI,
-// NuGet and Maven are served natively for local repositories, Helm charts through
+// NuGet, Maven and Go are served natively for local repositories, Helm charts through
 // /helm, and every other format through the REST upload API.
 //
 // Each step has a translation key for its title and a command. <API_KEY>
@@ -147,7 +147,32 @@ const mavenSteps = (origin, name) => {
   ];
 };
 
-const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps };
+// The go command cannot publish, so a module zip made by git is uploaded. Only
+// the public checksum database must not be asked about private modules:
+// GOPRIVATE would also make go bypass this repository. go looks its key up in
+// .netrc by host and port.
+const goSteps = (origin, name) => [
+  {
+    titleKey: 'configure',
+    code: [
+      `echo 'machine ${hostOf(origin)} login ci password ${API_KEY_PLACEHOLDER}' >> ~/.netrc`,
+      'chmod 600 ~/.netrc',
+      `go env -w GOPROXY='${origin}/go/${name},https://proxy.golang.org,direct'`,
+      "go env -w GONOSUMDB='example.com/my-team/*'",
+    ].join('\n'),
+  },
+  {
+    titleKey: 'publish',
+    code: [
+      'MODULE=example.com/my-team/my-module VERSION=v1.0.0',
+      'git archive --format=zip --prefix="$MODULE@$VERSION/" -o module.zip "$VERSION"',
+      `curl -f -u 'ci:${API_KEY_PLACEHOLDER}' -T module.zip \\\n  "${origin}/go/${name}/$MODULE/@v/$VERSION.zip"`,
+    ].join('\n'),
+  },
+  { titleKey: 'install', code: 'go get example.com/my-team/my-module@v1.0.0' },
+];
+
+const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps };
 
 // Pull-only commands for remote (proxy) repositories. Packages come from the
 // public registry through SecureStor, which caches, checks and gates them.

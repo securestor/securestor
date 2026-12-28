@@ -47,7 +47,7 @@ type Artifact struct {
 // PURL is a package URL for the artifact.
 func (a Artifact) PURL() string {
 	typ := map[string]string{
-		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget",
+		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang",
 	}[a.Type]
 	if typ == "" {
 		typ = "generic"
@@ -56,6 +56,9 @@ func (a Artifact) PURL() string {
 	if typ == "maven" && strings.Contains(a.Name, ":") {
 		parts := strings.SplitN(a.Name, ":", 2)
 		name = url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1])
+	}
+	if typ == "golang" { // the module path is the namespace and the name
+		name = strings.ReplaceAll(name, "%2F", "/")
 	}
 	p := fmt.Sprintf("pkg:%s/%s@%s", typ, name, url.PathEscape(a.Version))
 	if hex := a.SHA256(); hex != "" {

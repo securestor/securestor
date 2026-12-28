@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Go modules.** The new repository type `go` stores private modules and serves them to the go
+  command (`GOPROXY`). Modules are uploaded as a zip that git makes. Caching proxy.golang.org is not
+  supported yet. **If you run your own reverse proxy**, send `/go/` to the API as well. See
+  [Go modules](docs/NATIVE_REGISTRIES.md#go-modules).
 - **Released files are protected from deletion.** Artifacts of a product release can no longer be
   deleted or replaced for ten years after the release, or until support ends if that is later, as
   the EU Cyber Resilience Act asks. **This applies to existing releases too.** Retention rules keep

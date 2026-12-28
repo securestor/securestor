@@ -172,6 +172,9 @@ func TestNuGetSBOM(t *testing.T) {
 
 func TestNuGetWorkflowRegistered(t *testing.T) {
 	r := NewScannerRegistry()
+	if w := r.GetWorkflowForType("go"); w == nil || w.Name != "go" {
+		t.Errorf("workflow for go = %+v", w)
+	}
 	w := r.GetWorkflowForType("nuget")
 	if w == nil || w.Name != "nuget" || w.Scanners[0] != nugetScannerName {
 		t.Fatalf("workflow = %+v", w)

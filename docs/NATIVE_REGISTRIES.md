@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet and Maven
+# Native registries: Docker, npm, PyPI, NuGet, Maven and Go
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -12,6 +12,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | PyPI | index `https://<host>/pypi/<repository>/simple/`, upload `https://<host>/pypi/<repository>/` | `pypi` |
 | NuGet (v3) | service index `https://<host>/nuget/<repository>/v3/index.json` | `nuget` |
 | Maven | `https://<host>/maven/<repository>/`, see [Maven](#maven) | `maven` |
+| Go modules | `https://<host>/go/<repository>`, see [Go modules](#go-modules) | `go` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -24,7 +25,7 @@ Create an API key in the UI (Settings → API Keys). It is shown once as
 `<key_id>:<secret>`. Give it `artifacts:read` to pull, or `artifacts:write` to push.
 The key's tenant decides which repositories the client sees.
 
-Username/password logins also work for Docker, pip, NuGet and Maven. They count against the same
+Username/password logins also work for Docker, pip, NuGet, Maven and Go. They count against the same
 account lockout as the web login and require Redis (lockout storage).
 **Use API keys for CI.**
 
@@ -215,6 +216,63 @@ Maven shows only the status of a refused deploy. The reason is in the response:
 | `405` | The repository is remote, or virtual without a deploy repository |
 | `409` | This version is already published with other content |
 | `413` | The file is larger than `REGISTRY_MAX_BLOB_MB` |
+
+## Go modules
+
+A `go` repository answers the `GOPROXY` protocol, so `go get`, `go build` and
+`go mod download` read private modules from it. HTTPS is required: the go command
+does not send credentials over plain HTTP.
+
+```bash
+# The port belongs to the name if it is not 443: securestor.example.com:8443
+echo 'machine securestor.example.com login ci password <key_id>:<secret>' >> ~/.netrc
+chmod 600 ~/.netrc
+go env -w GOPROXY='https://securestor.example.com/go/mods,https://proxy.golang.org,direct'
+go env -w GONOSUMDB='example.com/my-team/*'
+
+go get example.com/my-team/my-module@v1.0.0
+```
+
+- **`GONOSUMDB`** names your private modules. Without it, the go command asks the
+  public checksum database about them, which fails and reveals their names. Do not
+  use `GOPRIVATE` for this: it also makes the go command bypass SecureStor.
+- **Order matters.** The go command asks the next address only when SecureStor does
+  not have a module (`404`). A mistyped private name is therefore sent to
+  proxy.golang.org. Where that is not acceptable, set `GOPROXY` to SecureStor alone.
+- A version that the download policy blocks answers `403`. The build stops and does
+  not fetch it from the next address.
+
+### Publishing a module
+
+The go command cannot publish. Let git make a zip of the tag, and upload it:
+
+```bash
+MODULE=example.com/my-team/my-module VERSION=v1.0.0
+git archive --format=zip --prefix="$MODULE@$VERSION/" -o module.zip "$VERSION"
+curl -f -u 'ci:<key_id>:<secret>' -T module.zip \
+  "https://securestor.example.com/go/mods/$MODULE/@v/$VERSION.zip"
+```
+
+- Write upper-case letters in the URL as `!` and the lower-case letter, as the
+  protocol asks: `github.com/!burnt!sushi/toml`. In the zip they stay as they are.
+- The version must be a full semantic version with a `v`, and fit the module path: a
+  `v2.0.0` needs a path that ends in `/v2`. The module path must be the one in `go.mod`.
+- For a module in a subfolder, archive that folder: `"$VERSION:subfolder"` in place
+  of `"$VERSION"`, or the tag you use for it.
+  If only the top folder has a `LICENSE`, copy it into the subfolder first: the go command
+  adds it when it reads from Git, so the `go.sum` line would differ.
+- SecureStor writes the zip again and leaves out what the go command leaves out:
+  `vendor` packages, nested modules and symbolic links. The answer shows the lines for
+  `go.sum`.
+- Published versions are immutable. The upload in the web interface and the upload API
+  apply the same checks; there, `name` is the module path without `!`.
+
+**Scanning.** Syft and Grype report known vulnerabilities of the versions that `go.mod`
+requires, and TruffleHog looks for secrets. Whether your code calls the vulnerable
+function is not checked; `govulncheck` does that.
+
+Not supported: remote repositories that cache proxy.golang.org, branch names and commits
+as a version (`@main`), and serving the checksum database.
 
 ## Remote repositories
 

@@ -233,3 +233,35 @@ func TestUploadRefusesZipBombUnderAnotherName(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
+
+func TestUploadedGoModuleIsChecked(t *testing.T) {
+	e := newUploadEnv(t)
+	repo := e.repo(t, "go", "local")
+	const mod = "module example.com/m\n"
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range [][2]string{{"go.mod", mod}, {"m.go", "package m\n"}, {"vendor/example.com/x/x.go", "package x\n"}} {
+		w, _ := zw.Create("example.com/m@v1.0.0/" + f[0])
+		_, _ = w.Write([]byte(f[1]))
+	}
+	zw.Close()
+	if w := e.upload(repo, "example.com/m", "v1.0.1", buf.String()); w.Code != http.StatusBadRequest {
+		t.Errorf("another version than in the zip: %d %s", w.Code, w.Body)
+	}
+	id := uploadedID(t, e.upload(repo, "example.com/m", "v1.0.0", buf.String()))
+	var goMod, sum string
+	if err := e.db.QueryRow(`SELECT metadata->>'go_mod', metadata->>'go_sum' FROM artifacts WHERE artifact_id = $1`, id).Scan(&goMod, &sum); err != nil {
+		t.Fatal(err)
+	}
+	if goMod != mod || !strings.HasPrefix(sum, "h1:") {
+		t.Errorf("go.mod %q, sum %q", goMod, sum)
+	}
+	stored := e.download(id)
+	zr, err := zip.NewReader(strings.NewReader(stored), int64(len(stored)))
+	if err != nil || len(zr.File) != 2 {
+		t.Errorf("the stored zip still has the vendored file: %v", err)
+	}
+	if w := e.upload(repo, "example.com/m", "v1.0.0", buf.String()); w.Code != http.StatusConflict {
+		t.Errorf("replacing a version: %d %s", w.Code, w.Body)
+	}
+}
