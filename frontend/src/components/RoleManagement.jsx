@@ -4,6 +4,7 @@ import roleManagementAPI from '../services/roleManagementAPI';
 import logger from '../utils/logger';
 import { confirmAction } from '../components/common/ConfirmDialog/confirmAction';
 import { useToast } from '../context/ToastContext';
+import { Modal, modalButton, modalPrimary } from '../components/modals/Modal';
 
 const RoleManagement = () => {
   const [roles, setRoles] = useState([]);
@@ -527,356 +528,313 @@ const RoleManagement = () => {
 
         {/* Create Role Modal */}
         {showCreateModal && (
-          <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-            <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-              <div className="mt-3">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-medium text-gray-900">Create New Role</h3>
-                  <button
-                    onClick={() => setShowCreateModal(false)}
-                    className="text-gray-400 hover:text-gray-600"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-                
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Role Name</label>
-                    <input
-                      type="text"
-                      className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
-                      value={roleForm.name}
-                      onChange={(e) => setRoleForm({...roleForm, name: e.target.value})}
-                      placeholder="e.g., custom_editor"
-                    />
-                  </div>
+          <Modal
+            title="Create New Role"
+            onClose={() => setShowCreateModal(false)}
+            size="sm" keepOpen
+            footer={(
+              <>
+                <button
+                  onClick={() => setShowCreateModal(false)}
+                  className={modalButton}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={createRole}
+                  className={modalPrimary}
+                >
+                  Create Role
+                </button>
+              </>
+            )}
+          >
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Role Name</label>
+                <input
+                  type="text"
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                  value={roleForm.name}
+                  onChange={(e) => setRoleForm({...roleForm, name: e.target.value})}
+                  placeholder="e.g., custom_editor"
+                />
+              </div>
                   
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Display Name</label>
-                    <input
-                      type="text"
-                      className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
-                      value={roleForm.display_name}
-                      onChange={(e) => setRoleForm({...roleForm, display_name: e.target.value})}
-                      placeholder="e.g., Content Editor"
-                    />
-                  </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Display Name</label>
+                <input
+                  type="text"
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                  value={roleForm.display_name}
+                  onChange={(e) => setRoleForm({...roleForm, display_name: e.target.value})}
+                  placeholder="e.g., Content Editor"
+                />
+              </div>
                   
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Description</label>
-                    <textarea
-                      className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
-                      rows={3}
-                      value={roleForm.description}
-                      onChange={(e) => setRoleForm({...roleForm, description: e.target.value})}
-                      placeholder="Describe the role's purpose..."
-                    />
-                  </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Description</label>
+                <textarea
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                  rows={3}
+                  value={roleForm.description}
+                  onChange={(e) => setRoleForm({...roleForm, description: e.target.value})}
+                  placeholder="Describe the role's purpose..."
+                />
+              </div>
                   
-                  <div>
-                    <label className="flex items-center">
-                      <input
-                        type="checkbox"
-                        checked={roleForm.is_system_role}
-                        onChange={(e) => setRoleForm({...roleForm, is_system_role: e.target.checked})}
-                        className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <span className="ml-2 text-sm text-gray-700">System Role</span>
-                    </label>
-                  </div>
-                </div>
-                
-                <div className="flex justify-end space-x-3 mt-6">
-                  <button
-                    onClick={() => setShowCreateModal(false)}
-                    className="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={createRole}
-                    className="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
-                  >
-                    Create Role
-                  </button>
-                </div>
+              <div>
+                <label className="flex items-center">
+                  <input
+                    type="checkbox"
+                    checked={roleForm.is_system_role}
+                    onChange={(e) => setRoleForm({...roleForm, is_system_role: e.target.checked})}
+                    className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span className="ml-2 text-sm text-gray-700">System Role</span>
+                </label>
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
         {/* Edit Role Modal */}
         {showEditModal && (
-          <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-            <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-              <div className="mt-3">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-medium text-gray-900">Edit Role</h3>
-                  <button
-                    onClick={() => setShowEditModal(false)}
-                    className="text-gray-400 hover:text-gray-600"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-                
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Role Name</label>
-                    <input
-                      type="text"
-                      className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
-                      value={roleForm.name}
-                      onChange={(e) => setRoleForm({...roleForm, name: e.target.value})}
-                    />
-                  </div>
+          <Modal
+            title="Edit Role"
+            onClose={() => setShowEditModal(false)}
+            size="sm" keepOpen
+            footer={(
+              <>
+                <button
+                  onClick={() => setShowEditModal(false)}
+                  className={modalButton}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={updateRole}
+                  className={modalPrimary}
+                >
+                  Update Role
+                </button>
+              </>
+            )}
+          >
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Role Name</label>
+                <input
+                  type="text"
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                  value={roleForm.name}
+                  onChange={(e) => setRoleForm({...roleForm, name: e.target.value})}
+                />
+              </div>
                   
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Display Name</label>
-                    <input
-                      type="text"
-                      className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
-                      value={roleForm.display_name}
-                      onChange={(e) => setRoleForm({...roleForm, display_name: e.target.value})}
-                    />
-                  </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Display Name</label>
+                <input
+                  type="text"
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                  value={roleForm.display_name}
+                  onChange={(e) => setRoleForm({...roleForm, display_name: e.target.value})}
+                />
+              </div>
                   
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Description</label>
-                    <textarea
-                      className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
-                      rows={3}
-                      value={roleForm.description}
-                      onChange={(e) => setRoleForm({...roleForm, description: e.target.value})}
-                    />
-                  </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Description</label>
+                <textarea
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                  rows={3}
+                  value={roleForm.description}
+                  onChange={(e) => setRoleForm({...roleForm, description: e.target.value})}
+                />
+              </div>
                   
-                  <div>
-                    <label className="flex items-center">
-                      <input
-                        type="checkbox"
-                        checked={roleForm.is_system_role}
-                        onChange={(e) => setRoleForm({...roleForm, is_system_role: e.target.checked})}
-                        className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <span className="ml-2 text-sm text-gray-700">System Role</span>
-                    </label>
-                  </div>
-                </div>
-                
-                <div className="flex justify-end space-x-3 mt-6">
-                  <button
-                    onClick={() => setShowEditModal(false)}
-                    className="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={updateRole}
-                    className="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
-                  >
-                    Update Role
-                  </button>
-                </div>
+              <div>
+                <label className="flex items-center">
+                  <input
+                    type="checkbox"
+                    checked={roleForm.is_system_role}
+                    onChange={(e) => setRoleForm({...roleForm, is_system_role: e.target.checked})}
+                    className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span className="ml-2 text-sm text-gray-700">System Role</span>
+                </label>
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
         {/* Permission Assignment Modal */}
         {showPermissionModal && selectedRole && (
-          <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-            <div className="relative top-10 mx-auto p-5 border w-4/5 max-w-4xl shadow-lg rounded-md bg-white">
-              <div className="mt-3">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-medium text-gray-900">
-                    Manage Permissions for "{selectedRole.display_name}"
-                  </h3>
+          <Modal
+            title={`Manage permissions of "${selectedRole.display_name}"`}
+            onClose={() => setShowPermissionModal(false)}
+            size="lg" keepOpen
+            footer={(
+              <>
+                <div className="text-sm text-gray-600">
+                  {selectedPermissions.length} of {availablePermissions.length} permissions selected
+                </div>
+                <div className="flex space-x-3">
                   <button
                     onClick={() => setShowPermissionModal(false)}
-                    className="text-gray-400 hover:text-gray-600"
+                    className={modalButton}
                   >
-                    <X className="w-5 h-5" />
+                    Cancel
+                  </button>
+                  <button
+                    onClick={assignPermissions}
+                    className={modalPrimary}
+                  >
+                    Update Permissions
                   </button>
                 </div>
-                
-                <div className="max-h-96 overflow-y-auto">
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {availablePermissions.map((permission) => {
-                      const isSelected = selectedPermissions.find(p => p.id === permission.id);
-                      return (
-                        <div
-                          key={permission.id}
-                          className={`border rounded-lg p-3 cursor-pointer transition-colors ${
-                            isSelected 
-                              ? 'border-indigo-500 bg-indigo-50' 
-                              : 'border-gray-200 hover:border-gray-300'
-                          }`}
-                          onClick={() => togglePermission(permission)}
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center space-x-2">
-                              <span className="text-lg">
-                                {getResourceIcon(permission.resource)}
-                              </span>
-                              <div>
-                                <div className="text-sm font-medium text-gray-900">
-                                  {permission.name}
-                                </div>
-                                <div className="text-xs text-gray-500">
-                                  {permission.description}
-                                </div>
-                              </div>
+              </>
+            )}
+          >
+            <div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {availablePermissions.map((permission) => {
+                  const isSelected = selectedPermissions.find(p => p.id === permission.id);
+                  return (
+                    <label
+                      key={permission.id}
+                      className={`block border rounded-lg p-3 cursor-pointer transition-colors ${
+                        isSelected 
+                          ? 'border-indigo-500 bg-indigo-50' 
+                          : 'border-gray-200 hover:border-gray-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center space-x-2">
+                          <span className="text-lg">
+                            {getResourceIcon(permission.resource)}
+                          </span>
+                          <div>
+                            <div className="text-sm font-medium text-gray-900">
+                              {permission.name}
                             </div>
-                            <input
-                              type="checkbox"
-                              checked={!!isSelected}
-                              onChange={() => togglePermission(permission)}
-                              className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                            />
+                            <div className="text-xs text-gray-500">
+                              {permission.description}
+                            </div>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
-                
-                <div className="flex justify-between items-center mt-6">
-                  <div className="text-sm text-gray-600">
-                    {selectedPermissions.length} of {availablePermissions.length} permissions selected
-                  </div>
-                  <div className="flex space-x-3">
-                    <button
-                      onClick={() => setShowPermissionModal(false)}
-                      className="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      onClick={assignPermissions}
-                      className="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
-                    >
-                      Update Permissions
-                    </button>
-                  </div>
-                </div>
+                        <input
+                          type="checkbox"
+                          checked={!!isSelected}
+                          onChange={() => togglePermission(permission)}
+                          className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                      </div>
+                    </label>
+                  );
+                })}
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
         {/* User Assignment Modal */}
         {showUserModal && selectedRole && (
-          <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-            <div className="relative top-10 mx-auto p-5 border w-4/5 max-w-4xl shadow-lg rounded-md bg-white">
-              <div className="mt-3">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-medium text-gray-900">
-                    Manage Users for "{selectedRole.display_name}"
-                  </h3>
+          <Modal
+            title={`Manage users of "${selectedRole.display_name}"`}
+            onClose={() => setShowUserModal(false)}
+            size="lg" keepOpen
+            footer={(
+              <>
+                <div className="text-sm text-gray-600">
+                  {selectedUsers.length} of {availableUsers.length} users selected
+                </div>
+                <div className="flex space-x-3">
                   <button
                     onClick={() => setShowUserModal(false)}
-                    className="text-gray-400 hover:text-gray-600"
+                    className={modalButton}
                   >
-                    <X className="w-5 h-5" />
+                    Cancel
+                  </button>
+                  <button
+                    onClick={assignUsers}
+                    className={modalPrimary}
+                  >
+                    Update User Assignments
                   </button>
                 </div>
-                
-                <div className="mb-4">
-                  <p className="text-sm text-gray-600">
-                    Select users to assign to this role. Users with this role will inherit all associated permissions.
-                  </p>
-                </div>
-
-                <div className="max-h-96 overflow-y-auto">
-                  <div className="space-y-2">
-                    {availableUsers.map((user) => {
-                      const isSelected = selectedUsers.find(u => u.id === user.id);
-                      const hasRole = user.roles?.find(r => r.id === selectedRole.id);
+              </>
+            )}
+          >
+            <div className="mb-4">
+              <p className="text-sm text-gray-600">
+                Select users to assign to this role. Users with this role will inherit all associated permissions.
+              </p>
+            </div>
+            <div>
+              <div className="space-y-2">
+                {availableUsers.map((user) => {
+                  const isSelected = selectedUsers.find(u => u.id === user.id);
+                  const hasRole = user.roles?.find(r => r.id === selectedRole.id);
                       
-                      return (
-                        <div
-                          key={user.id}
-                          className={`border rounded-lg p-3 cursor-pointer transition-colors ${
-                            isSelected 
-                              ? 'border-indigo-500 bg-indigo-50' 
-                              : hasRole
-                              ? 'border-green-500 bg-green-50'
-                              : 'border-gray-200 hover:border-gray-300'
-                          }`}
-                          onClick={() => toggleUser(user)}
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center space-x-3">
-                              <div className="flex-shrink-0">
-                                <div className="w-8 h-8 bg-gray-300 rounded-full flex items-center justify-center">
-                                  <span className="text-sm font-medium text-gray-700">
-                                    {user.first_name?.[0]}{user.last_name?.[0]}
-                                  </span>
-                                </div>
-                              </div>
-                              <div>
-                                <div className="text-sm font-medium text-gray-900">
-                                  {user.first_name} {user.last_name}
-                                </div>
-                                <div className="text-sm text-gray-500">
-                                  @{user.username} • {user.email}
-                                </div>
-                                <div className="flex flex-wrap gap-1 mt-1">
-                                  {user.roles?.map((role) => (
-                                    <span
-                                      key={role.id}
-                                      className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800"
-                                    >
-                                      {role.display_name}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
+                  return (
+                    <label
+                      key={user.id}
+                      className={`block border rounded-lg p-3 cursor-pointer transition-colors ${
+                        isSelected 
+                          ? 'border-indigo-500 bg-indigo-50' 
+                          : hasRole
+                          ? 'border-green-500 bg-green-50'
+                          : 'border-gray-200 hover:border-gray-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center space-x-3">
+                          <div className="flex-shrink-0">
+                            <div className="w-8 h-8 bg-gray-300 rounded-full flex items-center justify-center">
+                              <span className="text-sm font-medium text-gray-700">
+                                {user.first_name?.[0]}{user.last_name?.[0]}
+                              </span>
                             </div>
-                            <div className="flex items-center space-x-2">
-                              {hasRole && (
-                                <span className="text-xs text-green-600 font-medium">
-                                  Current Role
+                          </div>
+                          <div>
+                            <div className="text-sm font-medium text-gray-900">
+                              {user.first_name} {user.last_name}
+                            </div>
+                            <div className="text-sm text-gray-500">
+                              @{user.username} • {user.email}
+                            </div>
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {user.roles?.map((role) => (
+                                <span
+                                  key={role.id}
+                                  className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800"
+                                >
+                                  {role.display_name}
                                 </span>
-                              )}
-                              <input
-                                type="checkbox"
-                                checked={!!isSelected}
-                                onChange={() => toggleUser(user)}
-                                className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                              />
+                              ))}
                             </div>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
-                
-                <div className="flex justify-between items-center mt-6">
-                  <div className="text-sm text-gray-600">
-                    {selectedUsers.length} of {availableUsers.length} users selected
-                  </div>
-                  <div className="flex space-x-3">
-                    <button
-                      onClick={() => setShowUserModal(false)}
-                      className="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      onClick={assignUsers}
-                      className="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
-                    >
-                      Update User Assignments
-                    </button>
-                  </div>
-                </div>
+                        <div className="flex items-center space-x-2">
+                          {hasRole && (
+                            <span className="text-xs text-green-600 font-medium">
+                              Current Role
+                            </span>
+                          )}
+                          <input
+                            type="checkbox"
+                            checked={!!isSelected}
+                            onChange={() => toggleUser(user)}
+                            className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
               </div>
             </div>
-          </div>
+          </Modal>
         )}
       </div>
     </div>

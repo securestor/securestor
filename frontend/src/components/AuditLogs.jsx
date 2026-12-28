@@ -18,6 +18,7 @@ import {
   Database
 } from 'lucide-react';
 import logger from '../utils/logger';
+import { Modal } from '../components/modals/Modal';
 
 const AuditLogs = () => {
   const { t } = useTranslation('audit');
@@ -199,98 +200,87 @@ const AuditLogs = () => {
     </div>
   );
 
-  // Log detail modal
-  const LogDetailModal = ({ log, onClose }) => {
+  // The details of one entry. A function, not a component: a component made anew on each render would lose the focus
+  const logDetails = (log, onClose) => {
     if (!log) return null;
 
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-        <div className="bg-white rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-          <div className="p-6 border-b border-gray-200">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-gray-900">{t('modal.title')}</h3>
-              <button
-                onClick={onClose}
-                className="text-gray-400 hover:text-gray-600"
-              >
-                <XCircle className="w-6 h-6" />
-              </button>
+      <Modal
+        title={t('modal.title')}
+        onClose={onClose}
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.id')}</label>
+              <p className="mt-1 text-sm text-gray-900 font-mono">{log.id}</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.timestamp')}</label>
+              <p className="mt-1 text-sm text-gray-900">{formatTimestamp(log.timestamp)}</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.user')}</label>
+              <p className="mt-1 text-sm text-gray-900">{log.user_id}</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.eventType')}</label>
+              <p className="mt-1 text-sm text-gray-900">{log.event_type}</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.action')}</label>
+              <p className="mt-1 text-sm text-gray-900">{log.action}</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.resourceType')}</label>
+              <p className="mt-1 text-sm text-gray-900">{log.resource_type}</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.resourceId')}</label>
+              <p className="mt-1 text-sm text-gray-900">{log.resource_id || 'N/A'}</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.status')}</label>
+              <div className="mt-1 flex items-center">
+                {log.success ? (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                    <CheckCircle className="w-3 h-3 mr-1" />
+                    {t('status.success')}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                    <XCircle className="w-3 h-3 mr-1" />
+                    {t('status.failed')}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
-          
-          <div className="p-6 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.id')}</label>
-                <p className="mt-1 text-sm text-gray-900 font-mono">{log.id}</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.timestamp')}</label>
-                <p className="mt-1 text-sm text-gray-900">{formatTimestamp(log.timestamp)}</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.user')}</label>
-                <p className="mt-1 text-sm text-gray-900">{log.user_id}</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.eventType')}</label>
-                <p className="mt-1 text-sm text-gray-900">{log.event_type}</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.action')}</label>
-                <p className="mt-1 text-sm text-gray-900">{log.action}</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.resourceType')}</label>
-                <p className="mt-1 text-sm text-gray-900">{log.resource_type}</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.resourceId')}</label>
-                <p className="mt-1 text-sm text-gray-900">{log.resource_id || 'N/A'}</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.status')}</label>
-                <div className="mt-1 flex items-center">
-                  {log.success ? (
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                      <CheckCircle className="w-3 h-3 mr-1" />
-                      {t('status.success')}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                      <XCircle className="w-3 h-3 mr-1" />
-                      {t('status.failed')}
-                    </span>
-                  )}
-                </div>
-              </div>
+
+          {log.description && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700">Description</label>
+              <p className="mt-1 text-sm text-gray-900">{log.description}</p>
             </div>
+          )}
 
-            {log.description && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700">Description</label>
-                <p className="mt-1 text-sm text-gray-900">{log.description}</p>
-              </div>
-            )}
+          {log.error_message && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.errorMessage')}</label>
+              <p className="mt-1 text-sm text-red-600 bg-red-50 p-3 rounded-md font-mono">{log.error_message}</p>
+            </div>
+          )}
 
-            {log.error_message && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.errorMessage')}</label>
-                <p className="mt-1 text-sm text-red-600 bg-red-50 p-3 rounded-md font-mono">{log.error_message}</p>
-              </div>
-            )}
-
-            {log.metadata && Object.keys(log.metadata).length > 0 && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700">{t('modal.metadata')}</label>
-                <pre className="mt-1 text-xs text-gray-900 bg-gray-50 p-3 rounded-md overflow-x-auto">
-                  {JSON.stringify(log.metadata, null, 2)}
-                </pre>
-              </div>
-            )}
-          </div>
+          {log.metadata && Object.keys(log.metadata).length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700">{t('modal.metadata')}</label>
+              <pre className="mt-1 text-xs text-gray-900 bg-gray-50 p-3 rounded-md overflow-x-auto">
+                {JSON.stringify(log.metadata, null, 2)}
+              </pre>
+            </div>
+          )}
         </div>
-      </div>
+      </Modal>
     );
   };
 
@@ -660,10 +650,7 @@ const AuditLogs = () => {
       )}
 
       {/* Log Detail Modal */}
-      <LogDetailModal
-        log={selectedLog}
-        onClose={() => setSelectedLog(null)}
-      />
+      {logDetails(selectedLog, () => setSelectedLog(null))}
     </div>
   );
 };
