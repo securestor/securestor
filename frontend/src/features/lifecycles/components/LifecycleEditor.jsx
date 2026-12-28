@@ -6,6 +6,8 @@ import {
 import { Drawer, button, input, primary, sectionTitle } from './ui';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../../context/ToastContext';
 
 // The lifecycle editor: the stages in order, each a row that opens to show
 // its gate. Everything but the name has a sensible default.
@@ -164,6 +166,7 @@ function StageRow({ stage, index, stages, groups, open, onToggle, onChange, onRe
 }
 
 export default function LifecycleEditor({ lifecycle, onSaved, onClose, onDeleted }) {
+  const { showDeleted } = useToast();
   const [form, setForm] = useState(() => (lifecycle
     ? { name: lifecycle.name, description: lifecycle.description || '', stages: lifecycle.stages.map(stageInputOf) }
     : lifecycleTemplate()));
@@ -202,9 +205,10 @@ export default function LifecycleEditor({ lifecycle, onSaved, onClose, onDeleted
     }
   };
   const remove = async () => {
-    if (!window.confirm(`Delete lifecycle ${lifecycle.name}? This is only possible while no build was promoted through it.`)) return;
+    if (!(await confirmAction({ action: 'delete', title: `Delete the lifecycle "${lifecycle.name}"?`, message: 'This is only possible while no build was promoted through it.' }))) return;
     try {
       await lifecyclesService.remove(lifecycle.id);
+      showDeleted(`Lifecycle "${lifecycle.name}" deleted`);
       onDeleted();
     } catch (err) {
       setError(err.message);

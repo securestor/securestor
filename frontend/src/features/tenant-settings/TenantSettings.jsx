@@ -20,6 +20,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { tenantAdminApi, downloadJson } from '../../services/tenantAdminApi';
 import { useToast } from '../../context/ToastContext';
 import SMTPConfiguration from '../../components/SMTPConfiguration';
+import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
 
 // Every setting shown here is enforced by the platform. The server sends the
 // schema (kind, limits, default), so this page only decides presentation.
@@ -317,7 +318,7 @@ const TenantSettings = () => {
   };
 
   const handleRestore = async (entry) => {
-    if (!window.confirm(t('policies.history.confirmRestore', { date: new Date(entry.created_at).toLocaleString() }))) return;
+    if (!(await confirmAction({ action: 'restore', title: t('policies.history.confirmRestore', { date: new Date(entry.created_at).toLocaleString() }) }))) return;
     try {
       setBusy(true);
       const doc = await tenantAdminApi.restoreSettings(saved.version, entry.id);

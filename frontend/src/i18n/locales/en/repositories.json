@@ -52,8 +52,10 @@
     "scan": "Run security scan",
     "delete": "Delete",
     "deleteLabel": "Delete {{name}} version {{version}}",
-    "deleteConfirm": "Delete {{name}}:{{version}}? This removes the stored file and cannot be undone.",
-    "deletePartConfirm": "Delete {{name}}:{{version}}? It may be one platform of a tagged image, which can then no longer be pulled on that platform. This cannot be undone.",
+    "deleteConfirm": "Delete {{name}}:{{version}}?",
+    "deleteConfirmNote": "This removes the stored file and cannot be undone.",
+    "deletePartConfirm": "Delete {{name}}:{{version}}?",
+    "deletePartConfirmNote": "It may be one platform of a tagged image, which can then no longer be pulled on that platform. This cannot be undone.",
     "stats": {
       "total": "Total Artifacts",
       "size": "Total Size",
@@ -82,7 +84,7 @@
       "scanCompleted": "Security scan completed",
       "downloadSuccess": "Artifact downloaded successfully",
       "downloadFailed": "Failed to download artifact",
-      "deleteSuccess": "Artifact deleted successfully",
+      "deleteSuccess": "Artifact \"{{name}}\" deleted",
       "deleteFailed": "Failed to delete artifact"
     },
     "openPage": "Open findings, SBOM and history",
@@ -326,7 +328,8 @@
     "delete": "Delete {{name}}",
     "copied": "Repository name copied",
     "copyFailed": "Couldn't copy to the clipboard",
-    "confirmDelete": "Delete repository \"{{name}}\"? This can't be undone.",
+    "confirmDelete": "Delete repository \"{{name}}\"?",
+    "confirmDeleteNote": "This can't be undone.",
     "deleted": "Repository \"{{name}}\" deleted",
     "deleteFailed": "Couldn't delete \"{{name}}\": {{message}}"
   },

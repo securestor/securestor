@@ -19,6 +19,8 @@ import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../constants';
 import PendingInvites from '../features/access/components/PendingInvites';
 import GroupsPanel from '../features/access/components/GroupsPanel';
+import { confirmAction } from '../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../context/ToastContext';
 
 const TABS = [
   { id: 'users', label: 'Users' },
@@ -34,6 +36,7 @@ const UserManagementDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const { showDeleted } = useToast();
   // warning stays until dismissed (e.g. an invitation whose email failed)
   const [warning, setWarning] = useState(null);
   const [activeTab, setActiveTab] = useState('users');
@@ -274,7 +277,7 @@ const UserManagementDashboard = () => {
 
   // Delete user
   const handleDeleteUser = async (user) => {
-    if (!window.confirm(`Are you sure you want to delete user ${user.username}?`)) {
+    if (!(await confirmAction({ action: 'delete', title: `Delete user "${user.username}"?`, message: 'They are signed out and can no longer sign in.' }))) {
       return;
     }
 
@@ -287,7 +290,7 @@ const UserManagementDashboard = () => {
       });
 
       if (response.ok) {
-        setSuccess('User deleted successfully');
+        showDeleted(`User "${user.username}" deleted`);
         fetchUsers();
       } else {
         const data = await response.json();

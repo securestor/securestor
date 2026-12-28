@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Mail, Send, Check, AlertCircle, Loader, Trash2, TestTube } from 'lucide-react';
 import { smtpApi } from '../services/smtpApi';
 import logger from '../utils/logger';
+import { confirmAction } from '../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../context/ToastContext';
 
 const SMTPConfiguration = ({ tenantId }) => {
   const [providers, setProviders] = useState([]);
@@ -21,6 +23,7 @@ const SMTPConfiguration = ({ tenantId }) => {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const { showDeleted } = useToast();
   const [testEmail, setTestEmail] = useState('');
   const [showTestDialog, setShowTestDialog] = useState(false);
   const [statistics, setStatistics] = useState(null);
@@ -160,14 +163,14 @@ const SMTPConfiguration = ({ tenantId }) => {
   };
 
   const handleDelete = async () => {
-    if (!window.confirm('Are you sure you want to delete this SMTP configuration? Emails will fallback to global SMTP.')) {
+    if (!(await confirmAction({ action: 'delete', title: 'Delete this SMTP configuration?', message: 'Emails are then sent with the global SMTP server.' }))) {
       return;
     }
 
     try {
       setSaving(true);
       await smtpApi.deleteConfiguration();
-      setSuccess('SMTP configuration deleted. Using global SMTP fallback.');
+      showDeleted('SMTP configuration deleted. The global SMTP server is used now.');
       setConfig({
         smtp_host: '',
         smtp_port: 587,
@@ -180,7 +183,6 @@ const SMTPConfiguration = ({ tenantId }) => {
         is_enabled: true
       });
       await loadStatistics();
-      setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       setError('Failed to delete configuration: ' + err.message);
     } finally {

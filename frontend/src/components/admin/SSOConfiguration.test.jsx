@@ -4,6 +4,8 @@ import '@testing-library/jest-dom';
 
 import SSOConfiguration, { BUILT_IN_ROLES, currentRole } from './SSOConfiguration';
 
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }) }));
+
 // SAML is a paid feature; these tests cover the form, with SAML licensed.
 vi.mock('../../context/LicenseContext', () => ({
   useEntitlement: () => ({ loading: false, available: true, licensed: true, requiredPlan: null }),

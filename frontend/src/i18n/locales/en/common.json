@@ -170,5 +170,15 @@
     "deniedTitle": "You don't have access to this page",
     "deniedBody": "Your role doesn't include this page. If you need it, ask a tenant administrator to change your role.",
     "noPermission": "Your role doesn't allow this action"
+  },
+  "confirm": {
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "revoke": "Revoke",
+    "remove": "Remove",
+    "discard": "Discard changes",
+    "replace": "Replace",
+    "restore": "Restore",
+    "flush": "Flush cache"
   }
 }

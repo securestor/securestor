@@ -3,6 +3,7 @@ import { useTranslation } from '../../../../hooks/useTranslation';
 import { useToast } from '../../../../context/ToastContext';
 import { findingsService, waiverErrorKey } from '../../services/findingsService';
 import { shortLabel } from '../../../../utils/shorten';
+import { confirmAction } from '../../../../components/common/ConfirmDialog/confirmAction';
 
 const STATUS_STYLES = {
   active: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -33,7 +34,7 @@ export const targetLabel = (waiver, t) => {
 // WaiversTable lists the tenant's risk waivers, newest first, and revokes them.
 export const WaiversTable = ({ onChanged }) => {
   const { t } = useTranslation('security');
-  const { showSuccess, showError } = useToast();
+  const { showDeleted, showError } = useToast();
   const [status, setStatus] = useState('active');
   const [waivers, setWaivers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -55,10 +56,10 @@ export const WaiversTable = ({ onChanged }) => {
   useEffect(() => { load(); }, [load]);
 
   const handleRevoke = async (waiver) => {
-    if (!window.confirm(t('waivers.revokeConfirm', { id: waiver.vulnerability_id }))) return;
+    if (!(await confirmAction({ action: 'revoke', title: t('waivers.revokeConfirm', { id: waiver.vulnerability_id }), message: t('waivers.revokeConfirmNote') }))) return;
     try {
       await findingsService.revokeWaiver(waiver.id);
-      showSuccess(t('waivers.revoked', { id: waiver.vulnerability_id }));
+      showDeleted(t('waivers.revoked', { id: waiver.vulnerability_id }));
       load();
       onChanged?.();
     } catch (err) {

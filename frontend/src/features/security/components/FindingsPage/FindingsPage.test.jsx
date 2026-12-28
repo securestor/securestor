@@ -6,6 +6,9 @@ import { MemoryRouter } from 'react-router-dom';
 
 import { FindingsPage } from './FindingsPage';
 import { findingsService } from '../../services/findingsService';
+import { confirmAction } from '../../../../components/common/ConfirmDialog/confirmAction';
+
+vi.mock('../../../../components/common/ConfirmDialog/confirmAction', () => ({ confirmAction: vi.fn(async () => true) }));
 
 const mockOpenArtifact = vi.fn();
 
@@ -15,7 +18,7 @@ vi.mock('../../../../hooks/useTranslation', () => ({
   })
 }));
 vi.mock('../../../../context/ToastContext', () => ({
-  useToast: () => ({ showError: vi.fn(), showSuccess: vi.fn() })
+  useToast: () => ({ showError: vi.fn(), showSuccess: vi.fn(), showDeleted: vi.fn() })
 }));
 vi.mock('../../../../context/DashboardContext/useDashboard', () => ({
   useDashboard: () => ({ openArtifact: mockOpenArtifact })
@@ -113,7 +116,7 @@ describe('FindingsPage', () => {
   });
 
   it('lists and revokes waivers on the Waivers tab', async () => {
-    window.confirm = vi.fn(() => true);
+    confirmAction.mockResolvedValue(true);
     findingsService.listWaivers.mockResolvedValue({
       waivers: [{
         id: 'w1', vulnerability_id: 'CVE-2026-1111', scope: 'repository', repository_name: 'npm-internal',

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Search, Users, X } from 'lucide-react';
 import { lifecyclesService } from '../lifecyclesService';
 import { Drawer, button, input, primary, sectionTitle } from './ui';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../../context/ToastContext';
 
 // Teams: who owns which projects. A stage can leave its approvals, and who may
 // promote, to the project's team.
@@ -56,6 +58,7 @@ function TeamEditor({ id, onClose, onSaved }) {
   const [form, setForm] = useState({ name: '', description: '', member_group_id: '', approver_group_id: '' });
   const [projects, setProjects] = useState([]);
   const [groups, setGroups] = useState([]);
+  const { showDeleted } = useToast();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [ready, setReady] = useState(!id);
@@ -99,9 +102,10 @@ function TeamEditor({ id, onClose, onSaved }) {
     }
   };
   const remove = async () => {
-    if (!window.confirm(`Delete team ${team.name}? Its projects stay, without a team.`)) return;
+    if (!(await confirmAction({ action: 'delete', title: `Delete the team "${team.name}"?`, message: 'Its projects stay, without a team.' }))) return;
     try {
       await lifecyclesService.removeTeam(team.id);
+      showDeleted(`Team "${team.name}" deleted`);
       onSaved();
     } catch (err) {
       setError(err.message);

@@ -3,6 +3,8 @@ import { Lock, Pencil, Plus, Settings2, Trash2, Users, X } from 'lucide-react';
 import { accessService } from '../accessService';
 import { userLabel } from '../accessModel';
 import UserPicker from './UserPicker';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../../context/ToastContext';
 
 const inputClass =
   'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white';
@@ -166,6 +168,7 @@ const GroupsPanel = ({ onMessage }) => {
   const localAllowed = settings ? settings.local_groups_allowed : true;
   useEffect(load, [load]);
 
+  const { showDeleted } = useToast();
   const run = async (fn, ok) => {
     try {
       await fn();
@@ -268,9 +271,9 @@ const GroupsPanel = ({ onMessage }) => {
                   {g.source !== 'scim' && (
                     <>
                       <button type="button"
-                        onClick={() => {
-                          if (window.confirm(`Delete ${g.display_name}? Repository access granted to the group is removed too.`)) {
-                            run(() => accessService.deleteGroup(g.id), `Group ${g.display_name} deleted.`);
+                        onClick={async () => {
+                          if (await confirmAction({ action: 'delete', title: `Delete the group "${g.display_name}"?`, message: 'Repository access granted to the group is removed too.' })) {
+                            if (await run(() => accessService.deleteGroup(g.id))) showDeleted(`Group "${g.display_name}" deleted`);
                             if (open?.id === g.id) setOpen(null);
                           }
                         }}

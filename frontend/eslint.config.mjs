@@ -15,6 +15,7 @@ export default [
       globals: { ...globals.browser, process: 'readonly' },
     },
     rules: {
+      'no-alert': 'error', // ask with confirmAction, tell with useToast
       'no-console': 'error',
       'no-useless-assignment': 'warn',
       'no-useless-catch': 'warn',

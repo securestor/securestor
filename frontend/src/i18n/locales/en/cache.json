@@ -79,8 +79,11 @@
     "confirmDelete": "Remove from the proxy cache",
     "quarantineKept": "Removed from the cache. The item is quarantined, so its record is kept and it stays blocked if fetched again.",
     "notCachedHint": "The proxy fetches and checks it again on next use",
-    "confirmFlush": "Flush the proxy cache for ALL tenants? Every artifact is fetched and checked again on next use. Scan and quarantine records are kept.",
-    "flushFailed": "Failed to flush cache"
+    "confirmFlush": "Flush the proxy cache for ALL tenants?",
+    "confirmFlushNote": "Every artifact is fetched and checked again on next use. Scan and quarantine records are kept.",
+    "flushFailed": "Failed to flush cache",
+    "deleted": "\"{{name}}\" removed from the proxy cache",
+    "flushed": "Proxy cache flushed"
   },
   "kind": {
     "package": "Packages",

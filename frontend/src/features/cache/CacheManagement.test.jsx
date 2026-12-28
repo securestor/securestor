@@ -6,6 +6,11 @@ import '@testing-library/jest-dom';
 import CacheManagement from './CacheManagement';
 import { api } from '../../services/api';
 import { useCurrentUser } from '../../hooks/useCurrentUser';
+import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
+
+const mockToast = { showDeleted: vi.fn(), showError: vi.fn(), showWarning: vi.fn() };
+vi.mock('../../context/ToastContext', () => ({ useToast: () => mockToast }));
+vi.mock('../../components/common/ConfirmDialog/confirmAction', () => ({ confirmAction: vi.fn(async () => true) }));
 
 vi.mock('../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key) => key }),
@@ -45,8 +50,7 @@ const mockApi = ({ withStore = false, totalPages = 1 } = {}) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.confirm = vi.fn(() => true);
-  window.alert = vi.fn();
+  confirmAction.mockResolvedValue(true);
 });
 
 describe('CacheManagement', () => {
@@ -148,6 +152,6 @@ describe('CacheManagement', () => {
     await userEvent.click(screen.getAllByLabelText('actions.remove')[1]);
     expect(api.delete).toHaveBeenCalledWith('/cache/items/b');
     // A quarantined item's record is kept; the admin is told why it stays listed.
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('messages.quarantineKept'));
+    await waitFor(() => expect(mockToast.showWarning).toHaveBeenCalledWith('messages.quarantineKept'));
   });
 });

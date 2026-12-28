@@ -1,46 +1,41 @@
-import React, { useEffect } from 'react';
-import { CheckCircle, XCircle, AlertCircle, Info, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle, Info, Trash2, X, XCircle } from 'lucide-react';
+import { useTranslation } from '../../../hooks/useTranslation';
+
+// The colour says how it went, not what was done: red is only for failures.
+// Something deleted on request went well, but is gone, so it is neutral.
+const STYLES = {
+  success: { Icon: CheckCircle, icon: 'text-green-700', box: 'border-green-300 bg-green-50 text-green-900' },
+  deleted: { Icon: Trash2, icon: 'text-gray-600', box: 'border-gray-300 bg-white text-gray-900' },
+  error: { Icon: XCircle, icon: 'text-red-700', box: 'border-red-300 bg-red-50 text-red-900' },
+  warning: { Icon: AlertTriangle, icon: 'text-amber-700', box: 'border-amber-300 bg-amber-50 text-amber-900' },
+  info: { Icon: Info, icon: 'text-blue-700', box: 'border-blue-300 bg-blue-50 text-blue-900' },
+};
 
 export const Toast = ({ message, type = 'info', onClose, duration = 5000 }) => {
+  const { t } = useTranslation('common');
+  const [held, setHeld] = useState(false); // being read: under the mouse or focused
+  const close = useRef(onClose);
+  close.current = onClose; // a new function must not start the time again
+
   useEffect(() => {
-    if (duration > 0) {
-      const timer = setTimeout(() => {
-        onClose();
-      }, duration);
-      return () => clearTimeout(timer);
-    }
-  }, [duration, onClose]);
+    if (held || !(duration > 0)) return undefined;
+    const timer = setTimeout(() => close.current(), duration);
+    return () => clearTimeout(timer);
+  }, [duration, held]);
 
-  const icons = {
-    success: <CheckCircle className="w-5 h-5 text-green-500" />,
-    error: <XCircle className="w-5 h-5 text-red-500" />,
-    warning: <AlertCircle className="w-5 h-5 text-yellow-500" />,
-    info: <Info className="w-5 h-5 text-blue-500" />
-  };
-
-  const bgColors = {
-    success: 'bg-green-50 border-green-200',
-    error: 'bg-red-50 border-red-200',
-    warning: 'bg-yellow-50 border-yellow-200',
-    info: 'bg-blue-50 border-blue-200'
-  };
-
-  const textColors = {
-    success: 'text-green-800',
-    error: 'text-red-800',
-    warning: 'text-yellow-800',
-    info: 'text-blue-800'
-  };
-
+  const { Icon, icon, box } = STYLES[type] || STYLES.info;
   return (
-    <div className={`flex items-center space-x-3 p-4 rounded-lg border shadow-lg ${bgColors[type]}`}>
-      {icons[type]}
-      <p className={`flex-1 text-sm font-medium ${textColors[type]}`}>{message}</p>
-      <button
-        onClick={onClose}
-        className={`p-1 rounded-full hover:bg-white/50 transition ${textColors[type]}`}
-      >
-        <X className="w-4 h-4" />
+    <div
+      role={type === 'error' ? 'alert' : undefined}
+      onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}
+      className={`pointer-events-auto flex items-start gap-3 rounded-lg border p-4 shadow-lg ${box}`}
+    >
+      <Icon className={`h-5 w-5 shrink-0 ${icon}`} aria-hidden="true" />
+      <p className="min-w-0 flex-1 break-words text-sm font-medium">{message}</p>
+      <button type="button" onClick={onClose} aria-label={t('buttons.close')} className="shrink-0 rounded-full p-1 transition hover:bg-black/5">
+        <X className="h-4 w-4" aria-hidden="true" />
       </button>
     </div>
   );

@@ -11,6 +11,8 @@ vi.mock('../features/access/accessService', () => ({
 }));
 import { accessService } from '../features/access/accessService';
 
+vi.mock('../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }) }));
+
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 let inviteResponse;

@@ -10,6 +10,7 @@ import { useTranslation } from '../../../../hooks/useTranslation';
 import repositoryAPI from '../../../../services/api/repositoryAPI';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { ACCESS } from '../../../access/screenAccess';
+import { confirmAction } from '../../../../components/common/ConfirmDialog/confirmAction';
 
 export const RepositoryTable = () => {
   const { t } = useTranslation('repositories');
@@ -30,7 +31,7 @@ export const RepositoryTable = () => {
   const { can } = useCurrentUser();
   const canManage = can(ACCESS.MANAGE_REPOSITORIES);
   const filteredRepos = filterRepositories(repositories, searchTerm);
-  const { showSuccess, showError } = useToast();
+  const { showDeleted, showSuccess, showError } = useToast();
   const [deletingId, setDeletingId] = useState(null);
 
   const handleCopyName = async (repo) => {
@@ -43,12 +44,12 @@ export const RepositoryTable = () => {
   };
 
   const handleDelete = async (repo) => {
-    if (!window.confirm(t('rowActions.confirmDelete', { name: repo.name }))) return;
+    if (!(await confirmAction({ action: 'delete', title: t('rowActions.confirmDelete', { name: repo.name }), message: t('rowActions.confirmDeleteNote') }))) return;
     setDeletingId(repo.id);
     try {
       await repositoryAPI.deleteRepository(repo.id);
       removeRepository(repo.id);
-      showSuccess(t('rowActions.deleted', { name: repo.name }));
+      showDeleted(t('rowActions.deleted', { name: repo.name }));
     } catch (err) {
       showError(t('rowActions.deleteFailed', { name: repo.name, message: err.message }));
     } finally {

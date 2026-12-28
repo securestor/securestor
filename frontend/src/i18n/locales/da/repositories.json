@@ -52,8 +52,10 @@
     "scan": "Kør sikkerhedsscanning",
     "delete": "Slet",
     "deleteLabel": "Slet {{name}} version {{version}}",
-    "deleteConfirm": "Slet {{name}}:{{version}}? Den gemte fil fjernes, og det kan ikke fortrydes.",
-    "deletePartConfirm": "Slet {{name}}:{{version}}? Den kan være én platform af et tagget image, som så ikke længere kan hentes på den platform. Det kan ikke fortrydes.",
+    "deleteConfirm": "Slet {{name}}:{{version}}?",
+    "deleteConfirmNote": "Den gemte fil fjernes, og det kan ikke fortrydes.",
+    "deletePartConfirm": "Slet {{name}}:{{version}}?",
+    "deletePartConfirmNote": "Den kan være én platform af et tagget image, som så ikke længere kan hentes på den platform. Det kan ikke fortrydes.",
     "stats": {
       "total": "Samlede Artefakter",
       "size": "Samlet Størrelse",
@@ -82,7 +84,7 @@
       "scanCompleted": "Sikkerhedsscanning fuldført",
       "downloadSuccess": "Artefakt downloadet",
       "downloadFailed": "Kunne ikke downloade artefakt",
-      "deleteSuccess": "Artefakt slettet",
+      "deleteSuccess": "Artefaktet \"{{name}}\" er slettet",
       "deleteFailed": "Kunne ikke slette artefakt"
     },
     "openPage": "Åbn fund, SBOM og historik",
@@ -213,7 +215,8 @@
     "delete": "Slet {{name}}",
     "copied": "Repository-navn kopieret",
     "copyFailed": "Kunne ikke kopiere til udklipsholderen",
-    "confirmDelete": "Slet repository \"{{name}}\"? Det kan ikke fortrydes.",
+    "confirmDelete": "Slet repository \"{{name}}\"?",
+    "confirmDeleteNote": "Det kan ikke fortrydes.",
     "deleted": "Repository \"{{name}}\" slettet",
     "deleteFailed": "\"{{name}}\" kunne ikke slettes: {{message}}"
   },

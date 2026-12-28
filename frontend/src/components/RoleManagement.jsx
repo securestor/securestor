@@ -2,12 +2,15 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Shield, Users, Plus, Edit, Trash2, Check, X, Search, Settings, Lock, Eye } from 'lucide-react';
 import roleManagementAPI from '../services/roleManagementAPI';
 import logger from '../utils/logger';
+import { confirmAction } from '../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../context/ToastContext';
 
 const RoleManagement = () => {
   const [roles, setRoles] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const { showDeleted } = useToast();
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedRole, setSelectedRole] = useState(null);
@@ -109,15 +112,14 @@ const RoleManagement = () => {
   };
 
   // Delete role
-  const deleteRole = async (roleId) => {
-    if (!window.confirm('Are you sure you want to delete this role?')) return;
+  const deleteRole = async (role) => {
+    if (!(await confirmAction({ action: 'delete', title: `Delete the role "${role.name}"?`, message: 'This is only possible while no user has it.' }))) return;
 
     setError('');
     try {
-      await roleManagementAPI.deleteRole(roleId);
-      setSuccess('Role deleted successfully!');
+      await roleManagementAPI.deleteRole(role.id);
+      showDeleted(`Role "${role.name}" deleted`);
       fetchRoles();
-      setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       setError(`Failed to delete role: ${err.message}`);
     }
@@ -495,7 +497,7 @@ const RoleManagement = () => {
                                 <Edit className="w-4 h-4" />
                               </button>
                               <button
-                                onClick={() => deleteRole(role.id)}
+                                onClick={() => deleteRole(role)}
                                 className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
                                 title="Delete Role"
                               >

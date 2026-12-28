@@ -16,6 +16,8 @@ import { useEntitlement } from '../../context/LicenseContext';
 import { showPreviewFeatures } from '../../features/licensing/screenEntitlements';
 import { PlanBadge } from '../license/PlanBadge';
 import { signInForm } from '../../extension';
+import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../context/ToastContext';
 
 export const BUILT_IN_ROLES = [
   { value: 'admin', label: 'Administrator' },
@@ -49,6 +51,7 @@ const SSOConfiguration = () => {
   const [showSecrets, setShowSecrets] = useState({});
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const { showDeleted } = useToast();
 
   const [formData, setFormData] = useState({
     provider_name: '',
@@ -83,6 +86,7 @@ const SSOConfiguration = () => {
   const [roleMappings, setRoleMappings] = useState([]);
   const [attributeMappings, setAttributeMappings] = useState([]);
   const [domainList, setDomainList] = useState([]);
+  const [newDomain, setNewDomain] = useState('');
 
   const [availableRoles, setAvailableRoles] = useState(BUILT_IN_ROLES);
 
@@ -328,19 +332,19 @@ const SSOConfiguration = () => {
     }
   };
 
-  const handleDeleteProvider = async (providerId) => {
-    if (!window.confirm('Are you sure you want to delete this SSO provider?')) return;
+  const handleDeleteProvider = async (provider) => {
+    if (!(await confirmAction({ action: 'delete', title: `Delete the sign-in provider "${provider.provider_name}"?`, message: 'Users can no longer sign in with it.' }))) return;
 
     try {
       setLoading(true);
       const tenantId = getTenantIdFromContext();
-      const response = await fetch(`/api/v1/tenants/${tenantId}/sso/providers/${providerId}`, {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/sso/providers/${provider.provider_id}`, {
         method: 'DELETE',
       });
 
       if (!response.ok) throw new Error('Failed to delete provider');
 
-      setSuccess('SSO provider deleted successfully');
+      showDeleted(`Sign-in provider "${provider.provider_name}" deleted`);
       fetchProviders();
     } catch (err) {
       setError(err.message || 'Failed to delete provider');
@@ -424,10 +428,10 @@ const SSOConfiguration = () => {
   };
 
   const addDomain = () => {
-    const domain = prompt('Enter allowed domain (e.g., example.com):');
-    if (domain && domain.trim()) {
-      setDomainList(prev => [...prev, domain.trim()]);
-    }
+    const domain = newDomain.trim();
+    if (!domain) return;
+    setDomainList(prev => (prev.includes(domain) ? prev : [...prev, domain]));
+    setNewDomain('');
   };
 
   const removeDomain = (index) => {
@@ -483,7 +487,7 @@ const SSOConfiguration = () => {
               <Edit className="w-5 h-5" />
             </button>
             <button
-              onClick={() => handleDeleteProvider(provider.provider_id)}
+              onClick={() => handleDeleteProvider(provider)}
               className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition"
               title="Delete"
             >
@@ -951,13 +955,24 @@ const SSOConfiguration = () => {
                     <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Allowed Domains</h3>
                     <p className="text-sm text-gray-600 dark:text-gray-400">Restrict access by email domain</p>
                   </div>
-                  <button
-                    onClick={addDomain}
-                    className="inline-flex items-center px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
-                  >
-                    <Plus className="w-4 h-4 mr-1" />
-                    Add Domain
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={newDomain}
+                      onChange={(e) => setNewDomain(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addDomain(); } }}
+                      aria-label="Allowed domain" placeholder="example.com"
+                      className="w-44 rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={addDomain}
+                      disabled={!newDomain.trim()}
+                      className="inline-flex shrink-0 items-center px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg disabled:opacity-50"
+                    >
+                      <Plus className="w-4 h-4 mr-1" />
+                      Add Domain
+                    </button>
+                  </div>
                 </div>
                 
                 <div className="flex flex-wrap gap-2">

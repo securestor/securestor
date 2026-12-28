@@ -20,6 +20,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../constants';
 import logger from '../utils/logger';
+import { confirmAction } from '../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../context/ToastContext';
 
 const APIKeyManagement = () => {
   const { getAuthHeaders } = useAuth();
@@ -30,6 +32,7 @@ const APIKeyManagement = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const { showDeleted } = useToast();
   
   // UI state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -159,13 +162,13 @@ const APIKeyManagement = () => {
   };
 
   // Revoke API key
-  const handleRevokeKey = async (keyId) => {
-    if (!window.confirm('Are you sure you want to revoke this API key? This action cannot be undone.')) {
+  const handleRevokeKey = async (apiKey) => {
+    if (!(await confirmAction({ action: 'revoke', title: `Revoke the API key "${apiKey.name}"?`, message: 'Everything that uses it loses access at once. This cannot be undone.' }))) {
       return;
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/keys/${keyId}`, {
+      const response = await fetch(`${API_BASE_URL}/api/v1/keys/${apiKey.id}`, {
         method: 'DELETE',
         headers: {
           'Content-Type': 'application/json',
@@ -174,7 +177,7 @@ const APIKeyManagement = () => {
       });
 
       if (response.ok) {
-        setSuccess('API key revoked successfully!');
+        showDeleted(`API key "${apiKey.name}" revoked`);
         fetchAPIKeys();
       } else {
         throw new Error('Failed to revoke API key');
@@ -585,7 +588,7 @@ const APIKeyManagement = () => {
                       <td className="w-1/6 px-6 py-4 text-sm font-medium">
                         <div className="flex items-center space-x-2">
                           <button
-                            onClick={() => handleRevokeKey(apiKey.id)}
+                            onClick={() => handleRevokeKey(apiKey)}
                             disabled={!apiKey.is_active}
                             className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Revoke API Key"

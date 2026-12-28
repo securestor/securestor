@@ -6,6 +6,9 @@ import '@testing-library/jest-dom';
 
 import { ProductsPage } from './ProductsPage';
 import { productsService, productPayload, supportNeedsJustification } from '../../services/productsService';
+import { confirmAction } from '../../../../components/common/ConfirmDialog/confirmAction';
+
+vi.mock('../../../../components/common/ConfirmDialog/confirmAction', () => ({ confirmAction: vi.fn(async () => true) }));
 
 const mockShowError = vi.fn();
 const mockShowSuccess = vi.fn();
@@ -17,7 +20,7 @@ vi.mock('../../../../hooks/useTranslation', () => ({
   }),
 }));
 vi.mock('../../../../context/ToastContext', () => ({
-  useToast: () => ({ showError: mockShowError, showSuccess: mockShowSuccess }),
+  useToast: () => ({ showError: mockShowError, showSuccess: mockShowSuccess, showDeleted: mockShowSuccess }),
 }));
 vi.mock('../../../../context/DashboardContext/useDashboard', () => ({
   useDashboard: () => ({ openArtifact: mockOpenArtifact }),
@@ -176,7 +179,7 @@ describe('ProductsPage', () => {
   it('explains why a product with a protected release is not deleted', async () => {
     productsService.get.mockResolvedValue({ product, releases: [] });
     productsService.remove.mockRejectedValue(Object.assign(new Error('x'), { status: 409, data: { code: 'release_protected' } }));
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    confirmAction.mockResolvedValue(true);
     renderAt('/products?product=p-1');
     userEvent.click(await screen.findByRole('button', { name: 'products.delete' }));
     await waitFor(() => expect(mockShowError).toHaveBeenCalledWith('products.errors.protected'));

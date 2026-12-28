@@ -26,6 +26,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   there are more artifacts than can be scanned again in time. See
   [Released products come first](docs/POST_RELEASE_MONITORING.md#released-products-come-first).
 - Deleting an artifact shows why it was refused, for example because of a legal hold.
+- Questions such as "Delete this?" appear in the app itself instead of a browser window, and name
+  what is deleted. The message afterwards names it too and is grey with a bin. Red is only for errors.
 - **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
   local Maven repositories, and to virtual ones with a deploy repository. Published versions are
   immutable, and checksums are compared on arrival. See
