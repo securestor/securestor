@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
@@ -10,9 +10,12 @@ import { useDashboard } from '../../../context/DashboardContext/useDashboard';
 import artifactAPI from '../../../services/api/artifactAPI';
 import repositoryAPI from '../../../services/api/repositoryAPI';
 import { api } from '../../../services/api';
+import { SCAN_POLL_MS } from '../../../hooks/useScanPolling';
 import { getArtifactSignature } from '../../../services/api/signingAPI';
 import { securityScanService } from '../../security/services/securityScanService';
 import { findingsService } from '../../security/services/findingsService';
+
+const { showError } = vi.hoisted(() => ({ showError: vi.fn() }));
 
 vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({
@@ -20,7 +23,7 @@ vi.mock('../../../hooks/useTranslation', () => ({
   })
 }));
 vi.mock('../../../context/ToastContext', () => ({
-  useToast: () => ({ showError: vi.fn(), showSuccess: vi.fn() })
+  useToast: () => ({ showError, showSuccess: vi.fn() })
 }));
 vi.mock('../../../hooks/useRealtime', () => ({ useScanUpdates: vi.fn() }));
 vi.mock('../../../services/api/artifactAPI', () => ({ __esModule: true, default: { getArtifact: vi.fn() } }));
@@ -184,4 +187,32 @@ describe('ArtifactVersionPage', () => {
     expect(await screen.findByText('versionPage.notFoundTitle')).toBeInTheDocument();
     expect(screen.getByText('Artifact a1 not found')).toBeInTheDocument();
   });
+});
+
+it('follows a running scan and says why it failed', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const running = { id: 's3', status: 'initiated', scan_type: 'full', started_at: '2026-12-02T00:00:00Z' };
+    api.get.mockResolvedValue({ scans: [running, ...scans], total: 3 });
+    renderAt('/repositories/docker-prod/artifacts/a1?tab=history');
+    expect(await screen.findByText('initiated')).toBeInTheDocument();
+
+    api.get.mockResolvedValue({ scans: [{ ...running, status: 'running' }, ...scans], total: 3 });
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS + 100));
+    expect(screen.getByText('running')).toBeInTheDocument();
+    expect(showError).not.toHaveBeenCalled();
+
+    api.get.mockResolvedValue({ scans: [{ ...running, status: 'failed', error_message: 'no scan worker' }, ...scans], total: 3 });
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS + 100));
+    expect(screen.queryByText('running')).not.toBeInTheDocument();
+    expect(screen.getByText('no scan worker')).toBeInTheDocument();
+    expect(showError).toHaveBeenCalledTimes(1);
+    expect(showError.mock.calls[0][0]).toContain('no scan worker');
+
+    const asked = api.get.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS * 3));
+    expect(api.get.mock.calls.length).toBe(asked);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -276,6 +276,7 @@
     "runScan": "Run scan",
     "scanStarted": "Scan started",
     "scanFailedToStart": "Couldn't start the scan: {{message}}",
+    "scanFailed": "The scan failed: {{message}}",
     "checksumCopied": "Checksum copied",
     "copyFailed": "Couldn't copy to the clipboard",
     "scanRunning": "Scan in progress",

@@ -11,6 +11,7 @@ import { useDashboard } from '../../../context/DashboardContext/useDashboard';
 import { useToast } from '../../../context/ToastContext';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { useScanUpdates } from '../../../hooks/useRealtime';
+import { useScanPolling } from '../../../hooks/useScanPolling';
 import ArtifactDetailsPanel from './ArtifactDetailsPanel';
 import ArtifactSBOMPanel, { supportsSBOM } from './ArtifactSBOMPanel';
 import ArtifactSignaturePanel, { SignatureStatus, showSignatureBadge } from './ArtifactSignaturePanel';
@@ -91,8 +92,8 @@ export const ArtifactVersionPage = ({ artifactId }) => {
 
   // Only this artifact's scans are fetched: the history endpoint is scoped to
   // the artifact, and the findings come from its latest completed scan.
-  const loadScans = useCallback(async () => {
-    setScansLoading(true);
+  const loadScans = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setScansLoading(true);
     setScansError(null);
     try {
       const history = await api.get(`/artifacts/${encodeURIComponent(artifactId)}/scan/history?limit=20`);
@@ -159,6 +160,20 @@ export const ArtifactVersionPage = ({ artifactId }) => {
   );
   const latestScan = latestCompletedScan(scans);
   const runningScan = activeScan(scans);
+
+  // While a scan waits or runs, only the server knows how it goes on.
+  useScanPolling(Boolean(runningScan), async () => {
+    const history = await api.get(`/artifacts/${encodeURIComponent(artifactId)}/scan/history?limit=20`);
+    const list = history?.scans || [];
+    const now = list.find(scan => scan.id === runningScan.id);
+    if (now && activeScan([now])) {
+      setScans(list);
+      return;
+    }
+    await Promise.all([loadArtifact(), loadScans({ quiet: true }), loadSignature()]);
+    if (now?.status === 'failed') showError(t('versionPage.scanFailed', { message: now.error_message || '' }));
+  });
+
   const counts = latestScan ? countBySeverity(findings) : null;
   const policyDecision = latestDetails?.results?.policy_decision || null;
   const scansErrorText = scansError && (typeof scansError === 'string' ? scansError : t('versionPage.scansFailed'));

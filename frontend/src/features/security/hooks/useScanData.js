@@ -6,14 +6,21 @@ export const useScanData = () => {
   const [scans, setScans] = useState([]);
   const [total, setTotal] = useState(0);
   const latest = useRef(0);
+  const visiblyLoading = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const refreshScans = useCallback(async (query) => {
+  // quiet: for asking again in the background. The list stays on screen, also
+  // when it fails, and it never replaces a load the user is waiting for.
+  const refreshScans = useCallback(async (query, { quiet = false } = {}) => {
+    if (quiet && visiblyLoading.current) return;
     // Only the answer to the newest question is shown.
     const request = ++latest.current;
-    setLoading(true);
-    setError(null);
+    if (!quiet) {
+      visiblyLoading.current = true;
+      setLoading(true);
+      setError(null);
+    }
     try {
       const page = await securityScanService.getScans(query);
       if (request !== latest.current) return;
@@ -23,6 +30,7 @@ export const useScanData = () => {
     } catch (err) {
       if (request !== latest.current) return;
       logger.error('Error loading scans:', err);
+      if (quiet) return;
       // Only set error for actual problems, not for empty data
       if (err.message && !err.message.includes('404')) {
         setError(err.message);
@@ -32,7 +40,10 @@ export const useScanData = () => {
         setTotal(0);
       }
     } finally {
-      if (request === latest.current) setLoading(false);
+      if (request === latest.current && !quiet) {
+        visiblyLoading.current = false;
+        setLoading(false);
+      }
     }
   }, []);
 

@@ -5,6 +5,9 @@ import { ScanTable } from './ScanTable';
 import { ScanModal } from './ScanModal';
 import { ScanDetailsModal } from './ScanDetailsModal';
 import { useScanData } from '../../hooks/useScanData';
+import { securityScanService } from '../../services/securityScanService';
+import { activeScan } from '../../../artifacts/components/artifactVersionUtils';
+import { useScanPolling } from '../../../../hooks/useScanPolling';
 import { useToast } from '../../../../context/ToastContext';
 import { useTranslation } from '../../../../hooks/useTranslation';
 
@@ -39,16 +42,25 @@ export const SecurityScanPage = () => {
   } = useScanData();
   const { showSuccess, showError } = useToast();
 
-  const refreshScans = useCallback(() => loadScans({
+  const refreshScans = useCallback((options) => loadScans({
     status: filters.status,
     type: filters.type,
     priority: filters.priority,
     since: sinceOf(filters.dateRange),
     limit: PAGE_SIZE,
     offset,
-  }), [loadScans, filters, offset]);
+  }, options), [loadScans, filters, offset]);
 
   useEffect(() => { refreshScans(); }, [refreshScans]);
+
+  // While a scan waits or runs, its status changes on the server only.
+  const openScan = activeScan([selectedScan]);
+  useScanPolling(Boolean(openScan || activeScan(scans)), async () => {
+    await refreshScans({ quiet: true });
+    if (!openScan) return;
+    const details = await securityScanService.getScanDetails(openScan.id);
+    setSelectedScan((current) => (current?.id === openScan.id ? { ...current, ...details } : current));
+  });
 
   // The last page can empty out while it is open.
   useEffect(() => {
@@ -77,6 +89,7 @@ export const SecurityScanPage = () => {
       const details = await getScanDetails(scan.id);
       // The list row names the artifact; the details carry the full results.
       setSelectedScan({ ...scan, ...details });
+      if (details.status !== scan.status) refreshScans({ quiet: true });
     } catch (error) {
       showError(t('messages.detailsFailed') + ': ' + error.message);
     }
@@ -105,7 +118,7 @@ export const SecurityScanPage = () => {
             </p>
           ) : (
             <button 
-              onClick={refreshScans}
+              onClick={() => refreshScans()}
               className="bg-red-600 text-white px-4 py-2 rounded-md hover:bg-red-700 transition"
             >
               {t('messages.retry')}
@@ -120,7 +133,7 @@ export const SecurityScanPage = () => {
     <div className="flex-1 min-w-0 p-3 sm:p-4 lg:p-6">
       <ScanHeader 
         onCreateScan={() => setIsCreateScanModalOpen(true)}
-        onRefresh={refreshScans}
+        onRefresh={() => refreshScans()}
         scanCount={total}
         filtered={filtered}
       />
@@ -136,7 +149,7 @@ export const SecurityScanPage = () => {
         filtered={filtered}
         loading={loading}
         onViewDetails={handleViewScanDetails}
-        onRefresh={refreshScans}
+        onRefresh={() => refreshScans()}
       />
 
       {!loading && total > PAGE_SIZE && (
