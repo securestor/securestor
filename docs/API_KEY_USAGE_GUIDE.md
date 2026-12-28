@@ -55,22 +55,7 @@ Example:
 ./scripts/test_api_key.sh -k "YOUR_API_KEY" -v --all
 ```
 
-### **Method 2: Using Python Script**
-```bash
-# Install requests if needed
-pip install requests
-
-# Run all tests
-./scripts/test_api_key.py -k "YOUR_COPIED_API_KEY_HERE"
-
-# Specific test
-./scripts/test_api_key.py -k "YOUR_API_KEY" -t artifacts
-
-# Against different server
-./scripts/test_api_key.py -k "YOUR_API_KEY" -u "https://your-server.com"
-```
-
-### **Method 3: Using curl directly**
+### **Method 2: Using curl directly**
 ```bash
 # Set your API key
 export API_KEY="YOUR_COPIED_API_KEY_HERE"
@@ -89,14 +74,13 @@ curl -H "Authorization: Bearer $API_KEY" \
      http://localhost:8080/api/v1/stats/dashboard
 ```
 
-### **Method 4: Using Environment Variable**
+### **Method 3: Using Environment Variable**
 ```bash
 # Set environment variable
 export API_KEY="YOUR_COPIED_API_KEY_HERE"
 
 # Run tests without specifying key each time
 ./scripts/test_api_key.sh --all
-./scripts/test_api_key.py --all
 ```
 
 ## 🔗 **Available API Endpoints**
@@ -235,7 +219,7 @@ func main() {
 
 ## 📚 **Additional Resources**
 
-- **Test Scripts**: Use `scripts/test_api_key.sh` or `scripts/test_api_key.py`
+- **Test Script**: Use `scripts/test_api_key.sh`
 - **API Documentation**: See `/docs/` folder for detailed API specs
 - **Admin Setup**: See `data/ADMIN_USER_SETUP.md` for user management
 
