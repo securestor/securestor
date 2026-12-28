@@ -33,7 +33,7 @@ func (s *SyftScanner) Name() string {
 }
 
 func (s *SyftScanner) SupportedTypes() []string {
-	return []string{"docker", "npm", "maven", "pypi", "go", "generic"}
+	return []string{"docker", "npm", "maven", "pypi", "go", "cargo", "generic"}
 }
 
 func (s *SyftScanner) IsAvailable() bool {

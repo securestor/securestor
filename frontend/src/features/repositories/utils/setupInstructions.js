@@ -1,6 +1,6 @@
 // Client setup instructions for a repository, as shown on its "Set me up"
 // tab. The commands follow docs/NATIVE_REGISTRIES.md: Docker, npm, PyPI,
-// NuGet, Maven and Go are served natively for local repositories, Helm charts through
+// NuGet, Maven, Go and Cargo are served natively for local repositories, Helm charts through
 // /helm, and every other format through the REST upload API.
 //
 // Each step has a translation key for its title and a command. <API_KEY>
@@ -172,7 +172,23 @@ const goSteps = (origin, name) => [
   { titleKey: 'install', code: 'go get example.com/my-team/my-module@v1.0.0' },
 ];
 
-const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps };
+const cargoSteps = (origin, name) => [
+  {
+    titleKey: 'configure',
+    code: [
+      '# ~/.cargo/config.toml',
+      `[registries.${name}]`,
+      `index = "sparse+${origin}/cargo/${name}/index/"`,
+      'credential-provider = "cargo:token"',
+    ].join('\n'),
+  },
+  // Cargo asks for the token, so the key does not end up in the shell history
+  { titleKey: 'login', code: `cargo login --registry ${name}` },
+  { titleKey: 'publish', code: `cargo publish --registry ${name}` },
+  { titleKey: 'install', code: `cargo add my-crate --registry ${name}` },
+];
+
+const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps };
 
 // Pull-only commands for remote (proxy) repositories. Packages come from the
 // public registry through SecureStor, which caches, checks and gates them.

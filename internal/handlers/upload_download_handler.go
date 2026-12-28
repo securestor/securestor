@@ -156,6 +156,7 @@ var serverMetadata = map[string]bool{
 	"child_digests": true, "image": true, "npm_manifest": true, "npm_shasum": true, "npm_integrity": true,
 	"npm_dist_tags": true, "nuget_id": true, "nuget_version": true, "nuget_manifest": true, "nuget_listed": true,
 	gomodule.MetaGoMod: true, gomodule.MetaSum: true, gomodule.MetaGoModSum: true, gomodule.MetaTime: true,
+	"cargo_index": true, "cargo_yanked": true,
 	"storage_id": true, "storage_type": true, "file_path": true,
 }
 
@@ -334,6 +335,11 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 
 	if repo.Type == "docker" && (artifactType == "manifest" || artifactType == "blob") {
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "Push Docker images with docker push (the /v2/ registry API)"})
+		return
+	}
+
+	if repo.Type == "cargo" { // only the publish request says what the index needs
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "Publish Rust crates with cargo publish. The repository's Set me up tab shows how"})
 		return
 	}
 

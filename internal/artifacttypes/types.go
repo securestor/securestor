@@ -47,6 +47,7 @@ func init() {
 		{Name: "pypi", Label: "PyPI", Description: "Python packages", Category: CategoryPackages, Immutable: true},
 		{Name: "nuget", Label: "NuGet", Description: ".NET packages", Category: CategoryPackages, Immutable: true},
 		{Name: "go", Label: "Go", Description: "Go modules", Category: CategoryPackages, Immutable: true},
+		{Name: "cargo", Label: "Cargo", Description: "Rust crates", Category: CategoryPackages, Immutable: true},
 		{Name: "generic", Label: "Generic", Description: "Any file type", Category: CategorySpecialized},
 		{Name: "model", Label: "AI Model", Description: "Machine learning models", Category: CategoryAI},
 		{Name: "dataset", Label: "Dataset", Description: "Training and evaluation datasets", Category: CategoryAI},

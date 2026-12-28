@@ -47,7 +47,7 @@ type Artifact struct {
 // PURL is a package URL for the artifact.
 func (a Artifact) PURL() string {
 	typ := map[string]string{
-		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang",
+		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang", "cargo": "cargo",
 	}[a.Type]
 	if typ == "" {
 		typ = "generic"

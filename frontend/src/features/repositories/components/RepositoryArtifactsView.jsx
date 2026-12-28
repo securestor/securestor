@@ -539,6 +539,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                 <option value="pypi">PyPI</option>
                 <option value="nuget">NuGet</option>
                 <option value="go">Go</option>
+                <option value="cargo">Cargo</option>
                 <option value="helm">Helm</option>
                 <option value="generic">Generic</option>
               </select>

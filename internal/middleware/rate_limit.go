@@ -54,7 +54,7 @@ var authPaths = map[string]bool{
 	"/api/auth/mfa/enroll/confirm":   true,
 }
 
-var registryPrefixes = []string{"/v2/", "/v2", "/npm/", "/pypi/", "/maven/", "/helm/", "/nuget/", "/go/"}
+var registryPrefixes = []string{"/v2/", "/v2", "/npm/", "/pypi/", "/maven/", "/helm/", "/nuget/", "/go/", "/cargo/"}
 
 // classify picks the limit for a request before authentication. ok is false
 // for requests that are not limited.

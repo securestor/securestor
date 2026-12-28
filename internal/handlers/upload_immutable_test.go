@@ -265,3 +265,10 @@ func TestUploadedGoModuleIsChecked(t *testing.T) {
 		t.Errorf("replacing a version: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestUploadRefusesCrates(t *testing.T) {
+	e := newUploadEnv(t)
+	if w := e.upload(e.repo(t, "cargo", "local"), "lib", "1.0.0", "x"); w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), "cargo publish") {
+		t.Errorf("crate upload: %d %s", w.Code, w.Body)
+	}
+}

@@ -165,6 +165,16 @@ func (r *ScannerRegistry) initializeDefaultWorkflows() {
 		Priority:      []string{"Syft/Grype"},
 	}
 
+	// Rust crates: known vulnerabilities of the versions in Cargo.lock, and secrets
+	r.workflows["cargo"] = &WorkflowConfig{
+		Name:          "cargo",
+		ArtifactTypes: []string{"cargo", "crate"},
+		Scanners:      []string{"Syft/Grype", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{"Syft/Grype"},
+	}
+
 	r.workflows["firmware"] = &WorkflowConfig{
 		Name:          "firmware",
 		ArtifactTypes: []string{"firmware"},
