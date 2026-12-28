@@ -264,6 +264,36 @@ func (s *Service) publish(ctx context.Context, repo *models.Repository, a *model
 	return err
 }
 
+// replace points the existing record at new content, stored as storageID, and
+// removes the content it had. If that is refused, the new content is removed;
+// after another error it stays, since the record may point to it already.
+func (s *Service) replace(ctx context.Context, repo *models.Repository, a, old *models.Artifact, storageID string) error {
+	oldID, _ := old.Metadata["storage_id"].(string)
+	err := s.Backend.SaveArtifact(ctx, a)
+	unused := oldID
+	switch {
+	case errors.Is(err, repository.ErrUnderLegalHold), errors.Is(err, repository.ErrPromoted):
+		unused = storageID
+	case err != nil:
+		unused = ""
+	}
+	if unused != "" {
+		if derr := s.Backend.DeleteBlob(context.WithoutCancel(ctx), repo, unused); derr != nil {
+			slog.WarnContext(ctx, "replaced content was not removed", "component", "registry",
+				"repository_id", repo.ID, "storage_id", unused, "error", derr)
+		}
+	}
+	return err
+}
+
+// textError ends a request with a plain-text message, which may repeat names
+// from the request. http.Error sets the content type before the headers are
+// sent; without one, the server guesses it from the message, which can be HTML.
+func textError(c *gin.Context, status int, msg string) {
+	c.Abort()
+	http.Error(c.Writer, msg, status)
+}
+
 // openArtifact opens an artifact's stored content for streaming.
 func (s *Service) openArtifact(ctx context.Context, repo *models.Repository, a *models.Artifact) (*plainBlob, error) {
 	if a.Encrypted { // uploaded through the REST API

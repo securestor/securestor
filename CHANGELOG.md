@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
+  local Maven repositories, and to virtual ones with a deploy repository. Published versions are
+  immutable, and checksums are compared on arrival. See
+  [Maven](docs/NATIVE_REGISTRIES.md#maven).
 - The quick start uses the ready-made images, so nothing has to be built. To build from source as
   before, run `docker compose --env-file .env.compose up -d`.
 

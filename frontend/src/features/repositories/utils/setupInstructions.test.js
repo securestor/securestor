@@ -51,14 +51,16 @@ describe('buildSetupInstructions', () => {
     expect(codeOf(result)).toContain('https://registry.example.com/api/v1/artifacts/upload');
   });
 
-  it('shows how Maven reads a local repository, and the file names it needs', () => {
+  it('shows how to deploy to a Maven repository and read from it', () => {
     const result = buildSetupInstructions({ id: 'r-2', name: 'libs', type: 'maven' }, origin);
-    expect(result.kind).toBe('rest');
-    expect(result.steps.map(s => s.titleKey)).toEqual(['upload', 'configureMavenServer', 'configureMavenProject']);
+    expect(result.kind).toBe('native');
+    expect(result.steps.map(s => s.titleKey)).toEqual(['configureMavenServer', 'configureMavenDeploy', 'publish', 'configureMavenProject']);
     const code = codeOf(result);
-    expect(code).toContain('-F "name=com/acme/core/1.0.0/$f"');
-    expect(code).toContain('<repository><id>securestor-libs</id><url>https://registry.example.com/maven/libs/</url></repository>');
-    expect(code).toContain('<server><id>securestor-libs</id>');
+    // Maven finds the key by the repository's id
+    expect(code.match(/<id>securestor-libs<\/id>/g)).toHaveLength(3);
+    expect(code.match(/<url>https:\/\/registry\.example\.com\/maven\/libs\/<\/url>/g)).toHaveLength(2);
+    expect(code).toContain('<distributionManagement>');
+    expect(code).toContain('mvn deploy');
   });
 
   describe('remote repositories', () => {

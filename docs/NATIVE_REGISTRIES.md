@@ -1,7 +1,7 @@
-# Native registries: Docker, npm, PyPI and NuGet
+# Native registries: Docker, npm, PyPI, NuGet and Maven
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
-`npm publish`, `twine upload` and `dotnet nuget push` work against it with no plugins. Everything stored
+`npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
 this way is erasure-coded, scanned automatically, and subject to the download policy
 (`DOWNLOAD_GATE_*`): a blocked artifact cannot be pulled.
 
@@ -11,7 +11,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | npm | `https://<host>/npm/<repository>/` | `npm` |
 | PyPI | index `https://<host>/pypi/<repository>/simple/`, upload `https://<host>/pypi/<repository>/` | `pypi` |
 | NuGet (v3) | service index `https://<host>/nuget/<repository>/v3/index.json` | `nuget` |
-| Maven (read only) | `https://<host>/maven/<repository>/`, see [Maven](#maven) | `maven` |
+| Maven | `https://<host>/maven/<repository>/`, see [Maven](#maven) | `maven` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -24,7 +24,7 @@ Create an API key in the UI (Settings → API Keys). It is shown once as
 `<key_id>:<secret>`. Give it `artifacts:read` to pull, or `artifacts:write` to push.
 The key's tenant decides which repositories the client sees.
 
-Username/password logins also work for Docker, pip and NuGet. They count against the same
+Username/password logins also work for Docker, pip, NuGet and Maven. They count against the same
 account lockout as the web login and require Redis (lockout storage).
 **Use API keys for CI.**
 
@@ -142,7 +142,7 @@ package with these findings can be pulled.
 
 ## Maven
 
-Maven, Gradle and other clients can read a local Maven repository at
+`mvn deploy`, Gradle's `maven-publish` and other clients publish to and read from
 `https://<host>/maven/<repository>/`. Put an API key into `~/.m2/settings.xml`:
 
 ```xml
@@ -153,23 +153,68 @@ Maven, Gradle and other clients can read a local Maven repository at
 </settings>
 ```
 
-and the repository, with the same `id`, into the project's `pom.xml`:
+To publish, add the repository to the project's `pom.xml` with the same `id`, and
+run `mvn deploy`. Releases and snapshots can share a repository:
+
+```xml
+<distributionManagement>
+  <repository><id>securestor</id><url>https://securestor.example.com/maven/libs/</url></repository>
+</distributionManagement>
+```
+
+To use the packages in another project:
 
 ```xml
 <repositories>
-  <repository><id>securestor</id><url>https://securestor.example.com/maven/libs/</url></repository>
+  <repository>
+    <id>securestor</id><url>https://securestor.example.com/maven/libs/</url>
+    <snapshots><enabled>true</enabled></snapshots>
+  </repository>
 </repositories>
 ```
 
-- A file is found by its name in SecureStor, which must be its path in the Maven
-  layout: `com/acme/core/1.0.0/core-1.0.0.jar`. `securestor-migrate` stores files
-  this way. Through the upload API, send that path as `name`. Files uploaded
-  under another name are not visible to Maven.
-- `maven-metadata.xml` (versions, and the builds of a `-SNAPSHOT`) and the
-  `.md5`, `.sha1`, `.sha256` and `.sha512` files are generated.
+With Gradle:
+
+```groovy
+publishing {
+  repositories {
+    maven {
+      url = uri('https://securestor.example.com/maven/libs/')
+      credentials { username = 'ci'; password = System.getenv('SECURESTOR_KEY') }
+    }
+  }
+}
+```
+
+- **Published files are immutable.** Deploying a file again is accepted when it is
+  the same, so a deploy that failed half-way can be repeated. Another file for the
+  same version is refused. Each deploy of a `-SNAPSHOT` version adds a build. Only
+  snapshot files without a build timestamp, as sbt publishes them, are replaced.
+- **Checksums** the client sends are compared with the file that arrived.
+  `maven-metadata.xml` and the `.md5`, `.sha1`, `.sha256` and `.sha512` files are
+  generated on every read, so two builds that deploy at once do not lose versions.
+- Each file is an artifact of its own, named by its path in the Maven layout:
+  `com/acme/core/1.0.0/core-1.0.0.jar`. `securestor-migrate` stores files this way
+  too. Through the upload API, send that path as `name`; files uploaded under
+  another name are not visible to Maven.
+- **Old snapshots** are not removed by themselves. Use a retention rule with a
+  maximum age and a name pattern such as `*-SNAPSHOT/*`. "Keep the latest versions"
+  has no effect here, because every file has a name of its own.
 - The download policy applies to every file: a blocked one answers `403`.
-- Publishing with `mvn deploy` is not supported yet, and neither are plugin
-  prefixes: name a plugin stored here by its full coordinates.
+- Plugin prefixes are not supported: name a plugin stored here by its full
+  coordinates.
+
+Maven shows only the status of a refused deploy. The reason is in the response:
+
+| Status | Usual reason |
+|---|---|
+| `400` | The file is damaged, or its name does not follow the Maven layout |
+| `401` | No key, or a wrong one. The `id` in `settings.xml` and `pom.xml` must match |
+| `403` | The key lacks `artifacts:write`, or you have no write access to the repository |
+| `404` | There is no Maven repository of that name |
+| `405` | The repository is remote, or virtual without a deploy repository |
+| `409` | This version is already published with other content |
+| `413` | The file is larger than `REGISTRY_MAX_BLOB_MB` |
 
 ## Remote repositories
 
