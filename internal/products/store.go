@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -130,7 +131,9 @@ func (s *Store) UpdateProduct(ctx context.Context, tenantID, id uuid.UUID, in Pr
 	return s.GetProduct(ctx, tenantID, id)
 }
 
-// DeleteProduct removes a product with its releases.
+// DeleteProduct removes a product with its releases. The database refuses while
+// one of them is protected (repository.ReleaseViolation), and so it does for
+// DeleteRelease and for an update that would end the protection.
 func (s *Store) DeleteProduct(ctx context.Context, tenantID, id uuid.UUID) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM products WHERE tenant_id = $1 AND product_id = $2`, tenantID, id)
 	if err != nil {
@@ -144,13 +147,16 @@ func (s *Store) DeleteProduct(ctx context.Context, tenantID, id uuid.UUID) error
 
 const releaseColumns = `r.release_id, r.tenant_id, r.product_id, p.name, r.version, r.status, r.released_at, r.support_until,
 	COALESCE(r.notes, ''), COALESCE(r.created_by, ''), r.created_at, r.updated_at,
-	(SELECT COUNT(*) FROM product_release_artifacts ra WHERE ra.release_id = r.release_id)`
+	(SELECT COUNT(*) FROM product_release_artifacts ra WHERE ra.release_id = r.release_id),
+	release_keep_until(r.status, r.released_at, r.support_until, r.created_at),
+	r.protection_lifted_at, COALESCE(r.protection_lifted_by, ''), COALESCE(r.protection_lift_reason, '')`
 
 func scanRelease(row interface{ Scan(...interface{}) error }) (*Release, error) {
 	var r Release
-	var releasedAt, supportUntil sql.NullTime
+	var releasedAt, supportUntil, keepUntil, liftedAt sql.NullTime
 	if err := row.Scan(&r.ID, &r.TenantID, &r.ProductID, &r.ProductName, &r.Version, &r.Status, &releasedAt, &supportUntil,
-		&r.Notes, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.ArtifactCount); err != nil {
+		&r.Notes, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.ArtifactCount,
+		&keepUntil, &liftedAt, &r.ProtectionLiftedBy, &r.ProtectionLiftReason); err != nil {
 		return nil, err
 	}
 	if releasedAt.Valid {
@@ -161,7 +167,16 @@ func scanRelease(row interface{ Scan(...interface{}) error }) (*Release, error) 
 		t := supportUntil.Time
 		r.SupportUntil = &t
 	}
-	r.SupportStatus = SupportStatus(r.SupportUntil, time.Now())
+	now := time.Now()
+	r.SupportStatus = SupportStatus(r.SupportUntil, now)
+	if keepUntil.Valid {
+		r.KeepUntil = &keepUntil.Time
+	}
+	if liftedAt.Valid {
+		r.ProtectionLiftedAt = &liftedAt.Time
+	}
+	r.Protected = r.KeepUntil != nil && r.ProtectionLiftedAt == nil && r.ArtifactCount > 0 &&
+		SupportStatus(r.KeepUntil, now) == SupportActive
 	return &r, nil
 }
 
@@ -319,16 +334,44 @@ func setArtifacts(ctx context.Context, tx *sql.Tx, tenantID, releaseID uuid.UUID
 			return invalid("%d of the artifacts were not found", len(ids)-found)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM product_release_artifacts WHERE tenant_id = $1 AND release_id = $2`,
-		tenantID, releaseID); err != nil {
+	// Only those that are no longer listed: a protected release refuses to lose one.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM product_release_artifacts
+		WHERE tenant_id = $1 AND release_id = $2 AND NOT artifact_id = ANY($3)`,
+		tenantID, releaseID, pq.Array(ids)); err != nil {
 		return err
 	}
 	if len(ids) == 0 {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO product_release_artifacts (tenant_id, release_id, artifact_id)
-		SELECT $1::uuid, $2::uuid, unnest($3::uuid[])`, tenantID, releaseID, pq.Array(ids))
+		SELECT $1::uuid, $2::uuid, unnest($3::uuid[]) ON CONFLICT DO NOTHING`, tenantID, releaseID, pq.Array(ids))
 	return err
+}
+
+// SetProtection lifts the protection of a release, or restores it. While it is
+// lifted, the release and its artifacts can be deleted.
+func (s *Store) SetProtection(ctx context.Context, tenantID, productID, releaseID uuid.UUID, lift bool, reason, actor string) (*Release, error) {
+	r, err := s.GetRelease(ctx, tenantID, productID, releaseID)
+	if err != nil {
+		return nil, err
+	}
+	reason = strings.TrimSpace(reason)
+	switch {
+	case lift && !r.Protected:
+		return nil, invalid("release %s is not protected", r.Version)
+	case lift && (len(reason) < minLiftReason || len(reason) > maxText):
+		return nil, invalid("a reason of %d to %d characters is required", minLiftReason, maxText)
+	case !lift && r.ProtectionLiftedAt == nil:
+		return nil, invalid("the protection of release %s is not lifted", r.Version)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE product_releases SET
+			protection_lifted_at = CASE WHEN $3 THEN now() END,
+			protection_lifted_by = CASE WHEN $3 THEN NULLIF($4, '') END,
+			protection_lift_reason = CASE WHEN $3 THEN $5 END, updated_at = now()
+		WHERE tenant_id = $1 AND release_id = $2`, tenantID, releaseID, lift, actor, reason); err != nil {
+		return nil, err
+	}
+	return s.GetRelease(ctx, tenantID, productID, releaseID)
 }
 
 // ReleaseRef names a release an artifact belongs to.

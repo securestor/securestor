@@ -333,7 +333,10 @@ func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.
 		SELECT s.artifact_id, s.repository_id, s.repo_name, s.name, s.version, s.type, s.size, s.checksum, s.created_at, s.rank,
 		       CASE
 		         WHEN legal_hold_covers($1, s.repository_id, s.artifact_id) THEN 'legal_hold'
-		         WHEN $7 AND EXISTS (SELECT 1 FROM product_release_artifacts pra WHERE pra.tenant_id = $1 AND pra.artifact_id = s.artifact_id) THEN 'release'
+		         WHEN EXISTS (SELECT 1 FROM product_release_artifacts pra JOIN product_releases r ON r.release_id = pra.release_id
+		                      WHERE pra.tenant_id = $1 AND pra.artifact_id = s.artifact_id
+		                        AND ($7 OR r.protection_lifted_at IS NULL
+		                             AND release_keep_until(r.status, r.released_at, r.support_until, r.created_at) >= current_date)) THEN 'release'
 		         WHEN $8 AND EXISTS (SELECT 1 FROM build_artifacts ba JOIN build_stages bs ON bs.build_id = ba.build_id
 		                             WHERE ba.tenant_id = $1 AND ba.artifact_id = s.artifact_id) THEN 'promoted_build'
 		         ELSE ''
@@ -426,7 +429,8 @@ func (s *RetentionRuleRepository) Scope(ctx context.Context, tenantID uuid.UUID,
 // DeleteCandidate deletes one version in its own transaction and returns
 // the stored content no other version points at, for the caller to purge
 // after the commit. ErrUnderLegalHold means a hold covers it (placed since
-// it was matched, perhaps): nothing was deleted. ErrNotFound means it is gone,
+// it was matched, perhaps), ErrReleased that a product release needs it: nothing
+// was deleted. ErrNotFound means it is gone,
 // or a tag pushed since then refers to it.
 func (s *RetentionRuleRepository) DeleteCandidate(ctx context.Context, tenantID uuid.UUID, c Candidate) ([]StoredContent, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -448,6 +452,9 @@ func (s *RetentionRuleRepository) DeleteCandidate(ctx context.Context, tenantID 
 	res, err := tx.ExecContext(ctx, `DELETE FROM artifacts a WHERE a.tenant_id = $1 AND a.artifact_id = $2 AND NOT `+partOfImage, tenantID, c.ArtifactID)
 	if IsLegalHoldViolation(err) {
 		return nil, ErrUnderLegalHold
+	}
+	if released := ReleaseViolation(err); released != nil {
+		return nil, released
 	}
 	if err := expectRow(res, err); err != nil {
 		return nil, err

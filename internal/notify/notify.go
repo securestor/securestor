@@ -21,7 +21,7 @@ import (
 // Categories.
 const (
 	CategoryVulnerabilities = "vulnerabilities" // a scan found critical or high findings
-	CategoryExploited       = "exploited"       // a CVE in the CISA KEV catalog: CRA Art. 14 clock
+	CategoryExploited       = "exploited"       // a CVE on a list of exploited vulnerabilities: CRA Art. 14 clock
 	CategoryDownloads       = "downloads"       // the download gate refused an artifact
 	CategorySignatures      = "signatures"      // a signature failed to verify, or could not be checked
 	CategoryAudit           = "audit"           // the audit log failed its integrity check

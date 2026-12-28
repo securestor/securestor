@@ -36,7 +36,7 @@ const (
 	// changed, removed or the newest ones deleted)
 	EventAuditIntegrity = "audit.integrity_failed"
 	// EventExploitedVulnerability: an artifact's latest scan contains a CVE in
-	// the CISA Known Exploited Vulnerabilities catalog. Under the EU Cyber
+	// CISA's or the EU's list of exploited vulnerabilities. Under the EU Cyber
 	// Resilience Act (Art. 14) an early warning is due within 24 hours of
 	// becoming aware of an actively exploited vulnerability in a product.
 	EventExploitedVulnerability = "vulnerability.exploited"
@@ -86,6 +86,7 @@ type Event struct {
 	Low          int       `json:"low"`
 	Reason       string    `json:"reason,omitempty"`
 	CVE          string    `json:"cve,omitempty"`
+	Source       string    `json:"source,omitempty"` // the list that names the CVE as exploited
 	Time         time.Time `json:"time"`
 }
 
@@ -216,10 +217,10 @@ func PlainText(ev Event) string {
 			"Run the verification (GET /api/v1/audit/integrity/verify) and compare with your SIEM copy.\n", ev.Reason)
 	case EventExploitedVulnerability:
 		fmt.Fprintf(&b, "An artifact contains a vulnerability that is being exploited in the wild "+
-			"(CISA Known Exploited Vulnerabilities catalog).\n\nVulnerability: %s\nArtifact: %s\n%s\n"+
+			"(%s).\n\nVulnerability: %s\nArtifact: %s\n%s\n"+
 			"If this product is affected, the EU Cyber Resilience Act (Art. 14) requires an early warning "+
 			"within 24 hours of becoming aware. Review it in SecureStor under Compliance > CRA Reporting: "+
-			"open a CRA report or dismiss it with a justification.\n", ev.CVE, artifactLabel(ev), ev.Reason)
+			"open a CRA report or dismiss it with a justification.\n", ev.Source, ev.CVE, artifactLabel(ev), ev.Reason)
 	default:
 		fmt.Fprintf(&b, "SecureStor found vulnerabilities.\n\nArtifact: %s\nCritical: %d  High: %d  Medium: %d  Low: %d\n",
 			artifactLabel(ev), ev.Critical, ev.High, ev.Medium, ev.Low)
@@ -288,8 +289,8 @@ func SlackText(ev Event) string {
 	case EventDownloadBlocked:
 		return fmt.Sprintf(":no_entry: *SecureStor blocked a download*\n*Artifact:* %s\n*Reason:* %s", name, ev.Reason)
 	case EventExploitedVulnerability:
-		return fmt.Sprintf(":rotating_light: *Actively exploited %s in %s*\n%s\nCRA Art. 14: early warning due within 24 hours of awareness. Review under CRA Reporting.",
-			ev.CVE, name, ev.Reason)
+		return fmt.Sprintf(":rotating_light: *Actively exploited %s in %s*\n%s\nListed in %s.\nCRA Art. 14: early warning due within 24 hours of awareness. Review under CRA Reporting.",
+			ev.CVE, name, ev.Reason, ev.Source)
 	default:
 		return fmt.Sprintf(":rotating_light: *SecureStor found vulnerabilities*\n*Artifact:* %s\n*Critical:* %d  *High:* %d  *Medium:* %d  *Low:* %d",
 			name, ev.Critical, ev.High, ev.Medium, ev.Low)

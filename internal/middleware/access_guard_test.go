@@ -56,6 +56,7 @@ func accessRouter(t *testing.T, account Account, found bool, lookupErr error) (*
 	api.GET("/products", ok)
 	api.POST("/products", ok)
 	api.PUT("/products/:id/releases/:releaseId", ok)
+	api.PUT("/products/:id/releases/:releaseId/protection", ok)
 	api.POST("/artifacts/:id/attestations", ok)
 	api.GET("/groups", ok)
 	api.POST("/groups", ok)
@@ -143,14 +144,15 @@ func TestAccessGuardRoles(t *testing.T) {
 			"POST /api/v1/roles":               403,
 		}},
 		{"security admin manages policies", []string{"security_admin"}, false, map[string]int{
-			"PUT /api/v1/compliance/policies/x":              200,
-			"GET /api/v1/compliance/overview":                200,
-			"GET /api/v1/audit/logs":                         200,
-			"POST /api/v1/repositories":                      403,
-			"POST /api/v1/security/waivers":                  200,
-			"POST /api/v1/security/waivers" + id + "/revoke": 200,
-			"POST /api/v1/products":                          200,
-			"PUT /api/v1/products" + id + "/releases" + id:   200,
+			"PUT /api/v1/compliance/policies/x":                            200,
+			"GET /api/v1/compliance/overview":                              200,
+			"GET /api/v1/audit/logs":                                       200,
+			"POST /api/v1/repositories":                                    403,
+			"POST /api/v1/security/waivers":                                200,
+			"POST /api/v1/security/waivers" + id + "/revoke":               200,
+			"POST /api/v1/products":                                        200,
+			"PUT /api/v1/products" + id + "/releases" + id:                 200,
+			"PUT /api/v1/products" + id + "/releases" + id + "/protection": 403,
 		}},
 		{"auditor reads the audit trail only", []string{"auditor"}, false, map[string]int{
 			"GET /api/v1/audit/logs":                   200,
@@ -159,9 +161,10 @@ func TestAccessGuardRoles(t *testing.T) {
 			"POST /api/v1/artifacts/upload":            403,
 		}},
 		{"admin can do everything", []string{"admin"}, false, map[string]int{
-			"PATCH /api/v1/users" + id:               200,
-			"POST /api/v1/encryption/backups/create": 200,
-			"POST /api/v1/some/new/route":            200,
+			"PATCH /api/v1/users" + id:                                     200,
+			"POST /api/v1/encryption/backups/create":                       200,
+			"POST /api/v1/some/new/route":                                  200,
+			"PUT /api/v1/products" + id + "/releases" + id + "/protection": 200,
 		}},
 		{"platform admin without roles", nil, true, map[string]int{
 			"POST /api/v1/roles": 200,

@@ -287,7 +287,11 @@ class ArtifactAPI {
       method: "DELETE",
       headers: this.getHeaders()
     });
-    if (!response.ok) throw new Error("Failed to delete artifact");
+    if (!response.ok) {
+      // The server says what prevents it: a legal hold, or a product release
+      const problem = await response.json().catch(() => ({}));
+      throw new Error(problem.error || "Failed to delete artifact");
+    }
     // 204 No Content has no response body
     return response.status === 204 ? {} : await response.json();
   }

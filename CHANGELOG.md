@@ -5,6 +5,16 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Released files are protected from deletion.** Artifacts of a product release can no longer be
+  deleted or replaced for ten years after the release, or until support ends if that is later, as
+  the EU Cyber Resilience Act asks. **This applies to existing releases too.** Retention rules keep
+  them, also rules that do not protect product releases. An administrator can lift the protection of
+  a release with a reason. See
+  [Released files stay available](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#released-files-stay-available).
+- Warnings about exploited vulnerabilities also use the EU list, published by ENISA. **Servers
+  without internet access** need a copy of it (`KEV_EU_FEED_URL`), or set it to `off`. See
+  [The two lists](docs/POST_RELEASE_MONITORING.md#the-two-lists).
+- Deleting an artifact shows why it was refused, for example because of a legal hold.
 - **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
   local Maven repositories, and to virtual ones with a deploy repository. Published versions are
   immutable, and checksums are compared on arrival. See

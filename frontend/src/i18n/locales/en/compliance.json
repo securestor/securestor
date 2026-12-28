@@ -218,7 +218,7 @@
     },
     "monitoring": {
       "title": "Exploited vulnerability alerts",
-      "subtitle": "Artifacts whose latest scan contains a vulnerability from the CISA Known Exploited Vulnerabilities catalog. If your product is affected, an early warning is due within 24 hours.",
+      "subtitle": "Artifacts whose latest scan contains a vulnerability that attackers already use, according to the lists of CISA and the EU. If your product is affected, an early warning is due within 24 hours.",
       "statuses": {
         "open": "Needs decision",
         "reported": "Reported",
@@ -227,7 +227,7 @@
         "all": "All"
       },
       "disabled": "Monitoring is switched off (MONITORING_ENABLED=false): new exploited vulnerabilities are not detected.",
-      "catalog": "KEV catalog: {{count}} entries, updated {{date}}",
+      "catalog": "Lists of exploited vulnerabilities: {{count}} entries, updated {{date}}",
       "lastChecked": "Last checked {{date}}",
       "jobFailed": "Last run failed: {{error}}",
       "loading": "Checking for exploited vulnerabilities…",
@@ -257,7 +257,12 @@
       "reportOpened": "CRA report opened for {{cve}}",
       "dismissed": "{{cve}} dismissed",
       "actionFailed": "The action failed",
-      "filter": "Show"
+      "filter": "Show",
+      "listedBy": "Listed by {{sources}}",
+      "sources": {
+        "cisa": "CISA",
+        "eu": "EU (ENISA)"
+      }
     }
   },
   "products": {
@@ -406,7 +411,8 @@
       "notFound": "This product or release no longer exists.",
       "generic": "Something went wrong. Try again.",
       "download": "The download failed. Try again.",
-      "downloadForbidden": "Your plan or role does not include CRA documents (technical file and CSAF advisories)."
+      "downloadForbidden": "Your plan or role does not include CRA documents (technical file and CSAF advisories).",
+      "protected": "A release has to stay available and is protected. An administrator can lift the protection on the page of the release."
     },
     "projects": {
       "title": "Projects",
@@ -415,6 +421,19 @@
       "name": "Project name",
       "add": "Add project",
       "remove": "Remove project {{project}}"
+    },
+    "protection": {
+      "title": "Protection",
+      "active": "Has to stay available until {{date}}: ten years after the release, or until support ends if that is later. Until then, the release and its artifacts cannot be deleted or replaced.",
+      "lifted": "Protection lifted on {{date}} by {{by}}: {{reason}}. The release and its artifacts can be deleted.",
+      "lift": "Lift protection",
+      "restore": "Restore protection",
+      "reason": "Why may this release be deleted?",
+      "help": "At least 10 characters. The reason goes into the audit log. The Cyber Resilience Act asks manufacturers to keep security updates available.",
+      "confirm": "Lift protection now",
+      "liftedDone": "Protection lifted",
+      "restoredDone": "Protection restored",
+      "forbidden": "Only administrators can lift or restore the protection."
     }
   },
   "dashboard": {
@@ -467,7 +486,7 @@
         },
         "exploited": {
           "title": "Known exploited vulnerabilities handled",
-          "description": "Artifacts with a CVE from the CISA KEV catalogue that has been neither reported nor dismissed.",
+          "description": "Artifacts with a vulnerability from the CISA or EU list of exploited vulnerabilities that has been neither reported nor dismissed.",
           "metric": "{{value}} exposures awaiting a decision"
         },
         "scan_coverage": {

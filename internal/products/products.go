@@ -70,6 +70,8 @@ const (
 	maxVersion   = 100
 	maxShort     = 500
 	maxArtifacts = 500
+
+	minLiftReason = 10
 )
 
 // Product is something placed on the market.
@@ -182,6 +184,15 @@ type Release struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 	ArtifactCount int        `json:"artifact_count"`
+
+	// KeepUntil is the last day the release has to stay available (Art. 13(9)):
+	// ten years after the release, or the end of support if that is later.
+	// Until then its artifacts are Protected, unless an administrator lifted it.
+	KeepUntil            *time.Time `json:"keep_until,omitempty"`
+	Protected            bool       `json:"protected"`
+	ProtectionLiftedAt   *time.Time `json:"protection_lifted_at,omitempty"`
+	ProtectionLiftedBy   string     `json:"protection_lifted_by,omitempty"`
+	ProtectionLiftReason string     `json:"protection_lift_reason,omitempty"`
 
 	Artifacts []ReleaseArtifact `json:"artifacts,omitempty"`
 }

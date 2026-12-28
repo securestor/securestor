@@ -13,11 +13,23 @@ advisory lock makes sure only one replica runs each job at a time.
 
 | Job | Every | What it does |
 |---|---|---|
-| KEV sync and match | `MONITOR_MATCH_INTERVAL` (15m) | Refreshes the CISA Known Exploited Vulnerabilities catalog when it is older than `KEV_SYNC_INTERVAL` (12h). Then it matches the catalog against the findings of every artifact's latest completed scan (the same scan the download gate uses). |
+| KEV sync and match | `MONITOR_MATCH_INTERVAL` (15m) | Refreshes the two [lists of exploited vulnerabilities](#the-two-lists) when they are older than `KEV_SYNC_INTERVAL` (12h). Then it matches them against the findings of every artifact's latest completed scan (the same scan the download gate uses). |
 | Scan refresh | `SCAN_REFRESH_INTERVAL` (1h) | Re-scans up to `SCAN_REFRESH_BATCH` (20) artifacts whose last scan is older than `SCAN_REFRESH_AFTER` (7 days), oldest first, so findings follow the scanners' current vulnerability data. |
 
-A finding matches when its CVE, or its scanner ID, is in the catalog. Findings
+A finding matches when its CVE, or its scanner ID, is on one of the lists. Findings
 the scanner marks as fixed or false positive are ignored.
+
+### The two lists
+
+| List | Setting | What it adds |
+|---|---|---|
+| CISA's Known Exploited Vulnerabilities catalog | `KEV_FEED_URL` | Names, descriptions and the required action |
+| The EU list, published by ENISA | `KEV_EU_FEED_URL` | Vulnerabilities reported by European teams, and EUVD numbers. `off` leaves it out |
+
+- A vulnerability on both lists raises one alert. The alert says which list it is on.
+- Each list is loaded on its own. If one cannot be loaded, the other still works, and nothing that
+  was known before disappears. The CRA Reporting screen shows the error.
+- The EU list has no descriptions. For its own entries you see the vendor and the product instead.
 
 ## Exposures
 
@@ -29,7 +41,7 @@ Each match is stored as an *exposure*: one per tenant, artifact and CVE.
   `security_admin` of the tenant. Alerts about exploited vulnerabilities ignore
   `ALERT_MIN_SEVERITY`.
 - **Open CRA report**: creates an Art. 14 report of kind *exploited
-  vulnerability*. The report is pre-filled from the catalog: the name, the
+  vulnerability*. The report is pre-filled from the lists: the name, the
   description, CISA's required action, and the affected components. Its 24-hour
   and 72-hour clocks start at **detection time**, not at the moment someone opens
   the report. Severity is at least *high*.
@@ -41,7 +53,7 @@ Each match is stored as an *exposure*: one per tenant, artifact and CVE.
   already opened stays open until you close it.
 
 Exposures are listed under **Compliance > CRA Reporting**, above the reports.
-The list shows how old the catalog is, when the last check ran, and the last
+The page shows when the lists were last updated, when the last check ran, and the last
 error if a job failed. The API is:
 
 ```
@@ -85,6 +97,6 @@ it empty and add it later.
   it does not submit anything itself.
 - Only artifacts that were scanned at least once are re-scanned. Unscanned
   artifacts are covered by `DOWNLOAD_GATE_BLOCK_UNSCANNED`.
-- Air-gapped installations must mirror the KEV feed (`KEV_FEED_URL=file:///…`).
-  If the mirror goes stale, the catalog stays stale too. The age of the catalog
-  is shown on the CRA Reporting screen.
+- Air-gapped installations must mirror both lists (`KEV_FEED_URL=file:///…` and
+  `KEV_EU_FEED_URL=file:///…`), or turn the EU list `off`. If a mirror goes stale, the list
+  stays stale too. The CRA Reporting screen shows when the lists were last updated.

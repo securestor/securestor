@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,12 +53,28 @@ type Exposure struct {
 	DismissedBy     string     `json:"dismissed_by,omitempty"`
 	DismissedAt     *time.Time `json:"dismissed_at,omitempty"`
 
-	// From the KEV catalog
+	// From the lists of exploited vulnerabilities. The EU list has no names, so
+	// VulnerabilityName can be the vendor and product.
 	VulnerabilityName string     `json:"vulnerability_name,omitempty"`
 	ShortDescription  string     `json:"short_description,omitempty"`
 	RequiredAction    string     `json:"required_action,omitempty"`
 	KEVDateAdded      *time.Time `json:"kev_date_added,omitempty"`
 	KnownRansomware   bool       `json:"known_ransomware"`
+	EUVDID            string     `json:"euvd_id,omitempty"`
+	Sources           []string   `json:"sources"` // who lists it: cisa, eu
+}
+
+// ListedIn names the lists the vulnerability is on, for a sentence.
+func (e Exposure) ListedIn() string {
+	const cisa, eu = "the CISA Known Exploited Vulnerabilities catalog", "the EU list of exploited vulnerabilities (ENISA)"
+	onCISA, onEU := slices.Contains(e.Sources, SourceCISA), slices.Contains(e.Sources, SourceEU)
+	switch {
+	case onCISA && onEU:
+		return cisa + " and " + eu
+	case onEU:
+		return eu
+	}
+	return cisa
 }
 
 // Store is the database side of monitoring.
@@ -68,29 +85,48 @@ type Store struct {
 // NewStore creates a Store.
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
-// ReplaceKEV upserts the catalog in one transaction.
+// ReplaceKEV stores CISA's catalog in one transaction. What it says about a
+// vulnerability replaces what is there; that the EU reports it too is kept.
 func (s *Store) ReplaceKEV(ctx context.Context, entries []KEVEntry) (int, error) {
+	return s.upsert(ctx, entries, `
+			vendor_project = EXCLUDED.vendor_project, product = EXCLUDED.product,
+			vulnerability_name = EXCLUDED.vulnerability_name, short_description = EXCLUDED.short_description,
+			required_action = EXCLUDED.required_action, date_added = EXCLUDED.date_added,
+			due_date = EXCLUDED.due_date, known_ransomware = EXCLUDED.known_ransomware`)
+}
+
+// MergeEU adds the EU list. It has no descriptions, so for a vulnerability that
+// CISA lists it only fills what is missing.
+func (s *Store) MergeEU(ctx context.Context, entries []KEVEntry) (int, error) {
+	return s.upsert(ctx, entries, `
+			vendor_project = COALESCE(NULLIF(k.vendor_project, ''), EXCLUDED.vendor_project),
+			product = COALESCE(NULLIF(k.product, ''), EXCLUDED.product),
+			vulnerability_name = COALESCE(NULLIF(k.vulnerability_name, ''), EXCLUDED.vulnerability_name),
+			date_added = CASE WHEN 'cisa' = ANY (k.sources) THEN COALESCE(k.date_added, EXCLUDED.date_added)
+			                  ELSE COALESCE(EXCLUDED.date_added, k.date_added) END`)
+}
+
+// upsert never removes an entry, nor who reported it.
+func (s *Store) upsert(ctx context.Context, entries []KEVEntry, onConflict string) (int, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO kev_catalog (cve_id, vendor_project, product, vulnerability_name, short_description,
-			required_action, date_added, due_date, known_ransomware, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
-		ON CONFLICT (cve_id) DO UPDATE SET
-			vendor_project = EXCLUDED.vendor_project, product = EXCLUDED.product,
-			vulnerability_name = EXCLUDED.vulnerability_name, short_description = EXCLUDED.short_description,
-			required_action = EXCLUDED.required_action, date_added = EXCLUDED.date_added,
-			due_date = EXCLUDED.due_date, known_ransomware = EXCLUDED.known_ransomware, updated_at = NOW()`)
+		INSERT INTO kev_catalog AS k (cve_id, vendor_project, product, vulnerability_name, short_description,
+			required_action, date_added, due_date, known_ransomware, euvd_id, sources, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11, NOW())
+		ON CONFLICT (cve_id) DO UPDATE SET `+onConflict+`,
+			euvd_id = COALESCE(EXCLUDED.euvd_id, k.euvd_id),
+			sources = ARRAY(SELECT DISTINCT unnest(k.sources || EXCLUDED.sources) ORDER BY 1), updated_at = NOW()`)
 	if err != nil {
 		return 0, err
 	}
 	defer stmt.Close()
 	for _, e := range entries {
 		if _, err := stmt.ExecContext(ctx, e.CVEID, e.VendorProject, e.Product, e.VulnerabilityName,
-			e.ShortDescription, e.RequiredAction, e.DateAdded, e.DueDate, e.KnownRansomware); err != nil {
+			e.ShortDescription, e.RequiredAction, e.DateAdded, e.DueDate, e.KnownRansomware, e.EUVDID, pq.Array(e.Sources)); err != nil {
 			return 0, fmt.Errorf("store %s: %w", e.CVEID, err)
 		}
 	}
@@ -212,8 +248,10 @@ const exposureSelect = `
 	       COALESCE(a.type, ''), COALESCE(r.name, ''), e.cve_id, COALESCE(e.components, ''),
 	       COALESCE(e.severity, 'unknown'), e.status, e.detected_at, e.last_seen_at, e.resolved_at,
 	       e.cra_report_id, COALESCE(e.dismissed_reason, ''), COALESCE(e.dismissed_by, ''), e.dismissed_at,
-	       COALESCE(k.vulnerability_name, ''), COALESCE(k.short_description, ''),
-	       COALESCE(k.required_action, ''), k.date_added, COALESCE(k.known_ransomware, false)
+	       COALESCE(NULLIF(k.vulnerability_name, ''), concat_ws(' ', NULLIF(k.vendor_project, ''), NULLIF(k.product, ''))),
+	       COALESCE(k.short_description, ''),
+	       COALESCE(k.required_action, ''), k.date_added, COALESCE(k.known_ransomware, false),
+	       COALESCE(k.euvd_id, ''), COALESCE(k.sources, '{}')
 	FROM exploited_exposures e
 	LEFT JOIN artifacts a ON a.artifact_id = e.artifact_id
 	LEFT JOIN repositories r ON r.repository_id = a.repository_id
@@ -228,7 +266,8 @@ func scanExposure(sc interface{ Scan(...interface{}) error }) (Exposure, error) 
 		&e.ArtifactType, &e.RepositoryName, &e.CVEID, &e.Components,
 		&e.Severity, &e.Status, &e.DetectedAt, &e.LastSeenAt, &resolved,
 		&report, &e.DismissedReason, &e.DismissedBy, &dismissedAt,
-		&e.VulnerabilityName, &e.ShortDescription, &e.RequiredAction, &added, &e.KnownRansomware)
+		&e.VulnerabilityName, &e.ShortDescription, &e.RequiredAction, &added, &e.KnownRansomware,
+		&e.EUVDID, pq.Array(&e.Sources))
 	if err != nil {
 		return e, err
 	}

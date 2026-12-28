@@ -246,7 +246,7 @@ export function RuleDrawer({ rule, onClose, onSaved }) {
                 <p className={sectionTitle}>Always keep</p>
                 <p className="flex items-center gap-2 text-gray-700 dark:text-gray-300"><Lock className="h-4 w-4 text-amber-600" aria-hidden="true" /> Versions under a legal hold</p>
                 <label className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
-                  <input type="checkbox" checked={form.protect_released} onChange={set('protect_released')} /> Versions in a product release
+                  <input type="checkbox" checked={form.protect_released} onChange={set('protect_released')} /> Versions in any product release (those that must stay available are always kept)
                 </label>
                 <label className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
                   <input type="checkbox" checked={form.protect_promoted} onChange={set('protect_promoted')} /> Versions in a promoted build

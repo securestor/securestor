@@ -36,6 +36,7 @@ vi.mock('../../services/productsService', async () => {
       createRelease: vi.fn(),
       updateRelease: vi.fn(),
       removeRelease: vi.fn(),
+      setProtection: vi.fn(),
       vulnerabilities: vi.fn(),
       checklist: vi.fn(),
       downloadReleaseVEX: vi.fn(),
@@ -137,6 +138,44 @@ describe('ProductsPage', () => {
     userEvent.click(screen.getByRole('button', { name: /products.vulns.csaf/ }));
     await waitFor(() => expect(productsService.downloadCSAF).toHaveBeenCalledWith('p-1', 'CVE-2026-0001'));
     await waitFor(() => expect(screen.getByRole('button', { name: /products.vulns.csaf/ })).toBeEnabled());
+  });
+
+  it('lets an administrator lift the protection of a release with a reason, and restore it', async () => {
+    const release = { id: 'r-1', version: '2.0', status: 'released', keep_until: '2036-12-28T00:00:00Z', protected: true };
+    productsService.get.mockResolvedValue({ product, releases: [] });
+    productsService.checklist.mockResolvedValue({ items: [] });
+    productsService.getRelease.mockResolvedValueOnce({ release, artifacts: [] });
+    productsService.getRelease.mockResolvedValue({
+      release: { ...release, protected: false, protection_lifted_at: '2026-12-28T10:00:00Z', protection_lifted_by: 'anna', protection_lift_reason: 'Wrong file released' },
+      artifacts: [],
+    });
+    productsService.setProtection.mockResolvedValue({});
+    renderAt('/products?product=p-1&release=r-1');
+
+    expect(await screen.findByText(/products.protection.active/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'products.delete' })).toBeDisabled();
+    userEvent.click(screen.getByRole('button', { name: 'products.protection.lift' }));
+    const confirm = screen.getByRole('button', { name: 'products.protection.confirm' });
+    userEvent.type(screen.getByLabelText('products.protection.reason'), 'short');
+    expect(confirm).toBeDisabled();
+    userEvent.clear(screen.getByLabelText('products.protection.reason'));
+    userEvent.type(screen.getByLabelText('products.protection.reason'), 'Wrong file released');
+    userEvent.click(confirm);
+    await waitFor(() => expect(productsService.setProtection).toHaveBeenCalledWith('p-1', 'r-1', { lifted: true, reason: 'Wrong file released' }));
+
+    expect(await screen.findByText(/products.protection.lifted.*anna.*Wrong file released/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'products.delete' })).toBeEnabled();
+    userEvent.click(screen.getByRole('button', { name: 'products.protection.restore' }));
+    await waitFor(() => expect(productsService.setProtection).toHaveBeenCalledWith('p-1', 'r-1', { lifted: false }));
+  });
+
+  it('explains why a product with a protected release is not deleted', async () => {
+    productsService.get.mockResolvedValue({ product, releases: [] });
+    productsService.remove.mockRejectedValue(Object.assign(new Error('x'), { status: 409, data: { code: 'release_protected' } }));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderAt('/products?product=p-1');
+    userEvent.click(await screen.findByRole('button', { name: 'products.delete' }));
+    await waitFor(() => expect(mockShowError).toHaveBeenCalledWith('products.errors.protected'));
   });
 
   it('shows a release with policy status, checklist and downloads', async () => {

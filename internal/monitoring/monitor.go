@@ -13,7 +13,8 @@ import (
 
 // Job names in monitoring_state.
 const (
-	JobKEVSync     = "kev_sync"
+	JobKEVSync     = "kev_sync"    // CISA's catalog
+	JobEUSync      = "kev_sync_eu" // the EU list
 	JobKEVMatch    = "kev_match"
 	JobScanRefresh = "scan_refresh"
 )
@@ -30,7 +31,7 @@ type Rescanner func(ctx context.Context, artifactID uuid.UUID) error
 // Alerter is told about each exposure the first time it is seen.
 type Alerter func(ctx context.Context, e Exposure)
 
-// FeedFetcher loads the KEV catalog.
+// FeedFetcher loads a list of exploited vulnerabilities.
 type FeedFetcher func(ctx context.Context) ([]KEVEntry, string, error)
 
 // Monitor runs the background jobs.
@@ -39,22 +40,29 @@ type Monitor struct {
 	store   *Store
 	cfg     Config
 	fetch   FeedFetcher
+	fetchEU FeedFetcher // nil: the EU list is off
 	rescan  Rescanner
 	alert   Alerter
 	now     func() time.Time
 	refresh time.Duration // per-artifact scan timeout
 }
 
-// New creates a Monitor that reads the KEV feed from cfg.KEVFeedURL.
+// New creates a Monitor that reads the lists from cfg.KEVFeedURL and cfg.EUFeedURL.
 func New(db *sql.DB, cfg Config) *Monitor {
 	client := &http.Client{Timeout: 60 * time.Second}
-	return &Monitor{
+	m := &Monitor{
 		db: db, store: NewStore(db), cfg: cfg, now: time.Now,
 		refresh: 30 * time.Minute,
 		fetch: func(ctx context.Context) ([]KEVEntry, string, error) {
 			return FetchKEV(ctx, client, cfg.KEVFeedURL)
 		},
 	}
+	if cfg.EUFeedURL != "" {
+		m.fetchEU = func(ctx context.Context) ([]KEVEntry, string, error) {
+			return FetchEU(ctx, client, cfg.EUFeedURL)
+		}
+	}
+	return m
 }
 
 // Store returns the monitor's store, for the API.
@@ -123,36 +131,54 @@ func (m *Monitor) withLock(ctx context.Context, key int64, fn func(context.Conte
 	fn(ctx)
 }
 
-// kevCycle refreshes the catalog when it is due, then matches.
+// kevCycle refreshes each list when it is due, then matches. One list failing
+// does not keep the other from being refreshed.
 func (m *Monitor) kevCycle(ctx context.Context) {
-	last, err := m.store.LastSuccess(ctx, JobKEVSync)
-	if err != nil {
-		slog.WarnContext(ctx, "kev sync state read failed", "component", "monitoring", "error", err)
-	}
-	if last.IsZero() || m.now().Sub(last) >= m.cfg.KEVSyncInterval {
-		if _, err := m.SyncKEV(ctx); err != nil {
-			slog.ErrorContext(ctx, "kev sync failed", "component", "monitoring", "error", err)
-		}
+	m.syncIfDue(ctx, JobKEVSync, m.SyncKEV)
+	if m.fetchEU != nil {
+		m.syncIfDue(ctx, JobEUSync, m.SyncEU)
 	}
 	if _, err := m.MatchKEV(ctx); err != nil {
 		slog.ErrorContext(ctx, "kev match failed", "component", "monitoring", "error", err)
 	}
 }
 
-// SyncKEV downloads the catalog and stores it.
+func (m *Monitor) syncIfDue(ctx context.Context, job string, sync func(context.Context) (int, error)) {
+	last, err := m.store.LastSuccess(ctx, job)
+	if err != nil {
+		slog.WarnContext(ctx, "kev sync state read failed", "component", "monitoring", "job", job, "error", err)
+	}
+	if !last.IsZero() && m.now().Sub(last) < m.cfg.KEVSyncInterval {
+		return
+	}
+	if _, err := sync(ctx); err != nil {
+		slog.ErrorContext(ctx, "kev sync failed", "component", "monitoring", "job", job, "error", err)
+	}
+}
+
+// SyncKEV downloads CISA's catalog and stores it.
 func (m *Monitor) SyncKEV(ctx context.Context) (int, error) {
+	return m.sync(ctx, JobKEVSync, m.fetch, m.store.ReplaceKEV)
+}
+
+// SyncEU downloads the EU list and adds it to the catalog.
+func (m *Monitor) SyncEU(ctx context.Context) (int, error) {
+	return m.sync(ctx, JobEUSync, m.fetchEU, m.store.MergeEU)
+}
+
+func (m *Monitor) sync(ctx context.Context, job string, fetch FeedFetcher, store func(context.Context, []KEVEntry) (int, error)) (int, error) {
 	at := m.now()
-	entries, version, err := m.fetch(ctx)
+	entries, version, err := fetch(ctx)
 	if err == nil {
 		var n int
-		n, err = m.store.ReplaceKEV(ctx, entries)
+		n, err = store(ctx, entries)
 		if err == nil {
-			slog.InfoContext(ctx, "kev catalog synced", "component", "monitoring", "catalog_version", version, "entries", n)
-			_ = m.store.RecordRun(ctx, JobKEVSync, at, map[string]interface{}{"entries": n, "catalog_version": version}, nil)
+			slog.InfoContext(ctx, "kev catalog synced", "component", "monitoring", "job", job, "catalog_version", version, "entries", n)
+			_ = m.store.RecordRun(ctx, job, at, map[string]interface{}{"entries": n, "catalog_version": version}, nil)
 			return n, nil
 		}
 	}
-	_ = m.store.RecordRun(ctx, JobKEVSync, at, nil, err)
+	_ = m.store.RecordRun(ctx, job, at, nil, err)
 	return 0, err
 }
 

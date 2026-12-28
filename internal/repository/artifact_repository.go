@@ -91,6 +91,9 @@ func (r *ArtifactRepository) updateExisting(artifact *models.Artifact) (bool, er
 			if IsPromotedViolation(err) {
 				return false, ErrPromoted
 			}
+			if released := ReleaseViolation(err); released != nil {
+				return false, released
+			}
 			return false, err
 		}
 		// When the content was replaced, earlier scans describe the old bytes
@@ -772,7 +775,8 @@ func (r *ArtifactRepository) IncrementDownloads(id uuid.UUID) error {
 	return err
 }
 
-// Delete removes an artifact record unless a legal hold covers it.
+// Delete removes an artifact record unless a legal hold (ErrUnderLegalHold) or a
+// product release (ErrReleased) covers it.
 func (r *ArtifactRepository) Delete(id uuid.UUID) error {
 	var tenantID, repositoryID uuid.UUID
 	err := r.db.QueryRow("SELECT tenant_id, repository_id FROM artifacts WHERE artifact_id = $1", id).Scan(&tenantID, &repositoryID)
@@ -813,6 +817,9 @@ func (r *ArtifactRepository) deleteWithContent(id, tenantID uuid.UUID) (int64, e
 		// A hold placed between the check and the delete: the database refused.
 		return 0, ErrUnderLegalHold
 	}
+	if released := ReleaseViolation(err); released != nil {
+		return 0, released
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -833,7 +840,7 @@ func (r *ArtifactRepository) deleteWithContent(id, tenantID uuid.UUID) (int64, e
 // Tenant-aware methods for multi-tenant isolation
 
 // DeleteByTenant removes an artifact of the tenant unless a legal hold
-// covers it (ErrUnderLegalHold).
+// (ErrUnderLegalHold) or a product release (ErrReleased) covers it.
 func (r *ArtifactRepository) DeleteByTenant(id, tenantID uuid.UUID) error {
 	var repositoryID uuid.UUID
 	err := r.db.QueryRow("SELECT repository_id FROM artifacts WHERE artifact_id = $1 AND tenant_id = $2", id, tenantID).Scan(&repositoryID)
@@ -851,7 +858,7 @@ func (r *ArtifactRepository) DeleteByTenant(id, tenantID uuid.UUID) error {
 		return ErrUnderLegalHold
 	}
 	rowsAffected, err := r.deleteWithContent(id, tenantID)
-	if errors.Is(err, ErrUnderLegalHold) {
+	if errors.Is(err, ErrUnderLegalHold) || errors.Is(err, ErrReleased) {
 		return err
 	}
 	if err != nil {

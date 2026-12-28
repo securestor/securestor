@@ -139,6 +139,9 @@ spec:
             {{- with .Values.monitoring.kevFeedURL }}
             - { name: KEV_FEED_URL, value: {{ . | quote }} }
             {{- end }}
+            {{- with .Values.monitoring.kevEUFeedURL }}
+            - { name: KEV_EU_FEED_URL, value: {{ . | quote }} }
+            {{- end }}
             - { name: VULNDB_ENABLED, value: {{ .Values.vulnerabilityDatabase.enabled | quote }} }
             {{- with .Values.vulnerabilityDatabase.sourceURL }}
             - { name: VULNDB_SOURCE_URL, value: {{ . | quote }} }

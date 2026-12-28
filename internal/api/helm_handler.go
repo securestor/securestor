@@ -569,6 +569,9 @@ func (h *HelmHandler) ginHandleDeleteChart(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Chart is under an active legal hold"})
 			return
 		}
+		if handlers.RespondReleased(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete chart"})
 		return
 	}

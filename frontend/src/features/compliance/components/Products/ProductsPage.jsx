@@ -13,6 +13,7 @@ import {
 import { ProductDialog } from './ProductDialog';
 import { ReleaseDialog } from './ReleaseDialog';
 import { ProductProjects } from './ProductProjects';
+import { ReleaseProtection } from './ReleaseProtection';
 import { IfAllowed } from '../../../access/IfAllowed';
 import { ACCESS } from '../../../access/screenAccess';
 import { shortLabel } from '../../../../utils/shorten';
@@ -499,10 +500,12 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
             <FileArchive className="h-4 w-4" aria-hidden="true" />{busy === 'file' ? t('products.release.preparing') : t('products.release.technicalFile')}
           </button>
           <IfAllowed need={ACCESS.MANAGE_SECURITY}>
-            <button type="button" onClick={handleDelete} className={buttonClass}><Trash2 className="h-4 w-4" aria-hidden="true" />{t('products.delete')}</button>
+            <button type="button" onClick={handleDelete} disabled={release.protected} title={release.protected ? t('products.errors.protected') : undefined} className={buttonClass}><Trash2 className="h-4 w-4" aria-hidden="true" />{t('products.delete')}</button>
           </IfAllowed>
         </div>
       </header>
+
+      <ReleaseProtection productId={productId} release={release} onChange={load} />
 
       <section aria-labelledby="release-artifacts" className="space-y-2">
         <h2 id="release-artifacts" className="text-lg font-semibold text-gray-900">{t('products.release.artifacts')}</h2>

@@ -237,6 +237,9 @@ func (s *Service) mavenPutFile(c *gin.Context, p *Principal, repo *models.Reposi
 	case errors.Is(err, repository.ErrPromoted):
 		mavenError(c, http.StatusForbidden, path.Base(file)+" belongs to a promoted build and cannot be replaced")
 		return
+	case errors.Is(err, repository.ErrReleased):
+		mavenError(c, http.StatusForbidden, path.Base(file)+" cannot be replaced. "+repository.ReleaseViolation(err).Error())
+		return
 	case err != nil:
 		fail("record the file", err)
 		return

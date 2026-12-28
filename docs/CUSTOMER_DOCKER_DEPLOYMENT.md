@@ -159,11 +159,11 @@ Worth reviewing:
   internal mirror. `DEPENDENCY_OUTDATED_MAX_LOOKUPS` (default 1000) and
   `DEPENDENCY_OUTDATED_TIMEOUT_SECONDS` (default 60) bound each scan.
 - `MONITORING_ENABLED=true`: matches every artifact's latest scan against the
-  CISA Known Exploited Vulnerabilities catalog every 15 minutes and re-scans
+  CISA and EU lists of exploited vulnerabilities every 15 minutes and re-scans
   artifacts not scanned for a week (`SCAN_REFRESH_AFTER`). A match raises an
   `ALERT_*` alert, emails the tenant's administrators and appears under
-  Compliance > CRA Reporting. Air-gapped installations point `KEV_FEED_URL` at
-  a mirrored copy of the feed. See [Post-release monitoring](POST_RELEASE_MONITORING.md).
+  Compliance > CRA Reporting. Air-gapped installations point `KEV_FEED_URL`
+  and `KEV_EU_FEED_URL` at mirrored copies of the lists. See [Post-release monitoring](POST_RELEASE_MONITORING.md).
 - `CLAMAV_USE_CLAMD=auto`: keeps ClamAV's signatures in memory, about 1 GB, and
   up to twice that for a minute when they update. Loading them for every scan
   instead adds about 40 seconds to each. `auto` does that only with less than
