@@ -173,8 +173,8 @@
       "title": "Titel",
       "description": "Beskrivelse",
       "severity": "Alvorlighed",
-      "cveId": "CVE-id",
-      "cveHint": "Påkrævet for en aktivt udnyttet sårbarhed",
+      "cveId": "Sårbarhedsnummer (valgfrit)",
+      "cveHint": "CVE, EUVD eller GHSA. Lad feltet være tomt, hvis der ikke findes et endnu, og tilføj det senere.",
       "awareAt": "Bekendt siden",
       "awareHint": "Hvornår du blev bekendt med det. Fristerne på 24 t og 72 t starter her.",
       "cancel": "Annuller",
@@ -214,7 +214,12 @@
       "withdrawReason": "Begrundelse",
       "withdrawReport": "Træk tilbage",
       "withdrawn": "Rapport trukket tilbage",
-      "withdrawFailed": "Kunne ikke trække rapporten tilbage"
+      "withdrawFailed": "Kunne ikke trække rapporten tilbage",
+      "remindersHint": "Administratorer får en besked 12, 4 og 1 time før de to første frister, 3 dage og 1 dag før den afsluttende rapport, og når en frist er overskredet.",
+      "idHint": "Tildeles ofte først efter den tidlige varsling. CVE, EUVD eller GHSA.",
+      "saveId": "Gem nummer",
+      "idSaved": "Sårbarhedsnummeret er gemt",
+      "idFailed": "Kunne ikke gemme sårbarhedsnummeret"
     },
     "monitoring": {
       "title": "Advarsler om udnyttede sårbarheder",

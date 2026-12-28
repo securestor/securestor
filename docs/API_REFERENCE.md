@@ -402,10 +402,11 @@ Records EU Cyber Resilience Act (Art. 14) reports for actively exploited vulnera
 |---|---|---|
 | GET | `/api/v1/cra/reports/summary` | Counts of open, overdue and due-within-24h reports |
 | GET | `/api/v1/cra/reports?status=&kind=&limit=&offset=` | List reports with computed deadlines |
-| POST | `/api/v1/cra/reports` | Create a report (`kind`, `title`, `severity`, `aware_at`, `cve_id` for vulnerabilities) |
+| POST | `/api/v1/cra/reports` | Create a report (`kind`, `title`, `severity`, `aware_at`; `cve_id` is optional: a CVE, EUVD or GHSA number) |
 | GET | `/api/v1/cra/reports/{id}` | Get one report with submissions and deadlines |
 | POST | `/api/v1/cra/reports/{id}/submissions` | Record `early_warning`, `notification` or `final_report` (in order, once each) |
 | PUT | `/api/v1/cra/reports/{id}/corrective-measure` | Record when a fix became available (vulnerabilities) |
+| PUT | `/api/v1/cra/reports/{id}/vulnerability-id` | Add or correct the number of a vulnerability (`cve_id`), also in a closed report |
 | POST | `/api/v1/cra/reports/{id}/close` | Close after the final report |
 | POST | `/api/v1/cra/reports/{id}/withdraw` | Withdraw with a `reason`, only before any submission |
 

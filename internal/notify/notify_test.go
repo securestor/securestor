@@ -106,7 +106,7 @@ func (f *fakeStore) Insert(_ context.Context, ev Event, users []uuid.UUID) ([]uu
 		out = append(out, u)
 	}
 	f.inserted = append(f.inserted, out...)
-	return out, nil
+	return out, f.err
 }
 
 func TestDeliverFansOutByPreferenceAndDedupes(t *testing.T) {
@@ -210,5 +210,37 @@ func TestCursorRoundTrip(t *testing.T) {
 	}
 	if c, err := decodeCursor(""); c != nil || err != nil {
 		t.Error("empty cursor should mean the first page")
+	}
+}
+
+func TestRemindIgnoresSettingsAndNeedsOneWay(t *testing.T) {
+	user := uuid.New()
+	ev := Event{TenantID: uuid.New(), Category: CategoryExploited, Severity: SeverityCritical, Title: "Due in 4 hours", UserID: &user}
+	store := &fakeStore{recipients: []Recipient{{UserID: user, Prefs: Preferences{CategoryExploited: {InApp: false, MinSeverity: SeverityCritical}}}}}
+	var to, text string
+	var mailErr error
+	s := NewService(store, 1)
+	s.SetMailer(func(_ context.Context, _ uuid.UUID, address, _, body, _ string) error {
+		to, text = address, body
+		return mailErr
+	}, "https://store.example")
+
+	if err := s.Remind(context.Background(), ev, "a@example.com", "Please look."); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.inserted) != 1 || to != "a@example.com" || !strings.Contains(text, "Please look.") || !strings.Contains(text, "https://store.example") {
+		t.Fatalf("inbox %d, e-mail to %q: %q", len(store.inserted), to, text)
+	}
+	mailErr = errors.New("queue full")
+	if err := s.Remind(context.Background(), ev, "a@example.com", "x"); err != nil {
+		t.Errorf("told in the app, so no error: %v", err)
+	}
+	store.err = errors.New("database down")
+	if err := s.Remind(context.Background(), ev, "a@example.com", "x"); err == nil {
+		t.Error("told neither way, but no error")
+	}
+	ev.UserID = nil
+	if err := s.Remind(context.Background(), ev, "a@example.com", "x"); err == nil {
+		t.Error("a reminder without a user was accepted")
 	}
 }

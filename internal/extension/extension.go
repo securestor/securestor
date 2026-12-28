@@ -23,6 +23,7 @@ import (
 	"github.com/securestor/securestor/internal/embedded"
 	"github.com/securestor/securestor/internal/license"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/notify"
 	"github.com/securestor/securestor/internal/posture"
 	"github.com/securestor/securestor/internal/promotion"
 )
@@ -104,6 +105,10 @@ type Module struct {
 	// PromotionGate adds checks to the gate of every lifecycle stage. The core calls it
 	// without looking at the plan: a protection must not vanish when a plan ends.
 	PromotionGate promotion.Gate
+	// Run is work in the background. The server starts it once, on every replica,
+	// and ends ctx when it stops: the module makes sure that two replicas do not do
+	// the same thing. Nil for most modules.
+	Run func(ctx context.Context)
 }
 
 // Factory builds a module from what the core offers. An error stops the
@@ -144,6 +149,10 @@ type Core struct {
 	CallerIsAdmin func(*gin.Context) bool
 	// Audit writes to the tenant's audit log.
 	Audit func(ctx context.Context, e AuditEvent)
+	// Remind tells one user (event.UserID) about a duty with a deadline, in the
+	// app and by email, whatever their notification settings say. email may be
+	// empty. It returns an error if the user was told neither way.
+	Remind func(ctx context.Context, event notify.Event, email, text string) error
 	// RevokeSessions ends a user's sessions.
 	RevokeSessions func(ctx context.Context, userID uuid.UUID) error
 	// SignIn completes single sign-on logins.
