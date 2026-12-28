@@ -51,6 +51,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   engines failed, or when the file was replaced and not scanned yet. Only a full scan resolves them
   now. **Warnings that were closed by mistake open again** at the next check. See
   [Post-release monitoring](docs/POST_RELEASE_MONITORING.md).
+- The status of a scan updates on its own on the Security Scan page, in the scan's details and on the
+  artifact's page. Before, a scan could stay on "initiated" until you reloaded the page. The
+  artifact's page also says why a scan failed.
 - **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
   local Maven repositories, and to virtual ones with a deploy repository. Published versions are
   immutable, and checksums are compared on arrival. See

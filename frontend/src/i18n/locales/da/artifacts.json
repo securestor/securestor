@@ -183,6 +183,7 @@
     "runScan": "Kør scanning",
     "scanStarted": "Scanning startet",
     "scanFailedToStart": "Scanningen kunne ikke startes: {{message}}",
+    "scanFailed": "Scanningen mislykkedes: {{message}}",
     "checksumCopied": "Checksum kopieret",
     "copyFailed": "Kunne ikke kopiere til udklipsholderen",
     "scanRunning": "Scanning i gang",
