@@ -31,6 +31,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - Windows such as "Edit role", "New API key" and "Change password" now work alike: Escape closes them,
   the keyboard stays inside, screen readers announce them, and the buttons stay visible. A click
   beside a form no longer closes it, so nothing typed is lost.
+- **A failed scan no longer hides an exploited vulnerability.** Warnings about exploited
+  vulnerabilities were marked as resolved when the next scan failed, when one of its vulnerability
+  engines failed, or when the file was replaced and not scanned yet. Only a full scan resolves them
+  now. **Warnings that were closed by mistake open again** at the next check. See
+  [Post-release monitoring](docs/POST_RELEASE_MONITORING.md).
 - **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
   local Maven repositories, and to virtual ones with a deploy repository. Published versions are
   immutable, and checksums are compared on arrival. See
