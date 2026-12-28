@@ -37,6 +37,18 @@ describe('buildSetupInstructions', () => {
     expect(code).toContain('dotnet add package MyPackage -s securestor-dotnet');
   });
 
+  it('points the go command at the repository and uploads a zip made by git', () => {
+    const result = buildSetupInstructions({ name: 'mods', type: 'go' }, 'https://registry.example.com:8443');
+    expect(result.kind).toBe('native');
+    expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'publish', 'install']);
+    const code = codeOf(result);
+    expect(code).toContain('machine registry.example.com:8443 login ci password <API_KEY>');
+    expect(code).toContain("GOPROXY='https://registry.example.com:8443/go/mods,https://proxy.golang.org,direct'");
+    expect(code).toContain('git archive --format=zip --prefix="$MODULE@$VERSION/"');
+    expect(code).toContain('"https://registry.example.com:8443/go/mods/$MODULE/@v/$VERSION.zip"');
+    expect(code).not.toContain('GOPRIVATE');
+  });
+
   it('uses the Helm repository and chart upload endpoints', () => {
     const code = codeOf(buildSetupInstructions({ name: 'charts', type: 'helm' }, origin));
     expect(code).toContain('helm repo add charts https://registry.example.com/helm/charts');

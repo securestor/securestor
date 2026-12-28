@@ -155,6 +155,16 @@ func (r *ScannerRegistry) initializeDefaultWorkflows() {
 		Priority:      []string{nugetScannerName},
 	}
 
+	// Go modules: known vulnerabilities of the versions go.mod requires, and secrets
+	r.workflows["go"] = &WorkflowConfig{
+		Name:          "go",
+		ArtifactTypes: []string{"go", "golang"},
+		Scanners:      []string{"Syft/Grype", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{"Syft/Grype"},
+	}
+
 	r.workflows["firmware"] = &WorkflowConfig{
 		Name:          "firmware",
 		ArtifactTypes: []string{"firmware"},

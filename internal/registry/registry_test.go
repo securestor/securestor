@@ -211,6 +211,8 @@ func newFixture(t *testing.T) *fixture {
 			return nil, errors.New("bad key")
 		}},
 		Gate: func(_ context.Context, a *models.Artifact) error {
+			f.mem.mu.Lock()
+			defer f.mem.mu.Unlock()
 			if f.blocked[a.Name+"@"+a.Version] {
 				return errors.New("2 critical vulnerabilities")
 			}

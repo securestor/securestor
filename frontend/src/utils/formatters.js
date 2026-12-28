@@ -169,6 +169,7 @@ export const formatArtifactType = (type) => {
     npm: { color: 'red', label: 'npm', bgColor: 'bg-red-100', textColor: 'text-red-800' },
     pypi: { color: 'blue', label: 'PyPI', bgColor: 'bg-blue-100', textColor: 'text-blue-800' },
     nuget: { color: 'indigo', label: 'NuGet', bgColor: 'bg-indigo-100', textColor: 'text-indigo-800' },
+    go: { color: 'teal', label: 'Go', bgColor: 'bg-teal-100', textColor: 'text-teal-800' },
     helm: { color: 'purple', label: 'Helm', bgColor: 'bg-purple-100', textColor: 'text-purple-800' },
     docker: { color: 'cyan', label: 'Docker', bgColor: 'bg-cyan-100', textColor: 'text-cyan-800' }
   };

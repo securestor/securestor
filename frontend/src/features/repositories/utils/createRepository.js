@@ -9,6 +9,7 @@ export const FALLBACK_FORMATS = [
   { value: 'maven', label: 'Maven', description: 'Java packages', category: 'packages' },
   { value: 'pypi', label: 'PyPI', description: 'Python packages', category: 'packages' },
   { value: 'nuget', label: 'NuGet', description: '.NET packages', category: 'packages' },
+  { value: 'go', label: 'Go', description: 'Go modules', category: 'packages' },
   { value: 'model', label: 'AI Model', description: 'Machine learning models', category: 'ai' },
   { value: 'dataset', label: 'Dataset', description: 'Training and evaluation datasets', category: 'ai' },
   { value: 'firmware', label: 'Firmware', description: 'Device firmware images', category: 'embedded' },
