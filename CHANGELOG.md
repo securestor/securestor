@@ -3,6 +3,11 @@
 Notable changes in each release. Versions follow [Semantic Versioning](https://semver.org);
 before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
+## Unreleased
+
+- The quick start uses the ready-made images, so nothing has to be built. To build from source as
+  before, run `docker compose --env-file .env.compose up -d`.
+
 ## 0.2.0
 
 SecureStor is now under the Apache License 2.0, refuses packages that are known malware, and has
