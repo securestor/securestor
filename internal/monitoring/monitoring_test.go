@@ -25,6 +25,46 @@ const sampleFeed = `{
   ]
 }`
 
+const sampleEUFeed = `[
+  {"cveId": "CVE-2025-59719", "euvdId": "EUVD-2025-202191", "vendorProject": "Fortinet", "product": "Fortiweb", "dateAdded": "2026-01-27", "sources": ["eukev_kev"]},
+  {"cveId": "CVE-2024-3094", "euvdId": "EUVD-2024-1", "dateAdded": "2024-04-05", "sources": ["cisa_kev", "eukev_kev"]},
+  {"cveId": "cve-2021-44228", "euvdId": "EUVD-2021-2", "dateAdded": "2021-12-10", "sources": ["cisa_kev"]},
+  {"cveId": "CVE-2021-44228", "sources": ["eukev_kev"]},
+  {"cveId": "", "euvdId": "EUVD-2026-3", "sources": ["eukev_kev"]}
+]`
+
+func TestParseEU(t *testing.T) {
+	entries, _, err := ParseEU(strings.NewReader(sampleEUFeed))
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("%d entries, %v", len(entries), err)
+	}
+	for i, want := range []string{"eu", "cisa eu", "cisa"} {
+		if got := strings.Join(entries[i].Sources, " "); got != want {
+			t.Errorf("%s: sources %q, want %q", entries[i].CVEID, got, want)
+		}
+	}
+	if e := entries[0]; e.EUVDID != "EUVD-2025-202191" || e.Product != "Fortiweb" || e.DateAdded == nil {
+		t.Errorf("%+v", e)
+	}
+	if _, _, err := ParseEU(strings.NewReader(`[]`)); !errors.Is(err, ErrEmptyFeed) {
+		t.Errorf("empty list must be refused, got %v", err)
+	}
+	if _, _, err := ParseEU(strings.NewReader(sampleFeed)); err == nil {
+		t.Error("the other format must fail")
+	}
+	for value, want := range map[string]string{"": DefaultEUFeedURL, "OFF": "", "/mirror/eu.json": "/mirror/eu.json"} {
+		c := ConfigFromEnv(func(k, fb string) string {
+			if k == "KEV_EU_FEED_URL" {
+				return value
+			}
+			return fb
+		})
+		if c.EUFeedURL != want {
+			t.Errorf("KEV_EU_FEED_URL=%q: %q", value, c.EUFeedURL)
+		}
+	}
+}
+
 func TestParseKEV(t *testing.T) {
 	entries, version, err := ParseKEV(strings.NewReader(sampleFeed))
 	if err != nil {

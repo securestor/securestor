@@ -756,7 +756,8 @@ func (r *RepositoryRepository) Update(repo *models.Repository) error {
 }
 
 // Delete removes a repository of the given tenant (and, through foreign keys,
-// its artifact records), and queues its stored content for removal. It refuses while a legal hold covers the repository.
+// its artifact records), and queues its stored content for removal. It refuses while a legal hold covers the repository,
+// or a product release contains one of its artifacts.
 func (r *RepositoryRepository) Delete(tenantID, id uuid.UUID) error {
 	held, err := underLegalHold(r.db, tenantID, id, nil)
 	if err != nil {
@@ -772,6 +773,9 @@ func (r *RepositoryRepository) Delete(tenantID, id uuid.UUID) error {
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, "DELETE FROM repositories WHERE repository_id = $1 AND tenant_id = $2", id, tenantID)
+	if released := ReleaseViolation(err); released != nil {
+		return released
+	}
 	if err != nil {
 		return fmt.Errorf("failed to delete repository: %w", err)
 	}

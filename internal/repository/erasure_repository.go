@@ -555,6 +555,10 @@ func (r *ErasureRepository) Execute(ctx context.Context, tenantID, requestID, ac
 		return nil, err
 	}
 	if len(ids) > 0 {
+		// The law that asks for the erasure comes before keeping releases available.
+		if _, err := tx.ExecContext(ctx, `SELECT set_config('securestor.release_protection', 'erasure', true)`); err != nil {
+			return nil, err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM artifacts WHERE tenant_id = $1 AND artifact_id = ANY($2)`,
 			tenantID, pq.Array(ids)); err != nil {
 			if IsLegalHoldViolation(err) {

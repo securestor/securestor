@@ -11,14 +11,16 @@ import (
 //	MONITORING_ENABLED       run the background jobs (default: true)
 //	KEV_FEED_URL             CISA KEV catalog; https://, file:// or a path for
 //	                         air-gapped mirrors (default: CISA's feed)
-//	KEV_SYNC_INTERVAL        how often to refresh the catalog (default: 12h)
-//	MONITOR_MATCH_INTERVAL   how often to match findings against it (default: 15m)
+//	KEV_EU_FEED_URL          the EU list, published by ENISA; as above, or "off"
+//	KEV_SYNC_INTERVAL        how often to refresh both lists (default: 12h)
+//	MONITOR_MATCH_INTERVAL   how often to match findings against them (default: 15m)
 //	SCAN_REFRESH_AFTER       re-scan artifacts whose last scan is older; 0 disables (default: 168h)
 //	SCAN_REFRESH_BATCH       artifacts re-scanned per run (default: 20)
 //	SCAN_REFRESH_INTERVAL    how often to look for stale scans (default: 1h)
 type Config struct {
 	Enabled         bool
 	KEVFeedURL      string
+	EUFeedURL       string // empty: not used
 	KEVSyncInterval time.Duration
 	MatchInterval   time.Duration
 	RefreshAfter    time.Duration
@@ -31,6 +33,7 @@ func DefaultConfig() Config {
 	return Config{
 		Enabled:         true,
 		KEVFeedURL:      DefaultKEVFeedURL,
+		EUFeedURL:       DefaultEUFeedURL,
 		KEVSyncInterval: 12 * time.Hour,
 		MatchInterval:   15 * time.Minute,
 		RefreshAfter:    7 * 24 * time.Hour,
@@ -48,6 +51,11 @@ func ConfigFromEnv(lookup func(key, fallback string) string) Config {
 	}
 	if v := strings.TrimSpace(lookup("KEV_FEED_URL", "")); v != "" {
 		c.KEVFeedURL = v
+	}
+	if v := strings.TrimSpace(lookup("KEV_EU_FEED_URL", "")); strings.EqualFold(v, "off") {
+		c.EUFeedURL = ""
+	} else if v != "" {
+		c.EUFeedURL = v
 	}
 	duration := func(key string, target *time.Duration, allowZero bool) {
 		v, err := time.ParseDuration(strings.TrimSpace(lookup(key, target.String())))

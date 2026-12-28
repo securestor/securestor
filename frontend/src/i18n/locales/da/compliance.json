@@ -223,7 +223,7 @@
     },
     "monitoring": {
       "title": "Advarsler om udnyttede sårbarheder",
-      "subtitle": "Artefakter, hvis seneste scanning indeholder en sårbarhed fra CISA-kataloget over kendte udnyttede sårbarheder. Er dit produkt berørt, skal en tidlig advarsel indsendes inden for 24 timer.",
+      "subtitle": "Artefakter, hvis seneste scanning indeholder en sårbarhed, som angribere allerede udnytter ifølge listerne fra CISA og EU. Er dit produkt berørt, skal en tidlig advarsel indsendes inden for 24 timer.",
       "statuses": {
         "open": "Kræver beslutning",
         "reported": "Indberettet",
@@ -232,7 +232,7 @@
         "all": "Alle"
       },
       "disabled": "Overvågning er slået fra (MONITORING_ENABLED=false): nye udnyttede sårbarheder opdages ikke.",
-      "catalog": "KEV-katalog: {{count}} poster, opdateret {{date}}",
+      "catalog": "Lister over udnyttede sårbarheder: {{count}} poster, opdateret {{date}}",
       "lastChecked": "Sidst kontrolleret {{date}}",
       "jobFailed": "Seneste kørsel fejlede: {{error}}",
       "loading": "Søger efter udnyttede sårbarheder…",
@@ -262,7 +262,12 @@
       "reportOpened": "CRA-rapport åbnet for {{cve}}",
       "dismissed": "{{cve}} afvist",
       "actionFailed": "Handlingen mislykkedes",
-      "filter": "Vis"
+      "filter": "Vis",
+      "listedBy": "På listen fra {{sources}}",
+      "sources": {
+        "cisa": "CISA",
+        "eu": "EU (ENISA)"
+      }
     }
   },
   "products": {
@@ -411,7 +416,8 @@
       "notFound": "Produktet eller udgivelsen findes ikke længere.",
       "generic": "Noget gik galt. Prøv igen.",
       "download": "Download mislykkedes. Prøv igen.",
-      "downloadForbidden": "Jeres abonnement eller rolle omfatter ikke CRA-dokumenter (teknisk dokumentation og CSAF-meddelelser)."
+      "downloadForbidden": "Jeres abonnement eller rolle omfatter ikke CRA-dokumenter (teknisk dokumentation og CSAF-meddelelser).",
+      "protected": "En udgivelse skal forblive tilgængelig og er beskyttet. En administrator kan ophæve beskyttelsen på udgivelsens side."
     },
     "projects": {
       "title": "Projekter",
@@ -420,6 +426,19 @@
       "name": "Projektnavn",
       "add": "Tilføj projekt",
       "remove": "Fjern projektet {{project}}"
+    },
+    "protection": {
+      "title": "Beskyttelse",
+      "active": "Skal forblive tilgængelig til {{date}}: ti år efter udgivelsen, eller til supporten slutter, hvis det er senere. Indtil da kan udgivelsen og dens artefakter ikke slettes eller erstattes.",
+      "lifted": "Beskyttelsen blev ophævet {{date}} af {{by}}: {{reason}}. Udgivelsen og dens artefakter kan slettes.",
+      "lift": "Ophæv beskyttelse",
+      "restore": "Gendan beskyttelse",
+      "reason": "Hvorfor må denne udgivelse slettes?",
+      "help": "Mindst 10 tegn. Begrundelsen gemmes i revisionsloggen. Forordningen om cyberrobusthed kræver, at producenter holder sikkerhedsopdateringer tilgængelige.",
+      "confirm": "Ophæv beskyttelsen nu",
+      "liftedDone": "Beskyttelsen er ophævet",
+      "restoredDone": "Beskyttelsen er gendannet",
+      "forbidden": "Kun administratorer kan ophæve eller gendanne beskyttelsen."
     }
   },
   "dashboard": {
@@ -472,7 +491,7 @@
         },
         "exploited": {
           "title": "Kendte udnyttede sårbarheder håndteret",
-          "description": "Artefakter med en CVE fra CISA KEV-kataloget, som hverken er indberettet eller afvist.",
+          "description": "Artefakter med en sårbarhed fra CISA- eller EU-listen over udnyttede sårbarheder, som hverken er indberettet eller afvist.",
           "metric": "{{value}} eksponeringer afventer en beslutning"
         },
         "scan_coverage": {

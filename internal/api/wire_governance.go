@@ -181,7 +181,7 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 	productStore := products.NewStore(db)
 	promotionEngine.Products = productReleases(productStore)
 	promotionEngine.Rollouts = deviceUpdates(embeddedService)
-	productHandler := handlers.NewProductHandler(productStore, pipelineHandler.Evaluate)
+	productHandler := handlers.NewProductHandler(productStore, pipelineHandler.Evaluate, auditLogService)
 	vexHandler := handlers.NewVEXHandler(productvex.NewLoader(db), productStore, artifactRepo.GetByIDAndTenant)
 	reportDownloadBlocks(downloadGate, sc.notifications, alertNotifier)
 	slog.Info("download gate configured", "component", "download_gate",
@@ -197,12 +197,13 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 			Type: alerts.EventExploitedVulnerability, TenantID: e.TenantID.String(),
 			ArtifactID: e.ArtifactID.String(), ArtifactName: e.ArtifactName, Version: e.ArtifactVersion,
 			ArtifactType: e.ArtifactType, CVE: e.CVEID, Reason: e.VulnerabilityName,
+			Source: e.ListedIn(),
 		}
 		alertNotifier.SendAsync(ev)
 		sc.notifications.Publish(notify.Event{
 			TenantID: e.TenantID, Category: notify.CategoryExploited, Severity: notify.SeverityCritical,
 			Title: fmt.Sprintf("Actively exploited %s in %s %s", e.CVEID, e.ArtifactName, e.ArtifactVersion),
-			Message: e.VulnerabilityName + ". It is in the CISA Known Exploited Vulnerabilities catalog. " +
+			Message: strings.TrimPrefix(e.VulnerabilityName+". ", ". ") + "It is in " + e.ListedIn() + ". " +
 				"If the product is affected, the Cyber Resilience Act (Art. 14) requires an early warning within 24 hours: " +
 				"open a CRA report or dismiss it with a justification.",
 			Link: "tab:cra-reporting", ResourceType: "artifact", ResourceID: e.ArtifactID.String(),

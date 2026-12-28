@@ -14,6 +14,7 @@ import (
 	"github.com/securestor/securestor/internal/downloadgate"
 	"github.com/securestor/securestor/internal/pipelinegate"
 	"github.com/securestor/securestor/internal/products"
+	"github.com/securestor/securestor/internal/service"
 )
 
 // ProductHandler serves CRA products and releases:
@@ -28,15 +29,17 @@ import (
 //	GET    /products/:id/releases/:releaseId  release with its artifacts and their policy status
 //	PUT    /products/:id/releases/:releaseId  update (artifact_ids, when present, replaces the list)
 //	DELETE /products/:id/releases/:releaseId  delete
+//	PUT    /products/:id/releases/:releaseId/protection  {lifted, reason}  let its artifacts be deleted, or not
 //	GET    /artifacts/:id/releases            the releases an artifact belongs to
 type ProductHandler struct {
 	store    *products.Store
 	evaluate func(ctx context.Context, tenantID, artifactID uuid.UUID) (*CheckResponse, error)
+	audit    *service.AuditLogService
 }
 
-// NewProductHandler creates the handler. evaluate may be nil.
-func NewProductHandler(store *products.Store, evaluate func(ctx context.Context, tenantID, artifactID uuid.UUID) (*CheckResponse, error)) *ProductHandler {
-	return &ProductHandler{store: store, evaluate: evaluate}
+// NewProductHandler creates the handler. evaluate and audit may be nil.
+func NewProductHandler(store *products.Store, evaluate func(ctx context.Context, tenantID, artifactID uuid.UUID) (*CheckResponse, error), audit *service.AuditLogService) *ProductHandler {
+	return &ProductHandler{store: store, evaluate: evaluate, audit: audit}
 }
 
 // RegisterRoutes registers the routes.
@@ -51,6 +54,7 @@ func (h *ProductHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/products/:id/releases/:releaseId", h.GetRelease)
 	rg.PUT("/products/:id/releases/:releaseId", h.UpdateRelease)
 	rg.DELETE("/products/:id/releases/:releaseId", h.DeleteRelease)
+	rg.PUT("/products/:id/releases/:releaseId/protection", h.SetReleaseProtection)
 	rg.GET("/artifacts/:id/releases", h.ArtifactReleases)
 }
 
@@ -284,6 +288,48 @@ func (h *ProductHandler) DeleteRelease(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// SetReleaseProtection lifts or restores the protection of a release (administrators).
+func (h *ProductHandler) SetReleaseProtection(c *gin.Context) {
+	tenantID, id, ok := h.ids(c)
+	if !ok {
+		return
+	}
+	releaseID, ok := pathID(c, "releaseId", "Release not found")
+	if !ok {
+		return
+	}
+	var in struct {
+		Lifted *bool  `json:"lifted"`
+		Reason string `json:"reason"`
+	}
+	if !bindBody(c, &in) {
+		return
+	}
+	if in.Lifted == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lifted is required"})
+		return
+	}
+	actor := callerActor(c)
+	r, err := h.store.SetProtection(c.Request.Context(), tenantID, id, releaseID, *in.Lifted, in.Reason, actor.Name)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	event := service.ComplianceEvent{
+		TenantID: tenantID, ActorID: actor.UserID, Area: "retention", Action: "retention.release_protection_restored",
+		ResourceType: "product_release", ResourceID: releaseID.String(),
+		Summary:   "Protection of release " + r.ProductName + " " + r.Version + " restored.",
+		IPAddress: c.ClientIP(), UserAgent: c.Request.UserAgent(),
+	}
+	if *in.Lifted {
+		event.Action = "retention.release_protection_lifted"
+		event.Summary = "Protection of release " + r.ProductName + " " + r.Version + " lifted: its artifacts can be deleted."
+		event.Details = map[string]interface{}{"reason": r.ProtectionLiftReason, "artifacts": r.ArtifactCount}
+	}
+	_ = h.audit.RecordCompliance(c.Request.Context(), event)
+	c.JSON(http.StatusOK, r)
+}
+
 func (h *ProductHandler) ArtifactReleases(c *gin.Context) {
 	tenantID, ok := scanCallerTenant(c)
 	if !ok {
@@ -324,6 +370,9 @@ func pathID(c *gin.Context, name, notFound string) (uuid.UUID, bool) {
 }
 
 func (h *ProductHandler) writeError(c *gin.Context, err error) {
+	if RespondReleased(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, products.ErrInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

@@ -19,7 +19,7 @@ GET    /api/v1/products
 POST   /api/v1/products
 GET    /api/v1/products/:id                 product with its releases
 PUT    /api/v1/products/:id
-DELETE /api/v1/products/:id                 also deletes its releases; artifacts stay
+DELETE /api/v1/products/:id                 also deletes its releases; refused while one is protected
 PUT    /api/v1/products/:id/projects        {add, remove}: the projects it is made from
 ```
 
@@ -33,11 +33,33 @@ Releases can be made for you: list the product's **projects** (build names), and
 POST   /api/v1/products/:id/releases                    {version, status, released_at, support_until, notes, artifact_ids}
 GET    /api/v1/products/:id/releases/:releaseId         release, its artifacts with their policy decision, and the worst decision
 PUT    /api/v1/products/:id/releases/:releaseId         artifact_ids, when present, replaces the list
-DELETE /api/v1/products/:id/releases/:releaseId
+DELETE /api/v1/products/:id/releases/:releaseId         refused while it is protected
+PUT    /api/v1/products/:id/releases/:releaseId/protection   {lifted, reason}: administrators only
 GET    /api/v1/artifacts/:id/releases                   the releases an artifact belongs to
 ```
 
 Dates are `YYYY-MM-DD`. Creating and changing products and releases needs the security admin role. Everyone can read them.
+
+### Released files stay available
+
+A security update has to stay available for ten years after it was issued, or until the support period ends, whichever is later (Art. 13(9)). So a release with the status `released` or `withdrawn` protects itself and its artifacts until that day (`keep_until`).
+
+| Not possible while a release is protected | Where |
+|---|---|
+| Delete one of its artifacts, or replace its content | The app, the API and all package managers. For a container image this includes moving its tag, and deleting the images of its platforms |
+| Delete the repository of one of its artifacts | The app and the API |
+| Delete it with a retention rule | Always kept, also by rules that do not protect product releases |
+| Delete the release or its product, take an artifact out, or set it back to `planned` | The app and the API |
+
+The answer is `409` with the code `release_protected` (`403` for Docker and Maven) and names the release and the date. Adding artifacts and uploading the same file again stay possible.
+
+There are three ways out:
+
+- **An administrator lifts the protection** on the page of the release, with a reason of at least 10 characters. Who, when and why is shown there and written to the audit log. It can be restored.
+- **An approved erasure request** deletes personal data also from released artifacts. It needs two people and is in the audit log.
+- **The deletion of the whole organization** removes everything. Export what you have to keep first.
+
+A release without artifacts, or whose day has passed, is not protected. A legal hold applies in addition.
 
 ## How a finding becomes a VEX status
 

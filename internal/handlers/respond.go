@@ -30,6 +30,9 @@ func respondInternal(c *gin.Context, err error, message string) {
 		c.JSON(http.StatusConflict, gin.H{"error": PromotedMessage, "code": "promoted_build"})
 		return
 	}
+	if RespondReleased(c, err) {
+		return
+	}
 	// A value the database cannot take is the caller's mistake.
 	if msg, ok := badInput(err); ok {
 		_ = c.Error(err)
@@ -43,6 +46,18 @@ func respondInternal(c *gin.Context, err error, message string) {
 	slog.ErrorContext(c.Request.Context(), "internal server error",
 		"method", c.Request.Method, "route", c.FullPath(), "response_message", message, "error", err)
 	c.JSON(http.StatusInternalServerError, gin.H{"error": message})
+}
+
+// RespondReleased answers 409 and names the release when err says that a product
+// release protects the content. Otherwise it answers nothing and returns false.
+func RespondReleased(c *gin.Context, err error) bool {
+	released := repository.ReleaseViolation(err)
+	if released == nil {
+		return false
+	}
+	_ = c.Error(err)
+	c.JSON(http.StatusConflict, gin.H{"error": released.Error(), "code": "release_protected"})
+	return true
 }
 
 // badInput recognises database errors that only a request's values can cause.

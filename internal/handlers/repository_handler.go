@@ -226,6 +226,9 @@ func (h *RepositoryHandler) DeleteRepository(c *gin.Context) {
 	}
 
 	if err := h.repositoryService.Delete(owner, id); err != nil {
+		if RespondReleased(c, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, repository.ErrUnderLegalHold):
 			c.JSON(http.StatusConflict, gin.H{"error": "Repository contains content under an active legal hold"})

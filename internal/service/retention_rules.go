@@ -142,6 +142,10 @@ func (e *RetentionEngine) evaluate(ctx context.Context, tenantID uuid.UUID, r re
 			t.Protected++
 			item(c, "protected", repository.ProtectionLabel("legal_hold"))
 			continue
+		case errors.Is(err, repository.ErrReleased):
+			t.Protected++
+			item(c, "protected", repository.ProtectionLabel("release"))
+			continue
 		case errors.Is(err, repository.ErrNotFound):
 			continue // deleted by someone else meanwhile
 		case err != nil:

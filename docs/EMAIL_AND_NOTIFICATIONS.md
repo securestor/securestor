@@ -109,7 +109,7 @@ The bell in the header shows each user's unread count and newest notifications. 
 | Category | Sent when | To |
 |---|---|---|
 | `vulnerabilities` | A scan finds critical or high findings (again only when the counts change) | admins, security admins, artifact admins, developers |
-| `exploited` | An artifact contains a CVE from the CISA KEV catalog (CRA Art. 14) | admins, security admins, auditors |
+| `exploited` | An artifact contains a CVE from the CISA or EU list of exploited vulnerabilities (CRA Art. 14) | admins, security admins, auditors |
 | `signatures` | A signature does not verify or cannot be checked, or is missing where required | admins, security admins, artifact admins, developers |
 | `downloads` | The download gate refuses an artifact (once per artifact and reason) | admins, security admins, artifact admins, developers |
 | `audit` | A tenant's audit log fails its integrity check | admins, security admins, auditors |

@@ -117,12 +117,13 @@ func TestConfigFromEnv(t *testing.T) {
 
 func TestExploitedVulnerabilityAlertText(t *testing.T) {
 	ev := Event{Type: EventExploitedVulnerability, CVE: "CVE-2024-3094", ArtifactName: "base-image", Version: "1.2",
-		Reason: "XZ Utils backdoor"}
+		Reason: "XZ Utils backdoor", Source: "the EU list"}
 	if s := EmailSubject(ev); !strings.Contains(s, "URGENT") || !strings.Contains(s, "CVE-2024-3094") || !strings.Contains(s, "base-image@1.2") {
 		t.Errorf("subject: %q", s)
 	}
 	for _, text := range []string{PlainText(ev), SlackText(ev)} {
-		if !strings.Contains(text, "CVE-2024-3094") || !strings.Contains(text, "24 hours") || !strings.Contains(text, "XZ Utils backdoor") {
+		if !strings.Contains(text, "CVE-2024-3094") || !strings.Contains(text, "24 hours") || !strings.Contains(text, "XZ Utils backdoor") ||
+			!strings.Contains(text, "the EU list") {
 			t.Errorf("text must name the CVE, the 24-hour duty and the KEV name: %q", text)
 		}
 	}

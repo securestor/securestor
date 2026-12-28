@@ -447,6 +447,8 @@ var writeRules = []accessRule{
 	// Accepting a vulnerability's risk changes what the download policy lets through
 	{path: "/security/waivers*", level: levelSecurity},
 	// Products, releases and support periods are part of the CRA technical documentation
+	// Lifting the protection of a release lets its artifacts be deleted
+	{path: "/products/:id/releases/:releaseId/protection", level: levelAdmin},
 	{path: "/products*", level: levelSecurity},
 
 	// Lifecycles say how builds are released: artifact admins define them.

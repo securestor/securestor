@@ -11,7 +11,7 @@ estimated or hard-coded.
 | Area | Control (`id`) | Measures | Pass | Warning | Failing |
 |---|---|---|---|---|---|
 | Vulnerability handling | `vulnerabilities.open` | Critical and high findings from each artifact's latest scan, not waived (same numbers as *Findings*) | none | high > 0 | critical > 0 |
-| | `vulnerabilities.exploited` | Artifacts with a CISA KEV CVE neither reported nor dismissed | 0 | n/a | > 0 |
+| | `vulnerabilities.exploited` | Artifacts with a CVE from the CISA or EU list of exploited vulnerabilities, neither reported nor dismissed | 0 | n/a | > 0 |
 | | `vulnerabilities.scan_coverage` | In-scope artifacts whose latest finished scan completed | 100% | 80–99% | < 80% |
 | Incident reporting (CRA Art. 14) | `reporting.deadlines` | Open CRA reports: early warning 24 h, notification 72 h, final report | none overdue | due within 24 h, or an exploited vulnerability without a corrective measure | any overdue |
 | Supply chain transparency | `supply_chain.sbom_coverage` | In-scope artifacts with an SBOM (CRA Annex I, Part II) | 100% | 80–99% | < 80% |

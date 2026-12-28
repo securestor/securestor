@@ -202,6 +202,9 @@ func (h *ArtifactHandler) DeleteArtifact(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Artifact is under an active legal hold"})
 			return
 		}
+		if RespondReleased(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete artifact"})
 		return
 	}

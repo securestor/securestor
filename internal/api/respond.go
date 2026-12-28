@@ -26,6 +26,9 @@ func respondInternal(c *gin.Context, err error, message string) {
 		c.JSON(http.StatusConflict, gin.H{"error": handlers.PromotedMessage, "code": "promoted_build"})
 		return
 	}
+	if handlers.RespondReleased(c, err) {
+		return
+	}
 	if message == "" {
 		message = "Internal server error"
 	}

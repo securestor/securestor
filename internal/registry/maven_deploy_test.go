@@ -106,7 +106,7 @@ func TestMavenDeploySnapshots(t *testing.T) {
 		}
 	}
 	// A refused replacement keeps the file that is there
-	for _, refusal := range []error{repository.ErrUnderLegalHold, repository.ErrPromoted} {
+	for _, refusal := range []error{repository.ErrUnderLegalHold, repository.ErrPromoted, &repository.ReleaseProtectedError{Release: "Gateway 1.0", Until: "2036-12-28"}} {
 		inner := f.svc.Backend
 		f.svc.Backend = refusingBackend{inner, refusal}
 		f.mavenPut(dir+"core-1.1-SNAPSHOT.jar", testWheel("third"), http.StatusForbidden)

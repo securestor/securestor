@@ -23,6 +23,8 @@ export const productsService = {
   createRelease: (productId, release) => api.post(`/products/${enc(productId)}/releases`, release),
   updateRelease: (productId, releaseId, release) =>
     api.put(`/products/${enc(productId)}/releases/${enc(releaseId)}`, release),
+  setProtection: (productId, releaseId, change) =>
+    api.put(`/products/${enc(productId)}/releases/${enc(releaseId)}/protection`, change),
   removeRelease: (productId, releaseId) => api.delete(`/products/${enc(productId)}/releases/${enc(releaseId)}`),
 
   vulnerabilities: (productId) => api.get(`/products/${enc(productId)}/vulnerabilities`),
@@ -47,6 +49,7 @@ export const MIN_SUPPORT_MONTHS = 60;
 
 // productErrorKey maps an API failure to a translation key.
 export const productErrorKey = (err) => {
+  if (err?.data?.code === 'release_protected') return 'products.errors.protected';
   switch (err?.status) {
     case 403:
       return 'products.errors.forbidden';

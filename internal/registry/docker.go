@@ -592,6 +592,10 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 			dockerError(c, http.StatusForbidden, "DENIED", "tag "+d.ref+" belongs to a promoted build and cannot be pointed at other content; push the image under a new tag")
 			return
 		}
+		if released := repository.ReleaseViolation(err); released != nil {
+			dockerError(c, http.StatusForbidden, "DENIED", "tag "+d.ref+" cannot be pointed at other content. "+released.Error())
+			return
+		}
 		slog.ErrorContext(ctx, "docker manifest save failed", "component", "registry", "repository_id", repo.ID, "image", d.image, "reference", d.ref, "error", err)
 		dockerError(c, http.StatusInternalServerError, "UNKNOWN", "failed to record manifest")
 		return
@@ -713,6 +717,10 @@ func (s *Service) dockerDeleteManifest(c *gin.Context, p *Principal, repo *model
 				s.audit(c, p, "registry.delete", "docker", repo, a, false, err.Error())
 				if errors.Is(err, repository.ErrUnderLegalHold) {
 					dockerError(c, http.StatusForbidden, "DENIED", "the manifest is under a legal hold and cannot be deleted")
+					return
+				}
+				if released := repository.ReleaseViolation(err); released != nil {
+					dockerError(c, http.StatusForbidden, "DENIED", "the manifest cannot be deleted. "+released.Error())
 					return
 				}
 				dockerError(c, http.StatusInternalServerError, "UNKNOWN", "failed to delete manifest")
