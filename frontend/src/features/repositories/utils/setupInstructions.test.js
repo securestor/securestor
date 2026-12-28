@@ -49,6 +49,15 @@ describe('buildSetupInstructions', () => {
     expect(code).not.toContain('GOPRIVATE');
   });
 
+  it('names the Cargo registry after the repository', () => {
+    const result = buildSetupInstructions({ name: 'crates', type: 'cargo' }, origin);
+    expect(result.kind).toBe('native');
+    expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'login', 'publish', 'install']);
+    const code = codeOf(result);
+    expect(code).toContain('[registries.crates]\nindex = "sparse+https://registry.example.com/cargo/crates/index/"\ncredential-provider = "cargo:token"');
+    expect(code).toContain('cargo publish --registry crates');
+  });
+
   it('uses the Helm repository and chart upload endpoints', () => {
     const code = codeOf(buildSetupInstructions({ name: 'charts', type: 'helm' }, origin));
     expect(code).toContain('helm repo add charts https://registry.example.com/helm/charts');

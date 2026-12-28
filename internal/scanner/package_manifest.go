@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/securestor/securestor/internal/crate"
 )
 
 // Syft reads lock files and installed packages. A published npm tarball, wheel or sdist is
@@ -39,7 +41,7 @@ var (
 )
 
 // manifestComponents returns what the package file at p declares, or nil when it is not an npm
-// tarball, wheel or sdist.
+// tarball, wheel, sdist or crate.
 func manifestComponents(ctx context.Context, p string) []packageComponent {
 	head, err := readHead(p, 4)
 	if err != nil || len(head) < 4 {
@@ -85,7 +87,7 @@ func wheelComponents(p string) []packageComponent {
 	return nil
 }
 
-// tarballComponents reads package.json (npm) or PKG-INFO (sdist) from the archive's top folder.
+// tarballComponents reads package.json (npm), PKG-INFO (sdist) or else Cargo.toml (crate) from the archive's top folder.
 func tarballComponents(ctx context.Context, p string) []packageComponent {
 	f, err := os.Open(p)
 	if err != nil {
@@ -98,10 +100,11 @@ func tarballComponents(ctx context.Context, p string) []packageComponent {
 	}
 	defer gz.Close()
 	tr := tar.NewReader(io.LimitReader(gz, manifestMaxRead))
+	var crateComps []packageComponent // npm packages and sdists can have a Cargo.toml too
 	for i := 0; i < manifestMaxEntries && ctx.Err() == nil; i++ {
 		h, err := tr.Next()
 		if err != nil {
-			return nil
+			return crateComps
 		}
 		if h.Typeflag != tar.TypeReg {
 			continue
@@ -115,9 +118,46 @@ func tarballComponents(ctx context.Context, p string) []packageComponent {
 			return npmComponents(tr)
 		case "PKG-INFO":
 			return pythonComponents(tr)
+		case "Cargo.toml":
+			crateComps = cargoComponents(tr)
 		}
 	}
-	return nil
+	return crateComps
+}
+
+// cargoComponents reads a published Cargo.toml: the crate, and dependencies on one exact
+// version ("=1.2.3").
+func cargoComponents(r io.Reader) []packageComponent {
+	m, err := crate.ParseManifest(r)
+	if err != nil {
+		return nil
+	}
+	var comps []packageComponent
+	add := func(name, version string) {
+		if crate.ValidName(name) && crate.ValidVersion(version) {
+			comps = append(comps, packageComponent{name, version, "pkg:cargo/" + name + "@" + strings.ReplaceAll(version, "+", "%2B")})
+		}
+	}
+	add(m.Package.Name, m.Package.Version)
+	addAll := func(deps map[string]any) {
+		for name, spec := range deps {
+			req, _ := spec.(string)
+			if t, ok := spec.(map[string]any); ok {
+				req, _ = t["version"].(string)
+				if p, ok := t["package"].(string); ok { // renamed
+					name = p
+				}
+			}
+			if v, ok := strings.CutPrefix(strings.TrimSpace(req), "="); ok {
+				add(name, strings.TrimSpace(v))
+			}
+		}
+	}
+	addAll(m.Dependencies)
+	for _, t := range m.Target {
+		addAll(t.Dependencies)
+	}
+	return comps
 }
 
 func npmPURL(name, version string) string {

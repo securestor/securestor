@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Rust crates.** The new repository type `cargo` is a private registry for `cargo publish`,
+  `cargo build`, `cargo yank` and `cargo search`. Caching crates.io is not supported yet. **If you run
+  your own reverse proxy**, send `/cargo/` to the API as well. See
+  [Rust crates](docs/NATIVE_REGISTRIES.md#rust-crates).
 - **Go modules.** The new repository type `go` stores private modules and serves them to the go
   command (`GOPROXY`). Modules are uploaded as a zip that git makes. Caching proxy.golang.org is not
   supported yet. **If you run your own reverse proxy**, send `/go/` to the API as well. See

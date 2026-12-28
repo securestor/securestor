@@ -538,6 +538,8 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit, defaultReposito
                         ? 'NuGet package (.nupkg)'
                         : selectedRepository?.type === 'go'
                         ? 'Go module zip from git archive. The name is the module path'
+                        : selectedRepository?.type === 'cargo'
+                        ? 'Not available for Rust crates. Use cargo publish'
                         : selectedRepository?.type === 'helm'
                         ? 'Helm chart (.tgz)'
                         : 'JAR, WAR, ZIP, TAR.GZ, or any file type'

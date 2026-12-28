@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet, Maven and Go
+# Native registries: Docker, npm, PyPI, NuGet, Maven, Go and Cargo
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -13,6 +13,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | NuGet (v3) | service index `https://<host>/nuget/<repository>/v3/index.json` | `nuget` |
 | Maven | `https://<host>/maven/<repository>/`, see [Maven](#maven) | `maven` |
 | Go modules | `https://<host>/go/<repository>`, see [Go modules](#go-modules) | `go` |
+| Rust crates | `sparse+https://<host>/cargo/<repository>/index/`, see [Rust crates](#rust-crates) | `cargo` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -273,6 +274,53 @@ function is not checked; `govulncheck` does that.
 
 Not supported: remote repositories that cache proxy.golang.org, branch names and commits
 as a version (`@main`), and serving the checksum database.
+
+## Rust crates
+
+A `cargo` repository is a Cargo registry with a sparse index. It needs Cargo 1.74 or later.
+Name it in `~/.cargo/config.toml`, or in `.cargo/config.toml` of a project:
+
+```toml
+[registries.my-team]
+index = "sparse+https://securestor.example.com/cargo/crates/index/"
+credential-provider = "cargo:token"
+```
+
+Without the second line, Cargo stops with "authenticated registries require a
+credential-provider". `cargo:token` keeps the key in `~/.cargo/credentials.toml`; the
+[Cargo book](https://doc.rust-lang.org/cargo/reference/registry-authentication.html) lists
+providers that use the key store of the operating system.
+
+```bash
+cargo login --registry my-team      # paste the API key: <key_id>:<secret>
+cargo publish --registry my-team
+cargo add my-crate --registry my-team
+```
+
+In CI, set the key as `CARGO_REGISTRIES_MY_TEAM_TOKEN` instead of `cargo login`. Reading needs
+a key too. Add `publish = ["my-team"]` to `[package]` in `Cargo.toml`, so that a private crate
+cannot go to crates.io by mistake.
+
+- **Every dependency names its registry.** One without `registry = "my-team"` comes from
+  crates.io, never from SecureStor. A public crate with the same name cannot replace yours.
+- **Published versions are immutable**, and `1.0.0+a` counts as the same version as `1.0.0+b`.
+  Names that differ only in case, `-` or `_` are refused, as on crates.io.
+- `cargo yank` hides a version from new projects. Those that have it in `Cargo.lock` keep
+  building. To remove a version, delete it in the UI or API, where retention rules and legal
+  holds apply.
+- The crate must be a gzipped tar without links whose `Cargo.toml` has the name and version
+  that is published. The upload API and the web interface do not accept crates, because only
+  `cargo publish` sends what the index needs.
+- In the UI, the artifact name is the crate name in lower case.
+- A version that the download policy blocks answers `403`, and Cargo shows the reason.
+
+**Scanning.** Syft and Grype report known vulnerabilities of the versions in the crate's
+`Cargo.lock`, of the crate itself and of dependencies on one exact version (`=1.2.3`).
+TruffleHog looks for secrets. Projects that use a library choose their own versions, so scan
+the final program too. A crate without a `Cargo.lock` shows no other dependencies.
+
+Not supported: remote repositories that cache crates.io, `cargo owner` (use the repository's
+access settings), and the older Git index.
 
 ## Remote repositories
 

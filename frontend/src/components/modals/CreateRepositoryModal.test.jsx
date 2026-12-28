@@ -47,7 +47,9 @@ describe('CreateRepositoryModal', () => {
     renderWizard();
     expect(await screen.findByRole('radio', { name: /Firmware/ })).toBeInTheDocument();
     expect(api.get).toHaveBeenCalledWith('/repository-types');
-    expect(screen.queryByRole('radio', { name: /Cargo/ })).not.toBeInTheDocument();
+    // The built-in list has Cargo, this server does not: it goes when the server has answered
+    await waitFor(() => expect(screen.queryByRole('radio', { name: /Cargo/ })).not.toBeInTheDocument());
+    expect(screen.getByRole('radio', { name: /Firmware/ })).toBeInTheDocument();
   });
 
   it('walks format → name and storage → review, then opens the repository on Set me up', async () => {

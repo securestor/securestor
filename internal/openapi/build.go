@@ -88,6 +88,12 @@ var nativeProtocols = []nativeProtocol{
 		docs:        "https://go.dev/ref/mod#goproxy-protocol",
 	},
 	{
+		prefix: "/cargo/", tag: "native-cargo", name: "Cargo registry",
+		layout:      "/cargo/<repository>/index/ (sparse index), /cargo/<repository>/api/v1/crates (publish, yank, search, download)",
+		description: "Native Cargo registry for Rust crates. Configure `index = \"sparse+https://<host>/cargo/<repo>/index/\"` and use the API key `<key_id>:<secret>` as the token.",
+		docs:        "https://doc.rust-lang.org/cargo/reference/registries.html",
+	},
+	{
 		prefix: "/helm/", tag: "native-helm", name: "Helm chart repository",
 		layout:      "/helm/<repository>/index.yaml, /helm/<repository>/charts/<file>, /helm/<repository>/api/charts (upload)",
 		description: "Native Helm chart repository (index.yaml and chart downloads) with a ChartMuseum-compatible upload API for helm-push. `helm repo add my https://<host>/helm/<repo> --username <user> --password <key_id>:<secret>`.",
@@ -403,7 +409,7 @@ named with the ` + "`X-Tenant-Slug`" + ` header or the host's subdomain; a misma
 authenticates with ` + "`Authorization: Bearer`" + `, the WebSocket subprotocol ` + "`bearer.<token>`" + `, or the session cookie
 (same-origin only). It is not modelled here because OpenAPI cannot describe WebSocket messages.
 
-**Native protocols.** Docker/OCI (/v2/), npm (/npm/), PyPI (/pypi/), Maven (/maven/), NuGet (/nuget/), Go (/go/) and Helm (/helm/) are
+**Native protocols.** Docker/OCI (/v2/), npm (/npm/), PyPI (/pypi/), Maven (/maven/), NuGet (/nuget/), Go (/go/), Cargo (/cargo/) and Helm (/helm/) are
 standard wire protocols; each appears once below with a link to its specification.
 
 Operations marked ` + "`x-securestor-undocumented: true`" + ` are known from the route table; their bodies are

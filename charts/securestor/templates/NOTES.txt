@@ -6,6 +6,7 @@ SecureStor {{ .Chart.AppVersion }} is deploying as release "{{ .Release.Name }}"
   PyPI:         {{ .Values.publicUrl }}/pypi/<repository>/simple/
   NuGet:        {{ .Values.publicUrl }}/nuget/<repository>/v3/index.json
   Go:           {{ .Values.publicUrl }}/go/<repository>
+  Cargo:        sparse+{{ .Values.publicUrl }}/cargo/<repository>/index/
 
 Watch the rollout:
   kubectl rollout status deployment/{{ include "securestor.fullname" . }}-api -n {{ .Release.Namespace }}
