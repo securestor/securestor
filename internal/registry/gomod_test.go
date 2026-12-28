@@ -170,7 +170,9 @@ func TestGoCommand(t *testing.T) {
 		t.Errorf("go list: %v\n%s", err, out)
 	}
 	// A blocked version stops the build and does not reach the next proxy
+	f.mem.mu.Lock() // the server reads it in its own goroutines
 	f.blocked[app+"@v2.0.1"] = true
+	f.mem.mu.Unlock()
 	next := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("the next proxy was asked for %s", r.URL.Path)
 		http.NotFound(w, r)
