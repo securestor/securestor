@@ -210,10 +210,8 @@ func (a Area) Endpoints() []Endpoint {
 		if a.Changes && method == http.MethodGet {
 			continue
 		}
-		if a.Changes { // the core serves Prefix itself, so it needs its own answer
-			out = append(out, Endpoint{method, a.Prefix})
-		}
-		out = append(out, Endpoint{method, a.Prefix + NotInBuild})
+		// Prefix itself needs its own answer, or gin redirects it
+		out = append(out, Endpoint{method, a.Prefix}, Endpoint{method, a.Prefix + NotInBuild})
 	}
 	return out
 }
@@ -228,6 +226,8 @@ func PaidAreas() []Area {
 		{Feature: license.FeatureComplianceReports, Prefix: "/compliance/export"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/advisories/:vulnId/csaf", Exact: true},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-file", Exact: true},
+		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-files"},
+		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/documents"},
 		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies", Changes: true},
 		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies/:id/versions", Exact: true},
 		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies/:id/versions/:version", Exact: true},

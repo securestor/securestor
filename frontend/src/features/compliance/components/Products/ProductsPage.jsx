@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download, FileArchive, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from '../../../../hooks/useTranslation';
@@ -17,6 +17,10 @@ import { ReleaseProtection } from './ReleaseProtection';
 import { IfAllowed } from '../../../access/IfAllowed';
 import { ACCESS } from '../../../access/screenAccess';
 import { shortLabel } from '../../../../utils/shorten';
+import { paidPanel } from '../../../../extension';
+
+// The documents and frozen files of a release, if this build has them
+const TechnicalFiles = paidPanel('release-technical-files');
 
 const formatDate = (value) => {
   if (!value) return '';
@@ -411,6 +415,7 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
   const [checklistError, setChecklistError] = useState(null);
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(null); // the kind of document to add
   const [busy, download] = useDownload();
 
   const load = useCallback(async () => {
@@ -566,12 +571,28 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
                   <div className="font-medium text-gray-900">{item.title}</div>
                   <div className="text-xs text-gray-500">{item.ref}{item.note ? ` · ${item.note}` : ''}</div>
                 </div>
+                {TechnicalFiles && item.document && item.status !== 'included' && (
+                  <IfAllowed need={ACCESS.MANAGE_SECURITY}>
+                    <button type="button" onClick={() => setAdding(item.document)} aria-label={t('products.checklist.addFor', { item: item.title })} className="text-xs font-medium text-blue-700 hover:underline">
+                      {t('products.checklist.add')}
+                    </button>
+                  </IfAllowed>
+                )}
                 <Badge className={CHECKLIST_STYLES[item.status] || ''}>{t(`products.checklist.status.${item.status}`)}</Badge>
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      {TechnicalFiles && (
+        <Suspense fallback={null}>
+          <TechnicalFiles
+            productId={productId} release={release} available={Boolean(checklist) && !checklistError}
+            adding={adding} onAdding={setAdding} onChange={load}
+          />
+        </Suspense>
+      )}
 
       <ReleaseDialog
         open={editing}

@@ -150,14 +150,16 @@ const releaseColumns = `r.release_id, r.tenant_id, r.product_id, p.name, r.versi
 	COALESCE(r.notes, ''), COALESCE(r.created_by, ''), r.created_at, r.updated_at,
 	(SELECT COUNT(*) FROM product_release_artifacts ra WHERE ra.release_id = r.release_id),
 	release_keep_until(r.status, r.released_at, r.support_until, r.created_at),
-	r.protection_lifted_at, COALESCE(r.protection_lifted_by, ''), COALESCE(r.protection_lift_reason, '')`
+	r.protection_lifted_at, COALESCE(r.protection_lifted_by, ''), COALESCE(r.protection_lift_reason, ''),
+	EXISTS (SELECT 1 FROM release_technical_files f WHERE f.release_id = r.release_id)`
 
 func scanRelease(row interface{ Scan(...interface{}) error }) (*Release, error) {
 	var r Release
 	var releasedAt, supportUntil, keepUntil, liftedAt sql.NullTime
+	var frozen bool // it has a technical file that has to be kept
 	if err := row.Scan(&r.ID, &r.TenantID, &r.ProductID, &r.ProductName, &r.Version, &r.Status, &releasedAt, &supportUntil,
 		&r.Notes, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.ArtifactCount,
-		&keepUntil, &liftedAt, &r.ProtectionLiftedBy, &r.ProtectionLiftReason); err != nil {
+		&keepUntil, &liftedAt, &r.ProtectionLiftedBy, &r.ProtectionLiftReason, &frozen); err != nil {
 		return nil, err
 	}
 	if releasedAt.Valid {
@@ -176,7 +178,7 @@ func scanRelease(row interface{ Scan(...interface{}) error }) (*Release, error) 
 	if liftedAt.Valid {
 		r.ProtectionLiftedAt = &liftedAt.Time
 	}
-	r.Protected = r.KeepUntil != nil && r.ProtectionLiftedAt == nil && r.ArtifactCount > 0 &&
+	r.Protected = r.KeepUntil != nil && r.ProtectionLiftedAt == nil && (r.ArtifactCount > 0 || frozen) &&
 		SupportStatus(r.KeepUntil, now) == SupportActive
 	return &r, nil
 }

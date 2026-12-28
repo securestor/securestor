@@ -441,7 +441,9 @@
         "partial": "Partial",
         "missing": "Missing",
         "manufacturer": "Add yourself"
-      }
+      },
+      "add": "Add document",
+      "addFor": "Add document: {{item}}"
     },
     "errors": {
       "forbidden": "Only security administrators can change products and releases.",
@@ -477,6 +479,58 @@
     "memberStates": {
       "all": "All EU countries",
       "help": "A report about an exploited vulnerability or an incident has to name them."
+    },
+    "documents": {
+      "title": "Your own documents",
+      "help": "They become part of the technical file. A document can apply to this release or to every release of the product.",
+      "empty": "No documents yet.",
+      "add": "Add document",
+      "kind": "What it is",
+      "name": "Title",
+      "nameHelp": "Leave empty to use the file name.",
+      "file": "File (at most {{mb}} MB)",
+      "scope": "Applies to",
+      "thisRelease": "This release",
+      "allReleases": "All releases",
+      "save": "Upload",
+      "saving": "Uploading…",
+      "cancel": "Cancel",
+      "download": "Download {{name}}",
+      "remove": "Delete {{name}}",
+      "removeConfirm": "Delete \"{{name}}\"? Frozen technical files keep their copy.",
+      "added": "Document added",
+      "removed": "Document deleted",
+      "loadFailed": "The documents could not be loaded.",
+      "failed": "That did not work. Try again.",
+      "forbidden": "Your plan or role does not allow this.",
+      "downloadFailed": "The download failed. Try again.",
+      "kinds": {
+        "user_information": "User information and instructions",
+        "architecture": "Design and architecture",
+        "disclosure_policy": "Vulnerability disclosure policy",
+        "update_distribution": "How updates are distributed securely",
+        "production": "Production and monitoring",
+        "risk_assessment": "Cybersecurity risk assessment",
+        "standards": "Standards and certificates",
+        "test_report": "Test report",
+        "declaration": "Signed EU declaration of conformity",
+        "other": "Other"
+      }
+    },
+    "frozen": {
+      "title": "Frozen technical files",
+      "help": "A frozen file is signed and never changes. SecureStor freezes the first one on its own after the release, once its artifacts are scanned. Freeze a new version after a change.",
+      "empty": "Not frozen yet.",
+      "outdated": "Documents or artifacts have changed since the last frozen file.",
+      "freeze": "Freeze now",
+      "freezing": "Freezing…",
+      "note": "Note (optional)",
+      "done": "Version {{version}} frozen",
+      "version": "Version {{version}}",
+      "by": "{{date}} by {{by}}",
+      "on": "{{date}}",
+      "confidential": "Contains reports to the authorities: only administrators can download it",
+      "download": "Download version {{version}}"
     }
   },
   "dashboard": {

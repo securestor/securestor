@@ -7,11 +7,14 @@
 // src/ee/index.js exports:
 //   screens:     { [screen ID]: { Component, className? } }
 //   signInForms: { [protocol]: Component }   settings in the sign-in provider dialog
+//   panels:      { [place]: Component }      a part of a core screen
 
 import paid from 'paid-screens'; // src/ee, or none.js without it (see paidEntry.js)
 
-const { screens = {}, signInForms = {} } = paid;
+const { screens = {}, signInForms = {}, panels = {} } = paid;
 
 export const paidScreen = (screenId) => (Object.hasOwn(screens, screenId) ? screens[screenId] : null);
 
 export const signInForm = (protocol) => (Object.hasOwn(signInForms, protocol) ? signInForms[protocol] : null);
+
+export const paidPanel = (place) => (Object.hasOwn(panels, place) ? panels[place] : null);
