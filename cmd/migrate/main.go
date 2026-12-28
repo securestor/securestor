@@ -6,7 +6,8 @@
 //	migrate [-db URL] down [-steps N]  roll back the newest N versions (default 1)
 //	migrate create <name>              add the next NNNN_name.up.sql / .down.sql pair
 //
-// The database URL comes from -db or DATABASE_URL. Run it as a role that may
+// The database URL comes from -db or DATABASE_URL, which may be set in .env as
+// for the server; a variable that is already set wins. Run it as a role that may
 // change the schema; the server can then run with MIGRATE_ON_START=false and
 // a role without DDL rights.
 package main
@@ -29,6 +30,7 @@ import (
 
 	_ "github.com/lib/pq"
 
+	"github.com/securestor/securestor/internal/config"
 	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/logger"
 )
@@ -37,6 +39,7 @@ const schemaDir = "internal/database/schema"
 
 func main() {
 	logger.SetupFromEnv("migrate")
+	config.LoadEnvOnce() // before the flags: -db defaults to DATABASE_URL
 	dbURL := flag.String("db", os.Getenv("DATABASE_URL"), "PostgreSQL URL (default $DATABASE_URL)")
 	timeout := flag.Duration("timeout", 30*time.Minute, "give up after this long")
 	flag.Usage = func() {

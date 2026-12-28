@@ -2,10 +2,48 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestMain lets a test run the command itself, in a process of its own.
+func TestMain(m *testing.M) {
+	if os.Getenv("MIGRATE_TEST_RUN_MAIN") == "1" {
+		os.Args = []string{"migrate", "up"}
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// The URLs cannot be parsed, so the command names the one it uses in its error
+// and stops before it connects.
+func TestDatabaseURLComesFromDotEnv(t *testing.T) {
+	for _, tc := range []struct{ name, dotEnv, shell, want string }{
+		{"only in .env", "DATABASE_URL=postgres://%zz-dotenv\n", "", "zz-dotenv"},
+		{"the shell wins", "DATABASE_URL=postgres://%zz-dotenv\n", "postgres://%zz-shell", "zz-shell"},
+		{"nowhere", "PORT=8080\n", "", "no database: pass -db or set DATABASE_URL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(tc.dotEnv), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(os.Args[0])
+			cmd.Dir = dir
+			cmd.Env = []string{"MIGRATE_TEST_RUN_MAIN=1"}
+			if tc.shell != "" {
+				cmd.Env = append(cmd.Env, "DATABASE_URL="+tc.shell)
+			}
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.want) {
+				t.Fatalf("want an error with %q, got err %v:\n%s", tc.want, err, out)
+			}
+		})
+	}
+}
 
 func TestCreateNumbersAfterTheHighestVersion(t *testing.T) {
 	dir := t.TempDir()
