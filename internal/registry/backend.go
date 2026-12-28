@@ -286,6 +286,14 @@ func (s *Service) replace(ctx context.Context, repo *models.Repository, a, old *
 	return err
 }
 
+// textError ends a request with a plain-text message, which may repeat names
+// from the request. http.Error sets the content type before the headers are
+// sent; without one, the server guesses it from the message, which can be HTML.
+func textError(c *gin.Context, status int, msg string) {
+	c.Abort()
+	http.Error(c.Writer, msg, status)
+}
+
 // openArtifact opens an artifact's stored content for streaming.
 func (s *Service) openArtifact(ctx context.Context, repo *models.Repository, a *models.Artifact) (*plainBlob, error) {
 	if a.Encrypted { // uploaded through the REST API

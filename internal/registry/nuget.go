@@ -42,9 +42,7 @@ func nugetError(c *gin.Context, status int, msg string) {
 	if status == http.StatusUnauthorized {
 		c.Header("WWW-Authenticate", `Basic realm="SecureStor NuGet"`)
 	}
-	c.AbortWithStatus(status)
-	c.Writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	c.Writer.WriteString(msg + "\n")
+	textError(c, status, msg)
 }
 
 func (s *Service) nuget(c *gin.Context) {
