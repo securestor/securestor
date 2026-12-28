@@ -1,0 +1,21 @@
+# Uses the ready-made images of a release instead of building them:
+#
+#   docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.images.yml up -d
+#
+# Without this file, docker-compose.yml builds everything from your checkout.
+# Another version: put SECURESTOR_VERSION=... in front of the command.
+# "!reset" needs Docker Compose 2.24.4 or newer.
+#
+# Maintainers: raise the version after its images are public, not before.
+services:
+  api:
+    build: !reset null
+    image: ghcr.io/securestor/securestor-api:${SECURESTOR_VERSION:-0.2.0}
+
+  scan-worker:
+    build: !reset null
+    image: ghcr.io/securestor/securestor-api:${SECURESTOR_VERSION:-0.2.0}
+
+  frontend:
+    build: !reset null
+    image: ghcr.io/securestor/securestor-frontend:${SECURESTOR_VERSION:-0.2.0}

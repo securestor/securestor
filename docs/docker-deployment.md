@@ -62,8 +62,10 @@ Use Docker Compose only for local evaluation. The setup script generates protect
 
 ```bash
 ./scripts/init-secrets.sh
-docker compose --env-file .env.compose up -d
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.images.yml up -d
 ```
+
+This downloads the [ready-made images](IMAGES.md). Without the two `-f` options, Compose builds them from your checkout.
 
 For the local HA profile, run `docker compose --env-file .env.compose --profile ha up -d`. The root Compose file is not a production deployment template. Initial administrator credentials are generated during bootstrap; do not rely on documented default usernames or passwords.
 
