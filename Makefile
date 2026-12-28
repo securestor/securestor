@@ -10,7 +10,7 @@ setup: ## Run initial setup
 
 run: ## Run the API server
 	@echo "🚀 Starting SecureStor API..."
-	@go run cmd/api/main.go
+	@go run ./cmd/api
 
 dev: ## Run with hot reload (requires air)
 	@echo "🔥 Starting SecureStor API with hot reload..."
@@ -18,16 +18,16 @@ dev: ## Run with hot reload (requires air)
 
 build: ## Build the application binary
 	@echo "🔨 Building SecureStor..."
-	@go build -o bin/securestor cmd/api/main.go
+	@go build -o bin/securestor ./cmd/api
 	@echo "✅ Build complete: bin/securestor"
 
 test: ## Run tests
 	@echo "🧪 Running tests..."
-	@go test -v ./...
+	@go test -v ./cmd/... ./internal/... ./k8s/...
 
 test-coverage: ## Run tests with coverage
 	@echo "🧪 Running tests with coverage..."
-	@go test -v -coverprofile=coverage.out ./...
+	@go test -v -coverprofile=coverage.out ./cmd/... ./internal/... ./k8s/...
 	@go tool cover -html=coverage.out -o coverage.html
 	@echo "✅ Coverage report generated: coverage.html"
 
@@ -58,7 +58,7 @@ clean: ## Clean build artifacts
 
 migrate: ## Run database migrations
 	@echo "🔄 Running migrations..."
-	@go run cmd/api/main.go migrate
+	@go run ./cmd/migrate up
 	@echo "✅ Migrations complete"
 
 .DEFAULT_GOAL := help
