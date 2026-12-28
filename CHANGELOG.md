@@ -17,6 +17,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - CRA reports: the text for the EU's reporting platform is prepared in the order of its form, with
   copy buttons, length limits and what is still missing. A recorded step can be corrected. See
   [The text for the EU's platform](docs/POST_RELEASE_MONITORING.md#the-text-for-the-eus-platform).
+- **The technical file of a release is kept.** The first version is frozen on its own after the
+  release, signed, and never changes. You can add your own documents, such as the risk assessment,
+  and freeze a new version. **Existing releases are frozen too.** See
+  [Frozen versions](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#frozen-versions).
 - Products record the EU countries where they are sold.
 - Artifacts of released, supported products are scanned again before all others. The log warns when
   there are more artifacts than can be scanned again in time. See
