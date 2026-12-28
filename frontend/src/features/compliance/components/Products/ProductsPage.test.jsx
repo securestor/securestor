@@ -94,9 +94,13 @@ describe('ProductsPage', () => {
     userEvent.type(months, '12');
     expect(screen.getByRole('button', { name: 'products.dialog.save' })).toBeDisabled();
     userEvent.type(screen.getByLabelText('products.fields.supportJustification'), 'Single-season event badge');
+    userEvent.click(screen.getByLabelText('products.memberStates.all'));
+    userEvent.click(screen.getByLabelText('Germany'));
     userEvent.click(screen.getByRole('button', { name: 'products.dialog.save' }));
 
     await waitFor(() => expect(productsService.create).toHaveBeenCalled());
+    expect(productsService.create.mock.calls[0][0].member_states).toHaveLength(26);
+    expect(productsService.create.mock.calls[0][0].member_states).not.toContain('DE');
     expect(productsService.create.mock.calls[0][0]).toMatchObject({
       name: 'Badge', support_period_months: 12, support_justification: 'Single-season event badge',
     });

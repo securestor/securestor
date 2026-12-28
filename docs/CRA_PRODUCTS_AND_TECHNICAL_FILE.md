@@ -12,6 +12,7 @@ Screen: **Compliance → Products**.
 | Category | `default`, `important_class_i`, `important_class_ii` or `critical` (Annex III and IV). It sets the conformity assessment route shown in the screen, the technical file and the declaration. |
 | Manufacturer, address | The declaration of conformity (Annex V) and CSAF publisher. Without a manufacturer the tenant's name is used. |
 | Vulnerability reporting contact | Email address or URL (Art. 13(17)). The technical file marks it missing when empty. |
+| EU countries where it is sold | `member_states`, two-letter codes. A CRA report has to name them (Art. 14(2)(a)). |
 | Support period (months) | Art. 13(8). Defaults to 60. A shorter period needs a justification (the product's expected time in use). |
 
 ```

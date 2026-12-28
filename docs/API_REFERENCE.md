@@ -405,6 +405,10 @@ Records EU Cyber Resilience Act (Art. 14) reports for actively exploited vulnera
 | POST | `/api/v1/cra/reports` | Create a report (`kind`, `title`, `severity`, `aware_at`; `cve_id` is optional: a CVE, EUVD or GHSA number) |
 | GET | `/api/v1/cra/reports/{id}` | Get one report with submissions and deadlines |
 | POST | `/api/v1/cra/reports/{id}/submissions` | Record `early_warning`, `notification` or `final_report` (in order, once each) |
+| PUT | `/api/v1/cra/reports/{id}/submissions/{stage}` | Correct a recorded step (`submitted_at`, `platform_reference`, `summary`), also in a closed report |
+| DELETE | `/api/v1/cra/reports/{id}/submissions/{stage}` | Remove the latest step of an open report |
+| GET | `/api/v1/cra/reports/{id}/form` | The report in the order of the EU platform's form, with what is missing |
+| PUT | `/api/v1/cra/reports/{id}/form` | Change the text: `values` (only the given fields change, an empty text clears one) and `release_ids` (the affected product releases) |
 | PUT | `/api/v1/cra/reports/{id}/corrective-measure` | Record when a fix became available (vulnerabilities) |
 | PUT | `/api/v1/cra/reports/{id}/vulnerability-id` | Add or correct the number of a vulnerability (`cve_id`), also in a closed report |
 | POST | `/api/v1/cra/reports/{id}/close` | Close after the final report |

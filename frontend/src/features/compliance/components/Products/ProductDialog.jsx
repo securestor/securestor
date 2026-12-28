@@ -9,6 +9,7 @@ import {
   CATEGORIES,
   MIN_SUPPORT_MONTHS,
 } from '../../services/productsService';
+import { MemberStatesField } from './MemberStatesField';
 
 const EMPTY = {
   name: '',
@@ -20,6 +21,7 @@ const EMPTY = {
   security_contact: '',
   support_period_months: MIN_SUPPORT_MONTHS,
   support_justification: '',
+  member_states: [],
 };
 
 const inputClass = 'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm';
@@ -149,6 +151,12 @@ export const ProductDialog = ({ open, product, onClose, onSaved }) => {
               <p className="mt-1 text-xs text-amber-700">{t('products.dialog.supportShort')}</p>
             </div>
           )}
+
+          <fieldset className="sm:col-span-2">
+            <legend className="text-sm font-medium text-gray-900">{t('products.fields.memberStates')}</legend>
+            <p className="mt-1 text-xs text-gray-500">{t('products.memberStates.help')}</p>
+            <MemberStatesField value={form.member_states || []} onChange={(codes) => setForm((f) => ({ ...f, member_states: codes }))} />
+          </fieldset>
 
           {error && (
             <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 sm:col-span-2">

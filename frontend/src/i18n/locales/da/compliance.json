@@ -268,6 +268,44 @@
         "cisa": "CISA",
         "eu": "EU (ENISA)"
       }
+    },
+    "platform": {
+      "heading": "Tekst til EU's indberetningsplatform",
+      "hint": "I samme rækkefølge som formularen på ENISA's platform. Udfyld her, kopiér hvert felt over, og registrér derefter trinnet nedenfor. Platformen er på engelsk, og derfor er feltnavnene det også. Dens 72-timers-tæller starter ved jeres tidlige advarsel og kan vise et andet tidspunkt: tiderne her følger loven.",
+      "products_one": "Berørte produktudgivelser: {{count}} valgt",
+      "products_other": "Berørte produktudgivelser: {{count}} valgt",
+      "productsHint": "Navn, version, kategori, supportens ophør, producent og lande udfyldes fra produktet.",
+      "noReleases": "Der er ingen udgivelser endnu. Udfyld produktet manuelt, eller tilføj det under Produkter.",
+      "saveToSee": "Gem for at udfylde produkterne.",
+      "notAnswered": "Ikke besvaret",
+      "missing_one": "{{count}} obligatorisk felt er tomt",
+      "missing_other": "{{count}} obligatoriske felter er tomme",
+      "complete": "Alle obligatoriske felter er udfyldt",
+      "required": "Obligatorisk",
+      "length": "{{used}} af {{max}} tegn",
+      "copy": "Kopiér",
+      "copied": "Kopieret",
+      "copyField": "Kopiér {{field}}",
+      "copyAll": "Kopiér hele trinnet",
+      "copyFailed": "Browseren tillod ikke kopiering. Markér teksten, og kopiér den manuelt.",
+      "save": "Gem tekst",
+      "saved": "Teksten er gemt",
+      "saveFailed": "Teksten blev ikke gemt",
+      "unsaved": "Ikke gemt endnu",
+      "saveFirst": "Gem først teksten til platformen.",
+      "discard": "Teksten til platformen er ikke gemt. Luk alligevel?",
+      "loadFailed": "Teksten til platformen kunne ikke hentes",
+      "recorded": "Teksten, da trinnet blev registreret"
+    },
+    "steps": {
+      "correct": "Ret",
+      "save": "Gem rettelse",
+      "corrected": "Trinnet er rettet",
+      "failed": "Trinnet blev ikke ændret",
+      "remove": "Fjern",
+      "removeConfirm": "Fjern dette trin? Fristen løber igen. Det ændrer intet på platformen.",
+      "removeNow": "Fjern trin",
+      "removed": "Trinnet er fjernet"
     }
   },
   "products": {
@@ -313,7 +351,8 @@
       "securityContact": "Kontakt for indberetning af sårbarheder",
       "supportPeriod": "Supportperiode (måneder)",
       "supportJustification": "Hvorfor er supportperioden kortere end fem år?",
-      "conformityRoute": "Overensstemmelsesvurdering"
+      "conformityRoute": "Overensstemmelsesvurdering",
+      "memberStates": "EU-lande, hvor det sælges"
     },
     "category": {
       "default": "Standard",
@@ -439,6 +478,10 @@
       "liftedDone": "Beskyttelsen er ophævet",
       "restoredDone": "Beskyttelsen er gendannet",
       "forbidden": "Kun administratorer kan ophæve eller gendanne beskyttelsen."
+    },
+    "memberStates": {
+      "all": "Alle EU-lande",
+      "help": "En rapport om en udnyttet sårbarhed eller en hændelse skal nævne dem."
     }
   },
   "dashboard": {
