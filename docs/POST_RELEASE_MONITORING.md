@@ -63,9 +63,11 @@ Each match is stored as an *exposure*: one per tenant, artifact and CVE.
 - **Dismiss**: records a justification of at least 10 characters for why no
   report is needed, for example "the vulnerable code is never loaded by this
   image". The justification is kept in the audit log.
-- **Resolved**: once the CVE is no longer in the artifact's latest scan (it was
-  rebuilt or patched), the exposure is marked resolved. A report that was
-  already opened stays open until you close it.
+- **Resolved**: once a full scan no longer finds the CVE (the artifact was
+  rebuilt or patched), the exposure is marked resolved. A scan that failed, or
+  in which one of the vulnerability engines failed, resolves nothing: what the
+  last full scan found stays open. The same holds for replaced content until it
+  is scanned. A report that was already opened stays open until you close it.
 
 Exposures are listed under **Compliance > CRA Reporting**, above the reports.
 The page shows when the lists were last updated, when the last check ran, and the last
