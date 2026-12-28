@@ -218,6 +218,8 @@ RUN echo '#!/bin/sh' > /usr/local/bin/security-tools-health && \
     echo 'echo -n "Trivy: " && trivy --version 2>/dev/null | head -n1 && echo "✓ OK" || echo "✗ FAILED"' >> /usr/local/bin/security-tools-health && \
     echo 'echo -n "OSV-Scanner: " && osv-scanner --version 2>/dev/null && echo "✓ OK" || echo "✗ FAILED"' >> /usr/local/bin/security-tools-health && \
     echo 'echo -n "TruffleHog: " && trufflehog --version 2>/dev/null && echo "✓ OK" || echo "✗ FAILED"' >> /usr/local/bin/security-tools-health && \
+    echo 'echo -n "Bandit: " && bandit --version 2>/dev/null | grep "^bandit" && echo "✓ OK" || echo "✗ FAILED"' >> /usr/local/bin/security-tools-health && \
+    echo 'echo -n "Cosign: " && cosign version 2>/dev/null | grep "^GitVersion" && echo "✓ OK" || echo "✗ FAILED"' >> /usr/local/bin/security-tools-health && \
     echo 'echo -n "DepScan: " && python3 -c "import depscan; print(\"Available\")" 2>/dev/null && echo "✓ OK" || echo "✗ FAILED"' >> /usr/local/bin/security-tools-health && \
     echo 'echo -n "Blint: " && blint --help >/dev/null 2>&1 && echo "✓ OK" || echo "✗ FAILED"' >> /usr/local/bin/security-tools-health && \
     echo 'echo -n "CDXGen: " && cdxgen --version 2>/dev/null && echo "✓ OK" || echo "✗ FAILED"' >> /usr/local/bin/security-tools-health && \
