@@ -6,7 +6,8 @@ const API_BASE_URL = process.env.SECURESTOR_APP_API_URL || getAPIBaseURL() + "/a
 // The server says why it refused a request; axios only says "status code 400".
 const reasonOf = (error) => {
   const reason = error.response?.data?.error;
-  return typeof reason === 'string' && reason ? new Error(reason) : error;
+  if (typeof reason !== 'string' || !reason) return error;
+  return Object.assign(new Error(reason), { status: error.response.status });
 };
 
 /**
@@ -28,10 +29,10 @@ class PropertiesAPI {
   }
 
   /**
-   * Get all properties for an artifact
+   * Get an artifact's properties, 100 unless limit says otherwise (at most 1000)
    * @param {string} artifactId - The artifact ID
    * @param {object} params - Query parameters (limit, offset, mask_sensitive)
-   * @returns {Promise<Array>} - List of properties
+   * @returns {Promise<{properties: Array, total: number}>} - This page, and how many there are in all
    */
   async getArtifactProperties(artifactId, params = {}) {
     try {
@@ -42,7 +43,29 @@ class PropertiesAPI {
           headers: this.getHeaders()
         }
       );
-      return response.data.properties || [];
+      const properties = response.data.properties || [];
+      return { properties, total: response.data.total ?? properties.length };
+    } catch (error) {
+      throw reasonOf(error);
+    }
+  }
+
+  /**
+   * Get one property with its secret value. The server records who asked, and
+   * answers masked: true to people who may not change the property.
+   * @param {string} propertyId - The property ID
+   * @returns {Promise<object>} - The property
+   */
+  async revealProperty(propertyId) {
+    try {
+      const response = await axios.get(
+        `${API_BASE_URL}/properties/${propertyId}`,
+        {
+          params: { mask_sensitive: false },
+          headers: this.getHeaders()
+        }
+      );
+      return response.data;
     } catch (error) {
       throw reasonOf(error);
     }

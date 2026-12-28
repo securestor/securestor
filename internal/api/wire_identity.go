@@ -136,10 +136,12 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	tenantpolicy.SetDefault(tenantPolicies)
 	tenantPolicyHandler := handlers.NewTenantPolicyHandler(tenantPolicies)
 
+	auditLogService := service.NewAuditLogService(db)
+
 	// Initialize property management service and handler
 	propertyRepo := repository.NewPropertyRepository(db)
 	propertyService := newPropertyService(cfg, propertyRepo, p)
-	propertyHandler := handlers.NewPropertyHandler(propertyService)
+	propertyHandler := handlers.NewPropertyHandler(propertyService, auditLogService)
 
 	// Revocable sessions: logout, "sign out everywhere", password changes and
 	// deactivation end tokens server-side (see middleware/sessions.go)
@@ -166,7 +168,6 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	})
 
 	// Initialize audit logging services
-	auditLogService := service.NewAuditLogService(db)
 	userSessionService := service.NewUserSessionService(db, auditLogService)
 
 	// Initialize audit log handler for API endpoints

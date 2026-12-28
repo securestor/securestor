@@ -41,6 +41,16 @@ var (
 		"compliance.",
 		"signature.",
 	}
+
+	// Single keys that are the system's; others with their prefix are free
+	systemPropertyKeys = map[string]bool{
+		models.PropertyScanStatus:                true,
+		models.PropertyScanDate:                  true,
+		models.PropertyScanVulnerabilities:       true,
+		models.PropertySBOMID:                    true,
+		models.PropertySecuritySignatureVerified: true,
+		models.PropertySecurityRiskScore:         true,
+	}
 )
 
 // Validation constants
@@ -84,14 +94,21 @@ func ValidatePropertyKey(key string) error {
 		return invalidProperty("The key is too long (at most 255 characters)")
 	case !propertyKeyRegex.MatchString(key):
 		return invalidProperty("The key can only contain letters, numbers, dots, dashes and underscores")
+	case systemPropertyKeys[strings.ToLower(key)]:
+		return invalidProperty("The key %s is reserved for the system", key)
 	case IsSystemProperty(key):
 		return invalidProperty("Keys starting with %s are reserved for the system", strings.Join(systemPropertyPrefixes, ", "))
 	}
 	return nil
 }
 
-// IsSystemProperty checks if a key is a system property
+// IsSystemProperty checks if a key is a system property, in any case:
+// "Scanner.x" would pass for "scanner.x".
 func IsSystemProperty(key string) bool {
+	key = strings.ToLower(key)
+	if systemPropertyKeys[key] {
+		return true
+	}
 	for _, prefix := range systemPropertyPrefixes {
 		if strings.HasPrefix(key, prefix) {
 			return true
@@ -257,6 +274,10 @@ func (s *PropertyService) UpdateProperty(ctx context.Context, tenantID, property
 	if property.IsSystem {
 		return nil, &PropertyError{ErrPropertyReserved, "This property is managed by the system and cannot be changed"}
 	}
+	conflict := &PropertyError{ErrPropertyConflict, "Someone else just changed this property. Reload it and try again."}
+	if req.Version != nil && *req.Version != property.Version {
+		return nil, conflict
+	}
 	if req.Description != nil {
 		if err := ValidateDescription(*req.Description); err != nil {
 			return nil, err
@@ -322,7 +343,7 @@ func (s *PropertyService) UpdateProperty(ctx context.Context, tenantID, property
 	// Update in database
 	if err := s.repo.Update(ctx, property); err != nil {
 		if errors.Is(err, ErrPropertyConflict) {
-			return nil, &PropertyError{ErrPropertyConflict, "Someone else just changed this property. Reload it and try again."}
+			return nil, conflict
 		}
 		return nil, err
 	}
@@ -368,9 +389,10 @@ func (s *PropertyService) SearchProperties(ctx context.Context, tenantID uuid.UU
 	return results, total, nil
 }
 
-// GetStatistics returns property statistics for a tenant
-func (s *PropertyService) GetStatistics(ctx context.Context, tenantID uuid.UUID) (*models.PropertyStatistics, error) {
-	stats, err := s.repo.GetStatistics(ctx, tenantID)
+// GetStatistics returns property statistics for a tenant, leaving out the
+// hidden repositories.
+func (s *PropertyService) GetStatistics(ctx context.Context, tenantID uuid.UUID, hidden []string) (*models.PropertyStatistics, error) {
+	stats, err := s.repo.GetStatistics(ctx, tenantID, hidden)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get statistics: %w", err)
 	}

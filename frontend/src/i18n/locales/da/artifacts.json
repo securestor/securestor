@@ -329,5 +329,63 @@
   "inventory": {},
   "messages": {
     "deletedSuccess": "Artefaktet \"{{name}}\" er slettet"
+  },
+  "properties": {
+    "title": "Artefaktets egenskaber",
+    "add": "Tilføj egenskab",
+    "edit": "Rediger {{key}}",
+    "delete": "Slet {{key}}",
+    "showValue": "Vis værdien af {{key}}",
+    "hideValue": "Skjul værdien af {{key}}",
+    "secret": "Hemmelig",
+    "hidden": "Skjult værdi",
+    "system": "System",
+    "meta": "Type: {{type}} | Opdateret: {{date}}",
+    "loading": "Indlæser egenskaber...",
+    "empty": "Ingen egenskaber fundet",
+    "emptyHint": "Opret en for at komme i gang",
+    "loadFailed": "Egenskaberne kunne ikke indlæses: {{reason}}",
+    "retry": "Prøv igen",
+    "shown": "Viser {{shown}} af {{total}}",
+    "showMore": "Vis flere",
+    "created": "Egenskaben er oprettet",
+    "saved": "Egenskaben er gemt",
+    "deleted": "Egenskaben \"{{key}}\" er slettet",
+    "deleteConfirm": "Slet egenskaben \"{{key}}\"?",
+    "deleteFailed": "Egenskaben kunne ikke slettes: {{reason}}",
+    "revealDenied": "Du skal have skriveadgang til dette repository for at se hemmelige værdier",
+    "revealFailed": "Værdien kunne ikke vises: {{reason}}",
+    "discard": "Kassér det, du har skrevet?",
+    "types": {
+      "string": "Tekst",
+      "number": "Tal",
+      "boolean": "Boolesk",
+      "json": "JSON",
+      "array": "Liste"
+    },
+    "hints": {
+      "number": "Et tal, for eksempel 42 eller 1.5",
+      "boolean": "true eller false",
+      "json": "Gyldig JSON, for eksempel {\"team\": \"core\"}",
+      "array": "En JSON-liste, for eksempel [\"a\", \"b\"]"
+    },
+    "form": {
+      "newTitle": "Ny egenskab",
+      "editTitle": "Rediger {{key}}",
+      "key": "Nøgle",
+      "keyHint": "Format: bogstaver, tal, punktummer, bindestreger, understregninger",
+      "keyMissing": "Giv egenskaben en nøgle",
+      "keyInvalid": "Nøglen må kun indeholde bogstaver, tal, punktummer, understregninger og bindestreger",
+      "value": "Værdi",
+      "valueMissing": "Giv egenskaben en værdi",
+      "newValue": "Ny værdi",
+      "keepValue": "Lad feltet stå tomt for at beholde den nuværende værdi",
+      "type": "Type",
+      "sensitive": "Følsom (krypteret)",
+      "multiValue": "Flere værdier",
+      "tags": "Tags (adskilt med komma)",
+      "description": "Beskrivelse",
+      "conflict": "En anden har ændret egenskaben i mellemtiden. Annuller for at se deres version, og rediger den så igen."
+    }
   }
 }

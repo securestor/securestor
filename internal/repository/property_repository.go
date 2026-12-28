@@ -452,24 +452,23 @@ func (r *PropertyRepository) Search(ctx context.Context, tenantID uuid.UUID, req
 	return results, total, nil
 }
 
-// GetStatistics returns property statistics for a tenant
-func (r *PropertyRepository) GetStatistics(ctx context.Context, tenantID uuid.UUID) (*models.PropertyStatistics, error) {
+// GetStatistics returns property statistics for a tenant, without the hidden
+// repositories.
+func (r *PropertyRepository) GetStatistics(ctx context.Context, tenantID uuid.UUID, hidden []string) (*models.PropertyStatistics, error) {
+	if hidden == nil {
+		hidden = []string{} // a nil list is NULL in SQL, which matches nothing
+	}
 	query := `
-		SELECT 
-			tenant_id,
-			total_properties,
-			artifacts_with_properties,
-			unique_keys,
-			sensitive_properties,
-			system_properties,
-			multi_value_properties,
-			last_property_added
-		FROM v_property_statistics
-		WHERE tenant_id = $1
+		SELECT tenant_id, COUNT(*), COUNT(DISTINCT artifact_id), COUNT(DISTINCT key),
+			COUNT(*) FILTER (WHERE is_sensitive), COUNT(*) FILTER (WHERE is_system),
+			COUNT(*) FILTER (WHERE is_multi_value), MAX(created_at)
+		FROM artifact_properties
+		WHERE tenant_id = $1 AND repository_id <> ALL($2)
+		GROUP BY tenant_id
 	`
 
 	stats := &models.PropertyStatistics{}
-	err := r.db.QueryRowContext(ctx, query, tenantID).Scan(
+	err := r.db.QueryRowContext(ctx, query, tenantID, pq.Array(hidden)).Scan(
 		&stats.TenantID,
 		&stats.TotalProperties,
 		&stats.ArtifactsWithProperties,

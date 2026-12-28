@@ -162,6 +162,8 @@ func TestPropertyRules(t *testing.T) {
 		"bad key":          {Key: "a b", Value: "v"},
 		"long key":         {Key: strings.Repeat("k", 256), Value: "v"},
 		"reserved key":     {Key: "scanner.x", Value: "v"},
+		"reserved, case":   {Key: "Scanner.x", Value: "v"},
+		"reserved single":  {Key: "Scan.Status", Value: "v"},
 		"no value":         {Key: "k"},
 		"large value":      {Key: "k", Value: strings.Repeat("v", MaxValueSize+1)},
 		"null byte":        {Key: "k", Value: "a\x00b"},
