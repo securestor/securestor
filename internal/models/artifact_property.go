@@ -121,6 +121,9 @@ type UpdatePropertyRequest struct {
 	IsSensitive *bool    `json:"is_sensitive,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	Description *string  `json:"description,omitempty"`
+	// Version the change is based on. When the property has another one by
+	// now, the change is refused (409). Left out: change whatever is there.
+	Version *int `json:"version,omitempty"`
 }
 
 // SearchPropertiesRequest represents a property search request

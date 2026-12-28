@@ -254,6 +254,29 @@ func RequireArtifact(c *gin.Context, artifactID uuid.UUID, need Level) bool {
 	return !found || enforce(c, s, caller, repoID, need)
 }
 
+// AllowsArtifact reports whether the caller has the access to the artifact's
+// repository, without answering the request: for responses that show more to
+// those who have it. Without Middleware in the chain it allows.
+func AllowsArtifact(c *gin.Context, artifactID uuid.UUID, need Level) (bool, error) {
+	s := storeFrom(c)
+	if s == nil {
+		return true, nil
+	}
+	caller, ok := CallerFrom(c)
+	if !ok {
+		return false, nil
+	}
+	if caller.TenantAdmin {
+		return true, nil
+	}
+	repoID, found, err := s.RepositoryOfArtifact(c.Request.Context(), caller.TenantID, artifactID)
+	if err != nil || !found {
+		return false, err
+	}
+	d, err := s.Check(c.Request.Context(), caller, repoID, need)
+	return err == nil && d == Allow, err
+}
+
 // Enforced reports whether Middleware runs for this request.
 func Enforced(c *gin.Context) bool { return storeFrom(c) != nil }
 

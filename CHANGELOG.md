@@ -31,6 +31,17 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - Windows such as "Edit role", "New API key" and "Change password" now work alike: Escape closes them,
   the keyboard stays inside, screen readers announce them, and the buttons stay visible. A click
   beside a form no longer closes it, so nothing typed is lost.
+- **Security: secret artifact properties need write access to the repository.** Someone with the
+  developer role but only read access to a repository could read its secret values through the API
+  (`mask_sensitive=false`). They are masked now, and every reveal is in the audit log
+  (`property_reveal`).
+- Artifact properties: the window shows secret values on request, lists more than 100 properties,
+  never shows those of another artifact, asks before typed text is lost, and follows the dark theme
+  and the chosen language. When two people edit the same property, the second is told instead of
+  overwriting the first (`version` in the API). Reserved keys such as `scanner.` are reserved in any
+  case, and so are `scan.status`, `scan.date`, `scan.vulnerabilities`, `sbom.id`,
+  `security.signature.verified` and `security.risk.score`. Statistics leave out repositories the
+  caller cannot see.
 - **A failed scan no longer hides an exploited vulnerability.** Warnings about exploited
   vulnerabilities were marked as resolved when the next scan failed, when one of its vulnerability
   engines failed, or when the file was replaced and not scanned yet. Only a full scan resolves them

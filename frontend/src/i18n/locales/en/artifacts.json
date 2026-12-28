@@ -498,5 +498,63 @@
     "label": "Artifacts and builds",
     "artifacts": "Artifacts",
     "builds": "Builds"
+  },
+  "properties": {
+    "title": "Artifact Properties",
+    "add": "Add Property",
+    "edit": "Edit {{key}}",
+    "delete": "Delete {{key}}",
+    "showValue": "Show the value of {{key}}",
+    "hideValue": "Hide the value of {{key}}",
+    "secret": "Secret",
+    "hidden": "Hidden value",
+    "system": "System",
+    "meta": "Type: {{type}} | Updated: {{date}}",
+    "loading": "Loading properties...",
+    "empty": "No properties found",
+    "emptyHint": "Create one to get started",
+    "loadFailed": "Failed to load properties: {{reason}}",
+    "retry": "Try again",
+    "shown": "Showing {{shown}} of {{total}}",
+    "showMore": "Show more",
+    "created": "Property created successfully",
+    "saved": "Property saved",
+    "deleted": "Property \"{{key}}\" deleted",
+    "deleteConfirm": "Delete the property \"{{key}}\"?",
+    "deleteFailed": "Failed to delete property: {{reason}}",
+    "revealDenied": "You need write access to this repository to see secret values",
+    "revealFailed": "Failed to show the value: {{reason}}",
+    "discard": "Discard what you typed?",
+    "types": {
+      "string": "String",
+      "number": "Number",
+      "boolean": "Boolean",
+      "json": "JSON",
+      "array": "Array"
+    },
+    "hints": {
+      "number": "A number, for example 42 or 1.5",
+      "boolean": "true or false",
+      "json": "Valid JSON, for example {\"team\": \"core\"}",
+      "array": "A JSON array, for example [\"a\", \"b\"]"
+    },
+    "form": {
+      "newTitle": "New property",
+      "editTitle": "Edit {{key}}",
+      "key": "Key",
+      "keyHint": "Format: letters, numbers, dots, hyphens, underscores",
+      "keyMissing": "Give the property a key",
+      "keyInvalid": "Key can only contain letters, numbers, dots, underscores, and hyphens",
+      "value": "Value",
+      "valueMissing": "Give the property a value",
+      "newValue": "New value",
+      "keepValue": "Leave empty to keep the current value",
+      "type": "Type",
+      "sensitive": "Sensitive (encrypted)",
+      "multiValue": "Multi-value",
+      "tags": "Tags (comma-separated)",
+      "description": "Description",
+      "conflict": "Someone else changed this property meanwhile. Cancel to see their version, then edit it again."
+    }
   }
 }
