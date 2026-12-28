@@ -86,18 +86,20 @@ Prices and trials: [securestor.io](https://securestor.io/#pricing) or sales@secu
 
 ## Quick start
 
-For evaluation, with Docker and Compose v2. The scanners need about 8 GB of memory. The first start builds the images, which takes about 5 to 15 minutes.
+For evaluation, with Docker and Compose 2.24.4 or newer. The scanners need about 8 GB of memory. The first start downloads the [ready-made images](docs/IMAGES.md), about 760 MB, and those of the database and other services.
 
 ```bash
 git clone https://github.com/securestor/securestor.git
 cd securestor
 ./scripts/init-secrets.sh                      # creates passwords for this installation
-docker compose --env-file .env.compose up -d   # builds and starts everything
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.images.yml up -d   # downloads and starts everything
 until curl -fs http://localhost:8080/api/v1/health/ready; do sleep 5; done   # waits until it is ready
 cat secrets/admin_password.txt                 # password of the user "admin"
 ```
 
 Open http://localhost:3000. Then create a repository and an API key, and follow [Native registries](docs/NATIVE_REGISTRIES.md) to push your first image or package.
+
+To build the images from the source code instead, which takes about 5 to 15 minutes, leave out the two `-f` options: `docker compose --env-file .env.compose up -d`.
 
 ### First start
 
@@ -108,7 +110,7 @@ On an empty database it creates the default tenant, roles, permissions, OAuth2 s
 ```bash
 ./scripts/init-secrets.sh        # creates protected bootstrap secrets and unique local Compose credentials
 cat secrets/admin_password.txt   # the admin password
-docker compose --env-file .env.compose up -d
+docker compose --env-file .env.compose -f docker-compose.yml -f docker-compose.images.yml up -d
 ```
 
 `docker-compose.yml` mounts these as Docker secrets and passes `BOOTSTRAP_ADMIN_PASSWORD_FILE` / `BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE` to the API, so the password never appears in `.env` or logs. If a password is not supplied (e.g. non-compose runs), a strong one is generated and printed once: `docker compose --env-file .env.compose logs api | grep -A8 "INITIAL CREDENTIALS"`.
@@ -144,7 +146,7 @@ docker compose --env-file .env.compose exec api ./main admin revoke-super-admin 
 # add --tenant <slug-or-name> if the username is not in the default tenant ("admin")
 ```
 
-Every `docker compose` command in this folder needs `--env-file .env.compose`.
+Every `docker compose` command in this folder needs `--env-file .env.compose`. `up` also needs the two `-f` options from the quick start; without them it builds the images from source.
 
 Lost admin password: run `reset-password` as above; no SQL required.
 

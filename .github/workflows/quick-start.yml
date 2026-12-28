@@ -2,11 +2,13 @@ name: Quick start
 
 # Follows the quick start of the README on an empty machine: build, start, sign
 # in. It takes a while, so it runs only when something it depends on changes.
+# Once with the ready-made images, as the README does, and once built from source.
 on:
   pull_request:
     paths:
       - '.github/workflows/quick-start.yml'
       - 'docker-compose.yml'
+      - 'docker-compose.images.yml'
       - 'Dockerfile'
       - 'frontend/Dockerfile'
       - 'frontend/nginx.conf'
@@ -23,10 +25,16 @@ permissions:
 
 jobs:
   quick-start:
-    name: Quick start
+    name: Quick start (${{ matrix.from }})
     if: github.repository == 'securestor/securestor'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { from: images, files: '-f docker-compose.yml -f docker-compose.images.yml' }
+          - { from: source, files: '-f docker-compose.yml' }
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -37,8 +45,8 @@ jobs:
       - name: Create passwords
         run: sudo ./scripts/init-secrets.sh
 
-      - name: Build and start
-        run: sudo docker compose --env-file .env.compose up -d
+      - name: Start
+        run: sudo docker compose --env-file .env.compose ${{ matrix.files }} up -d
 
       - name: Wait until it is ready
         run: timeout 300 sh -c 'until curl -fs http://localhost:8080/api/v1/health/ready; do sleep 5; done'
@@ -49,11 +57,13 @@ jobs:
       # The pictures of the README, from this installation while it is empty:
       # download "pictures" from the page of the run to update docs/images
       - name: Take the pictures
+        if: matrix.from == 'source'
         run: |
           SECURESTOR_PASSWORD="$(sudo cat secrets/admin_password.txt)" \
             node scripts/pictures/take.mjs http://localhost:3000 "$RUNNER_TEMP/pictures"
 
       - name: Keep the pictures
+        if: matrix.from == 'source'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pictures

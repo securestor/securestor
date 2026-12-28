@@ -196,6 +196,14 @@ func (s *BanditScanner) parseBanditOutput(output []byte) ([]Vulnerability, error
 			vulnID = fmt.Sprintf("%s-CWE-%d", result.TestID, result.IssueCWE.ID)
 		}
 
+		references := make([]string, 0, 2)
+		if result.MoreInfo != "" {
+			references = append(references, result.MoreInfo)
+		}
+		if result.IssueCWE.Link != "" {
+			references = append(references, result.IssueCWE.Link)
+		}
+
 		vuln := Vulnerability{
 			ID:          vulnID,
 			Severity:    severity,
@@ -203,11 +211,8 @@ func (s *BanditScanner) parseBanditOutput(output []byte) ([]Vulnerability, error
 			Description: result.IssueText,
 			Package:     extractPackageFromPath(result.Filename),
 			Version:     "unknown",
-			References: []string{
-				result.MoreInfo,
-				result.IssueCWE.Link,
-			},
-			CVSS: s.severityToScore(severity),
+			References:  references,
+			CVSS:        s.severityToScore(severity),
 		}
 
 		vulnerabilities = append(vulnerabilities, vuln)

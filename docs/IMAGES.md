@@ -1,6 +1,7 @@
 # Container images
 
-Ready-made images exist from version 0.2.0 on. To run them on a server, see
+Ready-made images exist from version 0.2.0 on. To try them, follow the
+[quick start](../README.md#quick-start). To run them on a server, see
 [Docker Compose](../deploy/compose/README.md). You can also
 [build them yourself](../deploy/compose/README.md#build-the-images).
 
@@ -47,6 +48,8 @@ publishes nothing. To publish a version:
 1. Once: under **Settings > Secrets and variables > Actions > Variables**, set `PUBLISH_IMAGES` to `true`.
 2. Publish the release, then run **Actions > Release images** with its version.
 3. The first time, make the three packages public under **Packages** of the organization.
+4. Raise the version in `docker-compose.images.yml`, which the quick start uses. Do this after the
+   images are public: until then the quick start would fail.
 
 **Keep every `securestor-sources` version for as long as the images of that version can be
 downloaded.** If you delete one, delete its images first.
