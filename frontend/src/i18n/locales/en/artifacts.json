@@ -201,7 +201,7 @@
   },
   "messages": {
     "deleteConfirm": "Are you sure you want to delete this artifact?",
-    "deletedSuccess": "Artifact deleted successfully!",
+    "deletedSuccess": "Artifact \"{{name}}\" deleted",
     "deleteFailed": "Delete failed",
     "downloadedSuccess": "Artifact downloaded successfully!",
     "downloadFailed": "Download failed",
@@ -463,7 +463,8 @@
     "exportHelp": "Download every artifact matching the current filters, not just this page",
     "exporting": "Exporting…",
     "exportFailed": "Export failed",
-    "deleteConfirm": "Delete {{name}}? This removes the stored file and cannot be undone."
+    "deleteConfirm": "Delete {{name}}?",
+    "deleteConfirmNote": "This removes the stored file and cannot be undone."
   },
   "nuget": {
     "title": "NuGet package",

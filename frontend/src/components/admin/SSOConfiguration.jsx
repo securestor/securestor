@@ -16,6 +16,9 @@ import { useEntitlement } from '../../context/LicenseContext';
 import { showPreviewFeatures } from '../../features/licensing/screenEntitlements';
 import { PlanBadge } from '../license/PlanBadge';
 import { signInForm } from '../../extension';
+import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../context/ToastContext';
+import { Modal, modalButtonDark, modalPrimary } from '../../components/modals/Modal';
 
 export const BUILT_IN_ROLES = [
   { value: 'admin', label: 'Administrator' },
@@ -49,6 +52,7 @@ const SSOConfiguration = () => {
   const [showSecrets, setShowSecrets] = useState({});
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const { showDeleted } = useToast();
 
   const [formData, setFormData] = useState({
     provider_name: '',
@@ -83,6 +87,7 @@ const SSOConfiguration = () => {
   const [roleMappings, setRoleMappings] = useState([]);
   const [attributeMappings, setAttributeMappings] = useState([]);
   const [domainList, setDomainList] = useState([]);
+  const [newDomain, setNewDomain] = useState('');
 
   const [availableRoles, setAvailableRoles] = useState(BUILT_IN_ROLES);
 
@@ -328,19 +333,19 @@ const SSOConfiguration = () => {
     }
   };
 
-  const handleDeleteProvider = async (providerId) => {
-    if (!window.confirm('Are you sure you want to delete this SSO provider?')) return;
+  const handleDeleteProvider = async (provider) => {
+    if (!(await confirmAction({ action: 'delete', title: `Delete the sign-in provider "${provider.provider_name}"?`, message: 'Users can no longer sign in with it.' }))) return;
 
     try {
       setLoading(true);
       const tenantId = getTenantIdFromContext();
-      const response = await fetch(`/api/v1/tenants/${tenantId}/sso/providers/${providerId}`, {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/sso/providers/${provider.provider_id}`, {
         method: 'DELETE',
       });
 
       if (!response.ok) throw new Error('Failed to delete provider');
 
-      setSuccess('SSO provider deleted successfully');
+      showDeleted(`Sign-in provider "${provider.provider_name}" deleted`);
       fetchProviders();
     } catch (err) {
       setError(err.message || 'Failed to delete provider');
@@ -424,10 +429,10 @@ const SSOConfiguration = () => {
   };
 
   const addDomain = () => {
-    const domain = prompt('Enter allowed domain (e.g., example.com):');
-    if (domain && domain.trim()) {
-      setDomainList(prev => [...prev, domain.trim()]);
-    }
+    const domain = newDomain.trim();
+    if (!domain) return;
+    setDomainList(prev => (prev.includes(domain) ? prev : [...prev, domain]));
+    setNewDomain('');
   };
 
   const removeDomain = (index) => {
@@ -483,7 +488,7 @@ const SSOConfiguration = () => {
               <Edit className="w-5 h-5" />
             </button>
             <button
-              onClick={() => handleDeleteProvider(provider.provider_id)}
+              onClick={() => handleDeleteProvider(provider)}
               className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition"
               title="Delete"
             >
@@ -614,381 +619,23 @@ const SSOConfiguration = () => {
 
       {/* Configuration Dialog */}
       {openDialog && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-y-auto">
-            {/* Dialog Header */}
-            <div className="sticky top-0 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-6 py-4 flex items-center justify-between z-10">
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-                {dialogMode === 'create' ? 'Add SSO Provider' : 'Edit SSO Provider'}
-              </h2>
-              <button onClick={handleCloseDialog} className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">
-                <X className="w-6 h-6" />
-              </button>
-            </div>
-
-            {/* Dialog Content */}
-            <div className="px-6 py-4 space-y-6">
-              {/* Templates */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Quick Templates</label>
-                <div className="flex flex-wrap gap-2">
-                  {Object.keys(providerTemplates).map((templateName) => (
-                    <button
-                      key={templateName}
-                      onClick={() => handleApplyTemplate(templateName)}
-                      className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300"
-                    >
-                      {templateName}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Basic Configuration</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="md:col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Provider Name *
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.provider_name}
-                      onChange={(e) => handleFormChange('provider_name', e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                      placeholder="e.g., Azure AD Production"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Protocol *
-                    </label>
-                    <select
-                      value={formData.protocol}
-                      onChange={(e) => {
-                        handleFormChange('protocol', e.target.value);
-                        handleFormChange('provider_type', e.target.value);
-                      }}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="oidc">OIDC (OpenID Connect)</option>
-                      <option value="saml" disabled={!saml.available && formData.protocol !== 'saml'}>
-                        {saml.available ? 'SAML 2.0' : `SAML 2.0 (${saml.requiredPlan || 'Team'} plan)`}
-                      </option>
-                      {/* LDAP sign-in is not implemented on the server yet */}
-                      {(showPreviewFeatures() || formData.protocol === 'ldap') && <option value="ldap">LDAP (preview)</option>}
-                    </select>
-                    {!saml.available && (
-                      <p className="mt-1 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-                        SAML single sign-on is included in the <PlanBadge plan={saml.requiredPlan || 'Team'} /> plan. OIDC works in every plan.
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Default Role *
-                    </label>
-                    <select
-                      value={formData.default_role}
-                      onChange={(e) => handleFormChange('default_role', e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                    >
-                      {availableRoles.map(role => (
-                        <option key={role.value} value={role.value}>{role.label}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex items-center space-x-6">
-                    <label className="flex items-center space-x-2">
-                      <input
-                        type="checkbox"
-                        checked={formData.is_enabled}
-                        onChange={(e) => handleFormChange('is_enabled', e.target.checked)}
-                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      <span className="text-sm text-gray-700 dark:text-gray-300">Enable Provider</span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              {/* JIT Provisioning & Security */}
-              <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">JIT Provisioning & Security</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <label className="flex items-start space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={formData.auto_provision_users}
-                      onChange={(e) => handleFormChange('auto_provision_users', e.target.checked)}
-                      className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <div>
-                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Auto Provision Users</span>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">Create user accounts on first login</p>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={formData.auto_update_user_attributes}
-                      onChange={(e) => handleFormChange('auto_update_user_attributes', e.target.checked)}
-                      className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <div>
-                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Auto Update Attributes</span>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">Sync user profile on each login</p>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={formData.is_default}
-                      onChange={(e) => handleFormChange('is_default', e.target.checked)}
-                      className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <div>
-                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Set as Default</span>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">Use when no provider specified</p>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={formData.enforce_sso}
-                      onChange={(e) => handleFormChange('enforce_sso', e.target.checked)}
-                      className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <div>
-                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Enforce SSO</span>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">Disable local password login</p>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={formData.require_mfa}
-                      onChange={(e) => handleFormChange('require_mfa', e.target.checked)}
-                      className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <div>
-                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Require MFA</span>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">Reject tokens without MFA claim</p>
-                    </div>
-                  </label>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Session Timeout (minutes)
-                    </label>
-                    <input
-                      type="number"
-                      value={formData.session_timeout_minutes}
-                      onChange={(e) => handleFormChange('session_timeout_minutes', parseInt(e.target.value))}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                      placeholder="480"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* OIDC Configuration */}
-              {formData.protocol === 'oidc' && (
-                <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">OIDC Configuration</h3>
-                  <div className="grid grid-cols-1 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Issuer URL *
-                      </label>
-                      <input
-                        type="text"
-                        value={formData.oidc_issuer_url}
-                        onChange={(e) => handleFormChange('oidc_issuer_url', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                        placeholder="https://login.microsoftonline.com/{tenant-id}/v2.0"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                          Client ID *
-                        </label>
-                        <input
-                          type="text"
-                          value={formData.oidc_client_id}
-                          onChange={(e) => handleFormChange('oidc_client_id', e.target.value)}
-                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                          Client Secret *
-                        </label>
-                        <div className="relative">
-                          <input
-                            type={showSecrets.oidc_client_secret ? 'text' : 'password'}
-                            value={formData.oidc_client_secret}
-                            onChange={(e) => handleFormChange('oidc_client_secret', e.target.value)}
-                            className="w-full px-3 py-2 pr-10 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => toggleShowSecret('oidc_client_secret')}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
-                          >
-                            {showSecrets.oidc_client_secret ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Scopes (comma-separated)
-                      </label>
-                      <input
-                        type="text"
-                        value={formData.oidc_scopes?.join(', ')}
-                        onChange={(e) => handleFormChange('oidc_scopes', e.target.value.split(',').map(s => s.trim()))}
-                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                        placeholder="openid, profile, email, groups"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* SAML Configuration */}
-              {formData.protocol === 'saml' && (
-                <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">SAML 2.0 Configuration</h3>
-                  {SAMLForm && !saml.available && (
-                    <div className="mb-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-sm text-amber-900 dark:text-amber-200" role="status">
-                      This SAML provider can't be saved or used for sign-in: SAML is included in the {saml.requiredPlan || 'Team'} plan.
-                    </div>
-                  )}
-                  {SAMLForm ? (
-                    <Suspense fallback={<p className="text-sm text-gray-500" aria-busy="true">Loading...</p>}>
-                      <SAMLForm formData={formData} onChange={handleFormChange} />
-                    </Suspense>
-                  ) : (
-                    <p className="text-sm text-gray-600 dark:text-gray-300">
-                      This SecureStor image does not contain the SAML settings. Switch to the Enterprise image to change
-                      this provider; its settings stay saved.
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* Role Mapping */}
-              <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Role Mapping</h3>
-                    <p className="text-sm text-gray-600 dark:text-gray-400">Map IdP groups to SecureStor roles</p>
-                  </div>
-                  <button
-                    onClick={addRoleMapping}
-                    className="inline-flex items-center px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
-                  >
-                    <Plus className="w-4 h-4 mr-1" />
-                    Add Mapping
-                  </button>
-                </div>
-                
-                {roleMappings.length === 0 ? (
-                  <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-3 text-sm text-yellow-800 dark:text-yellow-200">
-                    No role mappings configured. All users will receive the default role.
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {roleMappings.map((mapping) => (
-                      <div key={mapping.id} className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center bg-gray-50 dark:bg-gray-700/50 p-3 rounded-lg">
-                        <input
-                          type="text"
-                          value={mapping.idp_group}
-                          onChange={(e) => updateRoleMapping(mapping.id, 'idp_group', e.target.value)}
-                          placeholder="IdP Group (e.g., securestor-admins)"
-                          className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                        />
-                        <div className="flex items-center space-x-2">
-                          <select
-                            value={mapping.role}
-                            onChange={(e) => updateRoleMapping(mapping.id, 'role', e.target.value)}
-                            className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                          >
-                            {availableRoles.map(role => (
-                              <option key={role.value} value={role.value}>{role.label}</option>
-                            ))}
-                          </select>
-                          <button
-                            onClick={() => removeRoleMapping(mapping.id)}
-                            className="p-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Allowed Domains */}
-              <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Allowed Domains</h3>
-                    <p className="text-sm text-gray-600 dark:text-gray-400">Restrict access by email domain</p>
-                  </div>
-                  <button
-                    onClick={addDomain}
-                    className="inline-flex items-center px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
-                  >
-                    <Plus className="w-4 h-4 mr-1" />
-                    Add Domain
-                  </button>
-                </div>
-                
-                <div className="flex flex-wrap gap-2">
-                  {domainList.length === 0 ? (
-                    <span className="text-sm text-gray-500 dark:text-gray-400">No domain restrictions (all domains allowed)</span>
-                  ) : (
-                    domainList.map((domain, index) => (
-                      <span key={index} className="inline-flex items-center px-3 py-1 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded">
-                        {domain}
-                        <button onClick={() => removeDomain(index)} className="ml-2 text-gray-500 hover:text-red-600">
-                          <X className="w-4 h-4" />
-                        </button>
-                      </span>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Dialog Actions */}
-            <div className="sticky bottom-0 bg-gray-50 dark:bg-gray-700 border-t border-gray-200 dark:border-gray-600 px-6 py-4 flex justify-end space-x-3">
+        <Modal
+          title={dialogMode === 'create' ? 'Add SSO Provider' : 'Edit SSO Provider'}
+          onClose={handleCloseDialog}
+          size="lg" keepOpen busy={loading} dark
+          footer={(
+            <>
               <button
                 onClick={handleCloseDialog}
-                className="px-4 py-2 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 transition"
+                disabled={loading}
+                className={modalButtonDark}
               >
                 Cancel
               </button>
               <button
                 onClick={handleSaveProvider}
                 disabled={loading}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center"
+                className={modalPrimary}
               >
                 {loading ? (
                   <>
@@ -999,9 +646,370 @@ const SSOConfiguration = () => {
                   'Save'
                 )}
               </button>
+            </>
+          )}
+        >
+          <div className="space-y-6">
+            {/* Templates */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Quick Templates</label>
+              <div className="flex flex-wrap gap-2">
+                {Object.keys(providerTemplates).map((templateName) => (
+                  <button
+                    key={templateName}
+                    onClick={() => handleApplyTemplate(templateName)}
+                    className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300"
+                  >
+                    {templateName}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
+              <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Basic Configuration</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Provider Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.provider_name}
+                    onChange={(e) => handleFormChange('provider_name', e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                    placeholder="e.g., Azure AD Production"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Protocol *
+                  </label>
+                  <select
+                    value={formData.protocol}
+                    onChange={(e) => {
+                      handleFormChange('protocol', e.target.value);
+                      handleFormChange('provider_type', e.target.value);
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="oidc">OIDC (OpenID Connect)</option>
+                    <option value="saml" disabled={!saml.available && formData.protocol !== 'saml'}>
+                      {saml.available ? 'SAML 2.0' : `SAML 2.0 (${saml.requiredPlan || 'Team'} plan)`}
+                    </option>
+                    {/* LDAP sign-in is not implemented on the server yet */}
+                    {(showPreviewFeatures() || formData.protocol === 'ldap') && <option value="ldap">LDAP (preview)</option>}
+                  </select>
+                  {!saml.available && (
+                    <p className="mt-1 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                      SAML single sign-on is included in the <PlanBadge plan={saml.requiredPlan || 'Team'} /> plan. OIDC works in every plan.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Default Role *
+                  </label>
+                  <select
+                    value={formData.default_role}
+                    onChange={(e) => handleFormChange('default_role', e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                  >
+                    {availableRoles.map(role => (
+                      <option key={role.value} value={role.value}>{role.label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center space-x-6">
+                  <label className="flex items-center space-x-2">
+                    <input
+                      type="checkbox"
+                      checked={formData.is_enabled}
+                      onChange={(e) => handleFormChange('is_enabled', e.target.checked)}
+                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-sm text-gray-700 dark:text-gray-300">Enable Provider</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* JIT Provisioning & Security */}
+            <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
+              <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">JIT Provisioning & Security</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <label className="flex items-start space-x-2">
+                  <input
+                    type="checkbox"
+                    checked={formData.auto_provision_users}
+                    onChange={(e) => handleFormChange('auto_provision_users', e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Auto Provision Users</span>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Create user accounts on first login</p>
+                  </div>
+                </label>
+
+                <label className="flex items-start space-x-2">
+                  <input
+                    type="checkbox"
+                    checked={formData.auto_update_user_attributes}
+                    onChange={(e) => handleFormChange('auto_update_user_attributes', e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Auto Update Attributes</span>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Sync user profile on each login</p>
+                  </div>
+                </label>
+
+                <label className="flex items-start space-x-2">
+                  <input
+                    type="checkbox"
+                    checked={formData.is_default}
+                    onChange={(e) => handleFormChange('is_default', e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Set as Default</span>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Use when no provider specified</p>
+                  </div>
+                </label>
+
+                <label className="flex items-start space-x-2">
+                  <input
+                    type="checkbox"
+                    checked={formData.enforce_sso}
+                    onChange={(e) => handleFormChange('enforce_sso', e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Enforce SSO</span>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Disable local password login</p>
+                  </div>
+                </label>
+
+                <label className="flex items-start space-x-2">
+                  <input
+                    type="checkbox"
+                    checked={formData.require_mfa}
+                    onChange={(e) => handleFormChange('require_mfa', e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Require MFA</span>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Reject tokens without MFA claim</p>
+                  </div>
+                </label>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Session Timeout (minutes)
+                  </label>
+                  <input
+                    type="number"
+                    value={formData.session_timeout_minutes}
+                    onChange={(e) => handleFormChange('session_timeout_minutes', parseInt(e.target.value))}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                    placeholder="480"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* OIDC Configuration */}
+            {formData.protocol === 'oidc' && (
+              <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">OIDC Configuration</h3>
+                <div className="grid grid-cols-1 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                      Issuer URL *
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.oidc_issuer_url}
+                      onChange={(e) => handleFormChange('oidc_issuer_url', e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                      placeholder="https://login.microsoftonline.com/{tenant-id}/v2.0"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Client ID *
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.oidc_client_id}
+                        onChange={(e) => handleFormChange('oidc_client_id', e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Client Secret *
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showSecrets.oidc_client_secret ? 'text' : 'password'}
+                          value={formData.oidc_client_secret}
+                          onChange={(e) => handleFormChange('oidc_client_secret', e.target.value)}
+                          className="w-full px-3 py-2 pr-10 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => toggleShowSecret('oidc_client_secret')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+                        >
+                          {showSecrets.oidc_client_secret ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                      Scopes (comma-separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.oidc_scopes?.join(', ')}
+                      onChange={(e) => handleFormChange('oidc_scopes', e.target.value.split(',').map(s => s.trim()))}
+                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                      placeholder="openid, profile, email, groups"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* SAML Configuration */}
+            {formData.protocol === 'saml' && (
+              <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">SAML 2.0 Configuration</h3>
+                {SAMLForm && !saml.available && (
+                  <div className="mb-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-sm text-amber-900 dark:text-amber-200" role="status">
+                    This SAML provider can't be saved or used for sign-in: SAML is included in the {saml.requiredPlan || 'Team'} plan.
+                  </div>
+                )}
+                {SAMLForm ? (
+                  <Suspense fallback={<p className="text-sm text-gray-500" aria-busy="true">Loading...</p>}>
+                    <SAMLForm formData={formData} onChange={handleFormChange} />
+                  </Suspense>
+                ) : (
+                  <p className="text-sm text-gray-600 dark:text-gray-300">
+                    This SecureStor image does not contain the SAML settings. Switch to the Enterprise image to change
+                    this provider; its settings stay saved.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Role Mapping */}
+            <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Role Mapping</h3>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">Map IdP groups to SecureStor roles</p>
+                </div>
+                <button
+                  onClick={addRoleMapping}
+                  className="inline-flex items-center px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+                >
+                  <Plus className="w-4 h-4 mr-1" />
+                  Add Mapping
+                </button>
+              </div>
+                
+              {roleMappings.length === 0 ? (
+                <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-3 text-sm text-yellow-800 dark:text-yellow-200">
+                  No role mappings configured. All users will receive the default role.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {roleMappings.map((mapping) => (
+                    <div key={mapping.id} className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center bg-gray-50 dark:bg-gray-700/50 p-3 rounded-lg">
+                      <input
+                        type="text"
+                        value={mapping.idp_group}
+                        onChange={(e) => updateRoleMapping(mapping.id, 'idp_group', e.target.value)}
+                        placeholder="IdP Group (e.g., securestor-admins)"
+                        className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                      />
+                      <div className="flex items-center space-x-2">
+                        <select
+                          value={mapping.role}
+                          onChange={(e) => updateRoleMapping(mapping.id, 'role', e.target.value)}
+                          className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                        >
+                          {availableRoles.map(role => (
+                            <option key={role.value} value={role.value}>{role.label}</option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={() => removeRoleMapping(mapping.id)}
+                          className="p-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Allowed Domains */}
+            <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Allowed Domains</h3>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">Restrict access by email domain</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={newDomain}
+                    onChange={(e) => setNewDomain(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addDomain(); } }}
+                    aria-label="Allowed domain" placeholder="example.com"
+                    className="w-44 rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={addDomain}
+                    disabled={!newDomain.trim()}
+                    className="inline-flex shrink-0 items-center px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg disabled:opacity-50"
+                  >
+                    <Plus className="w-4 h-4 mr-1" />
+                    Add Domain
+                  </button>
+                </div>
+              </div>
+                
+              <div className="flex flex-wrap gap-2">
+                {domainList.length === 0 ? (
+                  <span className="text-sm text-gray-500 dark:text-gray-400">No domain restrictions (all domains allowed)</span>
+                ) : (
+                  domainList.map((domain, index) => (
+                    <span key={index} className="inline-flex items-center px-3 py-1 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded">
+                      {domain}
+                      <button onClick={() => removeDomain(index)} className="ml-2 text-gray-500 hover:text-red-600">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

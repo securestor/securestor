@@ -14,7 +14,23 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - Warnings about exploited vulnerabilities also use the EU list, published by ENISA. **Servers
   without internet access** need a copy of it (`KEV_EU_FEED_URL`), or set it to `off`. See
   [The two lists](docs/POST_RELEASE_MONITORING.md#the-two-lists).
+- CRA reports: the text for the EU's reporting platform is prepared in the order of its form, with
+  copy buttons, length limits and what is still missing. A recorded step can be corrected. See
+  [The text for the EU's platform](docs/POST_RELEASE_MONITORING.md#the-text-for-the-eus-platform).
+- **The technical file of a release is kept.** The first version is frozen on its own after the
+  release, signed, and never changes. You can add your own documents, such as the risk assessment,
+  and freeze a new version. **Existing releases are frozen too.** See
+  [Frozen versions](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#frozen-versions).
+- Products record the EU countries where they are sold.
+- Artifacts of released, supported products are scanned again before all others. The log warns when
+  there are more artifacts than can be scanned again in time. See
+  [Released products come first](docs/POST_RELEASE_MONITORING.md#released-products-come-first).
 - Deleting an artifact shows why it was refused, for example because of a legal hold.
+- Questions such as "Delete this?" appear in the app itself instead of a browser window, and name
+  what is deleted. The message afterwards names it too and is grey with a bin. Red is only for errors.
+- Windows such as "Edit role", "New API key" and "Change password" now work alike: Escape closes them,
+  the keyboard stays inside, screen readers announce them, and the buttons stay visible. A click
+  beside a form no longer closes it, so nothing typed is lost.
 - **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
   local Maven repositories, and to virtual ones with a deploy repository. Published versions are
   immutable, and checksums are compared on arrival. See

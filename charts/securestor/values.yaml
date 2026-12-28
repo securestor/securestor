@@ -226,6 +226,7 @@ monitoring:
   kevFeedURL: ""           # empty: CISA's feed; set a file:// path or internal URL when air-gapped
   kevEUFeedURL: ""         # the same for the EU list; empty: ENISA's feed, "off": not used
   scanRefreshAfter: 168h   # 0 disables re-scans
+  scanRefreshBatch: 20     # artifacts re-scanned per hour, released products first
 
 # SecureStor's own vulnerability database: a copy of OSV in Postgres, compared
 # with the scanners after each scan. It changes no scan result.

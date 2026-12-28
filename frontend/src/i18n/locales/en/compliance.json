@@ -263,6 +263,44 @@
         "cisa": "CISA",
         "eu": "EU (ENISA)"
       }
+    },
+    "platform": {
+      "heading": "Text for the EU's reporting platform",
+      "hint": "In the order of the form on ENISA's platform. Complete it here, copy each field over, then record the step below. The platform is in English, so the field names are too. Its 72-hour counter starts with your early warning and can show a different time: the times shown here follow the law.",
+      "products_one": "Affected product releases: {{count}} chosen",
+      "products_other": "Affected product releases: {{count}} chosen",
+      "productsHint": "Name, version, category, end of support, manufacturer and countries are filled in from the product.",
+      "noReleases": "No releases are recorded yet. Fill in the product by hand, or add it under Products.",
+      "saveToSee": "Save to fill in the products.",
+      "notAnswered": "Not answered",
+      "missing_one": "{{count}} required field is empty",
+      "missing_other": "{{count}} required fields are empty",
+      "complete": "All required fields are filled in",
+      "required": "Required",
+      "length": "{{used}} of {{max}} characters",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyField": "Copy {{field}}",
+      "copyAll": "Copy the whole step",
+      "copyFailed": "The browser did not allow copying. Select the text and copy it by hand.",
+      "save": "Save text",
+      "saved": "Text saved",
+      "saveFailed": "The text was not saved",
+      "unsaved": "Not saved yet",
+      "saveFirst": "Save the text for the platform first.",
+      "discard": "The text for the platform is not saved. Close anyway?",
+      "loadFailed": "The text for the platform could not be loaded",
+      "recorded": "The text when this step was recorded"
+    },
+    "steps": {
+      "correct": "Correct",
+      "save": "Save correction",
+      "corrected": "Step corrected",
+      "failed": "The step was not changed",
+      "remove": "Remove",
+      "removeConfirm": "Remove this step? Its deadline runs again. This does not change anything on the platform.",
+      "removeNow": "Remove step",
+      "removed": "Step removed"
     }
   },
   "products": {
@@ -284,8 +322,9 @@
     "months_other": "{{count}} months",
     "missingContact": "Not set",
     "endOfSupport": "End of support",
-    "deleteConfirm": "Delete {{name}} with all its releases? Artifacts are not deleted.",
-    "deleted": "{{name}} deleted",
+    "deleteConfirm": "Delete {{name}} with all its releases?",
+    "deleteConfirmNote": "Artifacts are not deleted.",
+    "deleted": "Product \"{{name}}\" deleted",
     "counts": "{{critical}} critical · {{high}} high · {{medium}} medium · {{low}} low",
     "columns": {
       "name": "Product",
@@ -308,7 +347,8 @@
       "securityContact": "Vulnerability reporting contact",
       "supportPeriod": "Support period (months)",
       "supportJustification": "Why is the support period shorter than five years?",
-      "conformityRoute": "Conformity assessment"
+      "conformityRoute": "Conformity assessment",
+      "memberStates": "EU countries where it is sold"
     },
     "category": {
       "default": "Default",
@@ -369,7 +409,8 @@
       "vex": "OpenVEX",
       "technicalFile": "Technical file",
       "preparing": "Preparing…",
-      "deleteConfirm": "Delete release {{version}}? Its artifacts are not deleted.",
+      "deleteConfirm": "Delete release {{version}}?",
+      "deleteConfirmNote": "Its artifacts are not deleted.",
       "deleted": "Release {{version}} deleted",
       "madeFrom": "Made from {{builds}}"
     },
@@ -402,7 +443,9 @@
         "partial": "Partial",
         "missing": "Missing",
         "manufacturer": "Add yourself"
-      }
+      },
+      "add": "Add document",
+      "addFor": "Add document: {{item}}"
     },
     "errors": {
       "forbidden": "Only security administrators can change products and releases.",
@@ -434,6 +477,63 @@
       "liftedDone": "Protection lifted",
       "restoredDone": "Protection restored",
       "forbidden": "Only administrators can lift or restore the protection."
+    },
+    "memberStates": {
+      "all": "All EU countries",
+      "help": "A report about an exploited vulnerability or an incident has to name them."
+    },
+    "documents": {
+      "title": "Your own documents",
+      "help": "They become part of the technical file. A document can apply to this release or to every release of the product.",
+      "empty": "No documents yet.",
+      "add": "Add document",
+      "kind": "What it is",
+      "name": "Title",
+      "nameHelp": "Leave empty to use the file name.",
+      "file": "File (at most {{mb}} MB)",
+      "scope": "Applies to",
+      "thisRelease": "This release",
+      "allReleases": "All releases",
+      "save": "Upload",
+      "saving": "Uploading…",
+      "cancel": "Cancel",
+      "download": "Download {{name}}",
+      "remove": "Delete {{name}}",
+      "removeConfirm": "Delete \"{{name}}\"?",
+      "removeConfirmNote": "Frozen technical files keep their copy.",
+      "added": "Document \"{{name}}\" added",
+      "removed": "Document \"{{name}}\" deleted",
+      "loadFailed": "The documents could not be loaded.",
+      "failed": "That did not work. Try again.",
+      "forbidden": "Your plan or role does not allow this.",
+      "downloadFailed": "The download failed. Try again.",
+      "kinds": {
+        "user_information": "User information and instructions",
+        "architecture": "Design and architecture",
+        "disclosure_policy": "Vulnerability disclosure policy",
+        "update_distribution": "How updates are distributed securely",
+        "production": "Production and monitoring",
+        "risk_assessment": "Cybersecurity risk assessment",
+        "standards": "Standards and certificates",
+        "test_report": "Test report",
+        "declaration": "Signed EU declaration of conformity",
+        "other": "Other"
+      }
+    },
+    "frozen": {
+      "title": "Frozen technical files",
+      "help": "A frozen file is signed and never changes. SecureStor freezes the first one on its own after the release, once its artifacts are scanned. Freeze a new version after a change.",
+      "empty": "Not frozen yet.",
+      "outdated": "Documents or artifacts have changed since the last frozen file.",
+      "freeze": "Freeze now",
+      "freezing": "Freezing…",
+      "note": "Note (optional)",
+      "done": "Version {{version}} frozen",
+      "version": "Version {{version}}",
+      "by": "{{date}} by {{by}}",
+      "on": "{{date}}",
+      "confidential": "Contains reports to the authorities: only administrators can download it",
+      "download": "Download version {{version}}"
     }
   },
   "dashboard": {

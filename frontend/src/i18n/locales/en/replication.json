@@ -146,7 +146,7 @@
     "nodeAddSuccess": "Storage node added successfully!",
     "nodeUpdateSuccess": "Storage node updated successfully!",
     "nodeSaveFailed": "Failed to save storage node",
-    "nodeDeleteSuccess": "Storage node deleted successfully!",
+    "nodeDeleteSuccess": "Storage node \"{{name}}\" deleted",
     "nodeDeleteFailed": "Failed to delete storage node",
     "syncSuccess": "Node synchronized successfully!",
     "syncFailed": "Failed to synchronize node"

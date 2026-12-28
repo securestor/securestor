@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { formatBytes, formatRelativeTime } from '../../utils/formatters';
 import logger from '../../utils/logger';
+import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../context/ToastContext';
 
 const PAGE_SIZE = 50;
 // While a scan runs, the list is refreshed this often so its result shows up.
@@ -64,6 +66,7 @@ const StatCard = ({ title, value, subtitle, icon: Icon }) => (
 // shared store, so only platform admins get those controls.
 const CacheManagement = () => {
   const { t } = useTranslation('cache');
+  const { showDeleted, showError, showWarning } = useToast();
   const { isSuperAdmin } = useCurrentUser();
   const [cacheItems, setCacheItems] = useState([]);
   const [stats, setStats] = useState(null);
@@ -149,7 +152,7 @@ const CacheManagement = () => {
       fetchCacheStats();
     } catch (error) {
       logger.error('Failed to trigger scan:', error);
-      alert(`${t('messages.scanFailed')} ${item.artifact_path}`);
+      showError(`${t('messages.scanFailed')} ${item.artifact_path}`);
     } finally {
       setScanningItems(prev => {
         const next = new Set(prev);
@@ -160,18 +163,20 @@ const CacheManagement = () => {
   };
 
   const handleDeleteItem = async (item) => {
-    if (!window.confirm(`${t('messages.confirmDelete')} "${item.artifact_path}"?`)) {
+    if (!(await confirmAction({ action: 'delete', title: `${t('messages.confirmDelete')} "${item.artifact_path}"?` }))) {
       return;
     }
     try {
       const response = await api.delete(`/cache/items/${item.id}`);
       if (response && response.record_deleted === false) {
-        alert(t('messages.quarantineKept'));
+        showWarning(t('messages.quarantineKept'));
+      } else {
+        showDeleted(t('messages.deleted', { name: item.artifact_path }));
       }
       refresh();
     } catch (error) {
       logger.error('Failed to delete cached item:', error);
-      alert(`${t('messages.deleteFailed')} ${item.artifact_path}`);
+      showError(`${t('messages.deleteFailed')} ${item.artifact_path}`);
     }
   };
 
@@ -200,20 +205,21 @@ const CacheManagement = () => {
       document.body.removeChild(a);
     } catch (error) {
       logger.error('Failed to download:', error);
-      alert(`${t('messages.downloadFailed')} ${item.artifact_path}`);
+      showError(`${t('messages.downloadFailed')} ${item.artifact_path}`);
     }
   };
 
   const handleFlushCache = async () => {
-    if (!window.confirm(t('messages.confirmFlush'))) {
+    if (!(await confirmAction({ action: 'flush', title: t('messages.confirmFlush'), message: t('messages.confirmFlushNote') }))) {
       return;
     }
     try {
       await api.post('/cache/flush');
+      showDeleted(t('messages.flushed'));
       refresh();
     } catch (error) {
       logger.error('Failed to flush cache:', error);
-      alert(t('messages.flushFailed'));
+      showError(t('messages.flushFailed'));
     }
   };
 

@@ -15,7 +15,7 @@ import (
 //	KEV_SYNC_INTERVAL        how often to refresh both lists (default: 12h)
 //	MONITOR_MATCH_INTERVAL   how often to match findings against them (default: 15m)
 //	SCAN_REFRESH_AFTER       re-scan artifacts whose last scan is older; 0 disables (default: 168h)
-//	SCAN_REFRESH_BATCH       artifacts re-scanned per run (default: 20)
+//	SCAN_REFRESH_BATCH       artifacts re-scanned per run, those of supported product releases first (default: 20)
 //	SCAN_REFRESH_INTERVAL    how often to look for stale scans (default: 1h)
 type Config struct {
 	Enabled         bool

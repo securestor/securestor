@@ -225,7 +225,7 @@ func main() {
 
 ## 📚 **Additional Resources**
 
-- **Test Scripts**: Use `scripts/test_api_key.sh`
+- **Test Script**: Use `scripts/test_api_key.sh`
 - **API Documentation**: See `/docs/` folder for detailed API specs
 - **Admin Setup**: See `data/ADMIN_USER_SETUP.md` for user management
 

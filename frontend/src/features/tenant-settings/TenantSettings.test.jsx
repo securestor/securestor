@@ -5,6 +5,9 @@ import '@testing-library/jest-dom';
 
 import TenantSettings, { changesFrom, ipv4InRange } from './TenantSettings';
 import { tenantAdminApi } from '../../services/tenantAdminApi';
+import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
+
+vi.mock('../../components/common/ConfirmDialog/confirmAction', () => ({ confirmAction: vi.fn(async () => true) }));
 
 // Like the real hook, t is a new function on every render
 vi.mock('../../hooks/useTranslation', () => ({
@@ -61,7 +64,7 @@ beforeEach(() => {
   tenantAdminApi.getLifecycle.mockResolvedValue({ status: 'active' });
   tenantAdminApi.getMfaPolicy.mockResolvedValue({ policy: 'admins', effective: 'admins', minimum: 'off' });
   tenantAdminApi.getHistory.mockResolvedValue({ entries: [], nextBefore: null });
-  window.confirm = vi.fn(() => true);
+  confirmAction.mockResolvedValue(true);
 });
 
 describe('helpers', () => {

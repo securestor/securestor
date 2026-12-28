@@ -4,6 +4,8 @@ import '@testing-library/jest-dom';
 import userEvent from '@testing-library/user-event';
 import APIKeyManagement from './APIKeyManagement';
 
+vi.mock('../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }) }));
+
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ getAuthHeaders: () => ({ Authorization: 'Bearer t' }) }),
 }));
@@ -62,6 +64,6 @@ test('a refused key keeps the dialog open and shows the server reason inside it'
   // Changing the scopes clears the message; closing and reopening starts clean
   await userEvent.click(screen.getByRole('checkbox', { name: /legacy:scope/ }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+  await userEvent.click(screen.getByRole('button', { name: /close$/i }));
   await waitFor(() => expect(screen.queryByRole('heading', { name: 'Create New API Key' })).not.toBeInTheDocument());
 });

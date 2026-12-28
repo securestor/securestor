@@ -88,6 +88,7 @@ type Product struct {
 	SecurityContact      string    `json:"security_contact,omitempty"`
 	SupportPeriodMonths  int       `json:"support_period_months"`
 	SupportJustification string    `json:"support_justification,omitempty"`
+	MemberStates         []string  `json:"member_states"` // where it is sold: ISO codes
 	CreatedBy            string    `json:"created_by,omitempty"`
 	CreatedAt            time.Time `json:"created_at"`
 	UpdatedAt            time.Time `json:"updated_at"`
@@ -110,6 +111,9 @@ type ProductInput struct {
 	SecurityContact      string `json:"security_contact"`
 	SupportPeriodMonths  int    `json:"support_period_months"`
 	SupportJustification string `json:"support_justification"`
+	// MemberStates are the EU countries where the product is available, as
+	// two-letter codes. A CRA report has to name them (Art. 14(2)(a)).
+	MemberStates []string `json:"member_states"`
 }
 
 // Normalize trims and checks the input, filling defaults.
@@ -136,6 +140,11 @@ func (in *ProductInput) Normalize() error {
 	if len(in.Manufacturer) > maxShort || len(in.SecurityContact) > maxShort {
 		return invalid("manufacturer and security_contact are at most %d characters", maxShort)
 	}
+	states, err := NormalizeMemberStates(in.MemberStates)
+	if err != nil {
+		return err
+	}
+	in.MemberStates = states
 	if in.Category == "" {
 		in.Category = CategoryDefault
 	}

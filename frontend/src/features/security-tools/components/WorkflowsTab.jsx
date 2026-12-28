@@ -10,6 +10,8 @@ import { WorkflowDryRun } from './WorkflowDryRun';
 import {
   FAILURE_POLICIES, describeCondition, describeGate, describeScope, describeTriggers, duplicateOf, emptyDefinition,
 } from './workflowModel';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../../context/ToastContext';
 
 const TRIGGER_LABELS = { schedule: 'Schedule', vulnerability_data: 'New vulnerability data', manual: 'Run now' };
 const RUN_STATUS_STYLE = {
@@ -272,6 +274,7 @@ export const WorkflowsTab = ({ workflows = [], system = [], onRefresh }) => {
       .some((v) => (v || '').toLowerCase().includes(q));
   }, [query]);
 
+  const { showDeleted } = useToast();
   const act = async (workflow, fn) => {
     setBusyId(workflow.id);
     setError(null);
@@ -299,9 +302,12 @@ export const WorkflowsTab = ({ workflows = [], system = [], onRefresh }) => {
     }
   };
 
-  const remove = (w) => {
-    if (!window.confirm(`Delete "${w.name}" and its version history? Scans that ran it keep its name and version.`)) return;
-    act(w, () => workflowService.remove(w.id));
+  const remove = async (w) => {
+    if (!(await confirmAction({ action: 'delete', title: `Delete "${w.name}" and its version history?`, message: 'Scans that ran it keep its name and version.' }))) return;
+    act(w, async () => {
+      await workflowService.remove(w.id);
+      showDeleted(`Workflow "${w.name}" deleted`);
+    });
   };
 
   const onSaved = async (saved, { keepOpen } = {}) => {

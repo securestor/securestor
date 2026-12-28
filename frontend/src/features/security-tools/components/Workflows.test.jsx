@@ -50,6 +50,8 @@ import workflowService, { WorkflowAPIError } from '../services/workflowService';
 import repositoryAPI from '../../../services/api/repositoryAPI';
 import artifactAPI from '../../../services/api/artifactAPI';
 
+vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }) }));
+
 const scanners = [
   { name: 'Firmware SBOM Scanner', supported_types: ['firmware'] },
   { name: 'Syft/Grype', supported_types: ['docker', 'firmware'] },

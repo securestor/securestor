@@ -14,10 +14,25 @@ advisory lock makes sure only one replica runs each job at a time.
 | Job | Every | What it does |
 |---|---|---|
 | KEV sync and match | `MONITOR_MATCH_INTERVAL` (15m) | Refreshes the two [lists of exploited vulnerabilities](#the-two-lists) when they are older than `KEV_SYNC_INTERVAL` (12h). Then it matches them against the findings of every artifact's latest completed scan (the same scan the download gate uses). |
-| Scan refresh | `SCAN_REFRESH_INTERVAL` (1h) | Re-scans up to `SCAN_REFRESH_BATCH` (20) artifacts whose last scan is older than `SCAN_REFRESH_AFTER` (7 days), oldest first, so findings follow the scanners' current vulnerability data. |
+| Scan refresh | `SCAN_REFRESH_INTERVAL` (1h) | Re-scans up to `SCAN_REFRESH_BATCH` (20) artifacts whose last scan is older than `SCAN_REFRESH_AFTER` (7 days), so findings follow the scanners' current vulnerability data. [Released products come first](#released-products-come-first). |
 
 A finding matches when its CVE, or its scanner ID, is on one of the lists. Findings
 the scanner marks as fixed or false positive are ignored.
+
+### Released products come first
+
+Artifacts that belong to a product version with the status *released* are scanned again first, while
+that version is supported. For an image with several platforms, this includes the image of each
+platform. Within a group, the oldest scan comes first.
+
+A quarter of each run is kept for all other artifacts, so that they get a turn too. If one group does
+not need its places, the other gets them.
+
+With the default settings, 3,360 artifacts can be scanned again in 7 days: 20 every hour. With more,
+the server's log warns `more artifacts than can be scanned again in time`, and says which
+`SCAN_REFRESH_BATCH` would be enough (`batch_required`). Raise it, or lower `SCAN_REFRESH_INTERVAL`.
+`released_late=true` means that released products wait too long as well. The scans must also fit
+on your server: see `SCAN_WORKERS`.
 
 ### The two lists
 
@@ -63,6 +78,31 @@ POST /api/v1/cra/exposures/:id/dismiss     {"reason": "..."}
 ```
 
 These need a tenant administrator, like the CRA reports themselves.
+
+## The text for the EU's platform
+
+Reports go to the EU's reporting platform, run by ENISA. It has no interface for programs, so
+somebody has to copy the report over. Open a report under **Compliance > CRA Reporting**: **Text for
+the EU's reporting platform** shows each step in the order of that form.
+
+1. Check the affected product releases. For a report about an artifact, they are already chosen. They
+   fill in the name, version, category, end of support, manufacturer and countries. Record the
+   countries once, in the product.
+2. Fill in what is marked as required, and save.
+3. Copy each field to the platform and submit the step there.
+4. Record the step in SecureStor, with the platform's reference. The text is kept as it was at that
+   moment, also in the evidence export.
+
+Good to know:
+
+- Required fields and length limits follow ENISA's glossary 1.8 and user manual 1.6 of December 2026.
+  ENISA may change its form. If the platform asks for something else, the platform is right.
+- Two things can only be answered on the platform: the product category, and a request to delay
+  sharing the report with other countries.
+- The platform counts the 72 hours from your early warning and shows 48 hours after it. The law counts
+  from when you became aware, and so does SecureStor. The two times can differ.
+- A step recorded by mistake can be corrected. The latest step of an open report can also be removed.
+  The audit log keeps how it was. Neither changes anything on the platform.
 
 ## Reminders
 

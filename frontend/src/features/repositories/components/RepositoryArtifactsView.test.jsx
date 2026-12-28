@@ -6,9 +6,12 @@ import { MemoryRouter } from 'react-router-dom';
 
 import { RepositoryArtifactsView } from './RepositoryArtifactsView';
 import repositoryArtifactsAPI from '../../../services/api/repositoryArtifactsAPI';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
+
+vi.mock('../../../components/common/ConfirmDialog/confirmAction', () => ({ confirmAction: vi.fn(async () => true) }));
 
 const mock = vi.hoisted(() => ({
-  toast: { showSuccess: vi.fn(), showError: vi.fn(), showInfo: vi.fn() },
+  toast: { showSuccess: vi.fn(), showError: vi.fn(), showInfo: vi.fn(), showDeleted: vi.fn() },
   can: vi.fn(() => true),
   t: (key, options) => (options ? `${key} ${Object.values(options).join(' ')}` : key),
 }));
@@ -35,21 +38,21 @@ beforeEach(() => {
   vi.clearAllMocks();
   mock.can.mockReturnValue(true);
   repositoryArtifactsAPI.deleteArtifact.mockResolvedValue({});
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  confirmAction.mockResolvedValue(true);
 });
 
 test('deletes a version after asking, and loads the list again', async () => {
   await show();
   repositoryArtifactsAPI.getRepositoryArtifacts.mockResolvedValue({ artifacts: [], stats: {}, pagination: {} });
   userEvent.click(screen.getByRole('button', { name: DELETE }));
-  expect(window.confirm).toHaveBeenCalledWith('artifactsView.deleteConfirm nightly 1.2.5');
+  expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ title: 'artifactsView.deleteConfirm nightly 1.2.5' }));
   await waitFor(() => expect(repositoryArtifactsAPI.deleteArtifact).toHaveBeenCalledWith('a1'));
   await waitFor(() => expect(screen.queryByText('nightly')).not.toBeInTheDocument());
-  expect(mock.toast.showSuccess).toHaveBeenCalledWith('artifactsView.messages.deleteSuccess');
+  expect(mock.toast.showDeleted).toHaveBeenCalledWith(expect.stringContaining('artifactsView.messages.deleteSuccess'));
 });
 
 test('deletes nothing when the question is answered with no', async () => {
-  window.confirm.mockReturnValue(false);
+  confirmAction.mockResolvedValue(false);
   await show();
   userEvent.click(screen.getByRole('button', { name: DELETE }));
   expect(repositoryArtifactsAPI.deleteArtifact).not.toHaveBeenCalled();
@@ -80,5 +83,5 @@ test('warns that a digest can be part of a tagged image', async () => {
   const version = `sha256:${'a'.repeat(64)}`;
   await show([{ ...nightly, version }]);
   userEvent.click(screen.getByRole('button', { name: `artifactsView.deleteLabel nightly ${version}` }));
-  expect(window.confirm).toHaveBeenCalledWith(`artifactsView.deletePartConfirm nightly ${version}`);
+  expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ title: `artifactsView.deletePartConfirm nightly ${version}` }));
 });

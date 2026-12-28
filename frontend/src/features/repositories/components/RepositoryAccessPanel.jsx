@@ -5,6 +5,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { accessService } from '../../access/accessService';
 import { LEVELS, addRow, grantsToRows, keepsOwnManage, rowsToGrants, userLabel } from '../../access/accessModel';
 import UserPicker from '../../access/components/UserPicker';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
 
 const selectClass =
   'rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
@@ -190,8 +191,8 @@ const RepositoryAccessPanel = ({ repository }) => {
       <div className="flex flex-wrap items-center justify-end gap-2">
         {restricted && (
           <button type="button" disabled={saving}
-            onClick={() => {
-              if (window.confirm('Remove all restrictions? Everyone in the organisation will be able to use this repository as their role allows.')) save([]);
+            onClick={async () => {
+              if (await confirmAction({ action: 'remove', title: 'Remove all restrictions?', message: 'Everyone in the organisation will be able to use this repository as their role allows.' })) save([]);
             }}
             className="rounded-lg px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50">
             Remove restrictions

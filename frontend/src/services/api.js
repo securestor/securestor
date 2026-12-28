@@ -87,7 +87,9 @@ class APIClient {
       ...options,
     };
 
-    if (config.body && typeof config.body === 'object') {
+    if (config.body instanceof FormData) {
+      delete config.headers['Content-Type']; // the browser adds it with the boundary
+    } else if (config.body && typeof config.body === 'object') {
       config.body = JSON.stringify(config.body);
     }
 

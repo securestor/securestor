@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download, FileArchive, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from '../../../../hooks/useTranslation';
@@ -17,6 +17,11 @@ import { ReleaseProtection } from './ReleaseProtection';
 import { IfAllowed } from '../../../access/IfAllowed';
 import { ACCESS } from '../../../access/screenAccess';
 import { shortLabel } from '../../../../utils/shorten';
+import { paidPanel } from '../../../../extension';
+import { confirmAction } from '../../../../components/common/ConfirmDialog/confirmAction';
+
+// The documents and frozen files of a release, if this build has them
+const TechnicalFiles = paidPanel('release-technical-files');
 
 const formatDate = (value) => {
   if (!value) return '';
@@ -35,7 +40,7 @@ const primaryClass = 'inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px
 // does not include it) as a toast.
 const useDownload = () => {
   const { t } = useTranslation('compliance');
-  const { showError } = useToast();
+  const { showDeleted, showError } = useToast();
   const [busy, setBusy] = useState(null);
   const run = async (key, fn) => {
     setBusy(key);
@@ -167,7 +172,7 @@ const ProductList = ({ onOpen }) => {
 
 const ProductView = ({ productId, onBack, onOpenRelease }) => {
   const { t } = useTranslation('compliance');
-  const { showSuccess, showError } = useToast();
+  const { showDeleted, showError } = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [tab, setTab] = useState('releases');
@@ -200,10 +205,10 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
   const { product, releases = [], projects = [] } = data;
 
   const handleDelete = async () => {
-    if (!window.confirm(t('products.deleteConfirm', { name: product.name }))) return;
+    if (!(await confirmAction({ action: 'delete', title: t('products.deleteConfirm', { name: product.name }), message: t('products.deleteConfirmNote') }))) return;
     try {
       await productsService.remove(product.id);
-      showSuccess(t('products.deleted', { name: product.name }));
+      showDeleted(t('products.deleted', { name: product.name }));
       onBack();
     } catch (err) {
       showError(t(productErrorKey(err)));
@@ -404,13 +409,14 @@ const CHECKLIST_STYLES = {
 const ReleaseView = ({ productId, releaseId, onBack }) => {
   const { t } = useTranslation('compliance');
   const { openArtifact } = useDashboard();
-  const { showSuccess, showError } = useToast();
+  const { showDeleted, showError } = useToast();
   const [data, setData] = useState(null);
   const [product, setProduct] = useState(null);
   const [checklist, setChecklist] = useState(null);
   const [checklistError, setChecklistError] = useState(null);
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(null); // the kind of document to add
   const [busy, download] = useDownload();
 
   const load = useCallback(async () => {
@@ -451,10 +457,10 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
   const { release, artifacts = [], decision, builds = [] } = data;
 
   const handleDelete = async () => {
-    if (!window.confirm(t('products.release.deleteConfirm', { version: release.version }))) return;
+    if (!(await confirmAction({ action: 'delete', title: t('products.release.deleteConfirm', { version: release.version }), message: t('products.release.deleteConfirmNote') }))) return;
     try {
       await productsService.removeRelease(productId, releaseId);
-      showSuccess(t('products.release.deleted', { version: release.version }));
+      showDeleted(t('products.release.deleted', { version: release.version }));
       onBack();
     } catch (err) {
       showError(t(productErrorKey(err)));
@@ -566,12 +572,28 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
                   <div className="font-medium text-gray-900">{item.title}</div>
                   <div className="text-xs text-gray-500">{item.ref}{item.note ? ` · ${item.note}` : ''}</div>
                 </div>
+                {TechnicalFiles && item.document && item.status !== 'included' && (
+                  <IfAllowed need={ACCESS.MANAGE_SECURITY}>
+                    <button type="button" onClick={() => setAdding(item.document)} aria-label={t('products.checklist.addFor', { item: item.title })} className="text-xs font-medium text-blue-700 hover:underline">
+                      {t('products.checklist.add')}
+                    </button>
+                  </IfAllowed>
+                )}
                 <Badge className={CHECKLIST_STYLES[item.status] || ''}>{t(`products.checklist.status.${item.status}`)}</Badge>
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      {TechnicalFiles && (
+        <Suspense fallback={null}>
+          <TechnicalFiles
+            productId={productId} release={release} available={Boolean(checklist) && !checklistError}
+            adding={adding} onAdding={setAdding} onChange={load}
+          />
+        </Suspense>
+      )}
 
       <ReleaseDialog
         open={editing}

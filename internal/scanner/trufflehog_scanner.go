@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -240,36 +241,23 @@ type TruffleHogFilesystem struct {
 
 func (s *TruffleHogScanner) parseTruffleHogOutput(output []byte, original string, checked bool) ([]Vulnerability, error) {
 	// TruffleHog outputs one JSON object per line
-	lines := make([]string, 0)
-	currentLine := ""
-
-	for _, b := range output {
-		if b == '\n' {
-			if currentLine != "" {
-				lines = append(lines, currentLine)
-				currentLine = ""
-			}
-		} else {
-			currentLine += string(b)
-		}
-	}
-	if currentLine != "" {
-		lines = append(lines, currentLine)
-	}
+	lines := bytes.Split(output, []byte{'\n'})
 
 	var vulnerabilities []Vulnerability
+	readLines := 0
 
 	for idx, line := range lines {
-		if line == "" {
+		if len(line) == 0 {
 			continue
 		}
 
 		var result TruffleHogResult
-		if err := json.Unmarshal([]byte(line), &result); err != nil {
+		if err := json.Unmarshal(line, &result); err != nil {
 			// The line itself is not logged: it can contain a detected secret.
 			slog.Warn("trufflehog output line could not be parsed", "line_index", idx, "error", err)
 			continue // Skip malformed lines
 		}
+		readLines++
 
 		// Determine severity based on verification and detector type
 		severity := "MEDIUM"
@@ -326,6 +314,10 @@ func (s *TruffleHogScanner) parseTruffleHogOutput(output []byte, original string
 		}
 
 		vulnerabilities = append(vulnerabilities, vulnerability)
+	}
+
+	if readLines == 0 && len(bytes.TrimSpace(output)) > 0 {
+		return nil, fmt.Errorf("no trufflehog output line could be parsed")
 	}
 
 	return vulnerabilities, nil

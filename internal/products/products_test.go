@@ -2,6 +2,7 @@ package products
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,20 @@ func TestProductInputDefaultsAndValidation(t *testing.T) {
 		if err := in.Normalize(); err != nil {
 			t.Errorf("case %d: %v", i, err)
 		}
+	}
+}
+
+func TestMemberStates(t *testing.T) {
+	in := ProductInput{Name: "Gateway", MemberStates: []string{"dk", " DE ", "DK"}}
+	if err := in.Normalize(); err != nil || strings.Join(in.MemberStates, " ") != "DE DK" {
+		t.Errorf("%v, %v", in.MemberStates, err)
+	}
+	in.MemberStates = []string{"UK"}
+	if err := in.Normalize(); !errors.Is(err, ErrInvalid) {
+		t.Errorf("not a Member State: %v", err)
+	}
+	if len(MemberStates) != 27 {
+		t.Errorf("%d Member States", len(MemberStates))
 	}
 }
 

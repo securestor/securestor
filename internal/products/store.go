@@ -25,7 +25,7 @@ func isUniqueViolation(err error) bool {
 
 const productColumns = `p.product_id, p.tenant_id, p.name, COALESCE(p.description, ''), COALESCE(p.intended_purpose, ''),
 	p.category, COALESCE(p.manufacturer, ''), COALESCE(p.manufacturer_address, ''), COALESCE(p.security_contact, ''),
-	p.support_period_months, COALESCE(p.support_justification, ''), COALESCE(p.created_by, ''), p.created_at, p.updated_at,
+	p.support_period_months, COALESCE(p.support_justification, ''), p.member_states, COALESCE(p.created_by, ''), p.created_at, p.updated_at,
 	(SELECT COUNT(*) FROM product_releases r WHERE r.product_id = p.product_id),
 	(SELECT COUNT(*) FROM product_releases r WHERE r.product_id = p.product_id AND r.status = 'released'
 		AND (r.support_until IS NULL OR r.support_until >= CURRENT_DATE)),
@@ -44,7 +44,7 @@ func scanProduct(row interface{ Scan(...interface{}) error }) (*Product, error) 
 	var latestAt sql.NullTime
 	if err := row.Scan(&p.ID, &p.TenantID, &p.Name, &p.Description, &p.IntendedPurpose,
 		&p.Category, &p.Manufacturer, &p.ManufacturerAddress, &p.SecurityContact,
-		&p.SupportPeriodMonths, &p.SupportJustification, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt,
+		&p.SupportPeriodMonths, &p.SupportJustification, pq.Array(&p.MemberStates), &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt,
 		&p.ReleaseCount, &p.SupportedCount, &latestVersion, &latestAt); err != nil {
 		return nil, err
 	}
@@ -93,11 +93,11 @@ func (s *Store) CreateProduct(ctx context.Context, tenantID uuid.UUID, in Produc
 	}
 	var id uuid.UUID
 	err := s.db.QueryRowContext(ctx, `INSERT INTO products (tenant_id, name, description, intended_purpose, category,
-			manufacturer, manufacturer_address, security_contact, support_period_months, support_justification, created_by)
-		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF($11, ''))
+			manufacturer, manufacturer_address, security_contact, support_period_months, support_justification, created_by, member_states)
+		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF($11, ''), $12)
 		RETURNING product_id`,
 		tenantID, in.Name, in.Description, in.IntendedPurpose, in.Category, in.Manufacturer, in.ManufacturerAddress,
-		in.SecurityContact, in.SupportPeriodMonths, in.SupportJustification, actor).Scan(&id)
+		in.SecurityContact, in.SupportPeriodMonths, in.SupportJustification, actor, pq.Array(in.MemberStates)).Scan(&id)
 	if isUniqueViolation(err) {
 		return nil, fmt.Errorf("%w: a product named %q already exists", ErrDuplicate, in.Name)
 	}
@@ -115,10 +115,11 @@ func (s *Store) UpdateProduct(ctx context.Context, tenantID, id uuid.UUID, in Pr
 	res, err := s.db.ExecContext(ctx, `UPDATE products SET name = $3, description = NULLIF($4, ''),
 			intended_purpose = NULLIF($5, ''), category = $6, manufacturer = NULLIF($7, ''),
 			manufacturer_address = NULLIF($8, ''), security_contact = NULLIF($9, ''),
-			support_period_months = $10, support_justification = NULLIF($11, ''), updated_at = NOW()
+			support_period_months = $10, support_justification = NULLIF($11, ''), member_states = $12, updated_at = NOW()
 		WHERE tenant_id = $1 AND product_id = $2`,
 		tenantID, id, in.Name, in.Description, in.IntendedPurpose, in.Category, in.Manufacturer,
-		in.ManufacturerAddress, in.SecurityContact, in.SupportPeriodMonths, in.SupportJustification)
+		in.ManufacturerAddress, in.SecurityContact, in.SupportPeriodMonths, in.SupportJustification,
+		pq.Array(in.MemberStates))
 	if isUniqueViolation(err) {
 		return nil, fmt.Errorf("%w: a product named %q already exists", ErrDuplicate, in.Name)
 	}
@@ -149,14 +150,16 @@ const releaseColumns = `r.release_id, r.tenant_id, r.product_id, p.name, r.versi
 	COALESCE(r.notes, ''), COALESCE(r.created_by, ''), r.created_at, r.updated_at,
 	(SELECT COUNT(*) FROM product_release_artifacts ra WHERE ra.release_id = r.release_id),
 	release_keep_until(r.status, r.released_at, r.support_until, r.created_at),
-	r.protection_lifted_at, COALESCE(r.protection_lifted_by, ''), COALESCE(r.protection_lift_reason, '')`
+	r.protection_lifted_at, COALESCE(r.protection_lifted_by, ''), COALESCE(r.protection_lift_reason, ''),
+	EXISTS (SELECT 1 FROM release_technical_files f WHERE f.release_id = r.release_id)`
 
 func scanRelease(row interface{ Scan(...interface{}) error }) (*Release, error) {
 	var r Release
 	var releasedAt, supportUntil, keepUntil, liftedAt sql.NullTime
+	var frozen bool // it has a technical file that has to be kept
 	if err := row.Scan(&r.ID, &r.TenantID, &r.ProductID, &r.ProductName, &r.Version, &r.Status, &releasedAt, &supportUntil,
 		&r.Notes, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.ArtifactCount,
-		&keepUntil, &liftedAt, &r.ProtectionLiftedBy, &r.ProtectionLiftReason); err != nil {
+		&keepUntil, &liftedAt, &r.ProtectionLiftedBy, &r.ProtectionLiftReason, &frozen); err != nil {
 		return nil, err
 	}
 	if releasedAt.Valid {
@@ -175,7 +178,7 @@ func scanRelease(row interface{ Scan(...interface{}) error }) (*Release, error) 
 	if liftedAt.Valid {
 		r.ProtectionLiftedAt = &liftedAt.Time
 	}
-	r.Protected = r.KeepUntil != nil && r.ProtectionLiftedAt == nil && r.ArtifactCount > 0 &&
+	r.Protected = r.KeepUntil != nil && r.ProtectionLiftedAt == nil && (r.ArtifactCount > 0 || frozen) &&
 		SupportStatus(r.KeepUntil, now) == SupportActive
 	return &r, nil
 }

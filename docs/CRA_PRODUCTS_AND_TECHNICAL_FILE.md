@@ -12,6 +12,7 @@ Screen: **Compliance → Products**.
 | Category | `default`, `important_class_i`, `important_class_ii` or `critical` (Annex III and IV). It sets the conformity assessment route shown in the screen, the technical file and the declaration. |
 | Manufacturer, address | The declaration of conformity (Annex V) and CSAF publisher. Without a manufacturer the tenant's name is used. |
 | Vulnerability reporting contact | Email address or URL (Art. 13(17)). The technical file marks it missing when empty. |
+| EU countries where it is sold | `member_states`, two-letter codes. A CRA report has to name them (Art. 14(2)(a)). |
 | Support period (months) | Art. 13(8). Defaults to 60. A shorter period needs a justification (the product's expected time in use). |
 
 ```
@@ -59,7 +60,7 @@ There are three ways out:
 - **An approved erasure request** deletes personal data also from released artifacts. It needs two people and is in the audit log.
 - **The deletion of the whole organization** removes everything. Export what you have to keep first.
 
-A release without artifacts, or whose day has passed, is not protected. A legal hold applies in addition.
+A release with neither artifacts nor a frozen technical file, or whose day has passed, is not protected. A legal hold applies in addition.
 
 ## How a finding becomes a VEX status
 
@@ -117,13 +118,57 @@ The archive contains:
 | `vulnerabilities/accepted-risks.json` | Active waivers that apply to the release's artifacts |
 | `incidents/cra-reports.json` | Art. 14 reports about the release's artifacts |
 | `declaration-of-conformity-DRAFT.md` | A draft EU declaration of conformity (Annex V) with the product, manufacturer, artifact digests, category and support period filled in |
-| `manifest.json` | SHA-256 of every other file |
+| `documents/<kind>/<file>` | Your own documents, see below |
+| `manifest.json`, `manifest.sig` | SHA-256 of every other file, and the signature of this list |
 
-Some Annex VII items can only come from the manufacturer: the design and architecture description, the cybersecurity risk assessment, the coordinated vulnerability disclosure policy, the harmonised standards applied and other test reports. The checklist marks them so. The declaration is a draft: it says so at the top and is not valid until completed, signed and dated.
+Some Annex VII items can only come from the manufacturer: the user information, the design and architecture description, the cybersecurity risk assessment, the coordinated vulnerability disclosure policy, how updates are distributed securely, the harmonised standards applied and other test reports. The checklist marks them so until you add the document. The declaration is a draft: it says so at the top and is not valid until completed, signed and dated.
+
+### Your own documents
+
+```
+GET    /api/v1/products/:id/documents                 the list
+POST   /api/v1/products/:id/documents                 multipart form: kind, file, and optionally title and release_id
+GET    /api/v1/products/:id/documents/:documentId     download
+DELETE /api/v1/products/:id/documents/:documentId
+```
+
+Security administrators add them on the page of a release, at most 100 MB each. A document with a `release_id` belongs to that release; without one, to every release of the product. They are stored encrypted when encryption is on, and go into the technical file under `documents/<kind>/`. The checklist item they answer is then marked as included. SecureStor does not read or judge what is in them.
+
+| `kind` | Answers |
+|---|---|
+| `user_information` | Annex VII (1): user information and instructions |
+| `architecture` | Annex VII (2)(a) |
+| `disclosure_policy` | Annex VII (2)(b): coordinated vulnerability disclosure policy |
+| `update_distribution` | Annex VII (2)(b): how updates are distributed securely |
+| `production` | Annex VII (2)(c) |
+| `risk_assessment` | Annex VII (3) |
+| `standards` | Annex VII (5) |
+| `test_report` | Annex VII (6): the item is included once every artifact is also scanned |
+| `declaration` | Annex VII (7): the signed declaration, which takes the place of the draft |
+| `other` | No item |
+
+### Frozen versions
+
+The technical file is built from today's data, so it changes with every scan. Art. 13(13) asks to keep it for at least ten years. A **frozen** version is stored and never changes.
+
+```
+GET  /api/v1/products/:id/releases/:releaseId/technical-files             the list, newest first
+POST /api/v1/products/:id/releases/:releaseId/technical-files             freeze a new version ({"note": "..."}, optional)
+GET  /api/v1/products/:id/releases/:releaseId/technical-files/:version    download
+```
+
+- **The first version comes on its own.** A released release with artifacts is frozen about 15 to 20 minutes after its last change, once its artifacts are scanned, or after a day in any case. This applies to existing releases too: their first version shows the data of the day it is frozen, not of the release. Releases whose protection was lifted are left out.
+- **After a change, freeze again.** The page says when documents or artifacts were added or removed since the last version. New scan results alone do not count as a change.
+- **Signed.** `manifest.sig` is an Ed25519 signature over `manifest.json`, made with the key of the audit log. The README in the archive says how to check it. Keep a copy of the public key outside SecureStor.
+- **Checked.** SecureStor compares the stored file with its SHA-256 before each download, and refuses one that is damaged.
+- **Kept.** The database refuses to change a version, and to delete it while the release is protected (see [Released files stay available](#released-files-stay-available)). It stays readable when the plan ends.
+- **Confidential reports.** A frozen version contains the Art. 14 reports about the release. If there are any, only administrators can download it.
+
+Backups must include the stored files, not only the database.
 
 ## Licensing
 
-Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file and CSAF advisories are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export.
+Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, and CSAF advisories are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export.
 
 ## What is not covered
 

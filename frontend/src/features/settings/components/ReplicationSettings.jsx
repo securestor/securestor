@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { api } from '../../../services/api';
 import logger from '../../../utils/logger';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../../context/ToastContext';
+import { Modal, modalButtonDark, modalPrimary } from '../../../components/modals/Modal';
 
 const ReplicationSettings = () => {
   const { t } = useTranslation('replication');
@@ -31,6 +34,7 @@ const ReplicationSettings = () => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const { showDeleted } = useToast();
   const [openDialog, setOpenDialog] = useState(false);
   const [editingNode, setEditingNode] = useState(null);
   const [nodeForm, setNodeForm] = useState({
@@ -378,17 +382,16 @@ const ReplicationSettings = () => {
     }
   };
 
-  const handleDeleteNode = async (nodeId) => {
-    if (!window.confirm('Are you sure you want to delete this storage node?')) {
+  const handleDeleteNode = async (node) => {
+    if (!(await confirmAction({ action: 'delete', title: `Delete the storage node "${node.name}"?`, message: 'New files are no longer copied to it.' }))) {
       return;
     }
 
     try {
       setSaving(true);
-      await api.delete(`/settings/replication/nodes/${nodeId}`);
-      setSuccess(t('messages.nodeDeleteSuccess'));
+      await api.delete(`/settings/replication/nodes/${node.id}`);
+      showDeleted(t('messages.nodeDeleteSuccess', { name: node.name }));
       loadStorageNodes();
-      setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       logger.error('Error deleting storage node:', err);
       setError(err.response?.data?.error || t('messages.nodeDeleteFailed'));
@@ -782,7 +785,7 @@ const ReplicationSettings = () => {
                             <Edit className="w-4 h-4" />
                           </button>
                           <button
-                            onClick={() => handleDeleteNode(node.id)}
+                            onClick={() => handleDeleteNode(node)}
                             className="p-2 text-gray-600 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
                             title={t('nodes.tooltips.delete')}
                           >
@@ -831,237 +834,16 @@ const ReplicationSettings = () => {
 
       {/* Add/Edit Node Dialog */}
       {openDialog && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-md w-full mx-4">
-            <div className="flex justify-between items-center p-6 border-b border-gray-200 dark:border-gray-700">
-              <h3 className="text-xl font-semibold text-gray-900 dark:text-white">
-                {editingNode ? t('dialog.editTitle') : t('dialog.addTitle')}
-              </h3>
-              <button
-                onClick={handleCloseDialog}
-                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  {t('dialog.nodeName.label')} <span className="text-red-500">{t('dialog.required')}</span>
-                </label>
-                <input
-                  type="text"
-                  value={nodeForm.name}
-                  onChange={(e) => setNodeForm({ ...nodeForm, name: e.target.value })}
-                  disabled={editingNode !== null}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-                  placeholder={t('dialog.nodeName.placeholder')}
-                  maxLength={255}
-                />
-                {editingNode && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    {t('dialog.nodeName.help')}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  {t('dialog.nodeType.label')} <span className="text-red-500">{t('dialog.required')}</span>
-                </label>
-                <select
-                  value={nodeForm.nodeType}
-                  onChange={(e) => setNodeForm({ ...nodeForm, nodeType: e.target.value })}
-                  disabled={editingNode !== null}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-                >
-                  <option value="local">{t('dialog.nodeType.options.local')}</option>
-                  <option value="s3">{t('dialog.nodeType.options.s3')}</option>
-                  <option value="minio">{t('dialog.nodeType.options.minio')}</option>
-                  <option value="gcs">{t('dialog.nodeType.options.gcs')}</option>
-                  <option value="azure">{t('dialog.nodeType.options.azure')}</option>
-                </select>
-                {editingNode && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    {t('dialog.nodeType.help')}
-                  </p>
-                )}
-              </div>
-
-              {(nodeForm.nodeType === 'local' || !nodeForm.nodeType) && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    {t('dialog.storagePath.label')} <span className="text-red-500">{t('dialog.required')}</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={nodeForm.path}
-                    onChange={(e) => setNodeForm({ ...nodeForm, path: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                    placeholder={t('dialog.storagePath.placeholder')}
-                    maxLength={1024}
-                  />
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    {t('dialog.storagePath.help')}
-                  </p>
-                </div>
-              )}
-
-              {(nodeForm.nodeType === 's3' || nodeForm.nodeType === 'minio') && (
-                <>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                      {t('dialog.s3Endpoint.label')} <span className="text-red-500">{t('dialog.required')}</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={nodeForm.s3Endpoint}
-                      onChange={(e) => setNodeForm({ ...nodeForm, s3Endpoint: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                      placeholder={t('dialog.s3Endpoint.placeholder')}
-                    />
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      {t('dialog.s3Endpoint.help')}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                        {t('dialog.region.label')} <span className="text-red-500">{t('dialog.required')}</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={nodeForm.s3Region}
-                        onChange={(e) => setNodeForm({ ...nodeForm, s3Region: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                        placeholder={t('dialog.region.placeholder')}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                        {t('dialog.bucketName.label')} <span className="text-red-500">{t('dialog.required')}</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={nodeForm.s3Bucket}
-                        onChange={(e) => setNodeForm({ ...nodeForm, s3Bucket: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                        placeholder={t('dialog.bucketName.placeholder')}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                      {t('dialog.accessKey.label')}
-                    </label>
-                    <input
-                      type="text"
-                      value={nodeForm.s3AccessKey}
-                      onChange={(e) => setNodeForm({ ...nodeForm, s3AccessKey: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                      placeholder={t('dialog.accessKey.placeholder')}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                      {t('dialog.secretKey.label')}
-                    </label>
-                    <input
-                      type="password"
-                      value={nodeForm.s3SecretKey}
-                      onChange={(e) => setNodeForm({ ...nodeForm, s3SecretKey: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                      placeholder={editingNode?.hasS3Secret ? t('dialog.secretKey.keep') : t('dialog.secretKey.placeholder')}
-                      autoComplete="new-password"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                      {t('dialog.pathPrefix.label')}
-                    </label>
-                    <input
-                      type="text"
-                      value={nodeForm.s3PathPrefix}
-                      onChange={(e) => setNodeForm({ ...nodeForm, s3PathPrefix: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                      placeholder={t('dialog.pathPrefix.placeholder')}
-                    />
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      {t('dialog.pathPrefix.help')}
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="flex items-center gap-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={nodeForm.s3UseSSL}
-                        onChange={(e) => setNodeForm({ ...nodeForm, s3UseSSL: e.target.checked })}
-                        className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                      />
-                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                        {t('dialog.useSsl')}
-                      </span>
-                    </label>
-                  </div>
-
-                  <div className="hidden">
-                    <input
-                      type="text"
-                      value={nodeForm.path}
-                      onChange={(e) => setNodeForm({ ...nodeForm, path: e.target.value })}
-                    />
-                  </div>
-                </>
-              )}
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  {t('dialog.priority.label')} <span className="text-red-500">{t('dialog.required')}</span>
-                </label>
-                <input
-                  type="number"
-                  value={nodeForm.priority}
-                  onChange={(e) => setNodeForm({ ...nodeForm, priority: parseInt(e.target.value) || 1 })}
-                  min="1"
-                  max="100"
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                />
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {t('dialog.priority.help')}
-                </p>
-              </div>
-
-              {editingNode && (
-                <div>
-                  <label className="flex items-center gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={nodeForm.isActive}
-                      onChange={(e) => setNodeForm({ ...nodeForm, isActive: e.target.checked })}
-                      className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                    />
-                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {t('dialog.isActive.label')}
-                    </span>
-                  </label>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-8">
-                    {t('dialog.isActive.help')}
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-2 p-6 border-t border-gray-200 dark:border-gray-700">
+        <Modal
+          title={editingNode ? t('dialog.editTitle') : t('dialog.addTitle')}
+          onClose={handleCloseDialog}
+          size="sm" keepOpen busy={saving} dark
+          footer={(
+            <>
               <button
                 onClick={handleCloseDialog}
                 disabled={saving}
-                className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 disabled:opacity-50"
+                className={modalButtonDark}
               >
                 {t('buttons.cancel')}
               </button>
@@ -1075,13 +857,225 @@ const ReplicationSettings = () => {
                   nodeForm.priority < 1 || 
                   nodeForm.priority > 100
                 }
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                className={modalPrimary}
               >
                 {saving ? t('buttons.saving') : editingNode ? t('buttons.updateNode') : t('buttons.addNode')}
               </button>
+            </>
+          )}
+        >
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                {t('dialog.nodeName.label')} <span className="text-red-500">{t('dialog.required')}</span>
+              </label>
+              <input
+                type="text"
+                value={nodeForm.name}
+                onChange={(e) => setNodeForm({ ...nodeForm, name: e.target.value })}
+                disabled={editingNode !== null}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+                placeholder={t('dialog.nodeName.placeholder')}
+                maxLength={255}
+              />
+              {editingNode && (
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  {t('dialog.nodeName.help')}
+                </p>
+              )}
             </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                {t('dialog.nodeType.label')} <span className="text-red-500">{t('dialog.required')}</span>
+              </label>
+              <select
+                value={nodeForm.nodeType}
+                onChange={(e) => setNodeForm({ ...nodeForm, nodeType: e.target.value })}
+                disabled={editingNode !== null}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+              >
+                <option value="local">{t('dialog.nodeType.options.local')}</option>
+                <option value="s3">{t('dialog.nodeType.options.s3')}</option>
+                <option value="minio">{t('dialog.nodeType.options.minio')}</option>
+                <option value="gcs">{t('dialog.nodeType.options.gcs')}</option>
+                <option value="azure">{t('dialog.nodeType.options.azure')}</option>
+              </select>
+              {editingNode && (
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  {t('dialog.nodeType.help')}
+                </p>
+              )}
+            </div>
+
+            {(nodeForm.nodeType === 'local' || !nodeForm.nodeType) && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  {t('dialog.storagePath.label')} <span className="text-red-500">{t('dialog.required')}</span>
+                </label>
+                <input
+                  type="text"
+                  value={nodeForm.path}
+                  onChange={(e) => setNodeForm({ ...nodeForm, path: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                  placeholder={t('dialog.storagePath.placeholder')}
+                  maxLength={1024}
+                />
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  {t('dialog.storagePath.help')}
+                </p>
+              </div>
+            )}
+
+            {(nodeForm.nodeType === 's3' || nodeForm.nodeType === 'minio') && (
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    {t('dialog.s3Endpoint.label')} <span className="text-red-500">{t('dialog.required')}</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={nodeForm.s3Endpoint}
+                    onChange={(e) => setNodeForm({ ...nodeForm, s3Endpoint: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                    placeholder={t('dialog.s3Endpoint.placeholder')}
+                  />
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    {t('dialog.s3Endpoint.help')}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      {t('dialog.region.label')} <span className="text-red-500">{t('dialog.required')}</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={nodeForm.s3Region}
+                      onChange={(e) => setNodeForm({ ...nodeForm, s3Region: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                      placeholder={t('dialog.region.placeholder')}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      {t('dialog.bucketName.label')} <span className="text-red-500">{t('dialog.required')}</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={nodeForm.s3Bucket}
+                      onChange={(e) => setNodeForm({ ...nodeForm, s3Bucket: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                      placeholder={t('dialog.bucketName.placeholder')}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    {t('dialog.accessKey.label')}
+                  </label>
+                  <input
+                    type="text"
+                    value={nodeForm.s3AccessKey}
+                    onChange={(e) => setNodeForm({ ...nodeForm, s3AccessKey: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                    placeholder={t('dialog.accessKey.placeholder')}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    {t('dialog.secretKey.label')}
+                  </label>
+                  <input
+                    type="password"
+                    value={nodeForm.s3SecretKey}
+                    onChange={(e) => setNodeForm({ ...nodeForm, s3SecretKey: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                    placeholder={editingNode?.hasS3Secret ? t('dialog.secretKey.keep') : t('dialog.secretKey.placeholder')}
+                    autoComplete="new-password"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    {t('dialog.pathPrefix.label')}
+                  </label>
+                  <input
+                    type="text"
+                    value={nodeForm.s3PathPrefix}
+                    onChange={(e) => setNodeForm({ ...nodeForm, s3PathPrefix: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                    placeholder={t('dialog.pathPrefix.placeholder')}
+                  />
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    {t('dialog.pathPrefix.help')}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={nodeForm.s3UseSSL}
+                      onChange={(e) => setNodeForm({ ...nodeForm, s3UseSSL: e.target.checked })}
+                      className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                    />
+                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      {t('dialog.useSsl')}
+                    </span>
+                  </label>
+                </div>
+
+                <div className="hidden">
+                  <input
+                    type="text"
+                    value={nodeForm.path}
+                    onChange={(e) => setNodeForm({ ...nodeForm, path: e.target.value })}
+                  />
+                </div>
+              </>
+            )}
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                {t('dialog.priority.label')} <span className="text-red-500">{t('dialog.required')}</span>
+              </label>
+              <input
+                type="number"
+                value={nodeForm.priority}
+                onChange={(e) => setNodeForm({ ...nodeForm, priority: parseInt(e.target.value) || 1 })}
+                min="1"
+                max="100"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+              />
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                {t('dialog.priority.help')}
+              </p>
+            </div>
+
+            {editingNode && (
+              <div>
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={nodeForm.isActive}
+                    onChange={(e) => setNodeForm({ ...nodeForm, isActive: e.target.checked })}
+                    className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    {t('dialog.isActive.label')}
+                  </span>
+                </label>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-8">
+                  {t('dialog.isActive.help')}
+                </p>
+              </div>
+            )}
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

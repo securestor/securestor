@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2, Pencil, X, ShieldCheck } from 'lucide-react';
 import { buildsService, PROVIDERS, CI_ROLES, setupSnippet } from '../buildsService';
 import { useTenant } from '../../../context/TenantContext';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../../context/ToastContext';
 
 const input = 'w-full rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white';
 
@@ -139,14 +141,16 @@ export function CITrustPolicies() {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null); // 'new' or a policy
   const [shown, setShown] = useState(null);
+  const { showDeleted } = useToast();
 
   const load = useCallback(() => buildsService.policies().then(setPolicies).catch((e) => setError(e.message)), []);
   useEffect(() => { load(); }, [load]);
 
   const remove = async (p) => {
-    if (!window.confirm(`Delete ${p.name}? Pipelines using it can no longer sign in, and its account ${p.service_username} is deactivated.`)) return;
+    if (!(await confirmAction({ action: 'delete', title: `Delete the policy "${p.name}"?`, message: `Pipelines using it can no longer sign in, and its account ${p.service_username} is deactivated.` }))) return;
     try {
       await buildsService.deletePolicy(p.id);
+      showDeleted(`Policy "${p.name}" deleted`);
       load();
     } catch (e) {
       setError(e.message);

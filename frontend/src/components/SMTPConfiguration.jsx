@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { Mail, Send, Check, AlertCircle, Loader, Trash2, TestTube } from 'lucide-react';
 import { smtpApi } from '../services/smtpApi';
 import logger from '../utils/logger';
+import { confirmAction } from '../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../context/ToastContext';
+import { Modal, modalButton, modalPrimary } from '../components/modals/Modal';
 
 const SMTPConfiguration = ({ tenantId }) => {
   const [providers, setProviders] = useState([]);
@@ -21,6 +24,7 @@ const SMTPConfiguration = ({ tenantId }) => {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const { showDeleted } = useToast();
   const [testEmail, setTestEmail] = useState('');
   const [showTestDialog, setShowTestDialog] = useState(false);
   const [statistics, setStatistics] = useState(null);
@@ -160,14 +164,14 @@ const SMTPConfiguration = ({ tenantId }) => {
   };
 
   const handleDelete = async () => {
-    if (!window.confirm('Are you sure you want to delete this SMTP configuration? Emails will fallback to global SMTP.')) {
+    if (!(await confirmAction({ action: 'delete', title: 'Delete this SMTP configuration?', message: 'Emails are then sent with the global SMTP server.' }))) {
       return;
     }
 
     try {
       setSaving(true);
       await smtpApi.deleteConfiguration();
-      setSuccess('SMTP configuration deleted. Using global SMTP fallback.');
+      showDeleted('SMTP configuration deleted. The global SMTP server is used now.');
       setConfig({
         smtp_host: '',
         smtp_port: 587,
@@ -180,7 +184,6 @@ const SMTPConfiguration = ({ tenantId }) => {
         is_enabled: true
       });
       await loadStatistics();
-      setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       setError('Failed to delete configuration: ' + err.message);
     } finally {
@@ -416,41 +419,45 @@ const SMTPConfiguration = ({ tenantId }) => {
 
       {/* Test Email Dialog */}
       {showTestDialog && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full">
-            <h3 className="text-lg font-semibold mb-4">Send Test Email</h3>
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Test Email Address
-              </label>
-              <input
-                type="email"
-                value={testEmail}
-                onChange={(e) => setTestEmail(e.target.value)}
-                placeholder="admin@yourcompany.com"
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-            </div>
-            <div className="flex gap-3">
+        <Modal
+          title="Send Test Email"
+          onClose={() => { setShowTestDialog(false); setTestEmail(''); }}
+          size="sm" keepOpen busy={testing}
+          footer={(
+            <>
               <button
                 onClick={() => {
                   setShowTestDialog(false);
                   setTestEmail('');
                 }}
-                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50"
+                disabled={testing}
+                className={modalButton}
               >
                 Cancel
               </button>
               <button
                 onClick={handleSendTest}
                 disabled={testing || !testEmail}
-                className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                className={modalPrimary}
               >
                 {testing ? 'Sending...' : 'Send Test'}
               </button>
-            </div>
+            </>
+          )}
+        >
+          <div className="mb-4">
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Test Email Address
+            </label>
+            <input
+              type="email"
+              value={testEmail}
+              onChange={(e) => setTestEmail(e.target.value)}
+              placeholder="admin@yourcompany.com"
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

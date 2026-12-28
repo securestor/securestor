@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   ArrowLeft, 
   Search, 
@@ -37,6 +37,7 @@ import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
 import { shortLabel } from '../../../utils/shorten';
 import logger from '../../../utils/logger';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
 
 export const RepositoryArtifactsView = ({ repository, onBack }) => {
   const { t } = useTranslation('repositories');
@@ -59,7 +60,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
     type: '',
     complianceStatus: ''
   });
-  const { showSuccess, showError, showInfo } = useToast();
+  const { showDeleted, showSuccess, showError, showInfo } = useToast();
   const { openArtifact } = useDashboard();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedView = searchParams.get('view');
@@ -95,6 +96,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
     fetchArtifacts();
   }, [fetchArtifacts]);
 
+  const deletedHere = useRef(new Set());
   // Real-time artifact updates
   const artifactConnection = useArtifactUpdates(useCallback((data, event) => {
 
@@ -122,7 +124,8 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
         setArtifacts(prev => prev.filter(artifact => 
           artifact.id !== data.artifact_id && artifact.id !== data.id
         ));
-        showSuccess(t('artifactsView.messages.deleted', { name: data.name || 'Unknown' }));
+        // Whoever deleted it here was told already
+        if (!deletedHere.current.has(data.artifact_id || data.id)) showDeleted(t('artifactsView.messages.deleted', { name: data.name || 'Unknown' }));
         break;
       
       case 'artifact.scan.started':
@@ -250,15 +253,17 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
   const handleDelete = async (artifact) => {
     // A version named by its digest can be one platform of a tagged image
     const question = /^sha256:/.test(artifact.version) ? 'artifactsView.deletePartConfirm' : 'artifactsView.deleteConfirm';
-    if (!window.confirm(t(question, { name: artifact.name, version: artifact.version }))) return;
+    if (!(await confirmAction({ action: 'delete', title: t(question, { name: artifact.name, version: artifact.version }), message: t(`${question}Note`) }))) return;
     setDeletingId(artifact.id);
     try {
+      deletedHere.current.add(artifact.id);
       await repositoryArtifactsAPI.deleteArtifact(artifact.id);
-      showSuccess(t('artifactsView.messages.deleteSuccess'));
+      showDeleted(t('artifactsView.messages.deleteSuccess', { name: `${artifact.name}:${artifact.version}` }));
       setSelectedArtifactId(null);
       if (artifacts.length === 1 && filters.page > 1) handlePageChange(filters.page - 1); // the page is empty now
       else fetchArtifacts();
     } catch (err) {
+      deletedHere.current.delete(artifact.id);
       showError(`${t('artifactsView.messages.deleteFailed')}: ${err.message}`);
     } finally {
       setDeletingId(null);

@@ -268,6 +268,44 @@
         "cisa": "CISA",
         "eu": "EU (ENISA)"
       }
+    },
+    "platform": {
+      "heading": "Tekst til EU's indberetningsplatform",
+      "hint": "I samme rækkefølge som formularen på ENISA's platform. Udfyld her, kopiér hvert felt over, og registrér derefter trinnet nedenfor. Platformen er på engelsk, og derfor er feltnavnene det også. Dens 72-timers-tæller starter ved jeres tidlige advarsel og kan vise et andet tidspunkt: tiderne her følger loven.",
+      "products_one": "Berørte produktudgivelser: {{count}} valgt",
+      "products_other": "Berørte produktudgivelser: {{count}} valgt",
+      "productsHint": "Navn, version, kategori, supportens ophør, producent og lande udfyldes fra produktet.",
+      "noReleases": "Der er ingen udgivelser endnu. Udfyld produktet manuelt, eller tilføj det under Produkter.",
+      "saveToSee": "Gem for at udfylde produkterne.",
+      "notAnswered": "Ikke besvaret",
+      "missing_one": "{{count}} obligatorisk felt er tomt",
+      "missing_other": "{{count}} obligatoriske felter er tomme",
+      "complete": "Alle obligatoriske felter er udfyldt",
+      "required": "Obligatorisk",
+      "length": "{{used}} af {{max}} tegn",
+      "copy": "Kopiér",
+      "copied": "Kopieret",
+      "copyField": "Kopiér {{field}}",
+      "copyAll": "Kopiér hele trinnet",
+      "copyFailed": "Browseren tillod ikke kopiering. Markér teksten, og kopiér den manuelt.",
+      "save": "Gem tekst",
+      "saved": "Teksten er gemt",
+      "saveFailed": "Teksten blev ikke gemt",
+      "unsaved": "Ikke gemt endnu",
+      "saveFirst": "Gem først teksten til platformen.",
+      "discard": "Teksten til platformen er ikke gemt. Luk alligevel?",
+      "loadFailed": "Teksten til platformen kunne ikke hentes",
+      "recorded": "Teksten, da trinnet blev registreret"
+    },
+    "steps": {
+      "correct": "Ret",
+      "save": "Gem rettelse",
+      "corrected": "Trinnet er rettet",
+      "failed": "Trinnet blev ikke ændret",
+      "remove": "Fjern",
+      "removeConfirm": "Fjern dette trin? Fristen løber igen. Det ændrer intet på platformen.",
+      "removeNow": "Fjern trin",
+      "removed": "Trinnet er fjernet"
     }
   },
   "products": {
@@ -289,8 +327,9 @@
     "months_other": "{{count}} måneder",
     "missingContact": "Ikke angivet",
     "endOfSupport": "Support ophørt",
-    "deleteConfirm": "Slet {{name}} med alle dets udgivelser? Artefakter slettes ikke.",
-    "deleted": "{{name}} slettet",
+    "deleteConfirm": "Slet {{name}} med alle dets udgivelser?",
+    "deleteConfirmNote": "Artefakter slettes ikke.",
+    "deleted": "Produktet \"{{name}}\" er slettet",
     "counts": "{{critical}} kritiske · {{high}} høje · {{medium}} mellem · {{low}} lave",
     "columns": {
       "name": "Produkt",
@@ -313,7 +352,8 @@
       "securityContact": "Kontakt for indberetning af sårbarheder",
       "supportPeriod": "Supportperiode (måneder)",
       "supportJustification": "Hvorfor er supportperioden kortere end fem år?",
-      "conformityRoute": "Overensstemmelsesvurdering"
+      "conformityRoute": "Overensstemmelsesvurdering",
+      "memberStates": "EU-lande, hvor det sælges"
     },
     "category": {
       "default": "Standard",
@@ -374,7 +414,8 @@
       "vex": "OpenVEX",
       "technicalFile": "Teknisk dokumentation",
       "preparing": "Forbereder…",
-      "deleteConfirm": "Slet udgivelse {{version}}? Dens artefakter slettes ikke.",
+      "deleteConfirm": "Slet udgivelse {{version}}?",
+      "deleteConfirmNote": "Dens artefakter slettes ikke.",
       "deleted": "Udgivelse {{version}} slettet",
       "madeFrom": "Lavet af {{builds}}"
     },
@@ -407,7 +448,9 @@
         "partial": "Delvist",
         "missing": "Mangler",
         "manufacturer": "Tilføjes af jer"
-      }
+      },
+      "add": "Tilføj dokument",
+      "addFor": "Tilføj dokument: {{item}}"
     },
     "errors": {
       "forbidden": "Kun sikkerhedsadministratorer kan ændre produkter og udgivelser.",
@@ -439,6 +482,63 @@
       "liftedDone": "Beskyttelsen er ophævet",
       "restoredDone": "Beskyttelsen er gendannet",
       "forbidden": "Kun administratorer kan ophæve eller gendanne beskyttelsen."
+    },
+    "memberStates": {
+      "all": "Alle EU-lande",
+      "help": "En rapport om en udnyttet sårbarhed eller en hændelse skal nævne dem."
+    },
+    "documents": {
+      "title": "Egne dokumenter",
+      "help": "De bliver en del af den tekniske dokumentation. Et dokument kan gælde for denne udgivelse eller for alle produktets udgivelser.",
+      "empty": "Ingen dokumenter endnu.",
+      "add": "Tilføj dokument",
+      "kind": "Hvad det er",
+      "name": "Titel",
+      "nameHelp": "Lad feltet være tomt for at bruge filnavnet.",
+      "file": "Fil (højst {{mb}} MB)",
+      "scope": "Gælder for",
+      "thisRelease": "Denne udgivelse",
+      "allReleases": "Alle udgivelser",
+      "save": "Upload",
+      "saving": "Uploader…",
+      "cancel": "Annuller",
+      "download": "Download {{name}}",
+      "remove": "Slet {{name}}",
+      "removeConfirm": "Slet \"{{name}}\"?",
+      "removeConfirmNote": "Fastfrosne tekniske filer beholder deres kopi.",
+      "added": "Dokumentet \"{{name}}\" er tilføjet",
+      "removed": "Dokumentet \"{{name}}\" er slettet",
+      "loadFailed": "Dokumenterne kunne ikke hentes.",
+      "failed": "Det lykkedes ikke. Prøv igen.",
+      "forbidden": "Din plan eller rolle tillader ikke dette.",
+      "downloadFailed": "Download mislykkedes. Prøv igen.",
+      "kinds": {
+        "user_information": "Brugerinformation og vejledning",
+        "architecture": "Design og arkitektur",
+        "disclosure_policy": "Politik for offentliggørelse af sårbarheder",
+        "update_distribution": "Sikker distribution af opdateringer",
+        "production": "Produktion og overvågning",
+        "risk_assessment": "Risikovurdering af cybersikkerhed",
+        "standards": "Standarder og certifikater",
+        "test_report": "Testrapport",
+        "declaration": "Underskrevet EU-overensstemmelseserklæring",
+        "other": "Andet"
+      }
+    },
+    "frozen": {
+      "title": "Fastfrosne tekniske filer",
+      "help": "En fastfrossen fil er signeret og ændres aldrig. SecureStor fastfryser selv den første efter udgivelsen, når artefakterne er scannet. Fastfrys en ny version efter en ændring.",
+      "empty": "Endnu ikke fastfrosset.",
+      "outdated": "Dokumenter eller artefakter er ændret siden den seneste fastfrosne fil.",
+      "freeze": "Fastfrys nu",
+      "freezing": "Fastfryser…",
+      "note": "Bemærkning (valgfri)",
+      "done": "Version {{version}} er fastfrosset",
+      "version": "Version {{version}}",
+      "by": "{{date}} af {{by}}",
+      "on": "{{date}}",
+      "confidential": "Indeholder indberetninger til myndighederne: kun administratorer kan downloade den",
+      "download": "Download version {{version}}"
     }
   },
   "dashboard": {
