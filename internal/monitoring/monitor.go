@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"time"
 
@@ -206,23 +207,47 @@ func (m *Monitor) MatchKEV(ctx context.Context) (MatchResult, error) {
 	return res, nil
 }
 
-// refreshCycle re-scans the artifacts with the oldest scans.
+// refreshCycle re-scans artifacts whose last scan is too old.
 func (m *Monitor) refreshCycle(ctx context.Context) {
 	if _, err := m.RefreshStaleScans(ctx); err != nil {
 		slog.ErrorContext(ctx, "scan refresh failed", "component", "monitoring", "error", err)
 	}
 }
 
-// RefreshStaleScans re-scans up to RefreshBatch artifacts not scanned for RefreshAfter.
+// refreshLoad compares how many artifacts can be scanned again within
+// RefreshAfter with how many there are.
+type refreshLoad struct {
+	Capacity      int  // artifacts per RefreshAfter
+	Behind        bool // not every artifact gets a scan in time
+	ReleasedLate  bool // nor does every released one
+	BatchRequired int  // the RefreshBatch that would be enough
+}
+
+func (c Config) refreshLoad(scanned, released int) refreshLoad {
+	runs := float64(c.RefreshAfter) / float64(c.RefreshInterval)
+	l := refreshLoad{Capacity: int(runs * float64(c.RefreshBatch)), BatchRequired: int(math.Ceil(float64(scanned) / runs))}
+	l.Behind = scanned > l.Capacity
+	l.ReleasedLate = l.Behind && released > int(runs*float64(c.RefreshBatch-othersShare(c.RefreshBatch)))
+	return l
+}
+
+// RefreshStaleScans re-scans up to RefreshBatch artifacts not scanned for
+// RefreshAfter, and warns when that is too few to keep up.
 func (m *Monitor) RefreshStaleScans(ctx context.Context) (int, error) {
 	at := m.now()
-	ids, err := m.store.StaleArtifacts(ctx, at.Add(-m.cfg.RefreshAfter), m.cfg.RefreshBatch)
+	stale, err := m.store.StaleArtifacts(ctx, at.Add(-m.cfg.RefreshAfter), m.cfg.RefreshBatch)
 	if err != nil {
 		_ = m.store.RecordRun(ctx, JobScanRefresh, at, nil, err)
 		return 0, err
 	}
+	if load := m.cfg.refreshLoad(stale.Scanned, stale.Released); load.Behind {
+		slog.WarnContext(ctx, "more artifacts than can be scanned again in time: raise SCAN_REFRESH_BATCH or lower SCAN_REFRESH_INTERVAL",
+			"component", "monitoring", "artifacts", stale.Scanned, "possible", load.Capacity, "within", m.cfg.RefreshAfter,
+			"waiting", stale.Waiting, "batch", m.cfg.RefreshBatch, "batch_required", load.BatchRequired,
+			"released", stale.Released, "released_waiting", stale.WaitingReleased, "released_late", load.ReleasedLate)
+	}
 	done, failed := 0, 0
-	for _, id := range ids {
+	for _, id := range stale.IDs {
 		if ctx.Err() != nil {
 			break
 		}
@@ -235,6 +260,9 @@ func (m *Monitor) RefreshStaleScans(ctx context.Context) (int, error) {
 		}
 		cancel()
 	}
-	_ = m.store.RecordRun(ctx, JobScanRefresh, at, map[string]interface{}{"candidates": len(ids), "rescanned": done, "failed": failed}, nil)
+	_ = m.store.RecordRun(ctx, JobScanRefresh, at, map[string]interface{}{
+		"candidates": len(stale.IDs), "rescanned": done, "failed": failed,
+		"waiting": stale.Waiting, "waiting_released": stale.WaitingReleased,
+	}, nil)
 	return done, nil
 }

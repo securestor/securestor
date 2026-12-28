@@ -28,6 +28,7 @@ func TestScanSettingsShowValuesInUse(t *testing.T) {
 	for key, want := range map[string]string{
 		"SCAN_WORKERS": "7", "SCAN_TENANT_MAX_RUNNING": "7", "DOWNLOAD_GATE_MODE": "Refuse the download (block)",
 		"DOWNLOAD_GATE_MAX_CRITICAL": "0", "DOWNLOAD_GATE_MAX_HIGH": "No limit", "SCAN_REFRESH_AFTER": "After 7 days",
+		"SCAN_REFRESH_BATCH": "20 every hour",
 	} {
 		if got[key] != want {
 			t.Errorf("%s = %q, want %q", key, got[key], want)
