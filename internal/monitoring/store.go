@@ -22,7 +22,7 @@ var (
 )
 
 // Exposure statuses. An exposure is "open" while its status is new and the
-// artifact's latest scan still contains the CVE.
+// artifact still contains the CVE, as far as its scans can tell.
 const (
 	ExposureNew       = "new"
 	ExposureReported  = "reported"
@@ -32,7 +32,7 @@ const (
 // MinDismissReason is the shortest justification for dismissing an exposure.
 const MinDismissReason = 10
 
-// Exposure is an artifact whose latest scan contains a known exploited vulnerability.
+// Exposure is an artifact in which a scan found a known exploited vulnerability.
 type Exposure struct {
 	ID              uuid.UUID  `json:"exposure_id"`
 	TenantID        uuid.UUID  `json:"tenant_id"`
@@ -136,33 +136,57 @@ func (s *Store) upsert(ctx context.Context, entries []KEVEntry, onConflict strin
 	return len(entries), nil
 }
 
-// matchQuery records every KEV CVE in the findings of each artifact's latest
-// finished scan (the scan the download gate and findings view use). It
-// returns each match and whether it is new.
+// basis finds each artifact's last full scan: one that completed and in which
+// every vulnerability engine worked. Only such a scan can show that a
+// vulnerability is gone. full_at is NULL when there is none, for example after
+// the content was replaced (its scans are then 'superseded').
+const basis = `
+	basis AS (
+		SELECT a.tenant_id, a.artifact_id, f.full_at
+		FROM artifacts a
+		LEFT JOIN LATERAL (
+			SELECT COALESCE(ss.completed_at, ss.created_at) AS full_at
+			FROM security_scans ss
+			JOIN LATERAL (SELECT vulnerability_results AS results FROM scan_results
+			              WHERE scan_id = ss.scan_id ORDER BY created_at DESC LIMIT 1) sr ON true
+			WHERE ss.tenant_id = a.tenant_id AND ss.artifact_id = a.artifact_id AND ss.status = 'completed'
+			  AND jsonb_typeof(sr.results) = 'object'
+			  AND COALESCE(sr.results->>'status', '') NOT IN ('failed', 'unavailable', 'skipped')
+			  AND COALESCE(sr.results->'failed_engines', '[]') IN ('[]', 'null')
+			ORDER BY COALESCE(ss.completed_at, ss.created_at) DESC
+			LIMIT 1
+		) f ON true
+	)`
+
+// matchQuery records every KEV CVE found in each artifact's last full scan or
+// in a completed scan after it, so a failed scan hides nothing. The newest scan
+// that lists a CVE decides about it. It returns each match and whether it is new.
 const matchQuery = `
-	WITH latest AS (
-		SELECT DISTINCT ON (ss.artifact_id) ss.artifact_id, ss.scan_id, ss.status
-		FROM security_scans ss
-		WHERE ss.artifact_id IS NOT NULL AND ss.status IN ('completed', 'failed')
-		ORDER BY ss.artifact_id, COALESCE(ss.completed_at, ss.created_at) DESC
+	WITH` + basis + `,
+	found AS (
+		SELECT DISTINCT ON (b.artifact_id, k.cve_id) b.tenant_id, b.artifact_id, k.cve_id, sr.results
+		FROM basis b
+		JOIN security_scans ss ON ss.tenant_id = b.tenant_id AND ss.artifact_id = b.artifact_id AND ss.status = 'completed'
+			AND (b.full_at IS NULL OR COALESCE(ss.completed_at, ss.created_at) >= b.full_at)
+		JOIN LATERAL (SELECT vulnerability_results AS results FROM scan_results
+		              WHERE scan_id = ss.scan_id ORDER BY created_at DESC LIMIT 1) sr ON true
+		CROSS JOIN LATERAL jsonb_array_elements(
+			CASE WHEN jsonb_typeof(sr.results->'vulnerabilities') = 'array' THEN sr.results->'vulnerabilities' ELSE '[]'::jsonb END) AS v
+		JOIN kev_catalog k ON k.cve_id IN (upper(COALESCE(v->>'cve', '')), upper(COALESCE(v->>'id', '')))
+		ORDER BY b.artifact_id, k.cve_id, COALESCE(ss.completed_at, ss.created_at) DESC
 	),
 	hits AS (
-		SELECT a.tenant_id, a.artifact_id, k.cve_id,
+		SELECT f.tenant_id, f.artifact_id, f.cve_id,
 		       left(string_agg(DISTINCT NULLIF(v->>'component', ''), ', '), 1000) AS components,
 		       (ARRAY['unknown', 'low', 'medium', 'high', 'critical'])[1 + max(
 		           CASE lower(COALESCE(v->>'severity', ''))
 		               WHEN 'critical' THEN 4 WHEN 'high' THEN 3
 		               WHEN 'medium' THEN 2 WHEN 'moderate' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)] AS severity
-		FROM latest l
-		JOIN artifacts a ON a.artifact_id = l.artifact_id
-		JOIN scan_results sr ON sr.scan_id = l.scan_id
-		CROSS JOIN LATERAL jsonb_array_elements(
-			CASE WHEN jsonb_typeof(sr.vulnerability_results->'vulnerabilities') = 'array'
-			     THEN sr.vulnerability_results->'vulnerabilities' ELSE '[]'::jsonb END) AS v
-		JOIN kev_catalog k ON k.cve_id IN (upper(COALESCE(v->>'cve', '')), upper(COALESCE(v->>'id', '')))
-		WHERE l.status = 'completed'
+		FROM found f
+		CROSS JOIN LATERAL jsonb_array_elements(f.results->'vulnerabilities') AS v
+		WHERE f.cve_id IN (upper(COALESCE(v->>'cve', '')), upper(COALESCE(v->>'id', '')))
 		  AND COALESCE(lower(v->>'status'), '') NOT IN ('fixed', 'false_positive')
-		GROUP BY a.tenant_id, a.artifact_id, k.cve_id
+		GROUP BY f.tenant_id, f.artifact_id, f.cve_id
 	)
 	INSERT INTO exploited_exposures AS e (tenant_id, artifact_id, cve_id, components, severity, detected_at, last_seen_at)
 	SELECT tenant_id, artifact_id, cve_id, components, severity, $1, $1 FROM hits
@@ -178,8 +202,8 @@ type MatchResult struct {
 	Resolved int64       `json:"resolved"`
 }
 
-// Match records KEV matches and marks exposures whose CVE is gone from the
-// artifact's latest scan as resolved.
+// Match records KEV matches and marks exposures as resolved when a full scan no
+// longer finds the CVE. A scan that failed, wholly or in part, resolves nothing.
 func (s *Store) Match(ctx context.Context, runAt time.Time) (MatchResult, error) {
 	var res MatchResult
 	rows, err := s.db.QueryContext(ctx, matchQuery, runAt)
@@ -203,8 +227,11 @@ func (s *Store) Match(ctx context.Context, runAt time.Time) (MatchResult, error)
 		return res, err
 	}
 	r, err := s.db.ExecContext(ctx, `
-		UPDATE exploited_exposures SET resolved_at = $1
-		WHERE resolved_at IS NULL AND last_seen_at < $1`, runAt)
+		WITH`+basis+`
+		UPDATE exploited_exposures e SET resolved_at = $1
+		FROM basis b
+		WHERE b.artifact_id = e.artifact_id AND e.resolved_at IS NULL AND e.last_seen_at < $1
+		  AND b.full_at < $1 -- a later scan was not matched yet`, runAt)
 	if err != nil {
 		return res, fmt.Errorf("resolve exposures: %w", err)
 	}
