@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -147,6 +148,43 @@ func (s *Service) Deliver(ctx context.Context, ev Event) error {
 			slog.WarnContext(ctx, "notification e-mail not queued", "component", "notify",
 				"tenant_id", ev.TenantID, "user_id", r.UserID, "error", err)
 		}
+	}
+	return nil
+}
+
+// Remind tells ev.UserID about a duty with a deadline now, in the app and by
+// e-mail to the given address, whatever the user's settings say: a legal
+// deadline must not pass because a category was switched off. text is the
+// e-mail's; it can say less than the event, since e-mail is not confidential.
+// The error says that the user was told neither way. The caller makes sure that
+// it does not remind twice.
+func (s *Service) Remind(ctx context.Context, ev Event, email, text string) error {
+	if s == nil {
+		return errors.New("notify: not available")
+	}
+	if err := ev.validate(); err != nil {
+		return err
+	}
+	if ev.UserID == nil {
+		return errors.New("notify: a reminder needs its user")
+	}
+	ctx = database.WithTenantScope(ctx, ev.TenantID)
+	added, inAppErr := s.store.Insert(ctx, ev, []uuid.UUID{*ev.UserID})
+	if len(added) > 0 && s.broadcast != nil {
+		s.broadcast(ev.TenantID)
+	}
+	emailErr := errors.New("no e-mail address")
+	if s.mail != nil && strings.TrimSpace(email) != "" {
+		if s.baseURL != "" {
+			text += "\n\nOpen SecureStor: " + s.baseURL
+		}
+		emailErr = s.mail(ctx, ev.TenantID, email, emailSubject(ev), text+"\n", "reminder."+ev.Category)
+	}
+	if inAppErr != nil && emailErr != nil {
+		return fmt.Errorf("notify: reminder not delivered: %w", errors.Join(inAppErr, emailErr))
+	}
+	if inAppErr != nil {
+		slog.WarnContext(ctx, "reminder only sent by e-mail", "component", "notify", "tenant_id", ev.TenantID, "user_id", *ev.UserID, "error", inAppErr)
 	}
 	return nil
 }

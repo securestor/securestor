@@ -52,6 +52,29 @@ POST /api/v1/cra/exposures/:id/dismiss     {"reason": "..."}
 
 These need a tenant administrator, like the CRA reports themselves.
 
+## Reminders
+
+With a plan that includes CRA reports, SecureStor reminds every active administrator of the
+tenant before a deadline passes, in the app and by email:
+
+| Deadline | Reminders |
+|---|---|
+| Early warning (24 hours) and notification (72 hours) of an open report | 12, 4 and 1 hours before, and once when it is overdue |
+| Final report | 3 days and 1 day before, and once when it is overdue |
+| An exposure nobody has reported or dismissed: 24 hours after detection | 12, 4 and 1 hours before, and once when it is overdue. One message covers all that are due |
+
+- They stop when the step is recorded, or the report is closed or withdrawn. A deadline that
+  moves, because the date of the corrective measure changes, gets its reminders again.
+- They ignore the notification settings: a legal deadline must not pass because a category
+  is switched off.
+- Emails about a report do not say what it is about. The app shows its title.
+- Deadlines are checked every 5 minutes. A reminder that was missed while the server was off is
+  replaced by one message with the time that is left.
+- Emails need a mail server, see the SMTP settings.
+
+A report does not need a CVE number. A new attack often has none in the first 24 hours: leave
+it empty and add it later.
+
 ## Limits
 
 - A KEV match means the vulnerability is exploited somewhere. It does not mean

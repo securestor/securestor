@@ -880,6 +880,11 @@ func (s *Server) startBackgroundLoops() {
 		s.wsHub.Broadcast(tenantID, "notification", "changed", nil)
 	})
 	go s.notifications.Run(ctx)
+	for _, m := range s.modules {
+		if m.Run != nil {
+			go m.Run(ctx)
+		}
+	}
 	if s.healthChecker != nil {
 		go s.healthChecker.Run(ctx)
 	}

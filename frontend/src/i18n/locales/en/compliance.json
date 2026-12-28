@@ -168,8 +168,8 @@
       "title": "Title",
       "description": "Description",
       "severity": "Severity",
-      "cveId": "CVE identifier",
-      "cveHint": "Required for an actively exploited vulnerability",
+      "cveId": "Vulnerability number (optional)",
+      "cveHint": "CVE, EUVD or GHSA. Leave it empty if there is none yet, and add it later.",
       "awareAt": "Aware since",
       "awareHint": "When you became aware. The 24 h and 72 h deadlines start here.",
       "cancel": "Cancel",
@@ -209,7 +209,12 @@
       "withdrawReason": "Reason",
       "withdrawReport": "Withdraw",
       "withdrawn": "Report withdrawn",
-      "withdrawFailed": "Failed to withdraw the report"
+      "withdrawFailed": "Failed to withdraw the report",
+      "remindersHint": "Administrators get a message 12, 4 and 1 hours before the first two deadlines, 3 days and 1 day before the final report, and when one is overdue.",
+      "idHint": "Often assigned after the early warning. CVE, EUVD or GHSA.",
+      "saveId": "Save number",
+      "idSaved": "Vulnerability number saved",
+      "idFailed": "Failed to save the vulnerability number"
     },
     "monitoring": {
       "title": "Exploited vulnerability alerts",
