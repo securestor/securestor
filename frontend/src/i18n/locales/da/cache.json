@@ -79,8 +79,11 @@
     "confirmDelete": "Fjern fra proxy-cachen",
     "quarantineKept": "Fjernet fra cachen. Elementet er i karantæne, så registreringen bevares, og det forbliver blokeret, hvis det hentes igen.",
     "notCachedHint": "Proxyen henter og kontrollerer det igen ved næste brug",
-    "confirmFlush": "Tøm proxy-cachen for ALLE lejere? Alle artefakter hentes og kontrolleres igen ved næste brug. Scannings- og karantæneregistreringer bevares.",
-    "flushFailed": "Kunne ikke rydde cache"
+    "confirmFlush": "Tøm proxy-cachen for ALLE lejere?",
+    "confirmFlushNote": "Alle artefakter hentes og kontrolleres igen ved næste brug. Scannings- og karantæneregistreringer bevares.",
+    "flushFailed": "Kunne ikke rydde cache",
+    "deleted": "\"{{name}}\" er fjernet fra proxy-cachen",
+    "flushed": "Proxy-cachen er tømt"
   },
   "kind": {
     "package": "Pakker",

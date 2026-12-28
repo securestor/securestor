@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { Globe, MapPin, Shield, Server, CheckCircle, XCircle, AlertTriangle, Settings } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import logger from '../../utils/logger';
+import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
 
 export const SovereignDeploymentConfiguration = () => {
-  const { showSuccess, showError } = useToast();
+  const { showDeleted, showSuccess, showError } = useToast();
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('residency');
 
@@ -148,18 +149,18 @@ export const SovereignDeploymentConfiguration = () => {
     }
   };
 
-  const handleDeleteRule = async (ruleId) => {
-    if (!window.confirm('Delete this data residency rule?')) return;
+  const handleDeleteRule = async (rule) => {
+    if (!(await confirmAction({ action: 'delete', title: `Delete the data residency rule for ${rule.primaryRegion}?` }))) return;
 
     try {
-      const response = await fetch(`/api/v1/sovereign/residency/rules/${ruleId}`, {
+      const response = await fetch(`/api/v1/sovereign/residency/rules/${rule.ruleId}`, {
         method: 'DELETE',
         headers: {
         },
       });
 
       if (response.ok) {
-        showSuccess('Rule deleted');
+        showDeleted(`Data residency rule for ${rule.primaryRegion} deleted`);
         loadResidencyRules();
       } else {
         showError('Failed to delete rule');
@@ -348,7 +349,7 @@ export const SovereignDeploymentConfiguration = () => {
                       </span>
                     )}
                     <button
-                      onClick={() => handleDeleteRule(rule.ruleId)}
+                      onClick={() => handleDeleteRule(rule)}
                       className="p-1 text-red-600 hover:text-red-700"
                     >
                       <XCircle className="w-5 h-5" />

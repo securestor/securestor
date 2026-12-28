@@ -146,7 +146,7 @@
     "nodeAddSuccess": "Lagernode tilføjet succesfuldt!",
     "nodeUpdateSuccess": "Lagernode opdateret succesfuldt!",
     "nodeSaveFailed": "Kunne ikke gemme lagernode",
-    "nodeDeleteSuccess": "Lagernode slettet succesfuldt!",
+    "nodeDeleteSuccess": "Lagernoden \"{{name}}\" er slettet",
     "nodeDeleteFailed": "Kunne ikke slette lagernode",
     "syncSuccess": "Node synkroniseret succesfuldt!",
     "syncFailed": "Kunne ikke synkronisere node"

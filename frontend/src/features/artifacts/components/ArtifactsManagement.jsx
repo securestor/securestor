@@ -12,6 +12,7 @@ import { useArtifactList, VIEWS, PAGE_SIZES } from '../hooks/useArtifactList';
 import { useToast } from '../../../context/ToastContext';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { useDashboard } from '../../../context/DashboardContext/useDashboard';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
 
 const selectCls = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
 
@@ -33,7 +34,7 @@ const copyText = async (text) => {
 const ArtifactsManagement = () => {
   const { t } = useTranslation('artifacts');
   const { repositories, setSelectedRepo, openArtifact, setActiveTab } = useDashboard();
-  const { showError, showSuccess } = useToast();
+  const { showDeleted, showError, showSuccess } = useToast();
   const list = useArtifactList();
   const { state, update, summary } = list;
 
@@ -67,12 +68,12 @@ const ArtifactsManagement = () => {
   };
 
   const handleDelete = async (artifact) => {
-    if (!window.confirm(t('inventory.deleteConfirm', { name: `${artifact.name}:${artifact.version}` }))) return;
+    if (!(await confirmAction({ action: 'delete', title: t('inventory.deleteConfirm', { name: `${artifact.name}:${artifact.version}` }), message: t('inventory.deleteConfirmNote') }))) return;
     try {
       await ArtifactAPI.deleteArtifact(artifact.id);
       setSelected(null);
       list.reload();
-      showSuccess(t('messages.deletedSuccess'));
+      showDeleted(t('messages.deletedSuccess', { name: `${artifact.name}:${artifact.version}` }));
     } catch (err) {
       showError(`${t('messages.deleteFailed')}: ${err.message}`);
     }

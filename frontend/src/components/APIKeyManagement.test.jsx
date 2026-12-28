@@ -4,6 +4,8 @@ import '@testing-library/jest-dom';
 import userEvent from '@testing-library/user-event';
 import APIKeyManagement from './APIKeyManagement';
 
+vi.mock('../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }) }));
+
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ getAuthHeaders: () => ({ Authorization: 'Bearer t' }) }),
 }));

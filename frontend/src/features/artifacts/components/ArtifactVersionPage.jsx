@@ -31,6 +31,7 @@ import {
   findingsFromScan,
 } from './artifactVersionUtils';
 import { shortLabel, shortName, shortVersion } from '../../../utils/shorten';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
 
 const SEVERITY_STYLES = {
   critical: 'bg-red-100 text-red-800 border-red-200',
@@ -57,7 +58,7 @@ export const ArtifactVersionPage = ({ artifactId }) => {
   const canScan = can(ACCESS.CONTRIBUTE);
   const canWaive = can(ACCESS.MANAGE_SECURITY);
   const { setActiveTab, setSelectedRepo, repositories } = useDashboard();
-  const { showSuccess, showError } = useToast();
+  const { showDeleted, showSuccess, showError } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [artifact, setArtifact] = useState(null);
@@ -218,10 +219,10 @@ export const ArtifactVersionPage = ({ artifactId }) => {
   };
 
   const handleRevokeWaiver = async (waiver) => {
-    if (!window.confirm(t('security:waivers.revokeConfirm', { id: waiver.vulnerability_id }))) return;
+    if (!(await confirmAction({ action: 'revoke', title: t('security:waivers.revokeConfirm', { id: waiver.vulnerability_id }), message: t('security:waivers.revokeConfirmNote') }))) return;
     try {
       await findingsService.revokeWaiver(waiver.id);
-      showSuccess(t('security:waivers.revoked', { id: waiver.vulnerability_id }));
+      showDeleted(t('security:waivers.revoked', { id: waiver.vulnerability_id }));
       loadWaivers();
     } catch (err) {
       showError(t(`security:${waiverErrorKey(err)}`));

@@ -8,6 +8,8 @@ import LifecyclesPage from './components/LifecyclesPage';
 import { setupSnippet } from '../builds/buildsService';
 import { currentUserAs, setTestUser } from '../../testUtils/currentUser';
 
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }) }));
+
 vi.mock('./lifecyclesService', async () => {
   const actual = await vi.importActual('./lifecyclesService');
   return {

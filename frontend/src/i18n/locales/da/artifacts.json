@@ -325,5 +325,9 @@
     "label": "Artefakter og builds",
     "artifacts": "Artefakter",
     "builds": "Builds"
+  },
+  "inventory": {},
+  "messages": {
+    "deletedSuccess": "Artefaktet \"{{name}}\" er slettet"
   }
 }

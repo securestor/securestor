@@ -16,6 +16,7 @@ export const ScanModal = ({ onClose, onSubmit }) => {
     dependency_scan: true
   });
 
+  const [missing, setMissing] = useState(false);
   const { artifacts, loading: artifactsLoading, fetchArtifacts } = useArtifacts();
 
   useEffect(() => {
@@ -25,13 +26,14 @@ export const ScanModal = ({ onClose, onSubmit }) => {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!formData.artifact_id) {
-      alert(t('modal.selectArtifactError'));
+      setMissing(true);
       return;
     }
     onSubmit(formData);
   };
 
   const handleChange = (field, value) => {
+    setMissing(false);
     setFormData(prev => ({
       ...prev,
       [field]: value
@@ -52,6 +54,7 @@ export const ScanModal = ({ onClose, onSubmit }) => {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {missing && <p role="alert" className="text-sm text-red-700">{t('modal.selectArtifactError')}</p>}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               {t('modal.artifactLabel')} *

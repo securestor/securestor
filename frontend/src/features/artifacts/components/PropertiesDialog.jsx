@@ -5,6 +5,7 @@ import { useToast } from '../../../context/ToastContext';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
 import { shortLabel } from '../../../utils/shorten';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
 
 const field = 'w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500';
 const VALUE_HINTS = {
@@ -128,7 +129,7 @@ const PropertiesDialog = ({
   const [editingId, setEditingId] = useState(null);
   const { can } = useCurrentUser();
   const canEdit = can(ACCESS.CONTRIBUTE);
-  const { showError, showSuccess } = useToast();
+  const { showDeleted, showError, showSuccess } = useToast();
 
   useEffect(() => {
     if (isOpen && artifact) {
@@ -170,15 +171,15 @@ const PropertiesDialog = ({
   const handleUpdateProperty = (data) =>
     save(() => PropertiesAPI.updateProperty(editingId, data), 'Property saved', () => setEditingId(null));
 
-  const handleDeleteProperty = async (propertyId) => {
-    if (!window.confirm('Are you sure you want to delete this property?')) {
+  const handleDeleteProperty = async (property) => {
+    if (!(await confirmAction({ action: 'delete', title: `Delete the property "${property.key}"?` }))) {
       return;
     }
 
     try {
       setLoading(true);
-      await PropertiesAPI.deleteProperty(propertyId);
-      showSuccess('Property deleted successfully');
+      await PropertiesAPI.deleteProperty(property.id);
+      showDeleted(`Property "${property.key}" deleted`);
       await loadProperties();
       
       if (onPropertiesUpdated) {
@@ -302,7 +303,7 @@ const PropertiesDialog = ({
                         <Pencil className="w-5 h-5" />
                       </button>
                       <button
-                        onClick={() => handleDeleteProperty(property.id)}
+                        onClick={() => handleDeleteProperty(property)}
                         className="text-red-600 hover:text-red-800"
                         title="Delete property"
                         aria-label={`Delete ${property.key}`}

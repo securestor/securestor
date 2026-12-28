@@ -7,6 +7,11 @@ import { buildsService } from './buildsService';
 import BuildsPage from './components/BuildsPage';
 import CITrustPolicies from './components/CITrustPolicies';
 import { ArtifactBuilds } from './components/ArtifactBuilds';
+import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
+
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }) }));
+
+vi.mock('../../components/common/ConfirmDialog/confirmAction', () => ({ confirmAction: vi.fn(async () => true) }));
 
 const mockOpenArtifact = vi.fn();
 vi.mock('../../context/DashboardContext/useDashboard', () => ({ useDashboard: () => ({ openArtifact: mockOpenArtifact }) }));
@@ -224,11 +229,10 @@ describe('CITrustPolicies', () => {
   });
 
   it('deletes a policy after confirmation', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    confirmAction.mockResolvedValue(true);
     render(<CITrustPolicies />);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete fw-main' }));
     await waitFor(() => expect(buildsService.deletePolicy).toHaveBeenCalledWith('p-1'));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('ci-fw-main is deactivated'));
-    confirm.mockRestore();
+    expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('ci-fw-main is deactivated') }));
   });
 });

@@ -5,6 +5,8 @@ import '@testing-library/jest-dom';
 import SSOConfiguration from './SSOConfiguration';
 import { signInForm } from '../../extension';
 
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }) }));
+
 vi.mock('../../context/LicenseContext', () => ({
   useEntitlement: () => ({ loading: false, available: true, licensed: true, requiredPlan: 'Team' }),
 }));

@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { api } from '../../../services/api';
 import logger from '../../../utils/logger';
+import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
+import { useToast } from '../../../context/ToastContext';
 
 const ReplicationSettings = () => {
   const { t } = useTranslation('replication');
@@ -31,6 +33,7 @@ const ReplicationSettings = () => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const { showDeleted } = useToast();
   const [openDialog, setOpenDialog] = useState(false);
   const [editingNode, setEditingNode] = useState(null);
   const [nodeForm, setNodeForm] = useState({
@@ -378,17 +381,16 @@ const ReplicationSettings = () => {
     }
   };
 
-  const handleDeleteNode = async (nodeId) => {
-    if (!window.confirm('Are you sure you want to delete this storage node?')) {
+  const handleDeleteNode = async (node) => {
+    if (!(await confirmAction({ action: 'delete', title: `Delete the storage node "${node.name}"?`, message: 'New files are no longer copied to it.' }))) {
       return;
     }
 
     try {
       setSaving(true);
-      await api.delete(`/settings/replication/nodes/${nodeId}`);
-      setSuccess(t('messages.nodeDeleteSuccess'));
+      await api.delete(`/settings/replication/nodes/${node.id}`);
+      showDeleted(t('messages.nodeDeleteSuccess', { name: node.name }));
       loadStorageNodes();
-      setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       logger.error('Error deleting storage node:', err);
       setError(err.response?.data?.error || t('messages.nodeDeleteFailed'));
@@ -782,7 +784,7 @@ const ReplicationSettings = () => {
                             <Edit className="w-4 h-4" />
                           </button>
                           <button
-                            onClick={() => handleDeleteNode(node.id)}
+                            onClick={() => handleDeleteNode(node)}
                             className="p-2 text-gray-600 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
                             title={t('nodes.tooltips.delete')}
                           >

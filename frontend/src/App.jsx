@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext';
 import { TenantProvider } from './context/TenantContext';
 import { DashboardProvider } from './context/DashboardContext';
 import { ToastProvider } from './context/ToastContext';
+import { ConfirmDialogHost } from './components/common/ConfirmDialog';
 import { LicenseProvider } from './context/LicenseContext';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -70,6 +71,7 @@ export default function App() {
                       } 
                     />
                   </Routes>
+                  <ConfirmDialogHost />
            
                 </ToastProvider>
               </TenantProvider>

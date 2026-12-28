@@ -18,6 +18,7 @@ import { IfAllowed } from '../../../access/IfAllowed';
 import { ACCESS } from '../../../access/screenAccess';
 import { shortLabel } from '../../../../utils/shorten';
 import { paidPanel } from '../../../../extension';
+import { confirmAction } from '../../../../components/common/ConfirmDialog/confirmAction';
 
 // The documents and frozen files of a release, if this build has them
 const TechnicalFiles = paidPanel('release-technical-files');
@@ -39,7 +40,7 @@ const primaryClass = 'inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px
 // does not include it) as a toast.
 const useDownload = () => {
   const { t } = useTranslation('compliance');
-  const { showError } = useToast();
+  const { showDeleted, showError } = useToast();
   const [busy, setBusy] = useState(null);
   const run = async (key, fn) => {
     setBusy(key);
@@ -171,7 +172,7 @@ const ProductList = ({ onOpen }) => {
 
 const ProductView = ({ productId, onBack, onOpenRelease }) => {
   const { t } = useTranslation('compliance');
-  const { showSuccess, showError } = useToast();
+  const { showDeleted, showError } = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [tab, setTab] = useState('releases');
@@ -204,10 +205,10 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
   const { product, releases = [], projects = [] } = data;
 
   const handleDelete = async () => {
-    if (!window.confirm(t('products.deleteConfirm', { name: product.name }))) return;
+    if (!(await confirmAction({ action: 'delete', title: t('products.deleteConfirm', { name: product.name }), message: t('products.deleteConfirmNote') }))) return;
     try {
       await productsService.remove(product.id);
-      showSuccess(t('products.deleted', { name: product.name }));
+      showDeleted(t('products.deleted', { name: product.name }));
       onBack();
     } catch (err) {
       showError(t(productErrorKey(err)));
@@ -408,7 +409,7 @@ const CHECKLIST_STYLES = {
 const ReleaseView = ({ productId, releaseId, onBack }) => {
   const { t } = useTranslation('compliance');
   const { openArtifact } = useDashboard();
-  const { showSuccess, showError } = useToast();
+  const { showDeleted, showError } = useToast();
   const [data, setData] = useState(null);
   const [product, setProduct] = useState(null);
   const [checklist, setChecklist] = useState(null);
@@ -456,10 +457,10 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
   const { release, artifacts = [], decision, builds = [] } = data;
 
   const handleDelete = async () => {
-    if (!window.confirm(t('products.release.deleteConfirm', { version: release.version }))) return;
+    if (!(await confirmAction({ action: 'delete', title: t('products.release.deleteConfirm', { version: release.version }), message: t('products.release.deleteConfirmNote') }))) return;
     try {
       await productsService.removeRelease(productId, releaseId);
-      showSuccess(t('products.release.deleted', { version: release.version }));
+      showDeleted(t('products.release.deleted', { version: release.version }));
       onBack();
     } catch (err) {
       showError(t(productErrorKey(err)));
