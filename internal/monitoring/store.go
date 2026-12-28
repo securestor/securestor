@@ -212,35 +212,81 @@ func (s *Store) Match(ctx context.Context, runAt time.Time) (MatchResult, error)
 	return res, nil
 }
 
-// StaleArtifacts lists artifacts whose last finished scan is older than
-// before and that are not being scanned, oldest first.
-func (s *Store) StaleArtifacts(ctx context.Context, before time.Time, limit int) ([]uuid.UUID, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.artifact_id
-		FROM artifacts a
-		JOIN LATERAL (
-			SELECT max(COALESCE(ss.completed_at, ss.created_at)) AS last_scan
-			FROM security_scans ss
-			WHERE ss.artifact_id = a.artifact_id AND ss.status IN ('completed', 'failed')
-		) s ON s.last_scan IS NOT NULL
-		WHERE s.last_scan < $1
-		  AND NOT EXISTS (SELECT 1 FROM security_scans r
-		                  WHERE r.artifact_id = a.artifact_id AND r.status IN ('initiated', 'pending', 'running'))
-		ORDER BY s.last_scan ASC
-		LIMIT $2`, before, limit)
+// StaleScans says which artifacts to scan again now, and how many there are.
+type StaleScans struct {
+	IDs             []uuid.UUID
+	Scanned         int // artifacts with a finished scan: each needs a new one in every period
+	Released        int // of these, part of a released product version that is still supported
+	Waiting         int // artifacts whose last scan is too old
+	WaitingReleased int
+}
+
+// othersShare is the part of a batch kept for artifacts without a supported
+// release, so that they get a turn however many released ones are waiting.
+func othersShare(batch int) int {
+	if batch < 2 {
+		return 0
+	}
+	return max(1, batch/4)
+}
+
+// StaleArtifacts picks up to limit artifacts whose last finished scan is older
+// than before and that are not being scanned. Artifacts of supported releases
+// come first, then the others; within each, the oldest scan. Places that one
+// group leaves free go to the other.
+func (s *Store) StaleArtifacts(ctx context.Context, before time.Time, limit int) (StaleScans, error) {
+	var st StaleScans
+	var ids []string
+	err := s.db.QueryRowContext(ctx, `
+		WITH linked AS (
+			SELECT DISTINCT l.artifact_id
+			FROM product_release_artifacts l
+			JOIN product_releases r ON r.release_id = l.release_id
+			WHERE r.status = 'released' AND (r.support_until IS NULL OR r.support_until >= CURRENT_DATE)
+		),
+		released AS (
+			SELECT artifact_id FROM linked
+			UNION -- the images for each platform belong to the image that refers to them
+			SELECT c.artifact_id
+			FROM linked
+			JOIN artifacts i ON i.artifact_id = linked.artifact_id AND i.metadata ? 'child_digests'
+			JOIN artifacts c ON c.tenant_id = i.tenant_id AND c.repository_id = i.repository_id AND c.name = i.name
+				AND i.metadata->'child_digests' ? c.checksum
+		),
+		scanned AS (
+			SELECT a.artifact_id, s.last_scan, a.artifact_id IN (SELECT artifact_id FROM released) AS released
+			FROM artifacts a
+			JOIN LATERAL (
+				SELECT max(COALESCE(ss.completed_at, ss.created_at)) AS last_scan
+				FROM security_scans ss
+				WHERE ss.artifact_id = a.artifact_id AND ss.status IN ('completed', 'failed')
+			) s ON s.last_scan IS NOT NULL
+		),
+		waiting AS (
+			SELECT artifact_id, released,
+			       row_number() OVER (PARTITION BY released ORDER BY last_scan, artifact_id) AS place
+			FROM scanned
+			WHERE last_scan < $1
+			  AND NOT EXISTS (SELECT 1 FROM security_scans r
+			                  WHERE r.artifact_id = scanned.artifact_id AND r.status IN ('initiated', 'pending', 'running'))
+		)
+		SELECT (SELECT count(*) FROM scanned), (SELECT count(*) FROM scanned WHERE released),
+		       (SELECT count(*) FROM waiting), (SELECT count(*) FROM waiting WHERE released),
+		       ARRAY(SELECT artifact_id::text FROM waiting
+		             ORDER BY place > CASE WHEN released THEN $2::int - $3::int ELSE $3::int END, released DESC, place
+		             LIMIT $2::int)`, before, limit, othersShare(limit)).
+		Scan(&st.Scanned, &st.Released, &st.Waiting, &st.WaitingReleased, pq.Array(&ids))
 	if err != nil {
-		return nil, fmt.Errorf("find stale scans: %w", err)
+		return st, fmt.Errorf("find stale scans: %w", err)
 	}
-	defer rows.Close()
-	var ids []uuid.UUID
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+	for _, v := range ids {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			return st, err
 		}
-		ids = append(ids, id)
+		st.IDs = append(st.IDs, id)
 	}
-	return ids, rows.Err()
+	return st, nil
 }
 
 const exposureSelect = `

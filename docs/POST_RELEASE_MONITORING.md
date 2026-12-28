@@ -14,10 +14,25 @@ advisory lock makes sure only one replica runs each job at a time.
 | Job | Every | What it does |
 |---|---|---|
 | KEV sync and match | `MONITOR_MATCH_INTERVAL` (15m) | Refreshes the two [lists of exploited vulnerabilities](#the-two-lists) when they are older than `KEV_SYNC_INTERVAL` (12h). Then it matches them against the findings of every artifact's latest completed scan (the same scan the download gate uses). |
-| Scan refresh | `SCAN_REFRESH_INTERVAL` (1h) | Re-scans up to `SCAN_REFRESH_BATCH` (20) artifacts whose last scan is older than `SCAN_REFRESH_AFTER` (7 days), oldest first, so findings follow the scanners' current vulnerability data. |
+| Scan refresh | `SCAN_REFRESH_INTERVAL` (1h) | Re-scans up to `SCAN_REFRESH_BATCH` (20) artifacts whose last scan is older than `SCAN_REFRESH_AFTER` (7 days), so findings follow the scanners' current vulnerability data. [Released products come first](#released-products-come-first). |
 
 A finding matches when its CVE, or its scanner ID, is on one of the lists. Findings
 the scanner marks as fixed or false positive are ignored.
+
+### Released products come first
+
+Artifacts that belong to a product version with the status *released* are scanned again first, while
+that version is supported. For an image with several platforms, this includes the image of each
+platform. Within a group, the oldest scan comes first.
+
+A quarter of each run is kept for all other artifacts, so that they get a turn too. If one group does
+not need its places, the other gets them.
+
+With the default settings, 3,360 artifacts can be scanned again in 7 days: 20 every hour. With more,
+the server's log warns `more artifacts than can be scanned again in time`, and says which
+`SCAN_REFRESH_BATCH` would be enough (`batch_required`). Raise it, or lower `SCAN_REFRESH_INTERVAL`.
+`released_late=true` means that released products wait too long as well. The scans must also fit
+on your server: see `SCAN_WORKERS`.
 
 ### The two lists
 

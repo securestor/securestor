@@ -18,6 +18,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   copy buttons, length limits and what is still missing. A recorded step can be corrected. See
   [The text for the EU's platform](docs/POST_RELEASE_MONITORING.md#the-text-for-the-eus-platform).
 - Products record the EU countries where they are sold.
+- Artifacts of released, supported products are scanned again before all others. The log warns when
+  there are more artifacts than can be scanned again in time. See
+  [Released products come first](docs/POST_RELEASE_MONITORING.md#released-products-come-first).
 - Deleting an artifact shows why it was refused, for example because of a legal hold.
 - **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
   local Maven repositories, and to virtual ones with a deploy repository. Published versions are

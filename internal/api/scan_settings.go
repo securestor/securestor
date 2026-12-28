@@ -69,9 +69,10 @@ func scanSettings(policy downloadgate.Policy, vulnDB *vulndb.DB, scans *service.
 		if malware.Available() {
 			engine = scanner.MalwareEngineStatus(context.Background())
 		}
-		rescan := "Off"
+		rescan, perRun := "Off", "Off"
 		if monitor.Enabled && monitor.RefreshAfter > 0 {
 			rescan = "After " + duration(monitor.RefreshAfter)
+			perRun = strconv.Itoa(monitor.RefreshBatch) + " every " + strings.TrimPrefix(duration(monitor.RefreshInterval), "1 ")
 		}
 		sbomValue := "Off"
 		if sbomConfig.Enabled {
@@ -87,7 +88,10 @@ func scanSettings(policy downloadgate.Policy, vulnDB *vulndb.DB, scans *service.
 		}
 		checks := handlers.SettingGroup{Title: "Checks and data", Items: []handlers.Setting{
 			{Label: "Watch released artifacts for new vulnerabilities", Value: yesNo(monitor.Enabled), Key: "MONITORING_ENABLED"},
-			{Label: "Scan artifacts again", Value: rescan, Key: "SCAN_REFRESH_AFTER"},
+			{Label: "Scan artifacts again", Value: rescan, Key: "SCAN_REFRESH_AFTER",
+				Help: "Artifacts of released products that are still supported come first."},
+			{Label: "Artifacts scanned again per run", Value: perRun, Key: "SCAN_REFRESH_BATCH",
+				Help: "The server's log warns when this is too few to scan every artifact in time. SCAN_REFRESH_INTERVAL sets how often it runs."},
 			{Label: "Generate an SBOM for each scan", Value: sbomValue, Key: "SBOM_GENERATION_ENABLED"},
 			{Label: "Malware engine", Value: engine, Key: "CLAMAV_USE_CLAMD"},
 			{Label: "Try found secrets at their provider", Value: yesNo(scanner.VerifiesSecrets()), Key: "SCAN_VERIFY_SECRETS",
