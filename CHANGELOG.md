@@ -14,6 +14,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - Warnings about exploited vulnerabilities also use the EU list, published by ENISA. **Servers
   without internet access** need a copy of it (`KEV_EU_FEED_URL`), or set it to `off`. See
   [The two lists](docs/POST_RELEASE_MONITORING.md#the-two-lists).
+- CRA reports: the text for the EU's reporting platform is prepared in the order of its form, with
+  copy buttons, length limits and what is still missing. A recorded step can be corrected. See
+  [The text for the EU's platform](docs/POST_RELEASE_MONITORING.md#the-text-for-the-eus-platform).
+- Products record the EU countries where they are sold.
 - Deleting an artifact shows why it was refused, for example because of a legal hold.
 - **`mvn deploy` works.** Maven, Gradle and other clients can publish releases and snapshots to
   local Maven repositories, and to virtual ones with a deploy repository. Published versions are

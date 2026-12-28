@@ -64,6 +64,31 @@ POST /api/v1/cra/exposures/:id/dismiss     {"reason": "..."}
 
 These need a tenant administrator, like the CRA reports themselves.
 
+## The text for the EU's platform
+
+Reports go to the EU's reporting platform, run by ENISA. It has no interface for programs, so
+somebody has to copy the report over. Open a report under **Compliance > CRA Reporting**: **Text for
+the EU's reporting platform** shows each step in the order of that form.
+
+1. Check the affected product releases. For a report about an artifact, they are already chosen. They
+   fill in the name, version, category, end of support, manufacturer and countries. Record the
+   countries once, in the product.
+2. Fill in what is marked as required, and save.
+3. Copy each field to the platform and submit the step there.
+4. Record the step in SecureStor, with the platform's reference. The text is kept as it was at that
+   moment, also in the evidence export.
+
+Good to know:
+
+- Required fields and length limits follow ENISA's glossary 1.8 and user manual 1.6 of December 2026.
+  ENISA may change its form. If the platform asks for something else, the platform is right.
+- Two things can only be answered on the platform: the product category, and a request to delay
+  sharing the report with other countries.
+- The platform counts the 72 hours from your early warning and shows 48 hours after it. The law counts
+  from when you became aware, and so does SecureStor. The two times can differ.
+- A step recorded by mistake can be corrected. The latest step of an open report can also be removed.
+  The audit log keeps how it was. Neither changes anything on the platform.
+
 ## Reminders
 
 With a plan that includes CRA reports, SecureStor reminds every active administrator of the

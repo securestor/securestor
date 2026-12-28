@@ -64,6 +64,12 @@ export const productErrorKey = (err) => {
   }
 };
 
+// The countries of the European Union (ISO 3166-1).
+export const MEMBER_STATES = [
+  'AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL',
+  'PT', 'RO', 'SE', 'SI', 'SK',
+];
+
 // productPayload turns the form into the API's shape.
 export const productPayload = (form) => ({
   name: (form.name || '').trim(),
@@ -75,6 +81,7 @@ export const productPayload = (form) => ({
   security_contact: (form.security_contact || '').trim(),
   support_period_months: Number(form.support_period_months) || MIN_SUPPORT_MONTHS,
   support_justification: (form.support_justification || '').trim(),
+  member_states: form.member_states || [],
 });
 
 // supportNeedsJustification: the CRA expects at least five years of support
