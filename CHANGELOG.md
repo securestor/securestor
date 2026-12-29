@@ -5,6 +5,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- Retention rules keep untagged OCI referrers while their subject manifest exists in the same
+  repository and image. After the last subject record is deleted, a later retention evaluation
+  applies the usual rules to those referrers.
 - **Security: suspending a tenant now also stops its package clients.** Docker, npm, PyPI, Maven,
   NuGet, Go, Cargo, APT and RPM clients of a suspended tenant could still download and publish. They
   are refused with `403` now, and a tenant scheduled for deletion can only download. The web API and
