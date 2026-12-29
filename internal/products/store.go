@@ -221,7 +221,7 @@ func (s *Store) GetRelease(ctx context.Context, tenantID, productID, releaseID u
 
 func (s *Store) releaseArtifacts(ctx context.Context, tenantID, releaseID uuid.UUID) ([]ReleaseArtifact, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT a.artifact_id, a.name, a.version, a.type, a.repository_id,
-			COALESCE(rp.name, ''), a.checksum
+			COALESCE(rp.name, ''), a.checksum, COALESCE(a.metadata->>'original_filename', '')
 		FROM product_release_artifacts ra
 		JOIN artifacts a ON a.artifact_id = ra.artifact_id AND a.tenant_id = ra.tenant_id
 		LEFT JOIN repositories rp ON rp.repository_id = a.repository_id
@@ -234,7 +234,7 @@ func (s *Store) releaseArtifacts(ctx context.Context, tenantID, releaseID uuid.U
 	out := []ReleaseArtifact{}
 	for rows.Next() {
 		var a ReleaseArtifact
-		if err := rows.Scan(&a.ID, &a.Name, &a.Version, &a.Type, &a.RepositoryID, &a.RepositoryName, &a.Checksum); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Version, &a.Type, &a.RepositoryID, &a.RepositoryName, &a.Checksum, &a.Filename); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

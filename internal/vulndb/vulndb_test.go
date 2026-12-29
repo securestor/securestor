@@ -94,8 +94,8 @@ func TestParseRecord(t *testing.T) {
 	if v := p[packageKey{"PyPI", "a-b"}][0].Versions; len(v) != 1 || v[0] != "3" {
 		t.Errorf("versions beyond the range: %v", v)
 	}
-	if r.severity() != "MEDIUM" || r.cvss() != "CVSS:4.0/AV:N" || r.Summary != "ab" {
-		t.Errorf("%s %s %q", r.severity(), r.cvss(), r.Summary)
+	if r.severity() != "MEDIUM" || r.cvss("") != "CVSS:4.0/AV:N" || r.cvss("CVSS:3.") != "CVSS:3.1/AV:N" || r.Summary != "ab" {
+		t.Errorf("%s %s %q", r.severity(), r.cvss(""), r.Summary)
 	}
 	now := time.Now()
 	r.Withdrawn = &now

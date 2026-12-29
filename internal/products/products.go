@@ -215,6 +215,7 @@ type ReleaseArtifact struct {
 	RepositoryID   uuid.UUID `json:"repository_id"`
 	RepositoryName string    `json:"repository_name"`
 	Checksum       string    `json:"checksum,omitempty"`
+	Filename       string    `json:"filename,omitempty"` // as uploaded, if known
 }
 
 // ReleaseInput creates or updates a release. Dates are YYYY-MM-DD.
