@@ -139,7 +139,10 @@ func TestOIDCLogin(t *testing.T) {
 		if badNonce {
 			idp.nonce = "replayed"
 		}
-		_, user, err := s.HandleSSOCallback(ctx, start.State, "code", uuid.Nil)
+		result, user, err := s.HandleSSOCallback(ctx, start.State, "code", uuid.Nil)
+		if err == nil && result.SessionLimit != 8*time.Hour {
+			t.Errorf("session limit %v, want the provider's 480 minutes", result.SessionLimit)
+		}
 		return user, err
 	}
 

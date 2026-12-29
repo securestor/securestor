@@ -34,6 +34,7 @@ type AuthBasicHandler struct {
 	userSessionService *service.UserSessionService
 	lockoutService     *auth.LockoutService
 	tenantStatus       func(ctx context.Context, tenantID uuid.UUID) (string, error)
+	passwordsOff       func(ctx context.Context, tenantID uuid.UUID) (bool, error)
 	notifier           *service.Notifier
 	passwordReset      *service.PasswordResetService
 	mfa                *mfa.Service
@@ -56,6 +57,11 @@ func (h *AuthBasicHandler) SetNotifier(n *service.Notifier) { h.notifier = n }
 // SetTenantStatusLookup makes login refuse users of suspended tenants.
 func (h *AuthBasicHandler) SetTenantStatusLookup(f func(ctx context.Context, tenantID uuid.UUID) (string, error)) {
 	h.tenantStatus = f
+}
+
+// SetPasswordsOff makes login refuse passwords in tenants that enforce single sign-on.
+func (h *AuthBasicHandler) SetPasswordsOff(f func(ctx context.Context, tenantID uuid.UUID) (bool, error)) {
+	h.passwordsOff = f
 }
 
 // NewAuthBasicHandler creates a new basic auth handler for Gin
@@ -236,6 +242,23 @@ func (h *AuthBasicHandler) Login(c *gin.Context) {
 			logFailedLogin(req.Username, middleware.ErrNetworkNotAllowed, user)
 			c.JSON(http.StatusForbidden, gin.H{"error": middleware.ErrNetworkNotAllowed,
 				"message": "Your organization only allows sign-in from approved networks."})
+			return
+		}
+	}
+
+	// Tenants that enforce single sign-on (platform operators excepted, for
+	// when the identity provider is down). Said only after a correct password.
+	if h.passwordsOff != nil && !user.IsSuperAdmin {
+		off, err := h.passwordsOff(c.Request.Context(), user.TenantID)
+		if err != nil {
+			slog.ErrorContext(c.Request.Context(), "sign-in refused", "component", "auth", "user_id", user.ID, "error", err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Authentication failed, try again"})
+			return
+		}
+		if off {
+			logFailedLogin(req.Username, "sso_required", user)
+			c.JSON(http.StatusForbidden, gin.H{"error": "sso_required",
+				"message": "Your organization signs in with single sign-on, not with passwords."})
 			return
 		}
 	}

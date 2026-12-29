@@ -27,6 +27,7 @@ const LoginForm = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [ssoProviders, setSsoProviders] = useState([]);
+  const [ssoRequired, setSsoRequired] = useState(false);
   // {mode: 'verify'|'enroll', token} once the password was accepted
   const [mfaStep, setMfaStep] = useState(null);
 
@@ -37,7 +38,11 @@ const LoginForm = () => {
       headers: getTenantHeaders(),
     })
       .then((res) => (res.ok ? res.json() : { providers: [] }))
-      .then((data) => { if (!cancelled) setSsoProviders(data.providers || []); })
+      .then((data) => { 
+        if (cancelled) return;
+        setSsoProviders(data.providers || []);
+        setSsoRequired(Boolean(data.sso_required));
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
@@ -92,6 +97,12 @@ const LoginForm = () => {
             <p className="font-semibold">{t('errors.loginFailed')}</p>
             <p className="mt-1">{typeof error === 'string' ? error : (error?.message || String(error))}</p>
           </div>
+        )}
+
+        {ssoRequired && (
+          <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+            {t('login.ssoRequired')}
+          </p>
         )}
 
         <div>

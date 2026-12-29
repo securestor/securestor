@@ -48,6 +48,12 @@ back to the default role. Without role mappings, the default role is used only
 once, and a role an administrator gives in SecureStor stays. This is the same
 for OIDC.
 
+### Enforce single sign-on
+
+Works as with OpenID Connect, see
+[Enforce single sign-on](OIDC_INTEGRATION.md#enforce-single-sign-on). Read it before you turn
+it on: password accounts are not linked to single sign-on.
+
 ## Security behaviour
 
 - The response or the assertion must be signed with the configured certificate

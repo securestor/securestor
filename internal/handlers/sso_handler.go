@@ -150,7 +150,7 @@ func (h *SSOHandler) CreateSSOProvider(c *gin.Context) {
 	// Create provider (get user ID from context)
 	userID, _ := c.Get("user_id")
 	provider, err := h.ssoService.CreateSSOProvider(c.Request.Context(), tenantID, &req, userID.(uuid.UUID))
-	if refuseUnknownRole(c, err) {
+	if refuseUnknownRole(c, err) || refuseEnforcing(c, err) {
 		return
 	}
 	if err != nil {
@@ -169,6 +169,19 @@ func refuseUnknownRole(c *gin.Context, err error) bool {
 		return false
 	}
 	c.JSON(http.StatusBadRequest, gin.H{"error": unknown.Error()})
+	return true
+}
+
+// refuseEnforcing answers if err says why single sign-on cannot be enforced.
+func refuseEnforcing(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, auth.ErrNoSSOAdmin):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, auth.ErrCannotEnforce):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	default:
+		return false
+	}
 	return true
 }
 
@@ -262,7 +275,7 @@ func (h *SSOHandler) UpdateSSOProvider(c *gin.Context) {
 	// Get user ID from context
 	userID, _ := c.Get("user_id")
 	err = h.ssoService.UpdateSSOProvider(c.Request.Context(), tenantID, providerID, &req, userID.(uuid.UUID))
-	if refuseUnknownRole(c, err) {
+	if refuseUnknownRole(c, err) || refuseEnforcing(c, err) {
 		return
 	}
 	if err != nil {
@@ -528,7 +541,7 @@ func (h *SSOHandler) HandleSSOCallback(c *gin.Context) {
 		return
 	}
 
-	token, err := h.issueToken(c.Request.Context(), user.ID)
+	token, err := h.issueToken(withSessionLimit(c.Request.Context(), authResult.SessionLimit), user.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue session token"})
 		return

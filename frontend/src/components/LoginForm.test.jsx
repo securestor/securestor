@@ -44,3 +44,12 @@ it('offers the single sign-on providers', async () => {
   expect(await screen.findByRole('link', { name: 'Sign in with Okta' }))
     .toHaveAttribute('href', expect.stringContaining('/api/v1/auth/sso/login/okta?'));
 });
+
+it('says when passwords are off', async () => {
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({
+    ok: true, json: () => Promise.resolve({ providers: [{ provider_id: 'okta', provider_name: 'Okta' }], sso_required: true }),
+  })));
+  render(<LoginForm />);
+  expect(await screen.findByText(/signs in with single sign-on/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Password')).toBeInTheDocument(); // platform administrators
+});

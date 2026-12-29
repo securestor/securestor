@@ -115,6 +115,7 @@ type SSOAuthenticationResult struct {
 	RefreshToken          string            `json:"refresh_token,omitempty"` // SECURITY: Never expose to frontend
 	ExpiresAt             time.Time         `json:"expires_at"`
 	MFAVerified           bool              `json:"mfa_verified"`
+	SessionLimit          time.Duration     `json:"-"` // the provider's session timeout; 0: none
 }
 
 // SSOSessionState represents the state of an SSO session

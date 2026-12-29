@@ -33,7 +33,7 @@
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"description": "Invalid credentials, or the account is disabled.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "403": {"description": "Account temporarily locked (`locked: true`, with Retry-After) or tenant suspended (`error: tenant_suspended`).", "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "403": {"description": "Account temporarily locked (`locked: true`, with Retry-After), tenant suspended (`error: tenant_suspended`), or single sign-on enforced (`error: sso_required`).", "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "429": {"$ref": "#/components/responses/TooManyRequests"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
