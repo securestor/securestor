@@ -7,7 +7,6 @@
 - [Kubernetes deployment](kubernetes-deployment.md)
 - [Container images: contents, sources and provenance](IMAGES.md)
 - [Production hardening](production-hardening.md)
-- [Secret handling and Git history purge](SECRET_HANDLING_AND_HISTORY_PURGE.md)
 - [Security policy](../SECURITY.md)
 - [Contributing](../CONTRIBUTING.md)
 - [Add a scanner](ADDING_A_SCANNER.md)
@@ -16,24 +15,19 @@
 ## Architecture and implementation
 
 - [API reference](API_REFERENCE.md)
-- [Authentication](AUTHENTICATION_GUIDE.md)
-- [OIDC integration](OIDC_INTEGRATION.md)
+- [Roles and access control](ACCESS_CONTROL.md)
+- [OpenID Connect single sign-on](OIDC_INTEGRATION.md)
+- [SAML single sign-on](SAML_SSO.md)
 - [Encryption architecture](ENCRYPTION_ARCHITECTURE.md)
-- [Encryption implementation](ENCRYPTION_IMPLEMENTATION.md)
-- [License architecture](LICENSE_ARCHITECTURE.md)
 - [Artifact signing and verification](SIGNING_INTEGRITY.md)
 - [Tenant settings (enforced organization policies)](TENANT_SETTINGS.md)
 - [Compliance Dashboard and evidence bundles](COMPLIANCE_DASHBOARD.md)
-- [Remote proxy architecture](REMOTE_PROXY_ARCHITECTURE.md)
-- [Remote proxy diagrams](REMOTE_PROXY_DIAGRAMS.md)
 - [Proxy shared cache (object-storage tier)](PROXY_SHARED_CACHE.md)
 - [Embedded repository](EMBEDDED_REPOSITORY.md)
-- [PyPI workflow integration](PYPI_WORKFLOW_INTEGRATION.md)
 - [What a scan finds in an archive](SCANNING_ARCHIVES.md)
 - [Scan workers: scanners in a separate, sandboxed container](SCAN_WORKERS.md)
 - [SecureStor's own vulnerability database (trial)](VULNERABILITY_DATABASE.md)
 - [Malicious and brand-new packages](MALICIOUS_PACKAGES.md)
-- [Design: updatable and extensible scanners (proposal)](design/SCANNER_PLATFORM_ARCHITECTURE.md)
 
 ## Cyber Resilience Act
 
@@ -46,7 +40,7 @@
 
 ## Operations
 
-- [Initial administrator setup](ADMIN_USER_SETUP.md)
+- [Initial administrator setup](../README.md#first-start)
 - [API key usage](API_KEY_USAGE_GUIDE.md)
 - [Kubernetes local setup](kubernetes-local-setup.md)
 - [Testing data and fixtures](testing/TEST_DATA.md)

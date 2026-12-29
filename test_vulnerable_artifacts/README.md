@@ -331,8 +331,4 @@ These test artifacts are provided for testing purposes only under the MIT Licens
 
 ## Contact
 
-For questions about threat intelligence integration, refer to:
-- `/docs/REMOTE_PROXY_ARCHITECTURE.md`
-- `/MITRE_ATTACK_INTEGRATION.md`
-- `/NIST_NVD_INTEGRATION_GUIDE.md`
-- `/CVE_INTELLIGENCE_SUMMARY.md`
+See the [documentation index](../docs/README.md).

@@ -314,21 +314,21 @@ echo "192.168.49.2 securestor.local" | sudo tee -a /etc/hosts
 ### Step 5: Setup Initial Admin User
 
 ```bash
-# Create admin user
-kubectl exec -it -n securestor deployment/api -- \
-  /app/api setup-admin \
-  --username admin \
-  --password admin123 \
-  --email admin@securestor.io \
-  --tenant admin
+# Name the first administrator. The API then creates it when it starts.
+kubectl set env -n securestor deployment/api \
+  BOOTSTRAP_ADMIN_USERNAME=admin BOOTSTRAP_ADMIN_EMAIL=you@example.com
 
-# Login credentials:
-# Username: admin
-# Password: admin123
-# Tenant: admin
+# Read the generated password. It is printed once.
+kubectl logs -n securestor deployment/api | grep -A8 "INITIAL CREDENTIALS"
 ```
 
-**⚠️ Security Warning:** Change the default password immediately after first login!
+Sign in with the tenant `admin` and change the password when asked. If you missed it,
+create a new one:
+
+```bash
+kubectl exec -it -n securestor deployment/api -- \
+  /app/main admin reset-password --username admin
+```
 
 ## Common Issues and Solutions
 
@@ -409,9 +409,10 @@ args:
 kubectl exec -it -n securestor postgres-primary-0 -- \
   psql -U postgres -d securestor -c "SELECT id, slug, name FROM tenants;"
 
-# If admin tenant doesn't exist, create it
-kubectl exec -it -n securestor deployment/api -- \
-  /app/api setup-admin --username admin --password admin123 --email admin@securestor.io --tenant admin
+# If there is no tenant, the first start did not finish. Check its state and log,
+# and make sure the administrator is named (see "Setup Initial Admin User")
+kubectl exec -it -n securestor deployment/api -- /app/main admin status
+kubectl logs -n securestor deployment/api | grep -i bootstrap
 ```
 
 ### Issue 5: API Calls Return 502 Bad Gateway

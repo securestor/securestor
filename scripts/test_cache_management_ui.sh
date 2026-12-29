@@ -147,7 +147,7 @@ login() {
     done
     
     log_error "Failed to login with any credentials"
-    log_error "Please ensure admin user is created. See docs/ADMIN_USER_SETUP.md"
+    log_error "Please ensure admin user is created. See 'First start' in README.md"
     return 1
 }
 
