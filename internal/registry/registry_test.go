@@ -124,8 +124,8 @@ func (m *memBackend) ListArtifacts(_ context.Context, repo *models.Repository, n
 	}
 	return out, nil
 }
-func (m *memBackend) ListRecords(ctx context.Context, repo *models.Repository) ([]*models.Artifact, error) {
-	return m.ListArtifacts(ctx, repo, "")
+func (m *memBackend) ListRecords(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error) {
+	return m.ListArtifacts(ctx, repo, name)
 }
 func (m *memBackend) ListNames(ctx context.Context, repo *models.Repository, prefix string) ([]string, error) {
 	all, _ := m.ListArtifacts(ctx, repo, "")

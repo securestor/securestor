@@ -33,7 +33,7 @@ func (s *SyftScanner) Name() string {
 }
 
 func (s *SyftScanner) SupportedTypes() []string {
-	return []string{"docker", "npm", "maven", "pypi", "go", "cargo", "apt", "rpm", "generic"}
+	return []string{"docker", "npm", "maven", "pypi", "go", "cargo", "apt", "rpm", "conan", "generic"}
 }
 
 func (s *SyftScanner) IsAvailable() bool {
@@ -106,7 +106,13 @@ func (s *SyftScanner) ScanWithMetadata(ctx context.Context, artifactPath string,
 	}
 
 	// The package's own manifest, for the formats Syft lists nothing in
-	if comps := manifestComponents(ctx, artifactPath); len(comps) > 0 && artifactType != "docker" {
+	comps := manifestComponents(ctx, artifactPath)
+	if artifactType == "conan" { // Syft lists the library, but not under its other names
+		if comps, err = conanComponents(artifactPath); err != nil {
+			return nil, fmt.Errorf("read the Conan package: %w", err)
+		}
+	}
+	if len(comps) > 0 && artifactType != "docker" {
 		declared, err := s.scanWithGrype(ctx, componentSBOM(comps))
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan the package manifest with Grype: %w", err)

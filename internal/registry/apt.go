@@ -50,7 +50,7 @@ func (s *Service) aptRead(c *gin.Context, repo *models.Repository, rel string) {
 }
 
 func (s *Service) aptIndex(ctx context.Context, repo *models.Repository, suite string) (*deb.Index, error) {
-	all, err := s.Backend.ListRecords(ctx, repo)
+	all, err := s.Backend.ListRecords(ctx, repo, "")
 	if err != nil {
 		return nil, err
 	}

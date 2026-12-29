@@ -26,8 +26,8 @@ type sqlArtifacts struct {
 func (b sqlArtifacts) FindArtifact(ctx context.Context, repo *models.Repository, name, version string) (*models.Artifact, error) {
 	return b.sql.FindArtifact(ctx, repo, name, version)
 }
-func (b sqlArtifacts) ListRecords(ctx context.Context, repo *models.Repository) ([]*models.Artifact, error) {
-	return b.sql.ListRecords(ctx, repo)
+func (b sqlArtifacts) ListRecords(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error) {
+	return b.sql.ListRecords(ctx, repo, name)
 }
 func (b sqlArtifacts) SaveArtifact(ctx context.Context, a *models.Artifact) error {
 	return b.sql.SaveArtifact(ctx, a)

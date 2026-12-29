@@ -46,9 +46,9 @@ type Backend interface {
 	FindArtifact(ctx context.Context, repo *models.Repository, name, version string) (*models.Artifact, error)
 	// ListArtifacts lists artifacts named name in repo, oldest first (all when name is "").
 	ListArtifacts(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error)
-	// ListRecords lists all artifacts in repo without tags, scan results and encryption keys:
-	// enough for an index of the whole repository, and one query however many there are.
-	ListRecords(ctx context.Context, repo *models.Repository) ([]*models.Artifact, error)
+	// ListRecords is ListArtifacts without tags, scan results and encryption keys: enough for
+	// an index, and one query however many there are.
+	ListRecords(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error)
 	// ListNames lists the distinct artifact names in repo that start with prefix.
 	ListNames(ctx context.Context, repo *models.Repository, prefix string) ([]string, error)
 	// ImagesUsingBlob lists the image manifests in repo whose config or
@@ -128,6 +128,7 @@ type Service struct {
 	aptIndexes       indexCache[*deb.Index]
 	rpmIndexes       indexCache[*rpm.Index]
 	distroPublishing sync.Mutex
+	conanMetadata    sync.Mutex // one change of a stored Conan package at a time
 }
 
 func (s *Service) maxBlob() int64 {
@@ -464,10 +465,11 @@ func (b *SQLBackend) ListArtifacts(ctx context.Context, repo *models.Repository,
 }
 
 // ListRecords implements Backend.
-func (b *SQLBackend) ListRecords(ctx context.Context, repo *models.Repository) ([]*models.Artifact, error) {
+func (b *SQLBackend) ListRecords(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error) {
 	rows, err := b.DB.QueryContext(ctx, `
 		SELECT artifact_id, name, version, type, size, checksum, uploaded_at, metadata FROM artifacts
-		WHERE repository_id = $1 AND tenant_id = $2 ORDER BY uploaded_at, artifact_id`, repo.ID, repo.TenantID)
+		WHERE repository_id = $1 AND tenant_id = $2 AND ($3 = '' OR name = $3)
+		ORDER BY uploaded_at, artifact_id`, repo.ID, repo.TenantID, name)
 	if err != nil {
 		return nil, err
 	}

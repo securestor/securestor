@@ -159,7 +159,7 @@ func (s *Service) rpmIndexFile(c *gin.Context, repo *models.Repository, channel,
 }
 
 func (s *Service) rpmIndex(ctx context.Context, repo *models.Repository, channel string) (*rpm.Index, error) {
-	all, err := s.Backend.ListRecords(ctx, repo)
+	all, err := s.Backend.ListRecords(ctx, repo, "")
 	if err != nil {
 		return nil, err
 	}

@@ -22,7 +22,7 @@ const (
 
 // suffixes are the archives Syft does not open by itself when they are inside a
 // package. It does open Java archives.
-var suffixes = []string{".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".whl", ".egg", ".nupkg"}
+var suffixes = []string{".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".whl", ".egg", ".nupkg"}
 
 func isArchive(name string) bool {
 	name = strings.ToLower(name)

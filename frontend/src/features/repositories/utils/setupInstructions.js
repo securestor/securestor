@@ -1,6 +1,6 @@
 // Client setup instructions for a repository, as shown on its "Set me up"
 // tab. The commands follow docs/NATIVE_REGISTRIES.md: Docker, npm, PyPI,
-// NuGet, Maven, Go, Cargo, APT and RPM are served natively for local repositories, Helm charts through
+// NuGet, Maven, Go, Cargo, APT, RPM and Conan are served natively for local repositories, Helm charts through
 // /helm, and every other format through the REST upload API.
 //
 // Each step has a translation key for its title and a command. <API_KEY>
@@ -245,7 +245,16 @@ const rpmSteps = (origin, name) => [
   { titleKey: 'install', code: 'sudo dnf install my-package' },
 ];
 
-const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps, rpm: rpmSteps };
+const conanSteps = (origin, name) => [
+  {
+    titleKey: 'configure',
+    code: `conan remote add ${name} ${origin}/conan/${name}\nconan remote login ${name} ci -p '${API_KEY_PLACEHOLDER}'`,
+  },
+  { titleKey: 'publish', code: `conan create . --version=1.0.0\nconan upload "my-package/1.0.0" -r ${name} -c` },
+  { titleKey: 'install', code: `conan install --requires=my-package/1.0.0 -r ${name}` },
+];
+
+const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps, rpm: rpmSteps, conan: conanSteps };
 
 // Pull-only commands for remote (proxy) repositories. Packages come from the
 // public registry through SecureStor, which caches, checks and gates them.

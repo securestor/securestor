@@ -9,6 +9,7 @@ SecureStor {{ .Chart.AppVersion }} is deploying as release "{{ .Release.Name }}"
   Cargo:        sparse+{{ .Values.publicUrl }}/cargo/<repository>/index/
   APT:          {{ .Values.publicUrl }}/apt/<repository>
   RPM:          {{ .Values.publicUrl }}/rpm/<repository>/<channel>/
+  Conan:        {{ .Values.publicUrl }}/conan/<repository>
 
 Watch the rollout:
   kubectl rollout status deployment/{{ include "securestor.fullname" . }}-api -n {{ .Release.Namespace }}

@@ -157,6 +157,7 @@ var serverMetadata = map[string]bool{
 	"npm_dist_tags": true, "nuget_id": true, "nuget_version": true, "nuget_manifest": true, "nuget_listed": true,
 	gomodule.MetaGoMod: true, gomodule.MetaSum: true, gomodule.MetaGoModSum: true, gomodule.MetaTime: true,
 	"cargo_index": true, "cargo_yanked": true, "deb_control": true, "deb_suites": true, "rpm_channels": true,
+	"conan_files": true, "conan_time": true, "conan_info": true,
 	"storage_id": true, "storage_type": true, "file_path": true,
 }
 
@@ -357,6 +358,11 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 
 	if repo.Type == "rpm" { // nor which channel
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "Publish RPM packages with curl to the repository's /rpm/ address. Its Set me up tab shows how"})
+		return
+	}
+
+	if repo.Type == "conan" { // a package is several files, and the upload does not say which revision
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "Publish Conan packages with conan upload. The repository's Set me up tab shows how"})
 		return
 	}
 

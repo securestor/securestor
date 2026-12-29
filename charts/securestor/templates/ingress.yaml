@@ -24,7 +24,7 @@ spec:
       http:
         paths:
           # API, live updates, user sync and native registry protocols go straight to the API
-          {{- range list "/api" "/ws" "/scim" "/v2" "/npm" "/pypi" "/maven" "/nuget" "/go" "/cargo" "/apt" "/rpm" "/helm" }}
+          {{- range list "/api" "/ws" "/scim" "/v2" "/npm" "/pypi" "/maven" "/nuget" "/go" "/cargo" "/apt" "/rpm" "/conan" "/helm" }}
           - path: {{ . }}
             pathType: Prefix
             backend:

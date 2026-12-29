@@ -232,9 +232,9 @@ func (v virtualBackend) ListArtifacts(ctx context.Context, repo *models.Reposito
 	})
 }
 
-func (v virtualBackend) ListRecords(ctx context.Context, repo *models.Repository) ([]*models.Artifact, error) {
+func (v virtualBackend) ListRecords(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error) {
 	return v.merge(ctx, repo, func(m *models.Repository) ([]*models.Artifact, error) {
-		return v.Backend.ListRecords(ctx, m)
+		return v.Backend.ListRecords(ctx, m, name)
 	})
 }
 
