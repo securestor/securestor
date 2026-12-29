@@ -26,14 +26,14 @@ flowchart LR
     subgraph API[SecureStor API]
         direction TB
         R[Registries and REST API] --> G[Access rules and<br/>download gate]
-        Q[Scan queue, policies,<br/>builds, audit log]
+        Q[Scanners, scan queue,<br/>policies, builds, audit log]
     end
     API <--> PUB[Public registries<br/>for remote repositories]
     API --> DB[(PostgreSQL<br/>records and results)]
     API --> RD[(Redis<br/>limits, lockouts)]
     API --> ST[(Artifact storage<br/>disks, S3, GCS or Azure)]
     API --> K[Key service<br/>local key or AWS KMS]
-    API <-->|optional| W[Sandboxed<br/>scan workers]
+    API <-->|scans, if<br/>turned on| W[Sandboxed<br/>scan workers]
 ```
 
 1. **Upload**: a client or pipeline pushes with its usual tool. SecureStor checks the access rights, stores the file and queues a scan.
