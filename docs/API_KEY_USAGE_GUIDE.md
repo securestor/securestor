@@ -51,6 +51,12 @@ Example:
 # Specific endpoint test
 ./scripts/test_api_key.sh -k "YOUR_API_KEY" -t health
 
+# Test artifact listing
+./scripts/test_api_key.sh -k "YOUR_API_KEY" -t artifacts
+
+# Against different server
+./scripts/test_api_key.sh -k "YOUR_API_KEY" -u "https://your-server.com" --all
+
 # Verbose output
 ./scripts/test_api_key.sh -k "YOUR_API_KEY" -v --all
 ```
