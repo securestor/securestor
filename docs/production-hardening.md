@@ -549,7 +549,9 @@ nodes. This includes nodes that are switched off. A file that another artifact
 in the repository still uses stays; for a Docker image these are the layers other
 images share. Deleting the tag of a multi-platform image does not delete the
 images of its platforms, which are artifacts of their own. Retention rules and erasure requests work
-the same way.
+the same way. Automatic retention rules also keep untagged OCI referrers while their
+subject manifest exists in the same repository and image. Once the last subject
+record is gone, those referrers return to normal retention evaluation.
 
 The delete queues the files (table `content_deletions`), and a job on one
 replica removes them within seconds. If storage or a node cannot be reached, the
