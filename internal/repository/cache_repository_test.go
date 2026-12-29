@@ -131,6 +131,46 @@ func TestCacheRepositoryTenantScoping(t *testing.T) {
 		t.Fatalf("after SaveScanOutcome: quarantined=%v result=%v err=%v", quarantined, linked, err)
 	}
 
+	// Quarantine because of malware ends only with a scan that looked for malware
+	isQuarantined := func() (q, checked bool) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT is_quarantined, malware_scanned FROM cached_artifacts WHERE id = $1`, itemID).Scan(&q, &checked); err != nil {
+			t.Fatal(err)
+		}
+		return q, checked
+	}
+	save := func(o CacheScanOutcome) {
+		t.Helper()
+		o.TenantID, o.QueueID, o.CachedArtifactID, o.ArtifactType, o.StartedAt = a.tenant, queueID, itemID, "npm", time.Now()
+		o.ScanMetadata, o.VulnerabilityResults, o.RiskLevel = []byte(`{}`), []byte(`{}`), "low"
+		if _, err := repo.SaveScanOutcome(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(CacheScanOutcome{})
+	if q, checked := isQuarantined(); q || checked {
+		t.Fatalf("clean vulnerability scan: quarantined %v, checked for malware %v", q, checked)
+	}
+	for _, clean := range []func(malwareScanned bool){
+		func(m bool) { save(CacheScanOutcome{MalwareScanned: m}) },
+		func(m bool) {
+			if err := repo.MarkScanClean(ctx, a.tenant, queueID, itemID, m); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		save(CacheScanOutcome{Quarantine: true, MalwareScanned: true, QuarantineReason: "malware detected: Eicar (1 detection(s))"})
+		clean(false)
+		if q, _ := isQuarantined(); !q {
+			t.Fatal("a scan without malware lifted the quarantine")
+		}
+		clean(true)
+		if q, checked := isQuarantined(); q || !checked {
+			t.Fatalf("clean malware scan: quarantined %v, checked %v", q, checked)
+		}
+	}
+	save(CacheScanOutcome{Quarantine: true})
+
 	// A quarantined item's record survives deletion, so the block outlives a re-fetch.
 	if deleted, err := repo.Delete(ctx, a.tenant, itemID); err != nil || deleted {
 		t.Fatalf("Delete(quarantined) = %v, %v", deleted, err)

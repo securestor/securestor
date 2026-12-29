@@ -9,6 +9,16 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   NuGet, Go, Cargo, APT and RPM clients of a suspended tenant could still download and publish. They
   are refused with `403` now, and a tenant scheduled for deletion can only download. The web API and
   Helm already did this.
+- **Security: a failed malware scan no longer counts as clean.** When ClamAV failed or ran out of time,
+  the artifact could be downloaded as if nothing had been found. Such downloads are refused now, as
+  they are when the whole scan fails (`DOWNLOAD_GATE_BLOCK_FAILED=false` allows both). The artifact
+  shows "Malware scan failed" and is no longer "Compliant". **After the upgrade, check for artifacts
+  with this label** and scan them again. The usual cause is that ClamAV had no signatures yet.
+- Malware that was found stays blocked when a later scan leaves out malware or fails. Scanning a
+  cached remote package by hand now looks for malware too; it could lift the quarantine of one before.
+- `DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN=true` refuses everything that ClamAV has not checked, also when
+  ClamAV is not installed. Off by default. This adds a column to the database, which happens by
+  itself at the next start.
 - **Debian and Ubuntu packages.** The new repository type `apt` serves `.deb` packages to `apt`, with
   an index that SecureStor signs. Publish with `curl`. Caching Debian or Ubuntu mirrors is not
   supported yet. **If you run your own reverse proxy**, send `/apt/` to the API as well. See

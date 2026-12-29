@@ -25,11 +25,13 @@ type proxyScanResult struct {
 	Counts    downloadgate.Counts
 	Malware   int    // ClamAV detections
 	Signature string // the first detection's signature
+	// MalwareScanned: ClamAV checked the file. False without ClamAV; an error fails the scan.
+	MalwareScanned bool
 }
 
 // state is the download gate's view of the result.
 func (r proxyScanResult) state() downloadgate.ScanState {
-	return downloadgate.ScanState{Scanned: true, Counts: r.Counts, Malware: r.Malware}
+	return downloadgate.ScanState{Scanned: true, Counts: r.Counts, Malware: r.Malware, MalwareScanned: r.MalwareScanned}
 }
 
 // malwareReason is the quarantine reason recorded for a detection.
@@ -100,7 +102,7 @@ func scanTempArtifact(ctx context.Context, mw *scanner.MalwareEngine, file strin
 
 	res := proxyScanResult{Counts: counts}
 	if mwRunning && mwErr == nil && mwReport != nil {
-		res.Malware = len(mwReport.Detections)
+		res.Malware, res.MalwareScanned = len(mwReport.Detections), true
 		if res.Malware > 0 {
 			res.Signature = mwReport.Detections[0].Signature
 			return res, nil
@@ -234,6 +236,10 @@ func (h *RemoteProxyHandler) SetDownloadGate(gate *downloadgate.Gate) {
 	}
 }
 
+func (h *RemoteProxyHandler) malwareAvailable() bool {
+	return h.malware != nil && h.malware.Available()
+}
+
 func (h *RemoteProxyHandler) gateEnabled() bool {
 	return h.gate != nil && h.gate.Policy().Enabled() && h.gateCachedState != nil
 }
@@ -322,8 +328,12 @@ func (h *RemoteProxyHandler) checkProxied(ctx context.Context, tenantID uuid.UUI
 	}
 
 	var result proxyCheck
+	needed := !state.Scanned
+	if policy.RequireMalwareScan && !state.MalwareScanned && h.malwareAvailable() {
+		needed = true // scanned before ClamAV was installed
+	}
 	// Docker layer blobs can't be judged one at a time, so images rely on stored results.
-	if !state.Scanned && !state.Quarantined && artifactType != "docker" && h.shouldScan(artifactPath) && h.scanFile != nil {
+	if needed && !state.Quarantined && artifactType != "docker" && h.shouldScan(artifactPath) && h.scanFile != nil {
 		found, leader, err := h.gateScans.do(ctx, tenantID.String()+"|"+cacheKey, func() (proxyScanResult, error) {
 			// Not the request's context: a scan can take longer than a client waits (pip
 			// gives up after 15 seconds). It finishes anyway, so the client's retry is served.
@@ -395,17 +405,21 @@ func (h *RemoteProxyHandler) checkDockerManifest(ctx context.Context, tenantID u
 // scan or lookup, then the highest counts of any completed scan.
 func mergeScanStates(states ...downloadgate.ScanState) downloadgate.ScanState {
 	var out downloadgate.ScanState
+	unchecked := false
 	for _, s := range states {
+		out.MalwareScanFailed = out.MalwareScanFailed || s.MalwareScanFailed
 		out.Quarantined = out.Quarantined || s.Quarantined
 		out.ScanFailed = out.ScanFailed || s.ScanFailed
 		if s.Scanned {
 			out.Scanned = true
+			unchecked = unchecked || !s.MalwareScanned
 			out.Counts.Critical = max(out.Counts.Critical, s.Counts.Critical)
 			out.Counts.High = max(out.Counts.High, s.Counts.High)
 			out.Counts.Medium = max(out.Counts.Medium, s.Counts.Medium)
 			out.Counts.Low = max(out.Counts.Low, s.Counts.Low)
 		}
 	}
+	out.MalwareScanned = out.Scanned && !unchecked
 	if out.ScanFailed {
 		out.Scanned = false
 	}

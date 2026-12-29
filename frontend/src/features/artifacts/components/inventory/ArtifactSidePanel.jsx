@@ -100,6 +100,9 @@ export const ArtifactSidePanel = ({
                   {t('inventory.panel.malware', { count: v.malware })}
                 </p>
               )}
+              {state === 'malwareFailed' && (
+                <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{t('inventory.panel.malwareScanFailed')}</p>
+              )}
               <div className="grid grid-cols-4 gap-2 text-center">
                 {[['critical', v.critical, 'text-red-700'], ['high', v.high, 'text-orange-700'], ['medium', v.medium, 'text-yellow-700'], ['low', v.low, 'text-slate-700']].map(([sev, n, cls]) => (
                   <div key={sev} className="rounded-lg bg-slate-50 py-2">

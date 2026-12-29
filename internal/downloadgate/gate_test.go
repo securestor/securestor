@@ -43,6 +43,9 @@ func TestEvaluate(t *testing.T) {
 		{"high CVEs within limit are served", strict, ScanState{Scanned: true, Counts: Counts{High: 2}}, false, false},
 		{"malware is blocked with no CVEs", block, ScanState{Scanned: true, Malware: 1}, true, false},
 		{"malware is blocked even if critical CVEs are allowed", func() Policy { p := DefaultPolicy(); p.MaxCritical = -1; return p }(), ScanState{Scanned: true, Malware: 2}, true, false},
+		{"failed malware scan is blocked", block, ScanState{Scanned: true, MalwareScanFailed: true}, true, false},
+		{"failed malware scan only warns in warn mode", warn, ScanState{Scanned: true, MalwareScanFailed: true}, false, true},
+		{"gate off serves a failed malware scan", off, ScanState{Scanned: true, MalwareScanFailed: true}, false, false},
 		{"malware only warns in warn mode", warn, ScanState{Scanned: true, Malware: 1}, false, true},
 	}
 	for _, tt := range tests {
@@ -60,14 +63,15 @@ func TestEvaluate(t *testing.T) {
 
 func TestPolicyFromEnv(t *testing.T) {
 	env := map[string]string{
-		"DOWNLOAD_GATE_MODE":            "WARN",
-		"DOWNLOAD_GATE_MAX_CRITICAL":    "2",
-		"DOWNLOAD_GATE_MAX_HIGH":        "10",
-		"DOWNLOAD_GATE_BLOCK_UNSCANNED": "true",
-		"DOWNLOAD_GATE_SCAN_TIMEOUT":    "30s",
-		"DOWNLOAD_GATE_BLOCK_MALICIOUS": "false",
-		"DOWNLOAD_GATE_MIN_AGE_DAYS":    "3",
-		"DOWNLOAD_GATE_EXCEPTIONS":      "@acme/*, left-pad@1.3.0,",
+		"DOWNLOAD_GATE_MODE":                 "WARN",
+		"DOWNLOAD_GATE_MAX_CRITICAL":         "2",
+		"DOWNLOAD_GATE_MAX_HIGH":             "10",
+		"DOWNLOAD_GATE_BLOCK_UNSCANNED":      "true",
+		"DOWNLOAD_GATE_SCAN_TIMEOUT":         "30s",
+		"DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN": "true",
+		"DOWNLOAD_GATE_BLOCK_MALICIOUS":      "false",
+		"DOWNLOAD_GATE_MIN_AGE_DAYS":         "3",
+		"DOWNLOAD_GATE_EXCEPTIONS":           "@acme/*, left-pad@1.3.0,",
 	}
 	lookup := func(k, fallback string) string {
 		if v, ok := env[k]; ok {
@@ -76,7 +80,7 @@ func TestPolicyFromEnv(t *testing.T) {
 		return fallback
 	}
 	got := PolicyFromEnv(lookup)
-	want := Policy{Mode: ModeWarn, MaxCritical: 2, MaxHigh: 10, BlockUnscanned: true, BlockFailed: true, ScanTimeout: 30 * time.Second,
+	want := Policy{Mode: ModeWarn, MaxCritical: 2, MaxHigh: 10, BlockUnscanned: true, BlockFailed: true, RequireMalwareScan: true, ScanTimeout: 30 * time.Second,
 		MinAge: 72 * time.Hour, Exceptions: []string{"@acme/*", "left-pad@1.3.0"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("PolicyFromEnv() = %+v, want %+v", got, want)

@@ -426,7 +426,7 @@ func TestProxyGateRunsPerTenantOnCacheHit(t *testing.T) {
 		}
 		return downloadgate.ScanState{Scanned: true}, true, nil
 	}
-	h.gateRecordScan = func(context.Context, uuid.UUID, string, downloadgate.Counts, bool, string) error { return nil }
+	h.gateRecordScan = func(context.Context, uuid.UUID, string, downloadgate.Counts, bool, bool, string) error { return nil }
 	h.scanFile = func(context.Context, string, string, string) (proxyScanResult, error) {
 		t.Error("tenants with stored results must not be rescanned")
 		return proxyScanResult{}, nil
@@ -612,7 +612,7 @@ func TestProxyQuarantinesMalware(t *testing.T) {
 				reason      string
 			}
 			recorded := make(chan record, 1)
-			h.gateRecordScan = func(_ context.Context, _ uuid.UUID, _ string, _ downloadgate.Counts, q bool, reason string) error {
+			h.gateRecordScan = func(_ context.Context, _ uuid.UUID, _ string, _ downloadgate.Counts, _, q bool, reason string) error {
 				recorded <- record{q, reason}
 				return nil
 			}

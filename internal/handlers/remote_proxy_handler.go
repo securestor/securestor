@@ -234,7 +234,7 @@ type RemoteProxyHandler struct {
 	scanFile func(ctx context.Context, artifactType, artifactPath, file string) (proxyScanResult, error)
 	// gateCachedState / gateRecordScan read and write per-tenant scan state; replaceable in tests.
 	gateCachedState func(ctx context.Context, tenantID uuid.UUID, cacheKey string) (downloadgate.ScanState, bool, error)
-	gateRecordScan  func(ctx context.Context, tenantID uuid.UUID, cacheKey string, c downloadgate.Counts, quarantined bool, reason string) error
+	gateRecordScan  func(ctx context.Context, tenantID uuid.UUID, cacheKey string, c downloadgate.Counts, malwareScanned, quarantined bool, reason string) error
 	// gateRecordFailure marks a tenant's scan of a cached item as failed; replaceable in tests.
 	gateRecordFailure func(ctx context.Context, tenantID uuid.UUID, cacheKey string) error
 	// backgroundScans holds "<tenant>|<cache key>" while a background scan runs,
@@ -1321,7 +1321,7 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 		h.recordScanFailure(bg, tenantID, cacheKey)
 		return
 	}
-	found, verdict := check.scanned, check.verdict
+	found := check.scanned
 	// With the gate enforcing, checkProxied already scanned synchronously when
 	// needed. Otherwise scan in the background whenever this tenant has no
 	// result yet, not only on a fresh download: another tenant, another
@@ -1340,9 +1340,12 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 			return
 		}
 		found = &res
-		verdict = h.gate.Policy().Evaluate(res.state())
 	}
 	if found != nil {
+		// Quarantine is for what the scan found. A missing malware scan can be made up for.
+		policy := h.gate.Policy()
+		policy.RequireMalwareScan = false
+		verdict := policy.Evaluate(found.state())
 		quarantined, reason := verdict.Blocked, verdict.Reason
 		if found.Malware > 0 {
 			// Malware quarantines the cached copy whatever the gate's mode, so
@@ -1351,7 +1354,7 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 			slog.Warn("malware detected in proxied artifact", "cache_key", cacheKey, "tenant_id", tenantID,
 				"artifact_path", spec.artifactPath, "signature", found.Signature, "detections", found.Malware)
 		}
-		if err := h.gateRecordScan(bg, tenantID, cacheKey, found.Counts, quarantined, reason); err != nil {
+		if err := h.gateRecordScan(bg, tenantID, cacheKey, found.Counts, found.MalwareScanned, quarantined, reason); err != nil {
 			slog.Error("download gate failed to record scan", "cache_key", cacheKey, "error", err)
 		}
 	}

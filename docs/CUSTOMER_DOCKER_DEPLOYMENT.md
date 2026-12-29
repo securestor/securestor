@@ -152,6 +152,12 @@ Worth reviewing:
   artifacts until their first scan finishes. Proxied packages (npm, Maven,
   PyPI and Helm pull-through) are also checked with ClamAV when it is
   installed; a detection quarantines the cached copy.
+- `DOWNLOAD_GATE_BLOCK_FAILED=true`: refuses artifacts whose latest scan or
+  malware scan failed. Scan them again when the cause is fixed.
+- `DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN=false`: set it to `true` to refuse
+  everything that ClamAV has not checked. This includes artifacts that are not
+  scanned yet and images from remote Docker repositories, which are never
+  checked.
 - `DEPENDENCY_OUTDATED_CHECK=on`: dependency scans look up each component's
   latest release in its public registry (npm, PyPI, Maven Central, Go proxy,
   crates.io, NuGet, RubyGems) and mark outdated components. Only package
@@ -216,7 +222,9 @@ curl -fsS https://artifacts.acme.com/api/v1/health/ready && echo
 
 **ClamAV signatures** download at the first start and are then checked for
 updates 12 times a day. Without internet access, set `CLAMAV_FRESHCLAM=false`
-and put the signature files in the `clamav` volume yourself.
+and put the signature files in the `clamav` volume yourself. Until the
+signatures are there, malware scans fail, and downloads of what was scanned in
+the meantime are refused. Scan those artifacts again afterwards.
 
 ## 9. First sign-in and hand-over
 

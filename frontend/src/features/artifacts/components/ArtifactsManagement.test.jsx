@@ -80,6 +80,7 @@ test('scan state reflects the latest scan, malware first', () => {
   expect(scanState({})).toBe('unscanned');
   expect(scanState({ vulnerabilities: { scan_status: 'failed' } })).toBe('failed');
   expect(scanState({ vulnerabilities: { scan_status: 'completed', malware: 1, critical: 3 } })).toBe('malware');
+  expect(scanState({ vulnerabilities: { scan_status: 'completed', malware: 0, malware_scan_failed: true } })).toBe('malwareFailed');
   expect(scanState({ vulnerabilities: { scan_status: 'completed', critical: 0, high: 0, medium: 0, low: 0 } })).toBe('clean');
 });
 

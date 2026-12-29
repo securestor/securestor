@@ -68,8 +68,14 @@ func ComplianceFromScan(vulns *models.VulnerabilityResults, malware *models.Malw
 	status, score = CalculateComplianceFromVulnerabilities(&models.Vulnerability{
 		Critical: vulns.Critical, High: vulns.High, Medium: vulns.Medium, Low: vulns.Low,
 	})
-	return status, score, fmt.Sprintf("Critical: %d, High: %d, Medium: %d, Low: %d",
-		vulns.Critical, vulns.High, vulns.Medium, vulns.Low), true
+	detail = fmt.Sprintf("Critical: %d, High: %d, Medium: %d, Low: %d", vulns.Critical, vulns.High, vulns.Medium, vulns.Low)
+	if malware != nil && malware.Status == models.ScanTypeFailed {
+		detail = fmt.Sprintf("Malware scan failed. C: %d, H: %d, M: %d, L: %d", vulns.Critical, vulns.High, vulns.Medium, vulns.Low)
+		if status == "compliant" {
+			status = "review" // unknown is not clean
+		}
+	}
+	return status, score, detail, true
 }
 
 // CalculateOverallScore calculates an overall security score from scan results
