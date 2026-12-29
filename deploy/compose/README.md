@@ -24,8 +24,9 @@ certificate-verified TLS.
 - Linux host with Docker Engine 24+ and Compose v2. Plan for 4 vCPU and 8 GB
   RAM at least, since the scanners are memory-hungry, plus disk for artifacts.
 - A DNS name for the server.
-- An **AWS KMS key** that the server can use. Production refuses the mock key
-  service, and AWS KMS is currently the only supported KMS.
+- For encryption, a **local master key** that `init.sh` creates (the default), or
+  an **AWS KMS key** that the server can use. Production refuses the mock key
+  service.
 - `openssl` for `init.sh`.
 
 ## Get the images

@@ -17,9 +17,10 @@ the cloud. For a single Docker server, follow
 
 **For every model:**
 
-- **AWS KMS is required.** Production refuses the mock key service, and AWS
-  KMS is the only supported one. That holds on-premises and on Azure or GCP:
-  the server needs network access and credentials for an AWS KMS key.
+- **A key service for encryption.** Production refuses the mock one. Choose a
+  local master key kept in a Kubernetes Secret or a file (works everywhere,
+  also offline), or AWS KMS, which needs network access and credentials for an
+  AWS KMS key.
 - **A DNS name and a trusted TLS certificate.** Docker, npm and pip refuse
   untrusted certificates.
 - **The first administrator** must be named explicitly (username and e-mail).
@@ -35,7 +36,8 @@ the cloud. For a single Docker server, follow
    addressed: one organisation at the host itself, or one per subdomain
    (`team.artifacts.acme.com`, which needs wildcard DNS and a wildcard
    certificate).
-2. **Create the AWS KMS key and its access**, as described in
+2. **Prepare the encryption key.** For a local master key, see
+   [§ 3](#steps). For AWS KMS, create the key and its access as described in
    [CUSTOMER_DOCKER_DEPLOYMENT.md § 3](CUSTOMER_DOCKER_DEPLOYMENT.md#3-set-up-aws-kms).
    On EKS, use IAM Roles for Service Accounts instead of an access key
    ([§ 4](#4-cloud)).
@@ -88,16 +90,36 @@ kubectl -n securestor create secret generic securestor-postgres-ca --from-file=c
 kubectl -n securestor create secret generic securestor-secrets \
   --from-literal=database-url='postgres://securestor:<password>@pg-rw.db.svc:5432/securestor?sslmode=verify-full&sslrootcert=/etc/ssl/postgres/ca.crt' \
   --from-literal=redis-url='redis://:<password>@redis.db.svc:6379/0' \
+  --from-literal=database-migration-url='postgres://securestor_owner:<password>@pg-rw.db.svc:5432/securestor?sslmode=verify-full&sslrootcert=/etc/ssl/postgres/ca.crt' \
   --from-literal=jwt-secret="$(openssl rand -hex 48)" \
+  --from-literal=audit-chain-signing-key="$(openssl rand -base64 32)" \
   --from-literal=aws-kms-key-id='alias/securestor-acme' \
   --from-literal=admin-password='<initial admin password>'
+
+# Encrypts the tenants' SMTP passwords
+kubectl -n securestor create secret generic securestor-smtp \
+  --from-literal=encryption-key="$(openssl rand -base64 32)"
 ```
+
+`database-migration-url` is the owner of the database and is used for schema
+changes. `database-url` is a separate user without owner rights, so that
+PostgreSQL enforces the separation of tenants; see
+[Tenant Isolation](production-hardening.md#tenant-isolation-row-level-security).
 
 `admin-password` is optional. Without it, a one-time password is printed in
 the API log at first start and must be changed at first sign-in.
 
-The AWS access key for KMS goes in its own secret, used through `api.extraEnv`
-in the values file:
+With a **local master key**, leave out `aws-kms-key-id` and create this secret
+instead. Back it up separately from the data: without it, encrypted artifacts
+cannot be read.
+
+```bash
+kubectl -n securestor create secret generic securestor-kms \
+  --from-literal=master.key="$(openssl rand -hex 32)"
+```
+
+With **AWS KMS**, the access key goes in its own secret, used through
+`api.extraEnv` in the values file:
 
 ```bash
 kubectl -n securestor create secret generic securestor-aws \
@@ -128,8 +150,8 @@ secrets:
   existingSecret: securestor-secrets
 
 encryption:
-  mode: aws
-  awsRegion: eu-central-1
+  mode: aws                          # or: mode: local
+  awsRegion: eu-central-1            #     localKeySecret: securestor-kms
 
 storage:
   erasureDataShards: 8
@@ -142,6 +164,9 @@ storage:
 api:
   replicas: 3
   extraEnv:
+    - name: SMTP_ENCRYPTION_KEY
+      valueFrom: { secretKeyRef: { name: securestor-smtp, key: encryption-key } }
+    # Only with AWS KMS and a static access key:
     - name: AWS_ACCESS_KEY_ID
       valueFrom: { secretKeyRef: { name: securestor-aws, key: access-key-id } }
     - name: AWS_SECRET_ACCESS_KEY
@@ -173,8 +198,9 @@ The Docker `backup.sh` does not apply. Back up:
   backups plus WAL archiving to object storage).
 - **Artifact volumes:** CSI volume snapshots or Velero, scheduled shortly
   after the database backup.
-- **Secrets:** `securestor-secrets`, the PostgreSQL CA and the TLS secret,
-  stored in the customer's secret manager.
+- **Secrets:** `securestor-secrets`, `securestor-smtp`, `securestor-kms` (with a
+  local master key), the PostgreSQL CA and the TLS secret, stored in the
+  customer's secret manager.
 - **The AWS KMS key** is not part of any backup; keep rotation on and
   deletion protected.
 
@@ -219,10 +245,10 @@ The same Helm installation works, with:
 | Redis | Azure Cache for Redis | Memorystore for Redis |
 | Artifact storage (`ReadWriteMany`) | Azure Files (NFS) | Filestore |
 
-**Key service:** Azure Key Vault and Google Cloud KMS are not supported yet.
-The deployment still needs an AWS KMS key, reached over the internet with an
-access key stored as a Kubernetes secret. Discuss this with the customer
-before committing. Some customers reject a dependency on a second cloud.
+**Key service:** Azure Key Vault and Google Cloud KMS are not supported yet. Use
+a local master key, or an AWS KMS key reached over the internet with an access
+key stored as a Kubernetes secret. Discuss this with the customer before
+committing.
 
 ### Single server in the cloud
 
@@ -244,7 +270,7 @@ with snapshots in addition to `backup.sh`.
 
 ## 6. Known limitations
 
-- AWS KMS is the only supported key service.
+- The key service is a local master key or AWS KMS. Others are not supported yet.
 - The Helm chart does not deploy OPA. Policy evaluation through OPA is off
   unless you deploy it and set `OPA_ENABLED=true` and `OPA_URL` in
   `api.extraEnv`. `k8s/` has a reference manifest.

@@ -56,8 +56,8 @@ Ports 8081 and 8443 avoid clashes with the development stack.
 
 ## 4. Allow mock encryption for this test
 
-Production mode refuses mock encryption, and AWS KMS is the only supported
-KMS. Without AWS locally, create `compose.override.yaml` in the bundle folder.
+Production mode refuses mock encryption. To test without a key service, create
+`compose.override.yaml` in the bundle folder.
 The bundle does not include it; Docker Compose loads it automatically:
 
 ```bash

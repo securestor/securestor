@@ -17,7 +17,7 @@ The `docker-compose.yml` file now supports two deployment modes:
 Single instance of each service - suitable for development and testing.
 
 ### 2. High Availability Deployment
-Multiple instances with replication, load balancing, and failover - suitable for production.
+Multiple instances with replication, load balancing, and failover, for trying out high availability. It uses the mock key service, which production refuses. For production, use the [Helm chart](docs/CUSTOMER_DEPLOYMENT.md) or, on one server, the [Compose bundle](deploy/compose/README.md).
 
 ---
 

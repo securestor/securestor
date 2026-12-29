@@ -42,7 +42,7 @@ SCAN_EXECUTION=worker
 COMPOSE_PROFILES=scan-workers
 ```
 
-With Helm, set `scanWorkers.enabled=true`. See the [scan worker guide](docs/SCAN_WORKERS.md) for requirements and limits, and the [architecture](docs/design/SCANNER_PLATFORM_ARCHITECTURE.md) for what is planned next.
+With Helm, set `scanWorkers.enabled=true`. See the [scan worker guide](docs/SCAN_WORKERS.md) for requirements and limits.
 
 ## Features
 

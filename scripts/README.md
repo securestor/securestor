@@ -31,4 +31,4 @@ Test scripts use development or disposable environments only. Do not point integ
 
 SQL seed and schema helpers, test data, environment fixtures, and generated package fixtures are kept alongside scripts for maintainers. Secret-bearing runtime files must never be committed.
 
-See [testing documentation](../docs/testing/) and [Secret handling](../docs/SECRET_HANDLING_AND_HISTORY_PURGE.md).
+See [testing documentation](../docs/testing/).

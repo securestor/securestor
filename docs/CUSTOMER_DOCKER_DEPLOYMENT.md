@@ -64,10 +64,11 @@ and audit timestamps depend on it.
 
 ## 3. Set up AWS KMS
 
-Production refuses to run without a real key service, and **AWS KMS is the
-only supported one today**, also for on-premises servers. Each tenant's key is
-protected by this KMS key, so losing the key means losing access to every
-encrypted artifact.
+Production refuses to run without a real key service. **Skip this step to use a
+local master key** (`ENCRYPTION_MODE=local`, the default in `.env.example`):
+`init.sh` creates it in `secrets/kms/master.key`. With either one, losing the
+key means losing access to every encrypted artifact. Back up a local master key
+separately from the data.
 
 1. In the AWS account, create a **symmetric** KMS key (e.g. alias
    `alias/securestor-acme`) in the region closest to the server. Enable
@@ -325,7 +326,7 @@ docker compose logs --tail=100 api     # or proxy, frontend, postgres, redis, op
 
 ## Known limitations
 
-- AWS KMS is the only supported key service.
+- The key service is a local master key or AWS KMS. Others are not supported yet.
 - One server: no automatic failover. For high availability use Kubernetes
   ([CUSTOMER_DEPLOYMENT.md](CUSTOMER_DEPLOYMENT.md)).
 - The native Docker, npm and PyPI registries are tested at protocol level, not

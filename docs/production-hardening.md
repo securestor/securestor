@@ -53,70 +53,31 @@ Password sign-in supports a second step with an authenticator app
 - Users with MFA cannot use their password for registry clients (Docker, npm, pip, Maven, Helm). They use API keys instead.
 - Single sign-on users get MFA from their identity provider.
 
-### OAuth2/OIDC Integration
+### Single Sign-On
 
-Configure Keycloak or external identity provider:
-
-```bash
-# Keycloak configuration
-KEYCLOAK_ENABLED=true
-KEYCLOAK_URL=https://keycloak.yourcompany.com
-KEYCLOAK_REALM=securestor
-KEYCLOAK_CLIENT_ID=securestor-api
-KEYCLOAK_CLIENT_SECRET=your-client-secret
-
-# OIDC configuration
-OIDC_ENABLED=true
-OIDC_ISSUER=https://accounts.google.com
-OIDC_CLIENT_ID=your-client-id
-OIDC_CLIENT_SECRET=your-client-secret
-OIDC_REDIRECT_URL=https://registry.yourcompany.com/auth/callback
-```
+Tenant administrators set up OpenID Connect or SAML providers in the web interface
+(Admin → SSO). There are no environment variables for them, except
+`OUTBOUND_ALLOW_PRIVATE` when the identity provider has an internal address. See
+[OIDC_INTEGRATION.md](OIDC_INTEGRATION.md) and [SAML_SSO.md](SAML_SSO.md).
 
 ### API Key Security
 
-Best practices for API keys:
+Users create keys in their profile and choose the scopes, an expiry date and rate
+limits for each key. A key cannot get a scope that its owner's role does not allow, and
+it stops working when the owner's account is deactivated.
 
-```bash
-# API key configuration
-API_KEY_ENABLED=true
-API_KEY_EXPIRATION=90d
-API_KEY_MAX_PER_USER=5
-API_KEY_ROTATION_REQUIRED=true
-API_KEY_ROTATION_DAYS=90
+- Use a separate key for each system, with only the scopes it needs.
+- Set an expiry date on every key. Keys without one do not expire.
+- Review the keys of the tenant regularly (`GET /api/v1/keys` as an administrator) and
+  revoke unused ones.
 
-# Scope-based access control
-API_KEY_SCOPES=read:artifacts,write:artifacts,delete:artifacts,scan:artifacts
-```
+See [API_KEY_USAGE_GUIDE.md](API_KEY_USAGE_GUIDE.md).
 
 ### Role-Based Access Control (RBAC)
 
-Configure granular permissions:
-
-```yaml
-# Example RBAC configuration
-roles:
-  admin:
-    permissions:
-      - "*:*"
-  
-  developer:
-    permissions:
-      - "read:artifacts"
-      - "write:artifacts"
-      - "read:repositories"
-  
-  auditor:
-    permissions:
-      - "read:artifacts"
-      - "read:scans"
-      - "read:audit-logs"
-  
-  scanner:
-    permissions:
-      - "read:artifacts"
-      - "write:scans"
-```
+The first start creates the roles `admin`, `artifact_admin`, `security_admin`,
+`developer`, `auditor` and `viewer`. Give each user the smallest role that fits.
+[ACCESS_CONTROL.md](ACCESS_CONTROL.md) lists what each role may do.
 
 ## Network Security
 
@@ -275,29 +236,21 @@ spec:
 
 ### Encryption at Rest
 
-**Database encryption:**
+**Database encryption:** PostgreSQL has no built-in encryption of its data files. Use an
+encrypted disk or volume, or the encryption option of your managed database.
 
-```sql
--- PostgreSQL transparent data encryption (TDE)
--- Requires PostgreSQL with encryption support
-
--- Enable encryption for tablespace
-CREATE TABLESPACE encrypted_space
-  LOCATION '/var/lib/postgresql/encrypted'
-  WITH (encryption = true);
-
--- Use encrypted tablespace
-ALTER TABLE artifacts SET TABLESPACE encrypted_space;
-```
-
-**Application-level encryption:**
+**Artifact encryption** (AES-256-GCM, one data key per tenant protected by a key service):
 
 ```bash
-# Environment configuration
 ENCRYPTION_ENABLED=true
-ENCRYPTION_ALGORITHM=AES-256-GCM
-ENCRYPTION_KEY=<32-byte-hex-key>
+ENCRYPTION_ENFORCED=true      # refuse to store an artifact that cannot be encrypted
+ENCRYPTION_MODE=local         # or aws; mock is refused in production
+LOCAL_KMS_KEY_FILE=/run/securestor/kms/master.key
 ```
+
+`local` reads a 256-bit master key (hex) from a file; create it with
+`openssl rand -hex 32`. Back it up separately from the data: without it, encrypted
+artifacts cannot be read. `aws` uses the AWS KMS key named in `AWS_KMS_KEY_ID`.
 
 ### Encryption in Transit
 
@@ -323,20 +276,9 @@ tls-ca-cert-file /etc/redis/certs/ca.crt
 
 ### Secrets Management
 
-**Using HashiCorp Vault:**
-
-```bash
-# Enable Vault integration
-VAULT_ENABLED=true
-VAULT_ADDR=https://vault.yourcompany.com:8200
-VAULT_TOKEN=<vault-token>
-VAULT_MOUNT_PATH=secret/securestor
-
-# Retrieve secrets from Vault
-vault kv get secret/securestor/database
-vault kv get secret/securestor/jwt
-vault kv get secret/securestor/encryption
-```
+SecureStor reads its secrets from environment variables and mounted files. To keep them in
+HashiCorp Vault or a cloud secret manager, use a tool that turns them into Kubernetes
+Secrets or files, such as External Secrets Operator or Vault Agent.
 
 **Using Kubernetes Secrets with encryption:**
 
@@ -751,23 +693,12 @@ monitor run from server start to shutdown and stop with it.
 
 ### Audit Logging
 
-Enable comprehensive audit logging:
+The audit log is always on. It is kept in the database, linked in a hash chain, and
+signed checkpoints make later changes detectable. Keep a copy of the public key outside
+SecureStor. See [AUDIT_LOG_INTEGRITY.md](AUDIT_LOG_INTEGRITY.md).
 
-```bash
-# Application audit logging
-AUDIT_ENABLED=true
-AUDIT_LOG_PATH=/var/log/securestor/audit.log
-AUDIT_LOG_LEVEL=info
-AUDIT_LOG_FORMAT=json
-
-# Log all API requests
-AUDIT_LOG_REQUESTS=true
-AUDIT_LOG_RESPONSES=false  # Don't log sensitive data
-
-# Log authentication events
-AUDIT_LOG_AUTH=true
-AUDIT_LOG_FAILED_AUTH=true
-```
+The server log goes to standard output. `LOG_LEVEL` sets its level and `LOG_FORMAT` its
+format. Collect it with your container platform.
 
 ### Metrics
 
@@ -782,120 +713,46 @@ only that ID, and the detail is in the server log under it.
 Suggested alerts: `rate(securestor_security_events_total{event="lockout"}[5m]) > 0.2`,
 and a rise in `event="login_failed"` by an order of magnitude over the daily norm.
 
-### Security Monitoring
-
-**Fail2Ban for brute force protection:**
-
-```bash
-# Install fail2ban
-sudo apt-get install fail2ban
-
-# Create SecureStor filter
-cat > /etc/fail2ban/filter.d/securestor.conf <<'EOF'
-[Definition]
-failregex = ^.*"msg":"Failed login attempt".*"ip":"<HOST>".*$
-ignoreregex =
-EOF
-
-# Configure jail
-cat > /etc/fail2ban/jail.d/securestor.conf <<'EOF'
-[securestor]
-enabled = true
-port = 80,443
-filter = securestor
-logpath = /var/log/securestor/audit.log
-maxretry = 5
-bantime = 3600
-findtime = 600
-EOF
-
-# Restart fail2ban
-sudo systemctl restart fail2ban
-```
-
 ### Security Alerts
 
-Configure alerts for security events:
+Sign-in lockout is built in (see [Rate Limiting](#rate-limiting)). Alert on the security
+events, for example:
 
 ```yaml
 # Prometheus alerting rules
 groups:
-- name: security
+- name: securestor-security
   rules:
-  - alert: HighFailedLoginRate
-    expr: rate(securestor_failed_logins_total[5m]) > 10
+  - alert: SignInLockouts
+    expr: sum(rate(securestor_security_events_total{event="lockout"}[5m])) > 0.2
     for: 5m
     labels:
       severity: critical
     annotations:
-      summary: "High rate of failed logins detected"
-      
-  - alert: UnauthorizedAccessAttempt
-    expr: securestor_unauthorized_access_total > 0
-    for: 1m
+      summary: "Many sign-in lockouts"
+
+  - alert: HighFailedLoginRate
+    expr: sum(rate(securestor_security_events_total{event="login_failed"}[5m])) > 10
+    for: 5m
     labels:
       severity: warning
     annotations:
-      summary: "Unauthorized access attempt detected"
-      
-  - alert: CriticalVulnerabilityDetected
-    expr: securestor_critical_vulnerabilities_total > 0
-    for: 1m
-    labels:
-      severity: critical
-    annotations:
-      summary: "Critical vulnerability detected in artifact"
+      summary: "High rate of failed sign-ins"
 ```
 
 ## Compliance
 
-### GDPR Compliance
+SecureStor has no switch that makes an installation compliant with GDPR, SOC 2 or HIPAA.
+These features help with the technical part:
 
-Implement data protection requirements:
+- Roles, multi-factor authentication and single sign-on
+- A tamper-evident [audit log](AUDIT_LOG_INTEGRITY.md)
+- Encryption of artifacts, and TLS for all connections
+- Retention rules and erasure requests (see [Deleting stored files](#deleting-stored-files))
+- Backups with checksums and a restore procedure (see [Backups and Restore](#backups-and-restore))
+- The [Compliance Dashboard and evidence bundles](COMPLIANCE_DASHBOARD.md)
 
-```bash
-# Enable data retention policies
-DATA_RETENTION_ENABLED=true
-DATA_RETENTION_DAYS=365
-
-# Enable right to deletion
-GDPR_ENABLED=true
-GDPR_DATA_EXPORT_ENABLED=true
-GDPR_DATA_DELETION_ENABLED=true
-
-# Enable consent management
-CONSENT_REQUIRED=true
-CONSENT_TYPES=analytics,marketing
-```
-
-### SOC 2 Compliance
-
-Implement SOC 2 controls:
-
-- **Access Control**: RBAC with MFA
-- **Audit Logging**: Comprehensive audit trails
-- **Encryption**: At rest and in transit
-- **Change Management**: Version control and approvals
-- **Incident Response**: Documented procedures
-- **Business Continuity**: Backup and disaster recovery
-
-### HIPAA Compliance
-
-Additional requirements for healthcare:
-
-```bash
-# Enable additional logging
-HIPAA_ENABLED=true
-HIPAA_AUDIT_LOG_RETENTION_YEARS=6
-
-# Enable encryption
-ENCRYPTION_REQUIRED=true
-ENCRYPTION_ALGORITHM=AES-256-GCM
-
-# Access controls
-HIPAA_MFA_REQUIRED=true
-HIPAA_PASSWORD_POLICY=strict
-```
+Policies, contracts, risk assessments and audits remain your responsibility.
 
 ## Incident Response
 
@@ -909,42 +766,47 @@ HIPAA_PASSWORD_POLICY=strict
 
 ### Emergency Response Commands
 
+Set `API` to the address of your server and `ADMIN_TOKEN` to an administrator's token.
+
 ```bash
-# Immediately disable user account
-curl -X POST http://localhost:8080/api/v1/admin/users/{userId}/disable \
+# Deactivate a user. This signs them out everywhere and stops their API keys.
+curl -X PATCH "$API/api/v1/users/<user-id>" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"is_active": false}'
+
+# Only sign a user out everywhere
+curl -X POST "$API/api/v1/users/<user-id>/sessions/revoke" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
-# Revoke all API keys for user
-curl -X DELETE http://localhost:8080/api/v1/admin/users/{userId}/api-keys \
-  -H "Authorization: Bearer $ADMIN_TOKEN"
+# List a user's API keys, then revoke one
+curl "$API/api/v1/keys?user_id=<user-id>" -H "Authorization: Bearer $ADMIN_TOKEN"
+curl -X DELETE "$API/api/v1/keys/<key_id>" -H "Authorization: Bearer $ADMIN_TOKEN"
 
-# Enable maintenance mode
-curl -X POST http://localhost:8080/api/v1/admin/maintenance \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -d '{"enabled": true, "message": "Security maintenance"}'
-
-# Rotate secrets
-./scripts/rotate-secrets.sh
-
-# Force password reset for all users
-curl -X POST http://localhost:8080/api/v1/admin/force-password-reset \
-  -H "Authorization: Bearer $ADMIN_TOKEN"
+# Suspend a tenant (platform administrators only); undo with .../reactivate.
+# Also deactivate its users or revoke their API keys, as above.
+curl -X POST "$API/api/v1/admin/tenants/<tenant-id>/suspend" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"reason": "Security incident"}'
 ```
 
-### Incident Response Contacts
+Reset a password from the server; the new one is printed once and must be changed at
+sign-in:
 
-```yaml
-# contacts.yaml
-security_team:
-  email: security@securestor.io
-  phone: +1-555-SECURITY
-  on_call: security-oncall@securestor.io
-
-incident_response:
-  email: incident@securestor.io
-  slack: #incident-response
-  pagerduty: https://securestor.pagerduty.com
+```bash
+docker compose exec api ./main admin reset-password --username <username> --tenant <tenant-slug>
 ```
+
+**Changing secrets:** replace the value in your secret store and restart every API
+replica. A new `JWT_SECRET` signs everyone out. If `MFA_SECRET_KEY` is not set, it is
+derived from `JWT_SECRET`, so users must also set up two-step verification again. Do not
+replace the encryption master key or `SMTP_ENCRYPTION_KEY` this way: data encrypted with
+the old key could no longer be read.
+
+### Contacts
+
+Write down who decides, who has access to the servers and how to reach them, and keep
+the list outside SecureStor. Report a vulnerability in SecureStor itself as described in
+the [security policy](../SECURITY.md).
 
 ---
 

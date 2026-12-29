@@ -1,6 +1,6 @@
 # Testing AI model repositories and artifacts in SecureStor
 
-Last verified: 2026-12-22. Also kept as a living doc: [Testing AI model repositories and artifacts in SecureStor](https://claude.ai/artifact/7AzTE77sLUc99RYaPwRDVN).
+Last verified: 2026-12-22.
 
 ## Setup
 
