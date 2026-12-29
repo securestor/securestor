@@ -15,6 +15,7 @@ func TestValidateProduction(t *testing.T) {
 	}{
 		{"development allows defaults", Config{Environment: "development", JWTSecret: "your-secret-key", EncryptionMode: "mock"}, ""},
 		{"ha allows the mock kms", Config{Environment: "ha", JWTSecret: "a-real-random-secret-value", EncryptionMode: "mock"}, ""},
+		{"non-development refuses the sample of .env.example", Config{Environment: "staging", JWTSecret: "change_me_for_local_dev_only"}, "placeholder"},
 		{"non-development refuses a sample JWT secret", Config{Environment: "staging", JWTSecret: "your-secret-key", EncryptionMode: "mock"}, "placeholder"},
 		{"production requires an SMTP key", Config{Environment: "production", JWTSecret: strong, EncryptionMode: "aws", DatabaseURL: verifiedDatabaseURL, SMTPEncryptionKey: ""}, "SMTP_ENCRYPTION_KEY"},
 		{"production refuses the sample SMTP key", Config{Environment: "production", JWTSecret: strong, EncryptionMode: "aws", DatabaseURL: verifiedDatabaseURL, SMTPEncryptionKey: "your-32-byte-encryption-key-change-this!"}, "SMTP_ENCRYPTION_KEY"},

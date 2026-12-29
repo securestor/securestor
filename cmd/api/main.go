@@ -72,7 +72,7 @@ func loadConfig() *config.Config {
 		fatal("failed to load configuration", err)
 	}
 	if err := cfg.ValidateProduction(); err != nil {
-		fatal("refusing to start with insecure production configuration", err)
+		fatal("refusing to start with an insecure configuration", err)
 	}
 	for _, w := range cfg.Warnings() {
 		slog.Warn("insecure configuration", "warning", w)

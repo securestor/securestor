@@ -5,6 +5,13 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Security: the server no longer starts with secrets that were published by mistake**
+  ([GHSA-96pv-88cr-rmrp](https://github.com/securestor/securestor/security/advisories/GHSA-96pv-88cr-rmrp)).
+  This applies to the `JWT_SECRET` and the certificates in the first commit of the public repository, in
+  every environment. If your server refuses to start after the upgrade, **do not just replace
+  `JWT_SECRET`**: users with two-step verification could be locked out. Follow
+  [Replace a published secret](docs/production-hardening.md#replace-a-published-secret). More sample
+  values from the documentation are refused outside development, too.
 - **Warnings about exploited vulnerabilities name your products.** The message, the email and the
   webhook say which product releases contain the artifact, or that no released product is recorded.
   Several artifacts of one product now come in one message. The webhook has the new fields `products`

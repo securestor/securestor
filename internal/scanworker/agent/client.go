@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/securestor/securestor/internal/leaked"
 	"github.com/securestor/securestor/internal/scanner"
 	"github.com/securestor/securestor/internal/scanworker"
 )
@@ -53,6 +54,9 @@ func newClient(c *Config) (*client, error) {
 	if c.CAFile != "" {
 		pem, err := os.ReadFile(c.CAFile)
 		if err != nil {
+			return nil, fmt.Errorf("SCAN_WORKER_CA: %w", err)
+		}
+		if err := leaked.Certificates(pem); err != nil {
 			return nil, fmt.Errorf("SCAN_WORKER_CA: %w", err)
 		}
 		cl.tls.RootCAs = x509.NewCertPool()
