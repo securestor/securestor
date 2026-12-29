@@ -8637,8 +8637,14 @@ func baselineStatements() []string {
 		// (and for the isolation tests): connect as it, or SET ROLE securestor_app, to be bound by the policies.
 		`DO $$
 		BEGIN
+			-- Roles belong to the whole server: another database on it may be migrated
+			-- at the same time and create the role between the check and this
 			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'securestor_app') THEN
-				CREATE ROLE securestor_app NOLOGIN NOSUPERUSER NOBYPASSRLS;
+				BEGIN
+					CREATE ROLE securestor_app NOLOGIN NOSUPERUSER NOBYPASSRLS;
+				EXCEPTION WHEN duplicate_object OR unique_violation THEN
+					NULL;
+				END;
 			END IF;
 			GRANT USAGE ON SCHEMA public TO securestor_app;
 			GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO securestor_app;
