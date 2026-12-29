@@ -338,6 +338,117 @@ func TestDockerPushAndPull(t *testing.T) {
 	f.expect(f.do("GET", "/v2/containers/team/app/manifests/1.0", "key-a:ro", nil), http.StatusNotFound)
 }
 
+func TestDockerManifestSubject(t *testing.T) {
+	f := newFixture(t)
+	config, layer := []byte(`{"os":"linux"}`), []byte("layer")
+	cfgD, layerD := f.pushBlob("app", config), f.pushBlob("app", layer)
+	base := imageManifest(cfgD, layerD, len(config), len(layer))
+	const path = "/v2/containers/app/manifests/"
+	f.expect(f.do("PUT", path+"base", "key-a:rw", bytes.NewReader(base)), http.StatusCreated)
+	baseD := sha256Digest(base)
+	for _, tc := range []struct {
+		name    string
+		subject any
+		include bool
+		want    string
+	}{
+		{name: "existing subject", subject: descriptor{MediaType: mtOCIManifest, Digest: baseD, Size: int64(len(base))}, include: true, want: baseD},
+		{name: "subject pushed later", subject: descriptor{MediaType: mtOCIManifest, Digest: sha256Digest([]byte("later subject")), Size: 1}, include: true, want: sha256Digest([]byte("later subject"))},
+		{name: "no subject"},
+		{name: "null subject", include: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]interface{}
+			if err := json.Unmarshal(base, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if tc.include {
+				doc["subject"] = tc.subject
+			}
+			body, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := f.do("PUT", path+"subject-test", "key-a:rw", bytes.NewReader(body))
+			if w.Code != http.StatusCreated {
+				t.Fatalf("push status %d, want 201: %s", w.Code, w.Body)
+			}
+			if w.Header().Get("OCI-Subject") != "" {
+				t.Fatal("referrers support must not be advertised yet")
+			}
+			a, err := f.mem.FindArtifact(context.Background(), f.mem.repos[0], "app", "subject-test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, present := a.Metadata["subject_digest"]
+			if tc.want == "" {
+				if present {
+					t.Fatal("subject metadata should be absent")
+				}
+			} else if !present || got != tc.want {
+				t.Fatal("subject metadata does not match the declaration")
+			}
+		})
+	}
+	// Use a separate manifest for the subject so storing the child digest
+	// in both fields would not pass the assertions below.
+	indexCfg := []byte(`{"os":"linux","architecture":"arm64"}`)
+	indexCfgD := f.pushBlob("app", indexCfg)
+	subjectManifest := imageManifest(indexCfgD, layerD, len(indexCfg), len(layer))
+	f.expect(f.do("PUT", path+"index-subject", "key-a:rw", bytes.NewReader(subjectManifest)), http.StatusCreated)
+	indexSubjectD := sha256Digest(subjectManifest)
+	if indexSubjectD == baseD {
+		t.Fatal("index subject must differ from the child")
+	}
+	idx, err := json.Marshal(map[string]interface{}{
+		"schemaVersion": 2, "mediaType": mtOCIIndex,
+		"manifests": []descriptor{{MediaType: mtOCIManifest, Digest: baseD, Size: int64(len(base))}},
+		"subject":   descriptor{MediaType: mtOCIManifest, Digest: indexSubjectD, Size: int64(len(subjectManifest))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.expect(f.do("PUT", path+"subject-index", "key-a:rw", bytes.NewReader(idx)), http.StatusCreated)
+	a, err := f.mem.FindArtifact(context.Background(), f.mem.repos[0], "app", "subject-index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	children, _ := a.Metadata["child_digests"].([]string)
+	if a.Metadata["subject_digest"] != indexSubjectD || len(children) != 1 || children[0] != baseD {
+		t.Fatal("index subject or child metadata missing")
+	}
+
+	// Invalid subject metadata is rejected before either the blob or its record is stored.
+	for name, subject := range map[string]any{
+		"empty":     map[string]any{},
+		"malformed": descriptor{MediaType: mtOCIManifest, Digest: "not-a-digest"},
+	} {
+		var doc map[string]any
+		if err := json.Unmarshal(base, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["subject"] = subject
+		body, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := f.expect(f.do("PUT", path+name, "key-a:rw", bytes.NewReader(body)), http.StatusBadRequest)
+		if !strings.Contains(w.Body.String(), "MANIFEST_INVALID") {
+			t.Fatalf("%s: expected manifest validation error", name)
+		}
+		if _, err := f.mem.FindArtifact(context.Background(), f.mem.repos[0], "app", name); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: invalid subject created an artifact", name)
+		}
+		if _, err := f.mem.OpenBlob(context.Background(), f.mem.repos[0], manifestID(sha256Digest(body))); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: invalid subject stored a manifest blob", name)
+		}
+	}
+	w := f.expect(f.do("GET", "/v2/containers/app/referrers/"+baseD, "key-a:ro", nil), http.StatusNotFound)
+	if !strings.Contains(w.Body.String(), "NAME_INVALID") {
+		t.Fatal("referrers lookup must remain unavailable in part 1")
+	}
+}
+
 func TestDockerRejectsBadPushes(t *testing.T) {
 	f := newFixture(t)
 	missing := sha256Digest([]byte("never uploaded"))

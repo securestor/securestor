@@ -481,6 +481,7 @@ type manifestDoc struct {
 	Config        *descriptor  `json:"config"`
 	Layers        []descriptor `json:"layers"`
 	Manifests     []descriptor `json:"manifests"`
+	Subject       *descriptor  `json:"subject,omitempty"`
 }
 
 func isIndex(mt string) bool { return mt == mtDockerList || mt == mtOCIIndex }
@@ -559,6 +560,13 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 		}
 	}
 
+	// A subject is an association rather than a content dependency. Its
+	// manifest may be pushed later, so only validate its digest here.
+	if m.Subject != nil && !digestRe.MatchString(m.Subject.Digest) {
+		dockerError(c, http.StatusBadRequest, "MANIFEST_INVALID", "invalid subject digest")
+		return
+	}
+
 	// Stored also if it exists: a deleted tag may have queued the removal of
 	// that content, which leaves alone what was stored after it.
 	_, err = s.Backend.HoldBlobs(ctx, repo, []string{manifestID(digest)}, true)
@@ -581,6 +589,9 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 	}
 	if len(children) > 0 {
 		meta["child_digests"] = children // the platform images of an index (stage views serve them with it)
+	}
+	if m.Subject != nil {
+		meta["subject_digest"] = m.Subject.Digest
 	}
 	a := s.newArtifact(p, repo, d.image, d.ref, int64(len(body)), digest, manifestID(digest), meta)
 	if err := s.Backend.SaveArtifact(ctx, a); err != nil {
