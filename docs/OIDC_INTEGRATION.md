@@ -43,6 +43,41 @@ Enable the provider, and it appears on the tenant's sign-in page.
 
 [ACCESS_CONTROL.md](ACCESS_CONTROL.md) describes what each role may do.
 
+## Enforce single sign-on
+
+**Enforce SSO** turns passwords off for the tenant while the provider is enabled:
+
+- Sign-in on the web and in the registries (Docker, npm, Helm and so on) refuses the
+  account password. API keys and CI tokens keep working, so give clients an API key.
+- Password resets are not sent, and earlier reset links stop working.
+- Open sessions last until they expire. To end them at once, sign the users out, see
+  [ACCESS_CONTROL.md](ACCESS_CONTROL.md#sessions).
+- **Platform administrators can still use their password.** This is the way in when the
+  identity provider is down. Protect these accounts with two-step verification.
+
+Before you turn it on:
+
+1. Save the provider without it, sign in through the provider, and give that account the
+   admin role (or map a group to it). SecureStor refuses to enforce SSO until an active
+   administrator has done this, so that you do not lock yourself out.
+2. **Move the users.** SecureStor does not link a password account to single sign-on, not
+   even with the same e-mail address, and an address can be used only once in a tenant.
+   Someone with a password account cannot sign in through the provider until an
+   administrator changes the e-mail address of the old account. Then deactivate it. Deleting
+   it is not enough, because a deleted account keeps its address. This does not help if the
+   user name of the old account is the same e-mail address; user names cannot be changed.
+   The new account starts without the roles, groups and API keys of the old one.
+
+If nobody can sign in any more, someone with access to the server turns it off. `--username`
+is the tenant's user who asked for it, for the audit record:
+
+```bash
+./main admin allow-passwords --tenant <slug> --username <user>
+```
+
+**Longest session** is how long a sign-in through the provider lasts. The tenant's own limit
+and the platform's 24 hours apply too; the shortest one counts.
+
 ## 3. Reaching the identity provider
 
 The server refuses to connect to private and other internal addresses. If your

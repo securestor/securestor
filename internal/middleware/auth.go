@@ -124,6 +124,16 @@ func (a *JWTAuth) RequireAdmin(next http.Handler) http.Handler {
 
 // GenerateToken generates a JWT token for a user
 func (a *JWTAuth) GenerateToken(userID uuid.UUID, tenantID uuid.UUID, username, email string, isAdmin bool) (string, error) {
+	return a.GenerateTokenWithin(0, userID, tenantID, username, email, isAdmin)
+}
+
+// GenerateTokenWithin is GenerateToken for a session that lasts no longer than
+// limit, if that is less than the platform and the tenant allow. 0 is no limit.
+func (a *JWTAuth) GenerateTokenWithin(limit time.Duration, userID uuid.UUID, tenantID uuid.UUID, username, email string, isAdmin bool) (string, error) {
+	lifetime := sessionLifetime(tenantID)
+	if limit > 0 && limit < lifetime {
+		lifetime = limit
+	}
 	claims := AuthClaims{
 		UserID:   userID.String(),
 		TenantID: tenantID.String(),
@@ -132,7 +142,7 @@ func (a *JWTAuth) GenerateToken(userID uuid.UUID, tenantID uuid.UUID, username, 
 		IsAdmin:  isAdmin,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        newTokenID(),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(sessionLifetime(tenantID))),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(lifetime)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			NotBefore: jwt.NewNumericDate(time.Now()),
 			Issuer:    "securestor",

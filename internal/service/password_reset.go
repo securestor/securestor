@@ -30,6 +30,8 @@ type PasswordResetService struct {
 	users    *UserManagementService
 	notifier *Notifier
 	now      func() time.Time
+	// passwordsOff reports tenants that enforce single sign-on; nil: none do
+	passwordsOff func(ctx context.Context, tenantID uuid.UUID) (bool, error)
 
 	mu       sync.Mutex
 	perIP    map[string][]time.Time
@@ -51,6 +53,19 @@ var ErrResetInvalid = errors.New("this reset link is invalid or has expired")
 func NewPasswordResetService(db *sql.DB, email *EmailService, users *UserManagementService, notifier *Notifier) *PasswordResetService {
 	return &PasswordResetService{db: db, email: email, users: users, notifier: notifier,
 		now: time.Now, perIP: map[string][]time.Time{}}
+}
+
+// SetPasswordsOff stops resets in tenants that enforce single sign-on, except
+// for platform administrators, who keep their passwords.
+func (s *PasswordResetService) SetPasswordsOff(f func(ctx context.Context, tenantID uuid.UUID) (bool, error)) {
+	s.passwordsOff = f
+}
+
+func (s *PasswordResetService) off(ctx context.Context, tenantID uuid.UUID, platformAdmin bool) (bool, error) {
+	if s.passwordsOff == nil || platformAdmin {
+		return false, nil
+	}
+	return s.passwordsOff(ctx, tenantID)
 }
 
 // allowIP applies the per-address limit.
@@ -143,6 +158,12 @@ func (s *PasswordResetService) request(ctx context.Context, identifier, ip strin
 	_ = tx.Rollback()
 
 	for _, t := range targets {
+		if off, err := s.off(ctx, t.tenantID, t.platformAdmin); err != nil {
+			return err
+		} else if off {
+			slog.InfoContext(ctx, "no password reset: single sign-on is enforced", "component", "password-reset", "user_id", t.userID)
+			continue
+		}
 		token, err := s.issue(ctx, t, ip)
 		if err != nil {
 			return err
@@ -203,22 +224,13 @@ func (s *PasswordResetService) issue(ctx context.Context, t resetTarget, ip stri
 
 // Valid reports whether a token is still usable (for the reset page).
 func (s *PasswordResetService) Valid(ctx context.Context, token string) bool {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return false
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.bypass_rls', 'on', true)`); err != nil {
-		return false
-	}
-	var ok bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM password_reset_tokens
-		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW())`, HashInviteToken(token)).Scan(&ok)
-	return err == nil && ok
+	_, err := s.TenantOf(ctx, token)
+	return err == nil
 }
 
 // TenantOf returns the tenant of a usable token's user, so the new password
-// can be checked against that tenant's password policy before it is set.
+// can be checked against that tenant's password policy before it is set. A link
+// from before the tenant enforced single sign-on is no longer usable.
 func (s *PasswordResetService) TenantOf(ctx context.Context, token string) (uuid.UUID, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -229,12 +241,22 @@ func (s *PasswordResetService) TenantOf(ctx context.Context, token string) (uuid
 		return uuid.Nil, err
 	}
 	var tenantID uuid.UUID
-	err = tx.QueryRowContext(ctx, `SELECT u.tenant_id FROM password_reset_tokens t JOIN users u ON u.user_id = t.user_id
-		WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > NOW()`, HashInviteToken(token)).Scan(&tenantID)
+	var platformAdmin bool
+	err = tx.QueryRowContext(ctx, `SELECT u.tenant_id, COALESCE(u.is_super_admin, false) FROM password_reset_tokens t JOIN users u ON u.user_id = t.user_id
+		WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > NOW()`, HashInviteToken(token)).Scan(&tenantID, &platformAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return uuid.Nil, ErrResetInvalid
 	}
-	return tenantID, err
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_ = tx.Rollback()
+	if off, err := s.off(ctx, tenantID, platformAdmin); err != nil {
+		return uuid.Nil, err
+	} else if off {
+		return uuid.Nil, ErrResetInvalid
+	}
+	return tenantID, nil
 }
 
 // Complete sets the new password (already validated and hashed) for the

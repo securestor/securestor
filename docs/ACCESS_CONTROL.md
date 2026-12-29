@@ -136,7 +136,7 @@ helm repo add myrepo https://securestor.example.com/helm/<repo> \
 ```
 
 The password may be an API key (recommended), a session token, or the
-account password (with sign-in lockout). The same rules as the API apply:
+account password (with sign-in lockout, and not if the tenant enforces single sign-on). The same rules as the API apply:
 reads need `artifacts:read`; pushes and deletes need a publishing role and,
 for API keys, `artifacts:write`; suspended tenants are refused; tenants
 pending deletion and expired licenses are read-only. The UI keeps using

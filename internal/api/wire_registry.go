@@ -139,6 +139,13 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 					lockoutService.RecordFailedAttempt(ctx, username)
 					return nil, errors.New("invalid credentials")
 				}
+				if !user.IsSuperAdmin {
+					if off, err := id.ssoService.PasswordsOff(ctx, user.TenantID); err != nil {
+						return nil, err
+					} else if off {
+						return nil, fmt.Errorf("%w: use an API key", authctx.ErrPasswordsOff)
+					}
+				}
 				// A password alone is one factor: accounts with two-step
 				// verification (or required to have it) use API keys here.
 				mu := mfa.User{ID: user.ID, TenantID: user.TenantID, IsAdmin: user.IsSuperAdmin || user.IsAdmin()}

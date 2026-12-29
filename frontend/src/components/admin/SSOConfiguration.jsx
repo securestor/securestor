@@ -795,7 +795,7 @@ const SSOConfiguration = () => {
                   />
                   <div>
                     <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Enforce SSO</span>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">Disable local password login</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Turn off password sign-in for everyone except platform administrators. Existing password accounts are not linked to single sign-on. API keys keep working.</p>
                   </div>
                 </label>
 
@@ -814,7 +814,7 @@ const SSOConfiguration = () => {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Session Timeout (minutes)
+                    Longest session (minutes)
                   </label>
                   <input
                     type="number"

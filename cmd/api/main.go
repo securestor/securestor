@@ -27,6 +27,9 @@ const usage = `Usage:
   main admin reset-password     --username U [--tenant admin] [--password-file F]
   main admin grant-super-admin  --username U [--tenant admin]
   main admin revoke-super-admin --username U [--tenant admin]
+  main admin allow-passwords    --username U [--tenant admin]
+                                Stop enforcing single sign-on in the tenant (its identity
+                                provider is down). U is the user who asked for it
   main backup create            Make an encrypted backup of the database and blob store now
   main backup list              List completed backups, newest first
   main backup verify  --id ID   Decrypt and check a backup end to end
@@ -289,6 +292,9 @@ func runAdmin(args []string) {
 	case "grant-super-admin", "revoke-super-admin":
 		exitOn(bootstrap.SetSuperAdmin(ctx, db, *tenant, *username, sub == "grant-super-admin"))
 		fmt.Printf("%s: %s/%s\n", sub, *tenant, *username)
+	case "allow-passwords":
+		exitOn(bootstrap.AllowPasswords(ctx, db, *tenant, *username))
+		fmt.Printf("Passwords work again in tenant %s: \"Enforce SSO\" is off\n", *tenant)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown admin command %q\n\n%s", sub, usage)
 		os.Exit(2)

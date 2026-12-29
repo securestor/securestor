@@ -54,6 +54,9 @@ func (s *SSOService) CreateSSOProvider(ctx context.Context, tenantID uuid.UUID, 
 	if provider.SessionTimeoutMinutes == 0 {
 		provider.SessionTimeoutMinutes = 480 // 8 hours default
 	}
+	if err := s.mayEnforce(ctx, tenantID, provider); err != nil {
+		return nil, err
+	}
 	if err := s.resolveProviderRoles(ctx, tenantID, provider); err != nil {
 		return nil, err
 	}
@@ -229,6 +232,9 @@ func (s *SSOService) UpdateSSOProvider(ctx context.Context, tenantID, providerID
 	// Validate updates
 	if err := s.validateProviderConfig(updates); err != nil {
 		return fmt.Errorf("invalid SSO provider configuration: %w", err)
+	}
+	if err := s.mayEnforce(ctx, tenantID, updates); err != nil {
+		return err
 	}
 
 	if err := s.resolveProviderRoles(ctx, tenantID, updates); err != nil {
@@ -420,6 +426,7 @@ func (s *SSOService) HandleSSOCallback(ctx context.Context, state, credential st
 
 	authResult.UserID = user.ID
 	authResult.ReturnURL = sessionState.ReturnURL
+	authResult.SessionLimit = time.Duration(provider.SessionTimeoutMinutes) * time.Minute
 
 	// Log successful authentication
 	s.logAuthAttempt(ctx, sessionState, user.ID, authResult, "", "")

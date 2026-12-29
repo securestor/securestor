@@ -57,6 +57,22 @@ func SetSuperAdmin(ctx context.Context, db *sql.DB, tenantSlug, username string,
 	})
 }
 
+// AllowPasswords stops enforcing single sign-on in a tenant, for when its
+// identity provider no longer lets anyone in. username is who asked for it.
+func AllowPasswords(ctx context.Context, db *sql.DB, tenantSlug, username string) error {
+	return inAuditedTx(ctx, db, tenantSlug, username, "cli.allow_passwords", func(tx *sql.Tx, userID string) error {
+		res, err := tx.ExecContext(ctx, `UPDATE sso_providers SET enforced = false, updated_at = now()
+			WHERE enforced AND tenant_id = (SELECT tenant_id FROM users WHERE user_id = $1)`, userID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 0 {
+			return fmt.Errorf("tenant %q does not enforce single sign-on", tenantSlug)
+		}
+		return nil
+	})
+}
+
 // inAuditedTx runs change and the audit record in one transaction: a break-glass
 // action that cannot be audited is not performed.
 func inAuditedTx(ctx context.Context, db *sql.DB, tenantSlug, username, action string, change func(tx *sql.Tx, userID string) error) error {

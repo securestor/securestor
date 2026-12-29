@@ -52,6 +52,7 @@ type identityStage struct {
 	userSessionService       *service.UserSessionService
 	auditLogHandler          *handlers.AuditLogHandler
 	ssoHandler               *handlers.SSOHandler
+	ssoService               *auth.SSOService
 	licenseManager           *license.Manager
 	licenseHandler           *handlers.LicenseHandler
 	lockoutService           *auth.LockoutService
@@ -173,19 +174,7 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	// Initialize audit log handler for API endpoints
 	auditLogHandler := handlers.NewAuditLogHandler(auditLogService)
 
-	// Initialize SSO service and handler for enterprise SSO
-	ssoService := auth.NewSSOService(db)
-	ssoHandler := handlers.NewSSOHandler(ssoService, repository.NewSSORepository(db))
-	ssoHandler.SetTokenIssuer(func(ctx context.Context, userID uuid.UUID) (string, error) {
-		user, err := userManagementService.GetUserByID(ctx, userID)
-		if err != nil {
-			return "", err
-		}
-		if !user.IsActive {
-			return "", errors.New("user is deactivated")
-		}
-		return jwtAuth.GenerateToken(user.ID, user.TenantID, user.Username, user.Email, user.IsAdmin())
-	})
+	ssoService, ssoHandler := newSSO(db, userManagementService, jwtAuth)
 	slog.Debug("sso handler initialized")
 
 	// Initialize license manager and handler for enterprise licensing
@@ -209,6 +198,7 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	authBasicHandler := handlers.NewAuthBasicHandler(userManagementService, passwordService, jwtAuth, auditLogService, userSessionService, lockoutService)
 	ssoHandler.SetSignInRecorder(authBasicHandler.AuditSignIn)
 	authBasicHandler.SetNotifier(notifier)
+	authBasicHandler.SetPasswordsOff(ssoService.PasswordsOff)
 	authBasicHandler.SetAccountLookup(middleware.DBAccountLookup(db))
 
 	// Two-step verification (TOTP) for password sign-in
@@ -230,6 +220,7 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	authBasicHandler.SetMFA(mfaService)
 	slog.Info("two-step verification enabled", "component", "mfa", "minimum_policy", mfaFloor)
 	passwordReset := service.NewPasswordResetService(db, emailService, userManagementService, notifier)
+	passwordReset.SetPasswordsOff(ssoService.PasswordsOff)
 	authBasicHandler.SetPasswordReset(passwordReset)
 
 	// Initialize tenant resolver and middleware
@@ -276,6 +267,7 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		userSessionService:       userSessionService,
 		auditLogHandler:          auditLogHandler,
 		ssoHandler:               ssoHandler,
+		ssoService:               ssoService,
 		licenseManager:           licenseManager,
 		licenseHandler:           licenseHandler,
 		lockoutService:           lockoutService,
@@ -286,6 +278,23 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		tenantResolver:           tenantResolver,
 		tenantMiddleware:         tenantMiddleware,
 	}
+}
+
+// newSSO builds single sign-on; its sign-ins end in a session of ours.
+func newSSO(db *sql.DB, users *service.UserManagementService, jwtAuth *middleware.JWTAuth) (*auth.SSOService, *handlers.SSOHandler) {
+	ssoService := auth.NewSSOService(db)
+	ssoHandler := handlers.NewSSOHandler(ssoService, repository.NewSSORepository(db))
+	ssoHandler.SetTokenIssuer(func(ctx context.Context, userID uuid.UUID) (string, error) {
+		user, err := users.GetUserByID(ctx, userID)
+		if err != nil {
+			return "", err
+		}
+		if !user.IsActive {
+			return "", errors.New("user is deactivated")
+		}
+		return jwtAuth.GenerateTokenWithin(handlers.SessionLimit(ctx), user.ID, user.TenantID, user.Username, user.Email, user.IsAdmin())
+	})
+	return ssoService, ssoHandler
 }
 
 // newPropertyService builds the property service and encrypts sensitive

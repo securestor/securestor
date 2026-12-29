@@ -5,6 +5,15 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Security: "Enforce SSO" works.** The setting was saved but had no effect: passwords kept
+  working. It turns them off for the tenant now, on the web, in the registries and for resets.
+  API keys and platform administrators' passwords keep working. **If you had it on, check before
+  the upgrade that your users can sign in through the provider**, because password accounts are not
+  linked to it. The upgrade turns the setting off where no administrator has signed in with single
+  sign-on. `main admin allow-passwords` turns it off when the identity provider is down. See
+  [Enforce single sign-on](docs/OIDC_INTEGRATION.md#enforce-single-sign-on).
+- **The session timeout of an SSO provider applies.** It was ignored, and sessions lasted up to
+  24 hours. The default is 8 hours, so users of single sign-on may have to sign in more often.
 - **Security: the server no longer starts with secrets that were published by mistake**
   ([GHSA-96pv-88cr-rmrp](https://github.com/securestor/securestor/security/advisories/GHSA-96pv-88cr-rmrp)).
   This applies to the `JWT_SECRET` and the certificates in the first commit of the public repository, in

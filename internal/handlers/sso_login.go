@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"crypto/subtle"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -19,12 +21,26 @@ const ssoStateCookie = "securestor_sso_state"
 // TokenIssuer creates a SecureStor session token (JWT) for a signed-in user.
 type TokenIssuer func(ctx context.Context, userID uuid.UUID) (string, error)
 
-// SetTokenIssuer wires the token issuer used to finish SSO logins.
+type sessionLimitKey struct{}
+
+// SessionLimit returns the longest a session being issued in ctx may last, by
+// the identity provider's settings; 0 is no limit.
+func SessionLimit(ctx context.Context) time.Duration {
+	d, _ := ctx.Value(sessionLimitKey{}).(time.Duration)
+	return d
+}
+
+func withSessionLimit(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, sessionLimitKey{}, d)
+}
+
+// SetTokenIssuer wires the token issuer used to finish SSO logins. It must
+// respect SessionLimit.
 func (h *SSOHandler) SetTokenIssuer(issue TokenIssuer) { h.issueToken = issue }
 
 // ListLoginProviders lists a tenant's enabled OIDC and SAML providers for the login page.
 // GET /api/v1/auth/sso/providers?tenant=<slug>
-// Only the id, display name and type are returned.
+// Only the id, display name and type are returned, and whether passwords are off.
 func (h *SSOHandler) ListLoginProviders(c *gin.Context) {
 	tenantID, err := h.resolveTenantID(c.Request.Context(), c.Query("tenant"))
 	if err != nil {
@@ -42,7 +58,11 @@ func (h *SSOHandler) ListLoginProviders(c *gin.Context) {
 			out = append(out, gin.H{"provider_id": p.ProviderID, "provider_name": p.ProviderName, "provider_type": p.ProviderType})
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"providers": out})
+	off, err := h.ssoService.PasswordsOff(c.Request.Context(), tenantID)
+	if err != nil { // only a hint for the page; sign-in checks it again
+		slog.WarnContext(c.Request.Context(), "sign-in page cannot tell whether SSO is enforced", "component", "sso", "tenant_id", tenantID, "error", err)
+	}
+	c.JSON(http.StatusOK, gin.H{"providers": out, "sso_required": off})
 }
 
 // requireTenantAdmin allows tenant admins to manage only their own tenant's SSO.
@@ -197,7 +217,7 @@ func (h *SSOHandler) CompleteLogin(c *gin.Context, providerID uuid.UUID, state, 
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "single sign-on failed"})
 		return
 	}
-	token, err := h.issueToken(c.Request.Context(), user.ID)
+	token, err := h.issueToken(withSessionLimit(c.Request.Context(), authResult.SessionLimit), user.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue session token"})
 		return
