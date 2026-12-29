@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Warnings about exploited vulnerabilities name your products.** The message, the email and the
+  webhook say which product releases contain the artifact, or that no released product is recorded.
+  Several artifacts of one product now come in one message. The webhook has the new fields `products`
+  and `artifacts`. See [Which products are affected](docs/POST_RELEASE_MONITORING.md#which-products-are-affected).
 - **Security: suspending a tenant now also stops its package clients.** Docker, npm, PyPI, Maven,
   NuGet, Go, Cargo, APT and RPM clients of a suspended tenant could still download and publish. They
   are refused with `403` now, and a tenant scheduled for deletion can only download. The web API and
