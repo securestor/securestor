@@ -50,6 +50,7 @@ func init() {
 		{Name: "cargo", Label: "Cargo", Description: "Rust crates", Category: CategoryPackages, Immutable: true},
 		{Name: "apt", Label: "APT", Description: "Debian and Ubuntu packages", Category: CategoryPackages, Immutable: true},
 		{Name: "rpm", Label: "RPM", Description: "Red Hat and Fedora packages", Category: CategoryPackages, Immutable: true},
+		{Name: "conan", Label: "Conan", Description: "C and C++ packages", Category: CategoryPackages, Immutable: true},
 		{Name: "generic", Label: "Generic", Description: "Any file type", Category: CategorySpecialized},
 		{Name: "model", Label: "AI Model", Description: "Machine learning models", Category: CategoryAI},
 		{Name: "dataset", Label: "Dataset", Description: "Training and evaluation datasets", Category: CategoryAI},

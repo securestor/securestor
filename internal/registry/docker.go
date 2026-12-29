@@ -295,6 +295,7 @@ type uploadSession struct {
 	RepoID   uuid.UUID `json:"repository_id"`
 	Image    string    `json:"image"`
 	Created  time.Time `json:"created"`
+	SHA1     string    `json:"sha1,omitempty"` // what the client says, if it does (Conan)
 }
 
 func (s *Service) uploads() UploadStore {

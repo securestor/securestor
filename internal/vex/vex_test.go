@@ -83,12 +83,14 @@ func TestBuildOpenVEX(t *testing.T) {
 
 func TestPURL(t *testing.T) {
 	cases := map[string]Artifact{
-		"pkg:npm/left-pad@1.0.0":                {Name: "left-pad", Version: "1.0.0", Type: "npm"},
-		"pkg:maven/org.acme/core@2.1":           {Name: "org.acme:core", Version: "2.1", Type: "maven"},
-		"pkg:golang/example.com/a/b@v1.0.0":     {Name: "example.com/a/b", Version: "v1.0.0", Type: "go"},
-		"pkg:deb/hello@1.0-1?arch=amd64":        {Name: "hello", Version: "1.0-1_amd64", Type: "apt"},
-		"pkg:rpm/a@1-2.el9?arch=noarch&epoch=3": {Name: "a", Version: "3:1-2.el9.noarch", Type: "rpm"},
-		"pkg:oci/app@sha?checksum=sha256:ff":    {Name: "app", Version: "sha", Type: "docker", Checksum: "sha256:ff"},
+		"pkg:npm/left-pad@1.0.0":                                 {Name: "left-pad", Version: "1.0.0", Type: "npm"},
+		"pkg:maven/org.acme/core@2.1":                            {Name: "org.acme:core", Version: "2.1", Type: "maven"},
+		"pkg:golang/example.com/a/b@v1.0.0":                      {Name: "example.com/a/b", Version: "v1.0.0", Type: "go"},
+		"pkg:deb/hello@1.0-1?arch=amd64":                         {Name: "hello", Version: "1.0-1_amd64", Type: "apt"},
+		"pkg:rpm/a@1-2.el9?arch=noarch&epoch=3":                  {Name: "a", Version: "3:1-2.el9.noarch", Type: "rpm"},
+		"pkg:conan/zlib@1.3.1?rrev=ab":                           {Name: "zlib", Version: "1.3.1#ab", Type: "conan"},
+		"pkg:conan/fmt@1?channel=stable&prev=ef&rrev=ab&user=me": {Name: "fmt", Version: "1@me/stable#ab:cd#ef", Type: "conan"},
+		"pkg:oci/app@sha?checksum=sha256:ff":                     {Name: "app", Version: "sha", Type: "docker", Checksum: "sha256:ff"},
 	}
 	for want, a := range cases {
 		if got := a.PURL(); got != want {

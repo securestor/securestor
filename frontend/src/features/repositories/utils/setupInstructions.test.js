@@ -77,6 +77,15 @@ describe('buildSetupInstructions', () => {
     expect(code).toContain('[pkgs]\nname=pkgs\nbaseurl=https://registry.example.com:8443/rpm/pkgs/stable/\nusername=ci\npassword=<API_KEY>\nrepo_gpgcheck=1\n');
   });
 
+  it('adds the repository as a Conan remote and logs in', () => {
+    const result = buildSetupInstructions({ name: 'cpp', type: 'conan' }, 'https://registry.example.com:8443');
+    expect(result.kind).toBe('native');
+    expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'publish', 'install']);
+    const code = codeOf(result);
+    expect(code).toContain("conan remote add cpp https://registry.example.com:8443/conan/cpp\nconan remote login cpp ci -p '<API_KEY>'");
+    expect(code).toContain('conan upload "my-package/1.0.0" -r cpp -c');
+  });
+
   it('uses the Helm repository and chart upload endpoints', () => {
     const code = codeOf(buildSetupInstructions({ name: 'charts', type: 'helm' }, origin));
     expect(code).toContain('helm repo add charts https://registry.example.com/helm/charts');

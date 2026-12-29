@@ -275,6 +275,13 @@ func TestUploadRefusesDistributionPackages(t *testing.T) {
 	}
 }
 
+func TestUploadRefusesConanPackages(t *testing.T) {
+	e := newUploadEnv(t)
+	if w := e.upload(e.repo(t, "conan", "local"), "zlib", "1.3.1", "x"); w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), "conan upload") {
+		t.Errorf("package upload: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestUploadRefusesCrates(t *testing.T) {
 	e := newUploadEnv(t)
 	if w := e.upload(e.repo(t, "cargo", "local"), "lib", "1.0.0", "x"); w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), "cargo publish") {
