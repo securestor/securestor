@@ -297,6 +297,17 @@ const (
 		  AND idx.metadata @> jsonb_build_object('child_digests', jsonb_build_array(a.checksum)))`
 	// untagged holds for an image record a without a tag of its own.
 	untagged = `(a.metadata ? 'manifest_digest' AND a.version ~ '^sha256:[0-9a-f]{64}$')`
+
+	// An untagged referrer stays while its declared subject is still an image
+	// in this repository and image namespace. The subject may have arrived
+	// before or after the referrer, and need not have a tag of its own.
+	attachedToSubject = `(` + untagged + ` AND COALESCE(a.metadata->>'subject_digest', '') ~ '^sha256:[0-9a-f]{64}$'
+		AND EXISTS (SELECT 1 FROM artifacts subject
+			WHERE subject.tenant_id = a.tenant_id AND subject.repository_id = a.repository_id AND subject.name = a.name
+			  AND subject.artifact_id <> a.artifact_id
+			  AND subject.metadata @> jsonb_build_object('manifest_digest', a.metadata->>'subject_digest')))`
+	// Both platform images and attached referrers belong to another version.
+	imageDependent = `(` + partOfImage + ` OR ` + attachedToSubject + `)`
 )
 
 // untaggedGrace leaves a push time to finish: platform images arrive first,
@@ -304,7 +315,8 @@ const (
 const untaggedGrace = 24 * time.Hour
 
 // Candidates returns the versions a rule matches, oldest first. Platform
-// images that a version refers to are not versions themselves. Images without
+// images and untagged referrers of an existing subject are not separate
+// versions. Images without
 // a tag count after all tagged ones, so they never push a tag out of the
 // newest N.
 func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.UUID, r RetentionRule, now time.Time) ([]Candidate, error) {
@@ -328,7 +340,7 @@ func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.
 			  AND ($2::uuid IS NULL OR a.repository_id = $2)
 			  AND (cardinality($3::text[]) = 0 OR lower(a.type) = ANY($3))
 			  AND ($4 = '' OR a.name LIKE $4)
-			  AND NOT `+partOfImage+`
+			  AND NOT `+imageDependent+`
 		)
 		SELECT s.artifact_id, s.repository_id, s.repo_name, s.name, s.version, s.type, s.size, s.checksum, s.created_at, s.rank,
 		       CASE
@@ -405,7 +417,7 @@ func (s *RetentionRuleRepository) Scope(ctx context.Context, tenantID uuid.UUID,
 			       $4 = '' OR a.name LIKE $4 AS named,
 			       row_number() OVER (PARTITION BY a.repository_id, a.name ORDER BY `+untagged+`, a.created_at DESC, a.artifact_id) AS rank
 			FROM artifacts a
-			WHERE a.tenant_id = $1 AND ($2::uuid IS NULL OR a.repository_id = $2) AND NOT `+partOfImage+`
+			WHERE a.tenant_id = $1 AND ($2::uuid IS NULL OR a.repository_id = $2) AND NOT `+imageDependent+`
 		)
 		SELECT count(*), count(*) FILTER (WHERE of_type), count(*) FILTER (WHERE of_type AND named),
 		       count(*) FILTER (WHERE of_type AND named AND ($5::timestamptz IS NULL OR created_at < $5)),
@@ -431,7 +443,7 @@ func (s *RetentionRuleRepository) Scope(ctx context.Context, tenantID uuid.UUID,
 // after the commit. ErrUnderLegalHold means a hold covers it (placed since
 // it was matched, perhaps), ErrReleased that a product release needs it: nothing
 // was deleted. ErrNotFound means it is gone,
-// or a tag pushed since then refers to it.
+// or a tag or subject pushed since then now keeps it.
 func (s *RetentionRuleRepository) DeleteCandidate(ctx context.Context, tenantID uuid.UUID, c Candidate) ([]StoredContent, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -449,7 +461,7 @@ func (s *RetentionRuleRepository) DeleteCandidate(ctx context.Context, tenantID 
 	if err != nil {
 		return nil, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM artifacts a WHERE a.tenant_id = $1 AND a.artifact_id = $2 AND NOT `+partOfImage, tenantID, c.ArtifactID)
+	res, err := tx.ExecContext(ctx, `DELETE FROM artifacts a WHERE a.tenant_id = $1 AND a.artifact_id = $2 AND NOT `+imageDependent, tenantID, c.ArtifactID)
 	if IsLegalHoldViolation(err) {
 		return nil, ErrUnderLegalHold
 	}
