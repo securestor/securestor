@@ -117,7 +117,8 @@ export const RepositoryTable = () => {
           </div>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {/* A list that is there stays while it is loaded again */}
+          {loading && repositories.length === 0 ? (
             <div className="text-center py-12">
               <p className="text-gray-500">{t('loading')}</p>
             </div>
@@ -182,7 +183,7 @@ export const RepositoryTable = () => {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" aria-busy={loading}>
               <table className="w-full">
                 <thead className="bg-gray-50">
                   <tr>
