@@ -92,7 +92,38 @@ GET /api/v1/products/:id/vulnerabilities                       each vulnerabilit
 GET /api/v1/products/:id/advisories/:vulnId/csaf[?status=draft|interim|final]
 ```
 
-The advisory is a CSAF 2.0 `csaf_security_advisory` for one vulnerability of one product: a product tree with every non-planned release, the product status per release, a vendor fix pointing at the first fixed release, flags for "not affected" justifications, and the publisher (manufacturer, with the namespace taken from an https security contact or the server URL). The tracking status defaults to `interim`. Review the document, then publish it with your CSAF provider.
+The advisory is a CSAF 2.0 `csaf_security_advisory` for one vulnerability of one product: a product tree with every non-planned release, the product status per release, a vendor fix pointing at the first fixed release, flags for "not affected" justifications, and the publisher (manufacturer, with the namespace taken from an https security contact or the server URL). The tracking status defaults to `interim`.
+
+This document is made anew for each request, until a stored advisory about the vulnerability is published. From then on, the request returns the published one, whatever the `status`.
+
+### Stored advisories
+
+An advisory that you publish must keep its first date and count its versions. For that, store it. There is one for each product and vulnerability:
+
+```
+GET    /api/v1/products/:id/advisories                              all, with their versions
+POST   /api/v1/products/:id/advisories/:vulnId                      start version 1, or the next one after a published version
+GET    /api/v1/products/:id/advisories/:vulnId
+PUT    /api/v1/products/:id/advisories/:vulnId                      replace the text of the draft
+DELETE /api/v1/products/:id/advisories/:vulnId                      discard the version that is not published yet
+POST   /api/v1/products/:id/advisories/:vulnId/submit               draft -> review
+POST   /api/v1/products/:id/advisories/:vulnId/return               review -> draft
+POST   /api/v1/products/:id/advisories/:vulnId/publish              review -> published
+PUT    /api/v1/products/:id/advisories/:vulnId/delay                {"reason": "…", "review_on": "2027-01-31"}
+DELETE /api/v1/products/:id/advisories/:vulnId/delay
+GET    /api/v1/products/:id/advisories/:vulnId/versions/:version    the CSAF document (?download=true)
+```
+
+The text is `{"title", "summary", "advice", "changes", "tracking_status"}`. All of it is optional: SecureStor writes a title and a summary itself. `advice` tells users what to do. `changes` says what is new, and is required from version 2 on. `tracking_status` is `interim` or `final`; without it, an advisory is `interim` while a release is still under investigation.
+
+- **A draft shows today's data.** With `submit`, the document is fixed: what is published is what was reviewed, with the date of publication. To change it, use `return`.
+- **A published version never changes.** The database refuses it. A correction is a new version, which keeps the ID and the first date, also when the product gets a new name. It goes with its product, which cannot be deleted while a [release is protected](#released-files-stay-available).
+- **`outdated: true`** means that the releases or their status have changed since the newest version was reviewed or published: start a new version.
+- **Publication can wait** if it would harm users more than it helps them, for example until they could update (Annex I, Part II (4)). Give a reason and a date to decide again, within a year. The reason stays with the version. SecureStor does not remind you of the date, and does not prevent an earlier publication.
+- **Who may do what:** security administrators change advisories, auditors can read them all. The published document is for every user of the tenant. One person can do all the steps: the audit log says who did each.
+- A technical file contains the published advisory instead of a draft.
+
+`publish` does not send the advisory to anyone and does not put it on a website. Do that with your CSAF provider.
 
 ## The technical file
 
@@ -114,7 +145,7 @@ The archive contains:
 | `artifacts/<name-version>/provenance-N.json` | Build provenance attestations; the README says how many have a verified signature and how many also a verified ML-DSA-65 co-signature |
 | `artifacts/<name-version>/provenance-verification.json` | For each attestation: status, method (for example `cosign-key+ml-dsa-65`), signer, when it was checked, the error if any, and `post_quantum` |
 | `vulnerabilities/openvex.json` | OpenVEX for the release |
-| `vulnerabilities/csaf/<id>.json` | Draft CSAF advisories for vulnerabilities that affect or may affect the release |
+| `vulnerabilities/csaf/<id>.json` | The published CSAF advisories about the release's vulnerabilities, and drafts for the others that affect or may affect it |
 | `vulnerabilities/accepted-risks.json` | Active waivers that apply to the release's artifacts |
 | `incidents/cra-reports.json` | Art. 14 reports about the release's artifacts |
 | `declaration-of-conformity-DRAFT.md` | A draft EU declaration of conformity (Annex V) with the product, manufacturer, artifact digests, category and support period filled in |
@@ -168,9 +199,9 @@ Backups must include the stored files, not only the database.
 
 ## Licensing
 
-Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, and CSAF advisories are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export.
+Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, and CSAF advisories are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories stay readable when the plan ends.
 
 ## What is not covered
 
-- CSAF documents are generated per request and not stored or versioned. Keep the published copy in your CSAF provider.
+- CSAF advisories are stored, but SecureStor is not a CSAF provider: it does not put them on a website. They have no severity score and no package identifiers yet.
 - The conformity assessment itself, CE marking and notified body procedures happen outside SecureStor.
