@@ -1,6 +1,6 @@
 # SecureStor
 
-**An artifact repository that scans, signs and documents what you ship.**
+**An artifact repository that scans, verifies and documents what you ship.**
 
 [![CI](https://github.com/securestor/securestor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/securestor/securestor/actions/workflows/ci.yml)
 [![Code scanning](https://github.com/securestor/securestor/actions/workflows/code-scanning.yml/badge.svg?branch=main)](https://github.com/securestor/securestor/actions/workflows/code-scanning.yml)
