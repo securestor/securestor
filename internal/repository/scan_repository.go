@@ -3,6 +3,7 @@ package repository
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -295,14 +296,21 @@ func (r *ScanRepository) GetHistory(artifactID uuid.UUID, limit, offset int) ([]
 	return scans, total, nil
 }
 
-// SaveResults saves scan results
+// ErrScanDeleted means the scan is gone, with the artifact it belonged to.
+var ErrScanDeleted = errors.New("the scan was deleted")
+
+// SaveResults saves scan results. It returns ErrScanDeleted if the artifact was
+// deleted while it was scanned; the lock keeps the scan until the results are in.
 func (r *ScanRepository) SaveResults(results *models.ScanResults) error {
 	query := `
 		INSERT INTO scan_results (
 			scan_id, tenant_id, overall_score, risk_level, summary, recommendations,
 			vulnerability_results, malware_results, license_results, dependency_results,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		)
+		SELECT s.scan_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+		FROM security_scans s WHERE s.scan_id = $1
+		FOR KEY SHARE
 		RETURNING result_id`
 
 	vulnResultsJSON, _ := json.Marshal(results.VulnerabilityResults)
@@ -326,7 +334,9 @@ func (r *ScanRepository) SaveResults(results *models.ScanResults) error {
 		results.CreatedAt,
 		results.UpdatedAt,
 	).Scan(&results.ID)
-
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrScanDeleted
+	}
 	return err
 }
 
