@@ -17,10 +17,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/database"
+	"github.com/securestor/securestor/internal/deb"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/publicurl"
 	"github.com/securestor/securestor/internal/repoaccess"
 	"github.com/securestor/securestor/internal/repository"
+	"github.com/securestor/securestor/internal/rpm"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/storage"
 	"github.com/securestor/securestor/internal/virtualrepo"
@@ -111,15 +113,18 @@ type Service struct {
 	// Virtual, if set, resolves virtual repositories (virtualrepo); the
 	// Backend must then be wrapped with WithVirtual.
 	Virtual VirtualMembers
-	// SigningKeys keeps the keys that sign package indexes (APT).
+	// SigningKeys keeps the keys that sign package indexes (APT and RPM).
 	SigningKeys SigningKeyStore
+	// RPMEntries, if set, keeps what the indexes say about RPM packages.
+	RPMEntries RPMIndexEntries
 	// StageViews, if set, limits virtual repositories that are stage views
 	// to the artifacts of builds that reached their stage (promotion).
 	StageViews StageViews
 
-	signers       sync.Map // repository ID to *openpgp.Entity
-	aptIndexes    aptIndexCache
-	aptPublishing sync.Mutex
+	signers          sync.Map // repository ID to *openpgp.Entity
+	aptIndexes       indexCache[*deb.Index]
+	rpmIndexes       indexCache[*rpm.Index]
+	distroPublishing sync.Mutex
 }
 
 func (s *Service) maxBlob() int64 {

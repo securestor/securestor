@@ -47,7 +47,7 @@ type Artifact struct {
 // PURL is a package URL for the artifact.
 func (a Artifact) PURL() string {
 	typ := map[string]string{
-		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang", "cargo": "cargo", "apt": "deb",
+		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang", "cargo": "cargo", "apt": "deb", "rpm": "rpm",
 	}[a.Type]
 	if typ == "" {
 		typ = "generic"
@@ -60,16 +60,28 @@ func (a Artifact) PURL() string {
 	if typ == "golang" { // the module path is the namespace and the name
 		name = strings.ReplaceAll(name, "%2F", "/")
 	}
-	version, qualifiers := a.Version, []string{}
+	version, epoch, qualifiers := a.Version, "", []string{}
 	if typ == "deb" { // "<version>_<architecture>"
 		if i := strings.LastIndexByte(version, '_'); i > 0 {
 			qualifiers = append(qualifiers, "arch="+version[i+1:])
 			version = version[:i]
 		}
 	}
+	if typ == "rpm" { // "[<epoch>:]<version>-<release>.<architecture>"
+		if i := strings.LastIndexByte(version, '.'); i > 0 {
+			qualifiers = append(qualifiers, "arch="+version[i+1:])
+			version = version[:i]
+		}
+		if e, rest, ok := strings.Cut(version, ":"); ok {
+			epoch, version = e, rest
+		}
+	}
 	p := fmt.Sprintf("pkg:%s/%s@%s", typ, name, url.PathEscape(version))
 	if hex := a.SHA256(); hex != "" {
 		qualifiers = append(qualifiers, "checksum=sha256:"+hex)
+	}
+	if epoch != "" {
+		qualifiers = append(qualifiers, "epoch="+epoch)
 	}
 	if len(qualifiers) > 0 {
 		p += "?" + strings.Join(qualifiers, "&")

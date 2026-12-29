@@ -185,6 +185,16 @@ func (r *ScannerRegistry) initializeDefaultWorkflows() {
 		Priority:      []string{"Syft/Grype"},
 	}
 
+	// RPM packages: the same as for Debian packages
+	r.workflows["rpm"] = &WorkflowConfig{
+		Name:          "rpm",
+		ArtifactTypes: []string{"rpm"},
+		Scanners:      []string{"Syft/Grype", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{"Syft/Grype"},
+	}
+
 	r.workflows["firmware"] = &WorkflowConfig{
 		Name:          "firmware",
 		ArtifactTypes: []string{"firmware"},

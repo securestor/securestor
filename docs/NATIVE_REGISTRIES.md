@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo and APT
+# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT and RPM
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -15,6 +15,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | Go modules | `https://<host>/go/<repository>`, see [Go modules](#go-modules) | `go` |
 | Rust crates | `sparse+https://<host>/cargo/<repository>/index/`, see [Rust crates](#rust-crates) | `cargo` |
 | Debian packages | `https://<host>/apt/<repository>`, see [Debian packages](#debian-packages) | `apt` |
+| RPM packages | `https://<host>/rpm/<repository>/<channel>/`, see [RPM packages](#rpm-packages) | `rpm` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -397,6 +398,78 @@ libraries that are linked into a program. TruffleHog looks for secrets.
 
 Not supported: remote repositories that cache a mirror, source packages, `.changes` uploads
 (`dput`), and packages compressed with lzma.
+
+## RPM packages
+
+An `rpm` repository serves `.rpm` packages to `dnf` and `yum`, for Red Hat Enterprise Linux and its
+relatives from version 8, and Fedora.
+
+### Publishing a package
+
+```bash
+curl -f -u 'ci:<key_id>:<secret>' -T hello-1.0-1.el9.x86_64.rpm \
+  https://securestor.example.com/rpm/pkgs/el9/
+```
+
+The folder is the channel (`el9`). Choose any names, such as one per release of the distribution, or
+`stable` and `testing`. One channel holds packages for all architectures. End the URL with `/`, so
+that curl adds the file name.
+
+- **Published versions are immutable.** Another file with the same name, version, release and
+  architecture answers `409`. Raise the release for a new build, and use the `%{?dist}` tag for builds
+  for several distributions.
+- To add a package to another channel, send the same file there. SecureStor keeps it once.
+- The index is up to date as soon as the upload is done; there is no `createrepo` to run. To remove
+  a package, delete it in the UI or API, where retention rules and legal holds apply. A channel
+  without packages answers `404`.
+- In the UI, the version of a package is what `dnf` shows after its name: `1.0-1.el9.x86_64`. The
+  upload API and the web interface do not accept packages, because they do not ask for a channel.
+
+### Installing packages
+
+```bash
+curl -fsS -u 'ci:<key_id>:<secret>' https://securestor.example.com/rpm/pkgs/key.asc \
+  | sudo tee /etc/pki/rpm-gpg/pkgs.asc >/dev/null
+
+sudo install -m 0600 /dev/null /etc/yum.repos.d/pkgs.repo
+sudo tee /etc/yum.repos.d/pkgs.repo >/dev/null <<'EOF'
+[pkgs]
+name=Packages from SecureStor
+baseurl=https://securestor.example.com/rpm/pkgs/el9/
+username=ci
+password=<key_id>:<secret>
+repo_gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/pkgs.asc
+gpgcheck=0
+EOF
+
+sudo dnf install hello
+```
+
+Give machines a key that can only read (`artifacts:read`). If SecureStor uses a private CA, the
+machine must trust it (`update-ca-trust`).
+
+- **Signatures.** SecureStor signs the index (`repo_gpgcheck=1`), and the index has the SHA-256
+  checksum of every package, so `dnf` notices a changed one. SecureStor does not sign the packages
+  themselves. If you do (`rpmsign`), set `gpgcheck=1` and add your public key to `gpgkey`.
+- **The signing key** is an RSA key that SecureStor makes for each repository and keeps in its
+  database, encrypted like the packages if encryption is on. It cannot be replaced: if it may
+  have leaked, create a new repository. A virtual repository has its own key, too.
+- **`dnf` keeps the index** for up to 48 hours. `dnf --refresh install hello` sees a new package at
+  once; `metadata_expire=5m` in the `.repo` file makes that the default.
+- **Another repository can have a package of the same name.** To prefer yours, add `priority=10`
+  to the `.repo` file; the default is 99.
+- A version that the download policy blocks stays in the index and answers `403`. `dnf` does not
+  show the reason; you find it in SecureStor.
+
+**Scanning.** Syft and Grype report known vulnerabilities of what the package brings along, such as
+Go and Rust programs, Java archives and Node.js modules. The packages it depends on come from your
+distribution, and its security updates cover those. They are not scanned, and neither are C and C++
+libraries that are linked into a program. TruffleHog looks for secrets. Of packages compressed with
+lzma or with files over 4 GiB, the content is not scanned for vulnerabilities.
+
+Not supported: remote repositories that cache a mirror, module streams, package groups and
+advisories (`dnf updateinfo`).
 
 ## Remote repositories
 

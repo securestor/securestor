@@ -100,6 +100,12 @@ var nativeProtocols = []nativeProtocol{
 		docs:        "https://wiki.debian.org/DebianRepository/Format",
 	},
 	{
+		prefix: "/rpm/", tag: "native-rpm", name: "RPM repository",
+		layout:      "/rpm/<repository>/key.asc, /rpm/<repository>/<channel>/repodata/repomd.xml (signed index), /rpm/<repository>/<channel>/Packages/ (packages)",
+		description: "Native repository of RPM packages for dnf and yum, with a signed index. Publish a package with `PUT /rpm/<repo>/<channel>/<file>.rpm`. In the `.repo` file, set `baseurl=https://<host>/rpm/<repo>/<channel>/`, `username=ci` and `password=<key_id>:<secret>`.",
+		docs:        "https://dnf.readthedocs.io/en/latest/conf_ref.html",
+	},
+	{
 		prefix: "/helm/", tag: "native-helm", name: "Helm chart repository",
 		layout:      "/helm/<repository>/index.yaml, /helm/<repository>/charts/<file>, /helm/<repository>/api/charts (upload)",
 		description: "Native Helm chart repository (index.yaml and chart downloads) with a ChartMuseum-compatible upload API for helm-push. `helm repo add my https://<host>/helm/<repo> --username <user> --password <key_id>:<secret>`.",
@@ -415,7 +421,7 @@ named with the ` + "`X-Tenant-Slug`" + ` header or the host's subdomain; a misma
 authenticates with ` + "`Authorization: Bearer`" + `, the WebSocket subprotocol ` + "`bearer.<token>`" + `, or the session cookie
 (same-origin only). It is not modelled here because OpenAPI cannot describe WebSocket messages.
 
-**Native protocols.** Docker/OCI (/v2/), npm (/npm/), PyPI (/pypi/), Maven (/maven/), NuGet (/nuget/), Go (/go/), Cargo (/cargo/), APT (/apt/) and Helm (/helm/) are
+**Native protocols.** Docker/OCI (/v2/), npm (/npm/), PyPI (/pypi/), Maven (/maven/), NuGet (/nuget/), Go (/go/), Cargo (/cargo/), APT (/apt/), RPM (/rpm/) and Helm (/helm/) are
 standard wire protocols; each appears once below with a link to its specification.
 
 Operations marked ` + "`x-securestor-undocumented: true`" + ` are known from the route table; their bodies are
