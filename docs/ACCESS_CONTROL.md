@@ -117,6 +117,14 @@ groups to SCIM or sign-in sync keeps repository access working:
 - Invitees accept with `POST /api/auth/invites/accept`; cancelled or expired
   invitations are refused.
 
+## Package clients
+
+Docker, npm, pip, Maven, NuGet, Go, Cargo, APT and RPM clients follow the same rules as the API:
+the account must be active, and reads need `artifacts:read`. Pushes need a publishing role and, for
+API keys, `artifacts:write`. When a platform administrator suspends a tenant, its clients are
+refused with `403` within seconds, whatever credential they use; those of a tenant that is scheduled
+for deletion can still download, but not publish. Platform administrators are not blocked.
+
 ## Helm CLI
 
 The Helm repository is also served at `/helm/<repo>/` for the Helm CLI and the

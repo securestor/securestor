@@ -104,6 +104,9 @@ type Service struct {
 	// WriteGate, if set, can veto any push for the tenant, for example when
 	// the installation's license has expired or a licensed limit is reached.
 	WriteGate func(ctx context.Context, tenantID uuid.UUID) error
+	// TenantStatus, if set, returns a tenant's lifecycle status. The clients of a suspended
+	// tenant are refused, and those of one that is to be deleted can only read.
+	TenantStatus func(ctx context.Context, tenantID uuid.UUID) (string, error)
 	// Audit, if set, records pushes, deletes and refused writes.
 	Audit func(ctx context.Context, ev AuditEvent)
 	// Remote, if set, serves reads on remote repositories (see remote.go).
@@ -156,13 +159,43 @@ type accessResult struct {
 	msg    string
 }
 
-func (s *Service) checkAccess(c *gin.Context, repoName, format string, write bool) (*Principal, *models.Repository, int, string) {
-	p, err := s.Auth.Authenticate(c.Request)
+// authenticate checks the client's credentials and that its tenant may use the registries. It
+// returns an HTTP status and message on failure, and the principal if the credentials are valid.
+// Nothing else in this package may call Auth: it would let in clients of a suspended tenant.
+func (s *Service) authenticate(r *http.Request, write bool) (*Principal, int, string) {
+	p, err := s.Auth.Authenticate(r)
 	if err != nil {
-		return nil, nil, http.StatusUnauthorized, "authentication required"
+		return nil, http.StatusUnauthorized, "authentication required"
+	}
+	if s.TenantStatus == nil || p.SuperAdmin { // platform operators are never blocked, as in the API
+		return p, 0, ""
+	}
+	status, err := s.TenantStatus(r.Context(), p.TenantID)
+	switch {
+	case err != nil:
+		slog.ErrorContext(r.Context(), "tenant status lookup failed, refusing registry request", "component", "registry", "tenant_id", p.TenantID, "error", err)
+		return p, http.StatusServiceUnavailable, "could not check the status of your organization, try again"
+	case status == "suspended":
+		return p, http.StatusForbidden, "your organization is suspended; contact your platform administrator"
+	case status == "pending_deletion" && write:
+		return p, http.StatusForbidden, "your organization is scheduled for deletion and is read-only"
+	}
+	return p, 0, ""
+}
+
+func (s *Service) checkAccess(c *gin.Context, repoName, format string, write bool) (*Principal, *models.Repository, int, string) {
+	p, status, msg := s.authenticate(c.Request, write)
+	if p == nil {
+		return nil, nil, status, msg
 	}
 	// Everything after this reads and writes the client's tenant only
 	c.Request = c.Request.WithContext(database.WithTenantScope(c.Request.Context(), p.TenantID))
+	if status != 0 {
+		if write {
+			s.audit(c, p, "registry.denied", format, nil, nil, false, msg+" ("+repoName+")")
+		}
+		return p, nil, status, msg
+	}
 	if write && !p.CanWrite() {
 		s.audit(c, p, "registry.denied", format, nil, nil, false, "credentials do not allow publishing ("+repoName+")")
 		return p, nil, http.StatusForbidden, "credentials do not allow publishing (needs artifacts:write)"

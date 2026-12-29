@@ -72,10 +72,11 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 	}
 	uploads := &artifactdata.Store{Blobs: blobStorage, Encryption: encryptionService, KMSKeyID: cfg.AWSKMSKeyID}
 	registryService := &registry.Service{
-		StageViews:  stageViewSource{g.promotionEngine.Store},
-		SigningKeys: registry.SQLSigningKeys{DB: db},
-		RPMEntries:  registry.SQLRPMIndexEntries{DB: db},
-		Backend:     &registry.SQLBackend{DB: db, Repositories: repositoryService, Artifacts: artifactService, Blobs: blobStorage},
+		StageViews:   stageViewSource{g.promotionEngine.Store},
+		TenantStatus: id.tenantManagementService.GetTenantStatus,
+		SigningKeys:  registry.SQLSigningKeys{DB: db},
+		RPMEntries:   registry.SQLRPMIndexEntries{DB: db},
+		Backend:      &registry.SQLBackend{DB: db, Repositories: repositoryService, Artifacts: artifactService, Blobs: blobStorage},
 		Audit: func(ctx context.Context, ev registry.AuditEvent) {
 			uid := ev.UserID.String()
 			entry := &service.AuditLogEntry{
