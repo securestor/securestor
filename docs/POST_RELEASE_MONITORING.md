@@ -54,7 +54,7 @@ Each match is stored as an *exposure*: one per tenant, artifact and CVE.
   `vulnerability.exploited` alert through the platform channels (`ALERT_SLACK_WEBHOOK_URL`,
   `ALERT_WEBHOOK_URL`, `ALERT_EMAIL_TO`). It also emails every active `admin` and
   `security_admin` of the tenant. Alerts about exploited vulnerabilities ignore
-  `ALERT_MIN_SEVERITY`.
+  `ALERT_MIN_SEVERITY`. They [name the products](#which-products-are-affected).
 - **Open CRA report**: creates an Art. 14 report of kind *exploited
   vulnerability*. The report is pre-filled from the lists: the name, the
   description, CISA's required action, and the affected components. Its 24-hour
@@ -80,6 +80,35 @@ POST /api/v1/cra/exposures/:id/dismiss     {"reason": "..."}
 ```
 
 These need a tenant administrator, like the CRA reports themselves.
+
+### Which products are affected
+
+The alert, the email and the notification name the product releases that contain the artifact, so that
+you do not have to look them up while the 24 hours run. This needs
+[products and releases](CRA_PRODUCTS_AND_TECHNICAL_FILE.md) with their artifacts.
+
+- Releases with the status *released* or *withdrawn* are named, also when their support has ended:
+  the duty to report does not depend on support. *Planned* releases are listed separately.
+- For an image with several platforms, the image of each platform counts as part of the release.
+- If no released product contains the artifact, the alert says so. That does not make it harmless: the
+  product may not be recorded in SecureStor.
+- Several artifacts of the same product with the same vulnerability, found in the same check, are in
+  one alert. An artifact that is found later gets its own.
+- A text names up to 10 releases and counts the rest. The webhook has all of them:
+
+```json
+{
+  "type": "vulnerability.exploited",
+  "cve": "CVE-2024-3094",
+  "artifact_name": "base-image",
+  "version": "1.2",
+  "artifacts": [{"id": "…", "name": "base-image", "version": "1.2", "type": "docker"}],
+  "products": [{"id": "…", "name": "Gateway", "version": "2.0", "status": "released"}]
+}
+```
+
+`artifact_name` and the other single fields describe the first artifact. `products` is left out when
+there is none.
 
 ## The text for the EU's platform
 

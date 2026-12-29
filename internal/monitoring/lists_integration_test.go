@@ -57,7 +57,11 @@ func TestTwoListsWarnOnce(t *testing.T) {
 	eu := fetch(func() ([]KEVEntry, string, error) { return ParseEU(strings.NewReader(sampleEUFeed)) })
 	down := fetch(func() ([]KEVEntry, string, error) { return nil, "", errors.New("list is down") })
 	warned := map[string]Exposure{}
-	m.SetAlerter(func(_ context.Context, e Exposure) {
+	m.SetAlerter(func(_ context.Context, group []Exposure) {
+		if len(group) != 1 {
+			t.Errorf("two vulnerabilities in one warning: %+v", group)
+		}
+		e := group[0]
 		if _, again := warned[e.CVEID]; again {
 			t.Errorf("%s warned twice", e.CVEID)
 		}
