@@ -35,25 +35,28 @@ func isArchive(name string) bool {
 }
 
 func isDeb(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".deb") }
+func isRPM(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".rpm") }
 
 // Nested unpacks a package that contains other archives into dir, with each of
 // those as a folder in its own place, so that paths stay readable
 // ("tools.zip/package-lock.json"). It returns false, and leaves dir empty, for
 // any other file: that needs no unpacking.
 //
-// The files of a Debian package are in such an inner archive. The package itself
-// is in dir, too, because it says what name and version the files belong to.
+// The files of a Debian package are in such an inner archive, and Syft does not open an RPM
+// package either. These packages are in dir themselves, too, because they say what name and
+// version the files belong to.
 //
 // skipped is the number of inner archives left as they are because of a limit.
 // Those that are damaged or encrypted stay as they are, too, but are not
 // counted: source packages have such files for their own tests.
 func Nested(ctx context.Context, file, name, dir string) (found bool, skipped int, err error) {
-	if !isArchive(name) && !isDeb(name) {
+	rpm := isRPM(name)
+	if !isArchive(name) && !isDeb(name) && !rpm {
 		return false, 0, nil
 	}
 	errFound := errors.New("found")
 	switch err := walk(ctx, file, func(name string, _ io.Reader) error {
-		if isArchive(name) {
+		if rpm || isArchive(name) {
 			return errFound
 		}
 		return nil
@@ -69,7 +72,7 @@ func Nested(ctx context.Context, file, name, dir string) (found bool, skipped in
 		n.files -= files
 		err = n.expand(dir, 1)
 	}
-	if err == nil && isDeb(name) {
+	if err == nil && (isDeb(name) || rpm) {
 		err = place(ctx, file, name, dir)
 	}
 	if err != nil {

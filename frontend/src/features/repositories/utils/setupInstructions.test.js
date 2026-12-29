@@ -68,6 +68,15 @@ describe('buildSetupInstructions', () => {
     expect(code).toContain('URIs: https://registry.example.com:8443/apt/debs\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/debs.asc\nEOF');
   });
 
+  it('gives dnf the key, the credentials and the channel', () => {
+    const result = buildSetupInstructions({ name: 'pkgs', type: 'rpm' }, 'https://registry.example.com:8443');
+    expect(result.kind).toBe('native');
+    expect(result.steps.map(s => s.titleKey)).toEqual(['publish', 'configure', 'install']);
+    const code = codeOf(result);
+    expect(code).toContain('  https://registry.example.com:8443/rpm/pkgs/stable/');
+    expect(code).toContain('[pkgs]\nname=pkgs\nbaseurl=https://registry.example.com:8443/rpm/pkgs/stable/\nusername=ci\npassword=<API_KEY>\nrepo_gpgcheck=1\n');
+  });
+
   it('uses the Helm repository and chart upload endpoints', () => {
     const code = codeOf(buildSetupInstructions({ name: 'charts', type: 'helm' }, origin));
     expect(code).toContain('helm repo add charts https://registry.example.com/helm/charts');

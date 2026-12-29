@@ -620,6 +620,8 @@ func inferExtension(artifactType string, head []byte) string {
 		}
 	case "apt":
 		return ".deb"
+	case "rpm":
+		return ".rpm"
 	case "docker", "oci":
 		if isTar || len(head) == 0 {
 			return ".tar"

@@ -542,6 +542,8 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit, defaultReposito
                         ? 'Not available for Rust crates. Use cargo publish'
                         : selectedRepository?.type === 'apt'
                         ? 'Not available for Debian packages. Use curl, as the Set me up tab shows'
+                        : selectedRepository?.type === 'rpm'
+                        ? 'Not available for RPM packages. Use curl, as the Set me up tab shows'
                         : selectedRepository?.type === 'helm'
                         ? 'Helm chart (.tgz)'
                         : 'JAR, WAR, ZIP, TAR.GZ, or any file type'

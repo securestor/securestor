@@ -90,7 +90,7 @@ func (s *Service) newSigningKey(ctx context.Context, repo *models.Repository) ([
 		name = repo.ID.String()
 	}
 	// Made an hour ago for clients whose clock is behind
-	e, err := openpgp.NewEntity("SecureStor repository "+name, "", "", signingAt(time.Now().Add(-time.Hour)))
+	e, err := openpgp.NewEntity("SecureStor repository "+name, "", "", keyFor(repo.Type))
 	if err != nil {
 		return nil, fmt.Errorf("make a signing key: %w", err)
 	}
@@ -127,6 +127,14 @@ func publicKey(e *openpgp.Entity) ([]byte, error) {
 	}
 	b.WriteByte('\n')
 	return b.Bytes(), nil
+}
+
+func keyFor(repositoryType string) *packet.Config {
+	c := signingAt(time.Now().Add(-time.Hour))
+	if repositoryType == rpmFormat { // Red Hat's systems refuse Ed25519 in FIPS mode
+		c.Algorithm, c.RSABits = packet.PubKeyAlgoRSA, 3072
+	}
+	return c
 }
 
 func signingAt(now time.Time) *packet.Config {

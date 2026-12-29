@@ -9,7 +9,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   an index that SecureStor signs. Publish with `curl`. Caching Debian or Ubuntu mirrors is not
   supported yet. **If you run your own reverse proxy**, send `/apt/` to the API as well. See
   [Debian packages](docs/NATIVE_REGISTRIES.md#debian-packages).
-- Scans look into `.deb` files and `.tar.zst` archives.
+- **Red Hat and Fedora packages.** The new repository type `rpm` serves `.rpm` packages to `dnf` and
+  `yum`, with an index that SecureStor signs. Publish with `curl`. Caching a mirror is not supported
+  yet. **If you run your own reverse proxy**, send `/rpm/` to the API as well. See
+  [RPM packages](docs/NATIVE_REGISTRIES.md#rpm-packages).
+- Scans look into `.deb` and `.rpm` files and `.tar.zst` archives.
 - **Rust crates.** The new repository type `cargo` is a private registry for `cargo publish`,
   `cargo build`, `cargo yank` and `cargo search`. Caching crates.io is not supported yet. **If you run
   your own reverse proxy**, send `/cargo/` to the API as well. See

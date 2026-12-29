@@ -7,7 +7,7 @@ components and their known vulnerabilities inside it.
 |---|---|
 | Lock files and installed packages (`package-lock.json`, `*.dist-info`, `pom.xml`, …), Java archives | The components and their vulnerabilities |
 | Another archive: `.zip`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.whl`, `.egg`, `.nupkg` | The same for its content, up to 4 levels deep |
-| The files a Debian package (`.deb`) installs, when the package is the artifact itself | The same for its content |
+| The files a Debian or RPM package (`.deb`, `.rpm`) installs, when the package is the artifact itself | The same for its content |
 | Installers and programs (`.msi`, `.exe`) | At most the product and what the program file itself declares. Libraries packed into an installer are usually not found: [upload an SBOM](CRA_PRODUCTS_AND_TECHNICAL_FILE.md) for them |
 | Other JSON, HTML and YAML files | No components. These files are not checked for unsafe settings or code |
 

@@ -266,10 +266,12 @@ func TestUploadedGoModuleIsChecked(t *testing.T) {
 	}
 }
 
-func TestUploadRefusesDebianPackages(t *testing.T) {
+func TestUploadRefusesDistributionPackages(t *testing.T) {
 	e := newUploadEnv(t)
-	if w := e.upload(e.repo(t, "apt", "local"), "hello", "1.0", "x"); w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), "/apt/") {
-		t.Errorf("package upload: %d %s", w.Code, w.Body)
+	for _, typ := range []string{"apt", "rpm"} {
+		if w := e.upload(e.repo(t, typ, "local"), "hello", "1.0", "x"); w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), "/"+typ+"/") {
+			t.Errorf("%s package upload: %d %s", typ, w.Code, w.Body)
+		}
 	}
 }
 

@@ -1,6 +1,6 @@
 // Client setup instructions for a repository, as shown on its "Set me up"
 // tab. The commands follow docs/NATIVE_REGISTRIES.md: Docker, npm, PyPI,
-// NuGet, Maven, Go, Cargo and APT are served natively for local repositories, Helm charts through
+// NuGet, Maven, Go, Cargo, APT and RPM are served natively for local repositories, Helm charts through
 // /helm, and every other format through the REST upload API.
 //
 // Each step has a translation key for its title and a command. <API_KEY>
@@ -217,7 +217,35 @@ const aptSteps = (origin, name) => [
   { titleKey: 'install', code: 'sudo apt update\nsudo apt install my-package' },
 ];
 
-const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps };
+const rpmSteps = (origin, name) => [
+  {
+    titleKey: 'publish',
+    // The folder is the channel; curl adds the file name
+    code: `curl -f -u 'ci:${API_KEY_PLACEHOLDER}' -T my-package-1.0-1.x86_64.rpm \\\n  ${origin}/rpm/${name}/stable/`,
+  },
+  {
+    titleKey: 'configure',
+    code: [
+      `curl -fsS -u 'ci:${API_KEY_PLACEHOLDER}' ${origin}/rpm/${name}/key.asc \\`,
+      `  | sudo tee /etc/pki/rpm-gpg/${name}.asc >/dev/null`,
+      '',
+      `sudo install -m 0600 /dev/null /etc/yum.repos.d/${name}.repo`,
+      `sudo tee /etc/yum.repos.d/${name}.repo >/dev/null <<'EOF'`,
+      `[${name}]`,
+      `name=${name}`,
+      `baseurl=${origin}/rpm/${name}/stable/`,
+      'username=ci',
+      `password=${API_KEY_PLACEHOLDER}`,
+      'repo_gpgcheck=1',
+      `gpgkey=file:///etc/pki/rpm-gpg/${name}.asc`,
+      'gpgcheck=0',
+      'EOF',
+    ].join('\n'),
+  },
+  { titleKey: 'install', code: 'sudo dnf install my-package' },
+];
+
+const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps, rpm: rpmSteps };
 
 // Pull-only commands for remote (proxy) repositories. Packages come from the
 // public registry through SecureStor, which caches, checks and gates them.
