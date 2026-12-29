@@ -106,7 +106,7 @@ func conanError(c *gin.Context, status int, msg string) {
 
 func (s *Service) conanFailed(c *gin.Context, repo *models.Repository, t conanTarget, what string, err error) {
 	slog.ErrorContext(c.Request.Context(), "conan request failed", "component", "registry", "repository_id", repo.ID,
-		"package", t.ref.String(), "step", what, "error", err)
+		"package", strings.ReplaceAll(t.ref.String(), "\n", ""), "step", what, "error", err)
 	conanError(c, http.StatusInternalServerError, "failed to "+what)
 }
 
@@ -479,8 +479,8 @@ func (s *Service) conanUpload(c *gin.Context, p *Principal, repo *models.Reposit
 
 // uploadID names the waiting upload of a file. The same user sending it again replaces it.
 func (t conanTarget) uploadID(p *Principal, repo *models.Repository, file string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{"conan", repo.TenantID.String(), repo.ID.String(), p.UserID.String(), t.ref.Name, t.version(), file}, "\x00")))
-	return "conan-" + hex.EncodeToString(sum[:])
+	sum := sha256.Sum256([]byte(strings.Join([]string{repo.TenantID.String(), repo.ID.String(), t.ref.Name, t.version(), file}, "\x00")))
+	return "conan-" + p.UserID.String() + "-" + hex.EncodeToString(sum[:])
 }
 
 func (s *Service) conanStage(c *gin.Context, p *Principal, repo *models.Repository, t conanTarget, file string) {
