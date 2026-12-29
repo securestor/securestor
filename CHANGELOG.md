@@ -23,11 +23,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   values from the documentation are refused outside development, too.
 - **Security advisories can be stored and have versions.** An advisory goes from draft to review to
   published. A published version never changes; the next one keeps the ID and the first date.
-  Publication can be delayed with a reason. API only for now, in the paid plan with compliance
-  reports. See [Stored advisories](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#stored-advisories).
+  Publication can be delayed with a reason. Each product has an Advisories tab with an editor, a
+  preview and the history. It is in the paid plan with compliance reports. See [Stored advisories](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#stored-advisories).
 - **Security advisories say how severe a vulnerability is and which files it is about.** They have the
   CVSS score with its vector, and the package URL, file name and SHA-256 of each release's artifacts.
-  For the scores, the vulnerability database is downloaded once in full after the upgrade (about
+  You can enter your own CVSS vector instead. For the scores, the vulnerability database is downloaded once in full after the upgrade (about
   320 MB).
 - **Package URLs in OpenVEX documents changed** for scoped npm packages (`pkg:npm/%40scope/name`),
   Python packages (`my-lib` instead of `My_Lib`) and container images (`pkg:oci/name@sha256:…?tag=1.0`).

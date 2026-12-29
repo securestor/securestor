@@ -173,6 +173,7 @@
     "discard": "Kassér ændringer",
     "replace": "Erstat",
     "restore": "Gendan",
-    "flush": "Tøm cachen"
+    "flush": "Tøm cachen",
+    "publish": "Offentliggør"
   }
 }

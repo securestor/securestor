@@ -364,7 +364,8 @@
     },
     "tabs": {
       "releases": "Releases",
-      "vulnerabilities": "Vulnerabilities"
+      "vulnerabilities": "Vulnerabilities",
+      "advisories": "Advisories"
     },
     "dialog": {
       "createTitle": "New product",
@@ -433,7 +434,9 @@
       "releases": "Status per release",
       "actions": "Actions",
       "csaf": "CSAF advisory",
-      "empty": "No vulnerabilities found in this product's scanned releases."
+      "empty": "No vulnerabilities found in this product's scanned releases.",
+      "advisory": "Advisory",
+      "advisoryFor": "Security advisory about {{id}}"
     },
     "checklist": {
       "title": "Technical documentation (Annex VII)",
@@ -534,7 +537,9 @@
       "on": "{{date}}",
       "confidential": "Contains reports to the authorities: only administrators can download it",
       "download": "Download version {{version}}"
-    }
+    },
+    "unsaved": "Discard your unsaved text?",
+    "unsavedNote": "The advisory has changes that are not saved."
   },
   "dashboard": {
     "title": "Compliance Dashboard",
