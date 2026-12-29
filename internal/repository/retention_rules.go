@@ -307,7 +307,8 @@ const (
 			  AND subject.artifact_id <> a.artifact_id
 			  AND subject.metadata @> jsonb_build_object('manifest_digest', a.metadata->>'subject_digest')))`
 	// Both platform images and attached referrers belong to another version.
-	imageDependent = `(` + partOfImage + ` OR ` + attachedToSubject + `)`
+	// Separate NOT conditions, rather than negating an OR, can enable anti-joins.
+	notImageDependent = `NOT ` + partOfImage + ` AND NOT ` + attachedToSubject
 )
 
 // untaggedGrace leaves a push time to finish: platform images arrive first,
@@ -340,7 +341,7 @@ func (s *RetentionRuleRepository) Candidates(ctx context.Context, tenantID uuid.
 			  AND ($2::uuid IS NULL OR a.repository_id = $2)
 			  AND (cardinality($3::text[]) = 0 OR lower(a.type) = ANY($3))
 			  AND ($4 = '' OR a.name LIKE $4)
-			  AND NOT `+imageDependent+`
+			  AND `+notImageDependent+`
 		)
 		SELECT s.artifact_id, s.repository_id, s.repo_name, s.name, s.version, s.type, s.size, s.checksum, s.created_at, s.rank,
 		       CASE
@@ -417,7 +418,7 @@ func (s *RetentionRuleRepository) Scope(ctx context.Context, tenantID uuid.UUID,
 			       $4 = '' OR a.name LIKE $4 AS named,
 			       row_number() OVER (PARTITION BY a.repository_id, a.name ORDER BY `+untagged+`, a.created_at DESC, a.artifact_id) AS rank
 			FROM artifacts a
-			WHERE a.tenant_id = $1 AND ($2::uuid IS NULL OR a.repository_id = $2) AND NOT `+imageDependent+`
+			WHERE a.tenant_id = $1 AND ($2::uuid IS NULL OR a.repository_id = $2) AND `+notImageDependent+`
 		)
 		SELECT count(*), count(*) FILTER (WHERE of_type), count(*) FILTER (WHERE of_type AND named),
 		       count(*) FILTER (WHERE of_type AND named AND ($5::timestamptz IS NULL OR created_at < $5)),
@@ -461,7 +462,7 @@ func (s *RetentionRuleRepository) DeleteCandidate(ctx context.Context, tenantID 
 	if err != nil {
 		return nil, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM artifacts a WHERE a.tenant_id = $1 AND a.artifact_id = $2 AND NOT `+imageDependent, tenantID, c.ArtifactID)
+	res, err := tx.ExecContext(ctx, `DELETE FROM artifacts a WHERE a.tenant_id = $1 AND a.artifact_id = $2 AND `+notImageDependent, tenantID, c.ArtifactID)
 	if IsLegalHoldViolation(err) {
 		return nil, ErrUnderLegalHold
 	}
