@@ -422,6 +422,7 @@
     "scan": {
       "unscanned": "Not scanned",
       "failed": "Scan failed",
+      "malwareFailed": "Malware scan failed",
       "malware": "Malware ({{count}})",
       "critical": "{{count}} critical",
       "high": "{{count}} high",
@@ -449,6 +450,7 @@
     "panel": {
       "unscanned": "This artifact has not been scanned yet.",
       "scanFailed": "The latest scan failed, so its findings are unknown. Re-scan it from the artifact page.",
+      "malwareScanFailed": "The malware scan failed, so it is unknown whether this artifact contains malware. Re-scan it from the artifact page.",
       "malware": "Malware detected ({{count}}). Downloads are blocked.",
       "compliance": "Compliance and governance",
       "audited": "Audited",

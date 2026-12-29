@@ -71,7 +71,7 @@ func TestProxyBackgroundScanOnCacheHitForUnscannedTenant(t *testing.T) {
 		return proxyScanResult{}, nil
 	}
 	recorded := make(chan uuid.UUID, 4)
-	h.gateRecordScan = func(_ context.Context, tid uuid.UUID, _ string, _ downloadgate.Counts, _ bool, _ string) error {
+	h.gateRecordScan = func(_ context.Context, tid uuid.UUID, _ string, _ downloadgate.Counts, _, _ bool, _ string) error {
 		recorded <- tid
 		return nil
 	}
@@ -110,7 +110,7 @@ func TestProxyBackgroundScanFailureIsRecorded(t *testing.T) {
 	h.scanFile = func(context.Context, string, string, string) (proxyScanResult, error) {
 		return proxyScanResult{}, errors.New("scanner unavailable")
 	}
-	h.gateRecordScan = func(context.Context, uuid.UUID, string, downloadgate.Counts, bool, string) error {
+	h.gateRecordScan = func(context.Context, uuid.UUID, string, downloadgate.Counts, bool, bool, string) error {
 		t.Error("a failed scan must not be recorded as a result")
 		return nil
 	}
@@ -156,7 +156,7 @@ func TestProxyScanSurvivesClientTimeoutAndIsShared(t *testing.T) {
 		}
 	}
 	recorded, failed := make(chan struct{}, 4), make(chan struct{}, 4)
-	h.gateRecordScan = func(context.Context, uuid.UUID, string, downloadgate.Counts, bool, string) error {
+	h.gateRecordScan = func(context.Context, uuid.UUID, string, downloadgate.Counts, bool, bool, string) error {
 		recorded <- struct{}{}
 		return nil
 	}
@@ -212,7 +212,7 @@ func TestProxyScansTakeTurns(t *testing.T) {
 	h.gateCachedState = func(context.Context, uuid.UUID, string) (downloadgate.ScanState, bool, error) {
 		return downloadgate.ScanState{}, true, nil
 	}
-	h.gateRecordScan = func(context.Context, uuid.UUID, string, downloadgate.Counts, bool, string) error { return nil }
+	h.gateRecordScan = func(context.Context, uuid.UUID, string, downloadgate.Counts, bool, bool, string) error { return nil }
 	h.gateRecordFailure = func(context.Context, uuid.UUID, string) error { return nil }
 	var running, most atomic.Int32
 	h.scanFile = func(ctx context.Context, _, _, _ string) (proxyScanResult, error) {

@@ -721,10 +721,10 @@ func (r *ArtifactRepository) getCompliance(artifactID uuid.UUID) (*models.Compli
 // scan, or nil when it has never been scanned.
 func (r *ArtifactRepository) getVulnerabilities(artifactID uuid.UUID) (*models.Vulnerability, error) {
 	v := &models.Vulnerability{ArtifactID: artifactID}
-	err := r.db.QueryRow(`SELECT ls.scan_id, ls.status, ls.finished_at, ls.critical, ls.high, ls.medium, ls.low, ls.total, ls.malware
+	err := r.db.QueryRow(`SELECT ls.scan_id, ls.status, ls.finished_at, ls.critical, ls.high, ls.medium, ls.low, ls.total, ls.malware, ls.malware_failed
 		FROM artifacts a `+scanLateral+`
 		WHERE a.artifact_id = $1 AND ls.scan_id IS NOT NULL`, artifactID).Scan(
-		&v.ScanID, &v.ScanStatus, &v.ScannedAt, &v.Critical, &v.High, &v.Medium, &v.Low, &v.Total, &v.Malware)
+		&v.ScanID, &v.ScanStatus, &v.ScannedAt, &v.Critical, &v.High, &v.Medium, &v.Low, &v.Total, &v.Malware, &v.MalwareScanFailed)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

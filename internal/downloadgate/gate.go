@@ -8,7 +8,11 @@
 //	DOWNLOAD_GATE_MAX_HIGH         high findings allowed; -1 = no limit (default: -1)
 //	DOWNLOAD_GATE_BLOCK_UNSCANNED  refuse artifacts whose scan has not finished (default: false)
 //	DOWNLOAD_GATE_BLOCK_FAILED     refuse artifacts whose latest scan failed, for example
-//	                               because no scanner could run (default: true)
+//	                               because no scanner could run, or whose latest malware
+//	                               scan failed (default: true)
+//	DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN
+//	                               refuse artifacts that ClamAV has not checked, for example
+//	                               because it is not installed (default: false)
 //	DOWNLOAD_GATE_BLOCK_MALICIOUS  refuse packages the vulnerability database knows as
 //	                               malware, and artifacts that contain one (default: true)
 //	DOWNLOAD_GATE_MIN_AGE_DAYS     days a version must have been public before a remote
@@ -54,7 +58,9 @@ type Policy struct {
 	// could not run says nothing about the content, so it must not count as
 	// clean; failing closed also makes a broken scanner setup visible at once.
 	BlockFailed bool
-	ScanTimeout time.Duration
+	// RequireMalwareScan refuses artifacts without a finished malware scan.
+	RequireMalwareScan bool
+	ScanTimeout        time.Duration
 	// BlockMalicious refuses packages known as malware, and artifacts that
 	// contain one.
 	BlockMalicious bool
@@ -97,6 +103,9 @@ func PolicyFromEnv(lookup func(key, fallback string) string) Policy {
 	}
 	if v, err := strconv.ParseBool(lookup("DOWNLOAD_GATE_BLOCK_FAILED", strconv.FormatBool(p.BlockFailed))); err == nil {
 		p.BlockFailed = v
+	}
+	if v, err := strconv.ParseBool(lookup("DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN", strconv.FormatBool(p.RequireMalwareScan))); err == nil {
+		p.RequireMalwareScan = v
 	}
 	if v, err := time.ParseDuration(lookup("DOWNLOAD_GATE_SCAN_TIMEOUT", p.ScanTimeout.String())); err == nil && v > 0 {
 		p.ScanTimeout = v
@@ -243,7 +252,11 @@ type ScanState struct {
 	Scanned     bool
 	ScanFailed  bool // the latest scan could not run; Counts mean nothing
 	Quarantined bool
-	Malware     int // malware detections in the latest scan; never waivable
+	Malware     int // detections of the latest finished malware scan; never waivable
+	// MalwareScanned: a malware scan of the content finished.
+	// MalwareScanFailed: the latest one could not, which must not count as clean.
+	MalwareScanned    bool
+	MalwareScanFailed bool
 	// KnownMalicious names a package known as malware, such as
 	// "evil 1.0.0 (MAL-2026-1)"; never waivable.
 	KnownMalicious string
@@ -270,6 +283,7 @@ func (p Policy) Evaluate(s ScanState) Verdict {
 		return Verdict{}
 	}
 
+	counts := s.Scanned && !s.ScanFailed // otherwise the counts mean nothing
 	reason := ""
 	switch {
 	case s.Quarantined:
@@ -278,21 +292,31 @@ func (p Policy) Evaluate(s ScanState) Verdict {
 		reason = fmt.Sprintf("malware detected (%d detection(s))", s.Malware)
 	case s.KnownMalicious != "" && p.BlockMalicious:
 		reason = "known malicious package: " + s.KnownMalicious
-	case s.ScanFailed:
-		if p.BlockFailed {
-			reason = "the latest security scan of this artifact failed"
-		}
-	case !s.Scanned:
-		if p.BlockUnscanned {
-			reason = "artifact has not been scanned yet"
-		}
-	case p.MaxCritical >= 0 && s.Counts.Critical > p.MaxCritical:
+	case s.ScanFailed && p.BlockFailed:
+		reason = "the latest security scan of this artifact failed"
+	case !s.Scanned && !s.ScanFailed && p.BlockUnscanned:
+		reason = "artifact has not been scanned yet"
+	case counts && p.MaxCritical >= 0 && s.Counts.Critical > p.MaxCritical:
 		reason = fmt.Sprintf("%d critical vulnerabilities (policy allows %d)", s.Counts.Critical, p.MaxCritical)
-	case p.MaxHigh >= 0 && s.Counts.High > p.MaxHigh:
+	case counts && p.MaxHigh >= 0 && s.Counts.High > p.MaxHigh:
 		reason = fmt.Sprintf("%d high vulnerabilities (policy allows %d)", s.Counts.High, p.MaxHigh)
+	default:
+		reason = p.MalwareScanProblem(s)
 	}
 
 	return p.Refuse(reason)
+}
+
+// MalwareScanProblem says why the policy does not accept an artifact's malware
+// scan, apart from detections; "" when it does.
+func (p Policy) MalwareScanProblem(s ScanState) string {
+	switch {
+	case s.MalwareScanFailed && (p.BlockFailed || p.RequireMalwareScan):
+		return "the latest malware scan of this artifact failed"
+	case !s.MalwareScanned && p.RequireMalwareScan:
+		return "artifact has not been checked for malware"
+	}
+	return ""
 }
 
 // Refuse is the verdict for a violation in the policy's mode; "" is none.
@@ -409,11 +433,48 @@ func (g *Gate) Assess(ctx context.Context, artifact *models.Artifact) (ScanState
 
 func (g *Gate) artifactScanState(ctx context.Context, tenantID, artifactID uuid.UUID) (ScanState, error) {
 	state, err := g.latestScan(ctx, tenantID, artifactID)
-	if err != nil || !g.policy.BlockMalicious {
+	if err != nil {
+		return state, err
+	}
+	if err := g.malwareScan(ctx, tenantID, artifactID, &state); err != nil || !g.policy.BlockMalicious {
 		return state, err
 	}
 	state.KnownMalicious, err = g.maliciousIn(ctx, tenantID, artifactID)
 	return state, err
+}
+
+// malwareScan fills in what is known about malware in an artifact. It does not
+// only look at the latest scan: a scan that left malware out, or could not
+// finish that part, takes nothing back that an earlier one found.
+func (g *Gate) malwareScan(ctx context.Context, tenantID, artifactID uuid.UUID, state *ScanState) error {
+	// Results without a status are from old versions, where "none found" was a placeholder
+	rows, err := g.db.QueryContext(ctx, `
+		SELECT m.status, m.threats
+		FROM security_scans ss
+		JOIN scan_results sr ON sr.scan_id = ss.scan_id
+		CROSS JOIN LATERAL (SELECT COALESCE(sr.malware_results->>'status', '') AS status,
+			CASE WHEN jsonb_typeof(sr.malware_results->'threats_found') = 'number'
+			     THEN (sr.malware_results->>'threats_found')::int ELSE 0 END AS threats) m
+		WHERE ss.artifact_id = $1 AND ss.tenant_id = $2 AND ss.status = 'completed'
+		  AND (m.status IN ('completed', 'failed') OR m.threats > 0)
+		ORDER BY COALESCE(ss.completed_at, ss.created_at) DESC`, artifactID, tenantID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for !state.MalwareScanned && rows.Next() {
+		var status string
+		var threats int
+		if err := rows.Scan(&status, &threats); err != nil {
+			return err
+		}
+		if status == models.ScanTypeFailed && threats == 0 {
+			state.MalwareScanFailed = true
+			continue
+		}
+		state.MalwareScanned, state.Malware = true, threats
+	}
+	return rows.Err()
 }
 
 // maliciousIn names a known malicious package in an artifact, as found when it
@@ -461,7 +522,7 @@ func (g *Gate) latestScan(ctx context.Context, tenantID, artifactID uuid.UUID) (
 	// Scans of replaced content are marked 'superseded' and ignored.
 	var status string
 	var scanID uuid.UUID
-	var critical, high, medium, low, malware, wfVersion sql.NullInt64
+	var critical, high, medium, low, wfVersion sql.NullInt64
 	var finished time.Time
 	var wfID sql.NullString
 	err := g.db.QueryRowContext(ctx, `
@@ -472,15 +533,13 @@ func (g *Gate) latestScan(ctx context.Context, tenantID, artifactID uuid.UUID) (
 		       (sr.vulnerability_results->>'critical')::int,
 		       (sr.vulnerability_results->>'high')::int,
 		       (sr.vulnerability_results->>'medium')::int,
-		       (sr.vulnerability_results->>'low')::int,
-		       CASE WHEN jsonb_typeof(sr.malware_results->'threats_found') = 'number'
-		            THEN (sr.malware_results->>'threats_found')::int END
+		       (sr.vulnerability_results->>'low')::int
 		FROM security_scans ss
 		LEFT JOIN scan_results sr ON sr.scan_id = ss.scan_id
 		WHERE ss.artifact_id = $1 AND ss.tenant_id = $2 AND ss.status IN ('completed', 'failed')
 		ORDER BY COALESCE(ss.completed_at, ss.created_at) DESC
 		LIMIT 1`, artifactID, tenantID).Scan(&scanID, &status, &finished, &wfID, &wfVersion,
-		&critical, &high, &medium, &low, &malware)
+		&critical, &high, &medium, &low)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ScanState{}, nil
 	}
@@ -490,7 +549,7 @@ func (g *Gate) latestScan(ctx context.Context, tenantID, artifactID uuid.UUID) (
 	if status == "failed" {
 		return ScanState{ScanFailed: true, ScannedAt: finished, WorkflowID: wfID.String, WorkflowVersion: int(wfVersion.Int64)}, nil
 	}
-	state := ScanState{Scanned: true, Malware: int(malware.Int64), Counts: Counts{
+	state := ScanState{Scanned: true, Counts: Counts{
 		Critical: int(critical.Int64), High: int(high.Int64),
 		Medium: int(medium.Int64), Low: int(low.Int64),
 	}, ScannedAt: finished, WorkflowID: wfID.String, WorkflowVersion: int(wfVersion.Int64)}
@@ -540,7 +599,7 @@ func (g *Gate) CachedState(ctx context.Context, tenantID uuid.UUID, cacheKey str
 	query := `
 		SELECT scan_status, COALESCE(is_quarantined, false),
 		       COALESCE(critical_vulnerabilities, 0), COALESCE(high_vulnerabilities, 0),
-		       COALESCE(medium_vulnerabilities, 0), COALESCE(low_vulnerabilities, 0)
+		       COALESCE(medium_vulnerabilities, 0), COALESCE(low_vulnerabilities, 0), malware_scanned
 		FROM cached_artifacts
 		WHERE cache_key = $1`
 	args := []interface{}{cacheKey}
@@ -552,7 +611,7 @@ func (g *Gate) CachedState(ctx context.Context, tenantID uuid.UUID, cacheKey str
 
 	var status sql.NullString
 	err = g.db.QueryRowContext(ctx, query, args...).Scan(&status, &state.Quarantined,
-		&state.Counts.Critical, &state.Counts.High, &state.Counts.Medium, &state.Counts.Low)
+		&state.Counts.Critical, &state.Counts.High, &state.Counts.Medium, &state.Counts.Low, &state.MalwareScanned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ScanState{}, false, nil
 	}
@@ -560,11 +619,13 @@ func (g *Gate) CachedState(ctx context.Context, tenantID uuid.UUID, cacheKey str
 		return ScanState{}, false, err
 	}
 	state.Scanned = status.String == "completed" || status.String == "quarantined"
+	state.ScanFailed = status.String == "failed"
 	return state, true, nil
 }
 
 // RecordCachedScan stores the result of scanning a proxied artifact.
-func (g *Gate) RecordCachedScan(ctx context.Context, tenantID uuid.UUID, cacheKey string, c Counts, quarantined bool, reason string) error {
+// malwareScanned says whether ClamAV checked it as well.
+func (g *Gate) RecordCachedScan(ctx context.Context, tenantID uuid.UUID, cacheKey string, c Counts, malwareScanned, quarantined bool, reason string) error {
 	status := "completed"
 	if quarantined {
 		status = "quarantined"
@@ -578,11 +639,12 @@ func (g *Gate) RecordCachedScan(ctx context.Context, tenantID uuid.UUID, cacheKe
 		    is_quarantined = $7::boolean,
 		    quarantine_reason = CASE WHEN $7::boolean THEN $8::text ELSE quarantine_reason END,
 		    quarantined_at = CASE WHEN $7::boolean THEN NOW() ELSE quarantined_at END,
+		    malware_scanned = malware_scanned OR $9::boolean,
 		    updated_at = NOW()
 		WHERE cache_key = $1::text`
-	args := []interface{}{cacheKey, status, c.Critical, c.High, c.Medium, c.Low, quarantined, reason}
+	args := []interface{}{cacheKey, status, c.Critical, c.High, c.Medium, c.Low, quarantined, reason, malwareScanned}
 	if tenantID != uuid.Nil {
-		query += ` AND tenant_id = $9::uuid`
+		query += ` AND tenant_id = $10::uuid`
 		args = append(args, tenantID)
 	}
 	_, err := g.db.ExecContext(ctx, query, args...)

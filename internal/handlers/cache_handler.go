@@ -28,6 +28,7 @@ type CacheHandler struct {
 	scannerManager *scanner.ScannerManager
 	repo           *repository.CacheRepository
 	gate           *downloadgate.Gate // optional vulnerability policy for downloads
+	malware        *scanner.MalwareEngine
 }
 
 // ProxyCache is the remote proxy's cache: this replica's disk and, when
@@ -48,7 +49,7 @@ func (h *CacheHandler) SetDownloadGate(gate *downloadgate.Gate) { h.gate = gate 
 
 // NewCacheHandler creates a cache handler over the proxy's store.
 func NewCacheHandler(proxy ProxyCache, scannerManager *scanner.ScannerManager, repo *repository.CacheRepository) *CacheHandler {
-	return &CacheHandler{proxy: proxy, scannerManager: scannerManager, repo: repo}
+	return &CacheHandler{proxy: proxy, scannerManager: scannerManager, repo: repo, malware: scanner.NewMalwareEngineFromEnv()}
 }
 
 // RegisterRoutes registers cache management routes. Changing routes (other
@@ -311,6 +312,7 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 	startTime := time.Now()
 
 	var scanResults []*scanner.ScanResult
+	var checked proxyScanResult
 	var err error
 	obj, found := h.proxy.CachedObject(target.CacheKey)
 	if !found {
@@ -321,11 +323,15 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 		if lerr != nil {
 			err = lerr
 		} else {
-			scanResults, err = h.scannerManager.ScanWithAll(ctx, file, artifactType)
+			checked, err = scanTempArtifact(ctx, h.malware, file, func(ctx context.Context) (downloadgate.Counts, error) {
+				var verr error
+				scanResults, verr = h.scannerManager.ScanWithAll(ctx, file, artifactType)
+				if verr == nil && len(scanResults) == 0 {
+					verr = fmt.Errorf("no scanner produced a result for %s artifacts", artifactType)
+				}
+				return downloadgate.Counts{}, verr // counted below
+			})
 			cleanup()
-			if err == nil && len(scanResults) == 0 {
-				err = fmt.Errorf("no scanner produced a result for %s artifacts", artifactType)
-			}
 		}
 	}
 	if err != nil {
@@ -338,10 +344,13 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 
 	// Aggregate scan results
 	aggregated := h.scannerManager.AggregateScanResults(scanResults)
+	if aggregated == nil && checked.Malware > 0 {
+		aggregated = &scanner.ScanResult{} // malware counts even when the other scanners failed
+	}
 	if aggregated == nil {
 		slog.InfoContext(ctx, "no scan results for cached artifact", "cached_artifact_id", cachedArtifactID)
 		// Mark as completed with no vulnerabilities
-		if err := h.repo.MarkScanClean(ctx, tenantID, scanQueueID, cachedArtifactID); err != nil {
+		if err := h.repo.MarkScanClean(ctx, tenantID, scanQueueID, cachedArtifactID, checked.MalwareScanned); err != nil {
 			slog.ErrorContext(ctx, "failed to record clean cache scan", "cached_artifact_id", cachedArtifactID, "error", err)
 		}
 		return
@@ -418,6 +427,13 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 		vulnCounts["MEDIUM"],
 		vulnCounts["LOW"])
 
+	quarantineReason := ""
+	if checked.Malware > 0 {
+		quarantineReason = checked.malwareReason()
+		riskLevel, overallScore = "critical", 0
+		summary = quarantineReason + ". " + summary
+	}
+
 	// Store the scan, its results, the item's counts and quarantine flag and
 	// complete the queue entry together, so a half-saved scan cannot leave
 	// the item pointing at results that were never written.
@@ -439,7 +455,9 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 		Medium:               vulnCounts["MEDIUM"],
 		Low:                  vulnCounts["LOW"],
 		Total:                len(aggregated.Vulnerabilities),
-		Quarantine:           hasCritical,
+		Quarantine:           hasCritical || checked.Malware > 0,
+		QuarantineReason:     quarantineReason,
+		MalwareScanned:       checked.MalwareScanned,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to save scan results", "cached_artifact_id", cachedArtifactID, "error", err)
@@ -449,7 +467,7 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 
 	slog.InfoContext(ctx, "scan completed for cached artifact",
 		"cached_artifact_id", cachedArtifactID, "result_id", scanResultID, "vulnerabilities", len(aggregated.Vulnerabilities),
-		"quarantined", hasCritical, "risk_level", riskLevel, "score", overallScore)
+		"quarantined", hasCritical || checked.Malware > 0, "risk_level", riskLevel, "score", overallScore)
 }
 
 // DownloadCacheItem serves the item's cached bytes, subject to the download gate.
@@ -468,6 +486,7 @@ func (h *CacheHandler) DownloadCacheItem(c *gin.Context) {
 		state, _, err := h.gate.CachedState(c.Request.Context(), item.TenantID, item.CacheKey)
 		if err != nil {
 			slog.WarnContext(c.Request.Context(), "download gate could not read scan state", "cache_key", item.CacheKey, "error", err)
+			state.ScanFailed = true // unknown is not clean
 		}
 		if p, ok := h.proxy.(interface {
 			KnownMalicious(ctx context.Context, cacheKey string) (string, error)

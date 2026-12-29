@@ -7,6 +7,7 @@ export const scanState = (artifact) => {
   if (!v) return 'unscanned';
   if (v.scan_status === 'failed') return 'failed';
   if (v.malware > 0) return 'malware';
+  if (v.malware_scan_failed) return 'malwareFailed';
   if (v.critical > 0) return 'critical';
   if (v.high > 0) return 'high';
   if (v.medium > 0 || v.low > 0) return 'low';
@@ -16,6 +17,7 @@ export const scanState = (artifact) => {
 const SCAN_STYLE = {
   unscanned: { cls: 'bg-slate-100 text-slate-600', icon: CircleDashed },
   failed: { cls: 'bg-red-50 text-red-700 ring-1 ring-red-200', icon: XCircle },
+  malwareFailed: { cls: 'bg-red-50 text-red-700 ring-1 ring-red-200', icon: XCircle },
   malware: { cls: 'bg-red-600 text-white', icon: ShieldAlert },
   critical: { cls: 'bg-red-100 text-red-800', icon: AlertTriangle },
   high: { cls: 'bg-orange-100 text-orange-800', icon: AlertTriangle },
@@ -31,6 +33,7 @@ export const ScanBadge = ({ artifact, t }) => {
   const label = {
     unscanned: t('inventory.scan.unscanned'),
     failed: t('inventory.scan.failed'),
+    malwareFailed: t('inventory.scan.malwareFailed'),
     malware: t('inventory.scan.malware', { count: v.malware }),
     critical: t('inventory.scan.critical', { count: v.critical }),
     high: t('inventory.scan.high', { count: v.high }),

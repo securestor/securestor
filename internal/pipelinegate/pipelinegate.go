@@ -139,13 +139,20 @@ func scanCheck(in Input) Check {
 		c.Status, c.Detail = StatusPending, "a security scan is running"
 	case in.State.ScanFailed:
 		c.Status, c.Detail = StatusWarn, "the latest security scan failed"
-		if in.Policy.BlockFailed {
+		if in.Policy.BlockFailed || in.Policy.MalwareScanProblem(in.State) != "" {
 			c.Status = StatusFail
 		}
 	case !in.State.Scanned:
 		// Uploads are scanned right away, so an artifact without a finished
 		// scan is usually about to get one.
 		c.Status, c.Detail = StatusPending, "the artifact has not been scanned yet"
+	case in.Policy.MalwareScanProblem(in.State) != "":
+		c.Status, c.Detail = StatusWarn, in.Policy.MalwareScanProblem(in.State)
+		if in.Verdict.Blocked {
+			c.Status = StatusFail
+		}
+	case in.State.MalwareScanFailed:
+		c.Status, c.Detail = StatusWarn, "the latest malware scan failed"
 	default:
 		c.Status, c.Detail = StatusPass, "the latest security scan completed"
 	}
@@ -154,7 +161,7 @@ func scanCheck(in Input) Check {
 
 func vulnCheck(in Input) Check {
 	c := Check{Name: "vulnerabilities"}
-	if !in.State.Scanned && !in.State.Quarantined {
+	if !in.State.Scanned && !in.State.Quarantined && in.State.Malware == 0 {
 		c.Status, c.Detail = StatusSkip, "no completed scan to evaluate"
 		return c
 	}

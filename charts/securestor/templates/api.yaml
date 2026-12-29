@@ -131,6 +131,7 @@ spec:
             - { name: DOWNLOAD_GATE_MAX_HIGH, value: {{ .Values.downloadGate.maxHigh | quote }} }
             - { name: DOWNLOAD_GATE_BLOCK_UNSCANNED, value: {{ .Values.downloadGate.blockUnscanned | quote }} }
             - { name: DOWNLOAD_GATE_BLOCK_FAILED, value: {{ .Values.downloadGate.blockFailed | quote }} }
+            - { name: DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN, value: {{ .Values.downloadGate.requireMalwareScan | quote }} }
             - { name: DOWNLOAD_GATE_BLOCK_MALICIOUS, value: {{ .Values.downloadGate.blockMalicious | quote }} }
             - { name: DOWNLOAD_GATE_MIN_AGE_DAYS, value: {{ .Values.downloadGate.minAgeDays | quote }} }
             - { name: DOWNLOAD_GATE_EXCEPTIONS, value: {{ join "," .Values.downloadGate.exceptions | quote }} }

@@ -335,9 +335,14 @@ func (r *CacheRepository) MarkScanFailed(ctx context.Context, tenantID, queueID,
 	})
 }
 
+// malwareQuarantine: the cached item is quarantined because of malware. The
+// remote proxy and manual scans record such a reason with these words.
+const malwareQuarantine = `(COALESCE(is_quarantined, false) AND COALESCE(quarantine_reason, '') LIKE 'malware detected%')`
+
 // MarkScanClean completes a scan that produced no findings: the queue entry
 // is completed and the cached item cleared of vulnerabilities and quarantine.
-func (r *CacheRepository) MarkScanClean(ctx context.Context, tenantID, queueID, cachedArtifactID uuid.UUID) error {
+// Quarantine because of malware stays unless the scan looked for malware.
+func (r *CacheRepository) MarkScanClean(ctx context.Context, tenantID, queueID, cachedArtifactID uuid.UUID, malwareScanned bool) error {
 	return r.inTx(ctx, "mark cache scan clean", func(tx *sql.Tx) error {
 		if err := cacheCompleteQueueEntry(ctx, tx, tenantID, queueID); err != nil {
 			return err
@@ -352,9 +357,10 @@ func (r *CacheRepository) MarkScanClean(ctx context.Context, tenantID, queueID, 
 			    high_vulnerabilities = 0,
 			    medium_vulnerabilities = 0,
 			    low_vulnerabilities = 0,
-			    is_quarantined = false
+			    is_quarantined = NOT $3 AND `+malwareQuarantine+`,
+			    malware_scanned = malware_scanned OR $3
 			WHERE id = $1 AND tenant_id = $2
-		`, cachedArtifactID, tenantID)
+		`, cachedArtifactID, tenantID, malwareScanned)
 		return err
 	})
 }
@@ -379,6 +385,8 @@ type CacheScanOutcome struct {
 	Low                  int
 	Total                int
 	Quarantine           bool
+	QuarantineReason     string // set for malware
+	MalwareScanned       bool   // the scan looked for malware
 }
 
 // SaveScanOutcome stores a completed scan (security_scans and scan_results),
@@ -416,10 +424,12 @@ func (r *CacheRepository) SaveScanOutcome(ctx context.Context, o CacheScanOutcom
 			    high_vulnerabilities = $6,
 			    medium_vulnerabilities = $7,
 			    low_vulnerabilities = $8,
-			    is_quarantined = $9
+			    is_quarantined = $9 OR (NOT $10 AND `+malwareQuarantine+`),
+			    quarantine_reason = COALESCE(NULLIF($11, ''), quarantine_reason),
+			    malware_scanned = malware_scanned OR $10
 			WHERE id = $1 AND tenant_id = $2
 		`, o.CachedArtifactID, o.TenantID, resultID, o.Total, o.Critical, o.High,
-			o.Medium, o.Low, o.Quarantine); err != nil {
+			o.Medium, o.Low, o.Quarantine, o.MalwareScanned, o.QuarantineReason); err != nil {
 			return fmt.Errorf("update cached artifact: %w", err)
 		}
 		return cacheCompleteQueueEntry(ctx, tx, o.TenantID, o.QueueID)

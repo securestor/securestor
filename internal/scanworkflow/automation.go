@@ -108,7 +108,8 @@ type GateRule struct {
 	// MaxCritical and MaxHigh allow that many findings; nil: no limit.
 	MaxCritical *int `json:"max_critical,omitempty"`
 	MaxHigh     *int `json:"max_high,omitempty"`
-	// BlockOnScanFailure fails the gate when the latest scan failed.
+	// BlockOnScanFailure fails the gate when the latest scan, or its malware
+	// part, failed.
 	BlockOnScanFailure bool `json:"block_on_scan_failure"`
 	// BlockUnscanned fails the gate before the first scan finishes.
 	BlockUnscanned bool `json:"block_unscanned"`
@@ -221,6 +222,9 @@ func (r *GateRule) Evaluate(kind string, w Workflow, s downloadgate.ScanState, n
 		}
 		if r.MaxHigh != nil && s.Counts.High > *r.MaxHigh {
 			reasons = append(reasons, fmt.Sprintf("%d high vulnerabilities (allowed: %d)", s.Counts.High, *r.MaxHigh))
+		}
+		if r.BlockOnScanFailure && s.MalwareScanFailed {
+			reasons = append(reasons, "the latest malware scan failed")
 		}
 	}
 	if s.Scanned || s.ScanFailed {

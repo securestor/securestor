@@ -90,7 +90,7 @@ when no scans are running.
 |---|---|
 | `mode` | `off`, `warn` (allow and log/report) or `block` |
 | `max_critical`, `max_high` | Findings allowed; omit for no limit. Findings accepted by a risk waiver do not count. |
-| `block_on_scan_failure` | Fail when the latest scan failed. |
+| `block_on_scan_failure` | Fail when the latest scan, or its malware part, failed. |
 | `block_unscanned` | Fail before the first scan finishes. |
 | `max_scan_age_hours` | Fail when the latest scan is older (0: any age). Pairs with a schedule. |
 | `require_current_version` | Fail unless the latest scan ran this workflow at its current version, so changed steps apply only once artifacts are rescanned. |

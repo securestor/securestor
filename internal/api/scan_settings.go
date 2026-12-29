@@ -43,7 +43,10 @@ func scanSettings(policy downloadgate.Policy, vulnDB *vulndb.DB, scans *service.
 			{Label: "Critical findings allowed", Value: limit(policy.MaxCritical), Key: "DOWNLOAD_GATE_MAX_CRITICAL"},
 			{Label: "High findings allowed", Value: limit(policy.MaxHigh), Key: "DOWNLOAD_GATE_MAX_HIGH"},
 			{Label: "Refuse artifacts not scanned yet", Value: yesNo(policy.BlockUnscanned), Key: "DOWNLOAD_GATE_BLOCK_UNSCANNED"},
-			{Label: "Refuse artifacts whose scan failed", Value: yesNo(policy.BlockFailed), Key: "DOWNLOAD_GATE_BLOCK_FAILED"},
+			{Label: "Refuse artifacts whose scan failed", Value: yesNo(policy.BlockFailed), Key: "DOWNLOAD_GATE_BLOCK_FAILED",
+				Help: "Also when only the malware scan failed."},
+			{Label: "Refuse artifacts not checked for malware", Value: yesNo(policy.RequireMalwareScan), Key: "DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN",
+				Help: "Needs ClamAV. Also refuses images from remote Docker repositories, which are not checked."},
 			maliciousSetting(policy, vulnDB),
 		}}
 		if proxy != nil {
