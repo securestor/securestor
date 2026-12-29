@@ -22,7 +22,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   know them by another name (`libcurl` is `curl`). Caching ConanCenter is not supported yet. **If you
   run your own reverse proxy**, send `/conan/` to the API as well. See
   [Conan packages](docs/NATIVE_REGISTRIES.md#conan-packages).
-- Scans look into `.deb` and `.rpm` files and `.tar.zst` archives.
+- Scans look into `.deb` and `.rpm` files and `.tar.zst` archives. npm packages in a `.deb` or `.rpm`
+  file are found without a lock file, too. **Scan packages again** that you scanned with a development
+  version before this.
 - **Rust crates.** The new repository type `cargo` is a private registry for `cargo publish`,
   `cargo build`, `cargo yank` and `cargo search`. Caching crates.io is not supported yet. **If you run
   your own reverse proxy**, send `/cargo/` to the API as well. See

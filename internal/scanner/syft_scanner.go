@@ -94,7 +94,8 @@ func (s *SyftScanner) ScanWithMetadata(ctx context.Context, artifactPath string,
 	defer cleanupNested()
 
 	// Generate SBOM using Syft
-	sbomData, err := s.generateSBOM(ctx, source, artifactType)
+	options := sbom.SyftOptions(filepath.Base(artifactPath))
+	sbomData, err := s.generateSBOM(ctx, source, options...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate SBOM: %w", err)
 	}
@@ -103,6 +104,9 @@ func (s *SyftScanner) ScanWithMetadata(ctx context.Context, artifactPath string,
 	vulnerabilities, err := s.scanWithGrype(ctx, sbomData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to scan with Grype: %w", err)
+	}
+	if len(options) > 0 { // an npm package can be in a lock file and installed as well
+		vulnerabilities = mergeFindings(nil, vulnerabilities)
 	}
 
 	// The package's own manifest, for the formats Syft lists nothing in
@@ -164,11 +168,8 @@ func unpackNested(ctx context.Context, staged, artifactType string) (source stri
 	return dir, skipped, cleanup, nil
 }
 
-func (s *SyftScanner) generateSBOM(ctx context.Context, artifactPath string, artifactType string) ([]byte, error) {
-	args := []string{
-		artifactPath,
-		"-o", "syft-json",
-	}
+func (s *SyftScanner) generateSBOM(ctx context.Context, artifactPath string, options ...string) ([]byte, error) {
+	args := append([]string{artifactPath, "-o", "syft-json"}, options...)
 
 	cmd := toolenv.Command(ctx, s.syftPath, args...)
 	var stdout, stderr bytes.Buffer // apart: a warning is not part of the SBOM

@@ -37,6 +37,9 @@ func isArchive(name string) bool {
 func isDeb(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".deb") }
 func isRPM(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".rpm") }
 
+// IsSystemPackage reports whether the file is a Debian or RPM package, by its name.
+func IsSystemPackage(name string) bool { return isDeb(name) || isRPM(name) }
+
 // Nested unpacks a package that contains other archives into dir, with each of
 // those as a folder in its own place, so that paths stay readable
 // ("tools.zip/package-lock.json"). It returns false, and leaves dir empty, for

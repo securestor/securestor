@@ -393,7 +393,7 @@ machine must trust it (`update-ca-certificates`).
   show the reason; you find it in SecureStor.
 
 **Scanning.** Syft and Grype report known vulnerabilities of what the package brings along, such as
-Go and Rust programs, Java archives and Node.js modules. The packages it depends on come from your
+Go and Rust programs, Java archives, Python and npm packages. The packages it depends on come from your
 distribution, and its security updates cover those. They are not scanned, and neither are C and C++
 libraries that are linked into a program. TruffleHog looks for secrets.
 
@@ -464,7 +464,7 @@ machine must trust it (`update-ca-trust`).
   show the reason; you find it in SecureStor.
 
 **Scanning.** Syft and Grype report known vulnerabilities of what the package brings along, such as
-Go and Rust programs, Java archives and Node.js modules. The packages it depends on come from your
+Go and Rust programs, Java archives, Python and npm packages. The packages it depends on come from your
 distribution, and its security updates cover those. They are not scanned, and neither are C and C++
 libraries that are linked into a program. TruffleHog looks for secrets. Of packages compressed with
 lzma or with files over 4 GiB, the content is not scanned for vulnerabilities.
