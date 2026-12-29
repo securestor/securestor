@@ -18,7 +18,7 @@ import (
 // cliDirs hold operator commands whose stdout is their product (tables,
 // usage text, results), so fmt.Print is allowed there; logging is not.
 var cliDirs = []string{
-	"ee/cmd/license-tool", "cmd/load-test", "cmd/migrate", "cmd/migrate-db",
+	"ee/cmd/license-tool", "cmd/load-test", "cmd/stress-test", "cmd/migrate", "cmd/migrate-db",
 	"cmd/securestor-migrate", "cmd/blobcopy", "cmd/replicate-s3", "cmd/workflow-test", "cmd/api",
 }
 
