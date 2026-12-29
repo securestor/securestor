@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/securestor/securestor/internal/leaked"
 )
 
 // Forwarder sends events to a syslog collector. A nil *Forwarder is valid and
@@ -75,6 +77,9 @@ func New(target, caFile, appName string) (*Forwarder, error) {
 		if caFile != "" {
 			pem, err := os.ReadFile(caFile)
 			if err != nil {
+				return nil, fmt.Errorf("AUDIT_FORWARD_CA_FILE: %w", err)
+			}
+			if err := leaked.Certificates(pem); err != nil {
 				return nil, fmt.Errorf("AUDIT_FORWARD_CA_FILE: %w", err)
 			}
 			pool := x509.NewCertPool()

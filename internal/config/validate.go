@@ -4,14 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/securestor/securestor/internal/leaked"
 )
 
 const minProductionJWTSecretLen = 32
 
 // Placeholder fragments that ship in sample configuration and must never sign real tokens.
-var knownPlaceholderSecrets = []string{"your-secret-key", "change-in-production", "changeme", "securestor123"}
+var knownPlaceholderSecrets = []string{"your-secret-key", "change-in-production", "changeme", "securestor123",
+	"change_me", "change-this-in-production", "your-secure-secret-key"}
 
 // relaxedEnvironments may run with sample secrets and the mock KMS.
 var relaxedEnvironments = map[string]bool{"development": true, "dev": true, "local": true, "test": true}
@@ -27,7 +31,7 @@ func (c *Config) IsRelaxed() bool {
 // Warnings lists insecure settings that are allowed in this environment but
 // should not reach users. The server logs them at start.
 func (c *Config) Warnings() []string {
-	var w []string
+	w := c.publishedKeyWarnings()
 	if strings.EqualFold(strings.TrimSpace(c.EncryptionMode), "mock") {
 		w = append(w, "ENCRYPTION_MODE=mock: keys are not protected and encrypted data does not survive a restart")
 	}
@@ -74,10 +78,59 @@ func pathWithin(base, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// ValidateProduction rejects insecure defaults. Outside development
+// isPublished is replaceable in tests, which cannot contain the values.
+var isPublished = leaked.Secret
+
+// refusePublished refuses a JWT secret and database certificates that are public
+// knowledge, in every environment: the published settings were development ones.
+func (c *Config) refusePublished() error {
+	var errs []error
+	if isPublished(c.JWTSecret) {
+		errs = append(errs, errors.New("JWT_SECRET was published (GHSA-96pv-88cr-rmrp), so anyone can sign in as any user. "+
+			"Replace it, but read how first: without MFA_SECRET_KEY, users of two-step verification could no longer sign in; "+leaked.Help))
+	}
+	for _, db := range []struct{ name, url string }{
+		{"DATABASE_URL", c.DatabaseURL}, {"DATABASE_REPLICA_URL", c.DatabaseReplicaURL}, {"DATABASE_MIGRATION_URL", os.Getenv("DATABASE_MIGRATION_URL")},
+	} {
+		parsed, err := url.Parse(db.url)
+		if err != nil {
+			continue
+		}
+		if ca := parsed.Query().Get("sslrootcert"); ca != "" {
+			if err := leaked.CertificateFile(ca); err != nil {
+				errs = append(errs, fmt.Errorf("sslrootcert of %s: %w", db.name, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// publishedKeyWarnings names keys for stored data that are public knowledge. The
+// server starts with them: without the key, the data could not be read any more.
+func (c *Config) publishedKeyWarnings() []string {
+	var w []string
+	for _, key := range []struct{ name, value string }{
+		{"MFA_SECRET_KEY", c.MFASecretKey}, {"SMTP_ENCRYPTION_KEY", c.SMTPEncryptionKey}, {"ENCRYPTION_MASTER_KEY", c.EncryptionMasterKey},
+		{"AUDIT_CHAIN_SIGNING_KEY", c.AuditChainSigningKey}, {"SECURESTOR_MASTER_KEY", os.Getenv("SECURESTOR_MASTER_KEY")},
+	} {
+		if isPublished(key.value) {
+			w = append(w, key.name+" was published (GHSA-96pv-88cr-rmrp): what it protects can be read or forged by anyone who gets the data; "+leaked.Help)
+		}
+	}
+	if isPublished(os.Getenv("ENCRYPTION_KEY")) {
+		w = append(w, "ENCRYPTION_KEY was published (GHSA-96pv-88cr-rmrp). SecureStor does not use this setting any more: remove it, and replace the value wherever else you use it")
+	}
+	return w
+}
+
+// ValidateProduction rejects insecure defaults. A secret that was published by
+// mistake is refused in every environment. Outside development
 // (development, dev, local, test) a sample JWT secret is always refused;
 // ENVIRONMENT=production adds the full set of checks.
 func (c *Config) ValidateProduction() error {
+	if err := c.refusePublished(); err != nil {
+		return err
+	}
 	if !strings.EqualFold(strings.TrimSpace(c.Environment), "production") {
 		if c.IsRelaxed() {
 			return nil

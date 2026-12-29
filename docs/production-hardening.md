@@ -32,7 +32,8 @@ This guide covers security hardening and production best practices for SecureSto
 - [ ] Set up vulnerability scanning
 - [ ] Document security procedures
 
-With `ENVIRONMENT=production` the API refuses to start if `JWT_SECRET` is shorter than 32 characters or still a sample placeholder, or if `ENCRYPTION_MODE=mock`. Other environments are not restricted.
+With `ENVIRONMENT=production` the API refuses to start if `JWT_SECRET` is shorter than 32 characters or still a sample placeholder, or if `ENCRYPTION_MODE=mock`. Outside development, sample placeholders are refused too. A [published secret](#replace-a-published-secret) is refused in every environment.
+
 ## Authentication & Authorization
 
 ### Multi-Factor Authentication (MFA)
@@ -800,9 +801,45 @@ docker compose exec api ./main admin reset-password --username <username> --tena
 
 **Changing secrets:** replace the value in your secret store and restart every API
 replica. A new `JWT_SECRET` signs everyone out. If `MFA_SECRET_KEY` is not set, it is
-derived from `JWT_SECRET`, so users must also set up two-step verification again. Do not
+derived from `JWT_SECRET`, so users with two-step verification can no longer sign in unless you
+[keep their setup](#replace-a-published-secret). Do not
 replace the encryption master key or `SMTP_ENCRYPTION_KEY` this way: data encrypted with
 the old key could no longer be read.
+
+### Replace a published secret
+
+The first commit of the public repository contained a `.env` file and certificates with their
+private keys by mistake, see the advisory
+[GHSA-96pv-88cr-rmrp](https://github.com/securestor/securestor/security/advisories/GHSA-96pv-88cr-rmrp).
+Everyone can read them. SecureStor recognises them and does not start with this `JWT_SECRET`, or
+with one of these certificates for scan workers, audit forwarding or the database.
+
+**`JWT_SECRET`**
+
+1. If `MFA_SECRET_KEY` is not set and people use two-step verification, keep their setup working.
+   Otherwise their codes and recovery codes stop working, and they can no longer sign in. Set
+   `MFA_SECRET_KEY` to the output of this command, with your **old** `JWT_SECRET`:
+
+   ```bash
+   printf 'securestor/mfa/root-from-jwt/v1|%s' "$OLD_JWT_SECRET" | openssl dgst -sha256 -binary | openssl base64
+   ```
+
+2. Set `JWT_SECRET` to a new value from `openssl rand -hex 48`.
+3. Restart every API replica. Everyone has to sign in again.
+4. Anyone could have signed in as any user before. Check the audit log and the lists of users and
+   API keys for entries you do not know.
+
+The key from step 1 comes from a published value, so the server warns about it at every start. Someone
+with a copy of your database could read the authenticator secrets. To replace it, let users turn off
+two-step verification, set `MFA_SECRET_KEY` to a value from `openssl rand -base64 32`, restart, and
+let them set it up again.
+
+**Certificates.** Create a new certificate authority and new certificates, and replace the old ones
+everywhere. Look at your reverse proxy too: SecureStor cannot see which certificate it uses.
+
+**Other keys.** If the server warns that a key for stored data was published, do not just replace it:
+data encrypted with it could no longer be read. SMTP passwords can be entered again after a new
+`SMTP_ENCRYPTION_KEY`. For other keys, make a backup and ask for help first.
 
 ### Contacts
 

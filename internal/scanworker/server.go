@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/securestor/securestor/internal/leaked"
 	"github.com/securestor/securestor/internal/scanner"
 )
 
@@ -209,6 +210,10 @@ func (s *Server) Start() error {
 	s.http = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 2 * time.Minute,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	if s.cert != "" {
+		if err := leaked.CertificateFile(s.cert); err != nil {
+			l.Close()
+			return fmt.Errorf("SCAN_WORKER_TLS_CERT: %w", err)
+		}
 		cert, err := tls.LoadX509KeyPair(s.cert, s.key)
 		if err != nil {
 			l.Close()
