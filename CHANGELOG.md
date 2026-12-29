@@ -12,6 +12,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `JWT_SECRET`**: users with two-step verification could be locked out. Follow
   [Replace a published secret](docs/production-hardening.md#replace-a-published-secret). More sample
   values from the documentation are refused outside development, too.
+- **Security advisories can be stored and have versions.** An advisory goes from draft to review to
+  published. A published version never changes; the next one keeps the ID and the first date.
+  Publication can be delayed with a reason. API only for now, in the paid plan with compliance
+  reports. See [Stored advisories](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#stored-advisories).
 - **Warnings about exploited vulnerabilities name your products.** The message, the email and the
   webhook say which product releases contain the artifact, or that no released product is recorded.
   Several artifacts of one product now come in one message. The webhook has the new fields `products`

@@ -224,7 +224,7 @@ func PaidAreas() []Area {
 		{Feature: license.FeatureAirGapped, Prefix: "/enterprise/air-gapped"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/cra"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/compliance/export"},
-		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/advisories/:vulnId/csaf", Exact: true},
+		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/advisories"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-file", Exact: true},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-files"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/documents"},
