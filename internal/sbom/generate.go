@@ -315,6 +315,16 @@ func (g *Generator) binary() (string, error) {
 // "syft scan <src>", in which case "syft packages <src>" is used instead.
 var legacyCLI = regexp.MustCompile(`(?i)unknown command|accepts at most 1 arg|unknown flag`)
 
+// SyftOptions are the options Syft needs besides the file, which has the given name. The npm
+// packages in a Debian or RPM package are installed ones, often without a lock file. Syft lists
+// these in container images by default, but not in a folder, which it takes for source code.
+func SyftOptions(name string) []string {
+	if unpack.IsSystemPackage(name) {
+		return []string{"--select-catalogers", "+javascript-package-cataloger"}
+	}
+	return nil
+}
+
 // Generate produces a CycloneDX JSON SBOM for the file at path. nameHint (the artifact's
 // file name) and artifactType are used only to give the staged file a name whose extension
 // lets syft pick the right catalogers; they are sanitised and never passed to a shell.
@@ -390,6 +400,7 @@ func (g *Generator) Generate(ctx context.Context, path, nameHint, artifactType s
 		}
 		if found, _, err := unpack.Nested(runCtx, staged, name, content); err == nil && found {
 			args = append([]string{verb, content}, append(args[2:], "--source-name", name)...)
+			args = append(args, SyftOptions(name)...)
 		}
 	}
 	data, err := g.run(runCtx, cancel, bin, args, env)

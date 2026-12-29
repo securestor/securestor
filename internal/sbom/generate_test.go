@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/securestor/securestor/internal/deb/debtest"
 )
 
 const genDoc = `{"bomFormat":"CycloneDX","specVersion":"1.5","serialNumber":"urn:uuid:1",
@@ -50,6 +52,12 @@ func fakeSyft(mode string, args []string) int {
 	case "nested":
 		if _, err := os.Stat(filepath.Join(args[1], "inner.zip", "package-lock.json")); err != nil || strings.Join(args[len(args)-2:], " ") != "--source-name release.zip" {
 			fmt.Fprintln(os.Stderr, args, err)
+			return 1
+		}
+		fmt.Print(genDoc)
+	case "deb":
+		if !strings.HasSuffix(strings.Join(args, " "), " --source-name app_1.0_all.deb --select-catalogers +javascript-package-cataloger") {
+			fmt.Fprintln(os.Stderr, args)
 			return 1
 		}
 		fmt.Print(genDoc)
@@ -159,6 +167,18 @@ func TestGenerateOpensArchivesInside(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
 		t.Fatalf("staging directory left behind: %v", entries)
+	}
+}
+
+// npm packages in a Debian package have no lock file: Syft lists them only when told to.
+func TestGenerateDebianPackage(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "artifact-1-2")
+	data := debtest.Build(debtest.Control("app", "1.0", "all"), map[string]string{"./node_modules/a/package.json": "{}"}, "gz")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := execGenerator(t, "deb", nil).Generate(context.Background(), p, "app_1.0_all.deb", "apt"); err != nil {
+		t.Fatal(err)
 	}
 }
 
