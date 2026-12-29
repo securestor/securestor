@@ -123,6 +123,9 @@ func dockerError(c *gin.Context, status int, code, message string) {
 	c.AbortWithStatusJSON(status, gin.H{"errors": []gin.H{{"code": code, "message": message}}})
 }
 
+// dockerCodes are the error codes for a request that is refused before it is looked at.
+var dockerCodes = map[int]string{401: "UNAUTHORIZED", 403: "DENIED", 404: "NAME_UNKNOWN", 405: "UNSUPPORTED", 503: "UNAVAILABLE"}
+
 func (s *Service) docker(c *gin.Context) {
 	c.Header("Docker-Distribution-API-Version", "registry/2.0")
 	d, ok := parseDockerPath(c.Param("path"))
@@ -131,8 +134,8 @@ func (s *Service) docker(c *gin.Context) {
 		return
 	}
 	if d.kind == "base" {
-		if _, err := s.Auth.Authenticate(c.Request); err != nil {
-			dockerError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		if _, status, msg := s.authenticate(c.Request, false); status != 0 {
+			dockerError(c, status, dockerCodes[status], msg)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{})
@@ -142,8 +145,7 @@ func (s *Service) docker(c *gin.Context) {
 	write := c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead
 	p, repo, status, msg := s.access(c, d.repo, "docker", write)
 	if status != 0 {
-		code := map[int]string{401: "UNAUTHORIZED", 403: "DENIED", 404: "NAME_UNKNOWN", 405: "UNSUPPORTED"}[status]
-		dockerError(c, status, code, msg)
+		dockerError(c, status, dockerCodes[status], msg)
 		return
 	}
 	// Refused at the first layer, not after all of them were pushed

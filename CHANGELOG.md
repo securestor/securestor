@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Security: suspending a tenant now also stops its package clients.** Docker, npm, PyPI, Maven,
+  NuGet, Go, Cargo, APT and RPM clients of a suspended tenant could still download and publish. They
+  are refused with `403` now, and a tenant scheduled for deletion can only download. The web API and
+  Helm already did this.
 - **Debian and Ubuntu packages.** The new repository type `apt` serves `.deb` packages to `apt`, with
   an index that SecureStor signs. Publish with `curl`. Caching Debian or Ubuntu mirrors is not
   supported yet. **If you run your own reverse proxy**, send `/apt/` to the API as well. See

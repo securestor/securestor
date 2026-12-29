@@ -101,9 +101,9 @@ func (s *Service) npmLocal(c *gin.Context, repoName, path, method string) {
 		s.npmLogin(c)
 		return
 	case path == "/-/whoami":
-		p, err := s.Auth.Authenticate(c.Request)
-		if err != nil {
-			npmError(c, http.StatusUnauthorized, "authentication required")
+		p, status, msg := s.authenticate(c.Request, false)
+		if status != 0 {
+			npmError(c, status, msg)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"username": p.Username})
@@ -148,8 +148,11 @@ func (s *Service) npmLogin(c *gin.Context) {
 	}
 	req := c.Request.Clone(c.Request.Context())
 	req.Header.Set("Authorization", "Bearer "+body.Password)
-	if _, err := s.Auth.Authenticate(req); err != nil {
-		npmError(c, http.StatusUnauthorized, "invalid API key")
+	if _, status, msg := s.authenticate(req, false); status != 0 {
+		if status == http.StatusUnauthorized {
+			msg = "invalid API key"
+		}
+		npmError(c, status, msg)
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"ok": true, "id": "org.couchdb.user:" + body.Name, "token": body.Password})
