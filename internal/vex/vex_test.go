@@ -90,7 +90,11 @@ func TestPURL(t *testing.T) {
 		"pkg:rpm/a@1-2.el9?arch=noarch&epoch=3":                  {Name: "a", Version: "3:1-2.el9.noarch", Type: "rpm"},
 		"pkg:conan/zlib@1.3.1?rrev=ab":                           {Name: "zlib", Version: "1.3.1#ab", Type: "conan"},
 		"pkg:conan/fmt@1?channel=stable&prev=ef&rrev=ab&user=me": {Name: "fmt", Version: "1@me/stable#ab:cd#ef", Type: "conan"},
-		"pkg:oci/app@sha?checksum=sha256:ff":                     {Name: "app", Version: "sha", Type: "docker", Checksum: "sha256:ff"},
+		"pkg:npm/%40acme/ui@1.0.0":                               {Name: "@acme/ui", Version: "1.0.0", Type: "npm"},
+		"pkg:pypi/my-lib@1.0":                                    {Name: "My_Lib", Version: "1.0", Type: "pypi"},
+		"pkg:oci/app@sha256:ff?tag=1.0":                          {Name: "team/App", Version: "1.0", Type: "docker", Checksum: "sha256:ff"},
+		"pkg:oci/app@sha256:ff":                                  {Name: "app", Version: "sha256:ff", Type: "docker", Checksum: "sha256:ff"},
+		"pkg:generic/fw@1?checksum=sha256:ff":                    {Name: "fw", Version: "1", Type: "firmware", Checksum: "sha256:ff"},
 	}
 	for want, a := range cases {
 		if got := a.PURL(); got != want {

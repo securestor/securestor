@@ -161,10 +161,11 @@ func (r *record) severity() string {
 	return ""
 }
 
-func (r *record) cvss() string {
+// cvss is the vector of the newest CVSS version that starts with prefix.
+func (r *record) cvss(prefix string) string {
 	best := ""
 	for _, s := range r.Severity {
-		if strings.HasPrefix(s.Type, "CVSS_V") && s.Score > best { // "CVSS:4.0/…" > "CVSS:3.1/…"
+		if strings.HasPrefix(s.Type, "CVSS_V") && strings.HasPrefix(s.Score, prefix) && s.Score > best { // "CVSS:4.0/…" > "CVSS:3.1/…"
 			best = s.Score
 		}
 	}

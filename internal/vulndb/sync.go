@@ -255,7 +255,7 @@ func (d *DB) write(ctx context.Context, ecosystem string, full bool, had int, fi
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `
 		CREATE TEMP TABLE new_advisories (advisory_id text, modified timestamptz, published timestamptz, aliases text[],
-			summary text, severity text, cvss_vector text) ON COMMIT DROP;
+			summary text, severity text, cvss_vector text, cvss_v3_vector text) ON COMMIT DROP;
 		CREATE TEMP TABLE new_affected (ecosystem text, package text, advisory_id text, affected jsonb) ON COMMIT DROP`); err != nil {
 		return err
 	}
@@ -265,10 +265,11 @@ func (d *DB) write(ctx context.Context, ecosystem string, full bool, had int, fi
 	var records []*record
 	var rows []affectedRow
 	flush := func() error {
-		if err := copyRows(ctx, tx, pq.CopyIn("new_advisories", "advisory_id", "modified", "published", "aliases", "summary", "severity", "cvss_vector"),
+		if err := copyRows(ctx, tx, pq.CopyIn("new_advisories", "advisory_id", "modified", "published", "aliases", "summary", "severity", "cvss_vector", "cvss_v3_vector"),
 			len(records), func(i int) []any {
 				r := records[i]
-				return []any{r.ID, r.Modified, r.Published, pq.Array(nonNil(r.Aliases)), clip(r.Summary, 500), r.severity(), clip(r.cvss(), 300)}
+				return []any{r.ID, r.Modified, r.Published, pq.Array(nonNil(r.Aliases)), clip(r.Summary, 500), r.severity(),
+					clip(r.cvss(""), 300), clip(r.cvss("CVSS:3."), 300)}
 			}); err != nil {
 			return err
 		}
@@ -320,11 +321,12 @@ func (d *DB) write(ctx context.Context, ecosystem string, full bool, had int, fi
 	}{
 		{query: `ANALYZE new_advisories`},
 		{query: `ANALYZE new_affected`},
-		{query: `INSERT INTO vulndb_advisories AS a (advisory_id, modified, published, aliases, summary, severity, cvss_vector)
+		{query: `INSERT INTO vulndb_advisories AS a (advisory_id, modified, published, aliases, summary, severity, cvss_vector, cvss_v3_vector)
 			SELECT n.* FROM new_advisories n WHERE EXISTS (SELECT 1 FROM new_affected f WHERE f.advisory_id = n.advisory_id)
 			ON CONFLICT (advisory_id) DO UPDATE SET modified = EXCLUDED.modified, published = EXCLUDED.published, aliases = EXCLUDED.aliases,
-				summary = EXCLUDED.summary, severity = EXCLUDED.severity, cvss_vector = EXCLUDED.cvss_vector
-			WHERE a.modified IS DISTINCT FROM EXCLUDED.modified`},
+				summary = EXCLUDED.summary, severity = EXCLUDED.severity, cvss_vector = EXCLUDED.cvss_vector,
+				cvss_v3_vector = EXCLUDED.cvss_v3_vector
+			WHERE (a.modified, a.cvss_v3_vector) IS DISTINCT FROM (EXCLUDED.modified, EXCLUDED.cvss_v3_vector)`},
 		{query: `DELETE FROM vulndb_affected f WHERE ` + stale + ` AND NOT EXISTS (
 				SELECT 1 FROM new_affected n WHERE n.ecosystem = f.ecosystem AND n.package = f.package AND n.advisory_id = f.advisory_id)`,
 			args: []any{ecosystem}},

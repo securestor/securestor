@@ -70,7 +70,7 @@ func (e *Loader) Assess(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID
 
 // Artifact is a release's artifact with the time of its last scan.
 func Artifact(a products.ReleaseArtifact, releasedAt *time.Time, scanned map[uuid.UUID]time.Time) vex.Artifact {
-	va := vex.Artifact{ID: a.ID, Name: a.Name, Version: a.Version, Type: a.Type, Checksum: a.Checksum,
+	va := vex.Artifact{ID: a.ID, Name: a.Name, Version: a.Version, Type: a.Type, Checksum: a.Checksum, Filename: a.Filename,
 		RepoID: a.RepositoryID, ReleasedAt: releasedAt}
 	if t, ok := scanned[a.ID]; ok {
 		va.ScannedAt = &t

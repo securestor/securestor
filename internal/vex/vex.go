@@ -15,6 +15,8 @@ package vex
 import (
 	"fmt"
 	"net/url"
+	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -39,12 +41,15 @@ type Artifact struct {
 	Version    string
 	Type       string
 	Checksum   string // "sha256:<hex>"
+	Filename   string // as uploaded, if known
 	ScannedAt  *time.Time
 	RepoID     uuid.UUID
 	ReleasedAt *time.Time // of the product release, when known: orders versions
 }
 
-// PURL is a package URL for the artifact.
+var pypiSeparators = regexp.MustCompile(`[-_.]+`)
+
+// PURL is a package URL for the artifact, spelled as other tools do.
 func (a Artifact) PURL() string {
 	typ := map[string]string{
 		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang", "cargo": "cargo", "apt": "deb", "rpm": "rpm", "conan": "conan",
@@ -59,6 +64,19 @@ func (a Artifact) PURL() string {
 	}
 	if typ == "golang" { // the module path is the namespace and the name
 		name = strings.ReplaceAll(name, "%2F", "/")
+	}
+	if scope, rest, ok := strings.Cut(a.Name, "/"); ok && typ == "npm" { // "@scope/name"
+		name = strings.ReplaceAll(url.PathEscape(scope), "@", "%40") + "/" + url.PathEscape(rest)
+	}
+	if typ == "pypi" {
+		name = url.PathEscape(pypiSeparators.ReplaceAllString(strings.ToLower(a.Name), "-"))
+	}
+	if hex := a.SHA256(); typ == "oci" && hex != "" { // the digest is the version; the tag can move
+		p := "pkg:oci/" + url.PathEscape(strings.ToLower(path.Base(a.Name))) + "@sha256:" + hex
+		if a.Version != "" && !strings.HasPrefix(a.Version, "sha256:") {
+			p += "?tag=" + url.QueryEscape(a.Version)
+		}
+		return p
 	}
 	version, epoch, qualifiers := a.Version, "", []string{}
 	if typ == "deb" { // "<version>_<architecture>"
