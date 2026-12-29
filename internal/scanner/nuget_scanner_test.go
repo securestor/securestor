@@ -172,7 +172,7 @@ func TestNuGetSBOM(t *testing.T) {
 
 func TestNuGetWorkflowRegistered(t *testing.T) {
 	r := NewScannerRegistry()
-	for _, typ := range []string{"go", "cargo"} {
+	for _, typ := range []string{"go", "cargo", "apt"} {
 		if w := r.GetWorkflowForType(typ); w == nil || w.Name != typ {
 			t.Errorf("workflow for %s = %+v", typ, w)
 		}

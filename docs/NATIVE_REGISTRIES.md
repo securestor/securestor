@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet, Maven, Go and Cargo
+# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo and APT
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -14,6 +14,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | Maven | `https://<host>/maven/<repository>/`, see [Maven](#maven) | `maven` |
 | Go modules | `https://<host>/go/<repository>`, see [Go modules](#go-modules) | `go` |
 | Rust crates | `sparse+https://<host>/cargo/<repository>/index/`, see [Rust crates](#rust-crates) | `cargo` |
+| Debian packages | `https://<host>/apt/<repository>`, see [Debian packages](#debian-packages) | `apt` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -321,6 +322,81 @@ the final program too. A crate without a `Cargo.lock` shows no other dependencie
 
 Not supported: remote repositories that cache crates.io, `cargo owner` (use the repository's
 access settings), and the older Git index.
+
+## Debian packages
+
+An `apt` repository serves `.deb` packages to `apt` on Debian and Ubuntu. HTTPS is required: apt
+does not send credentials over plain HTTP.
+
+### Publishing a package
+
+```bash
+curl -f -u 'ci:<key_id>:<secret>' -T hello_1.0-1_amd64.deb \
+  https://securestor.example.com/apt/debs/pool/stable/main/
+```
+
+The folders are the suite (`stable`) and the component (`main`). Choose any names; for packages
+built per release, the code name is usual (`bookworm`, `noble`). End the URL with `/`, so that
+curl adds the file name.
+
+- **Published versions are immutable.** Another file with the same name, version and architecture
+  answers `409`. Builds for several releases need different versions, as in Debian:
+  `1.0-1~deb12u1` and `1.0-1~deb13u1`.
+- To add a package to another suite, send the same file there. SecureStor keeps it once.
+- The index is up to date as soon as the upload is done. To remove a package, delete it in the
+  UI or API, where retention rules and legal holds apply. A suite without packages answers `404`.
+- In the UI, the version of a package includes its architecture: `1.0-1_amd64`. The upload API
+  and the web interface do not accept packages, because they do not ask for a suite.
+
+### Installing packages
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsS -u 'ci:<key_id>:<secret>' https://securestor.example.com/apt/debs/key.asc \
+  | sudo tee /etc/apt/keyrings/debs.asc >/dev/null
+
+# The port belongs to the name if it is not 443: securestor.example.com:8443/apt/debs
+sudo install -m 0600 /dev/null /etc/apt/auth.conf.d/debs.conf
+echo 'machine securestor.example.com/apt/debs login ci password <key_id>:<secret>' \
+  | sudo tee /etc/apt/auth.conf.d/debs.conf >/dev/null
+
+sudo tee /etc/apt/sources.list.d/debs.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://securestor.example.com/apt/debs
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/debs.asc
+EOF
+
+sudo apt update
+sudo apt install hello
+```
+
+Give machines a key that can only read (`artifacts:read`). If SecureStor uses a private CA, the
+machine must trust it (`update-ca-certificates`).
+
+- **The signing key** is an Ed25519 key that SecureStor makes for each repository and keeps in its
+  database, encrypted like the packages if encryption is on. It cannot be replaced: if it may
+  have leaked, create a new repository. A virtual repository has its own key, too.
+- **Another repository can have a package of the same name.** apt installs the highest version from
+  any source. To prefer yours, add a file in `/etc/apt/preferences.d/`:
+
+  ```
+  Package: hello
+  Pin: release o=SecureStor
+  Pin-Priority: 1001
+  ```
+
+- A version that the download policy blocks stays in the index and answers `403`. apt does not
+  show the reason; you find it in SecureStor.
+
+**Scanning.** Syft and Grype report known vulnerabilities of what the package brings along, such as
+Go and Rust programs, Java archives and Node.js modules. The packages it depends on come from your
+distribution, and its security updates cover those. They are not scanned, and neither are C and C++
+libraries that are linked into a program. TruffleHog looks for secrets.
+
+Not supported: remote repositories that cache a mirror, source packages, `.changes` uploads
+(`dput`), and packages compressed with lzma.
 
 ## Remote repositories
 

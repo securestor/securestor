@@ -67,7 +67,7 @@ func syntheticRoutes() []gin.RouteInfo {
 		rt("POST", "/helm/:repo/api/charts"),
 	}
 	for _, m := range anyMethods {
-		routes = append(routes, rt(m, "/v2/*path"), rt(m, "/npm/:repo/*path"), rt(m, "/pypi/:repo/*path"), rt(m, "/nuget/:repo/*path"), rt(m, "/go/:repo/*path"), rt(m, "/cargo/:repo/*path"))
+		routes = append(routes, rt(m, "/v2/*path"), rt(m, "/npm/:repo/*path"), rt(m, "/pypi/:repo/*path"), rt(m, "/nuget/:repo/*path"), rt(m, "/go/:repo/*path"), rt(m, "/cargo/:repo/*path"), rt(m, "/apt/:repo/*path"))
 	}
 	return routes
 }

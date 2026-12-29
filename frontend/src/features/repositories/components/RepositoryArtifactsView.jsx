@@ -540,6 +540,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                 <option value="nuget">NuGet</option>
                 <option value="go">Go</option>
                 <option value="cargo">Cargo</option>
+                <option value="apt">APT</option>
                 <option value="helm">Helm</option>
                 <option value="generic">Generic</option>
               </select>

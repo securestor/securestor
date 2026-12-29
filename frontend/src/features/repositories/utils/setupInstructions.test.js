@@ -58,6 +58,16 @@ describe('buildSetupInstructions', () => {
     expect(code).toContain('cargo publish --registry crates');
   });
 
+  it('gives apt the key, the credentials and the source', () => {
+    const result = buildSetupInstructions({ name: 'debs', type: 'apt' }, 'https://registry.example.com:8443');
+    expect(result.kind).toBe('native');
+    expect(result.steps.map(s => s.titleKey)).toEqual(['publish', 'configure', 'install']);
+    const code = codeOf(result);
+    expect(code).toContain('  https://registry.example.com:8443/apt/debs/pool/stable/main/');
+    expect(code).toContain("echo 'machine registry.example.com:8443/apt/debs login ci password <API_KEY>' \\\n");
+    expect(code).toContain('URIs: https://registry.example.com:8443/apt/debs\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/debs.asc\nEOF');
+  });
+
   it('uses the Helm repository and chart upload endpoints', () => {
     const code = codeOf(buildSetupInstructions({ name: 'charts', type: 'helm' }, origin));
     expect(code).toContain('helm repo add charts https://registry.example.com/helm/charts');

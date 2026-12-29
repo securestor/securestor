@@ -266,6 +266,13 @@ func TestUploadedGoModuleIsChecked(t *testing.T) {
 	}
 }
 
+func TestUploadRefusesDebianPackages(t *testing.T) {
+	e := newUploadEnv(t)
+	if w := e.upload(e.repo(t, "apt", "local"), "hello", "1.0", "x"); w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), "/apt/") {
+		t.Errorf("package upload: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestUploadRefusesCrates(t *testing.T) {
 	e := newUploadEnv(t)
 	if w := e.upload(e.repo(t, "cargo", "local"), "lib", "1.0.0", "x"); w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), "cargo publish") {

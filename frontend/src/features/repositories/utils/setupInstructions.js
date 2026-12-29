@@ -1,6 +1,6 @@
 // Client setup instructions for a repository, as shown on its "Set me up"
 // tab. The commands follow docs/NATIVE_REGISTRIES.md: Docker, npm, PyPI,
-// NuGet, Maven, Go and Cargo are served natively for local repositories, Helm charts through
+// NuGet, Maven, Go, Cargo and APT are served natively for local repositories, Helm charts through
 // /helm, and every other format through the REST upload API.
 //
 // Each step has a translation key for its title and a command. <API_KEY>
@@ -188,7 +188,36 @@ const cargoSteps = (origin, name) => [
   { titleKey: 'install', code: `cargo add my-crate --registry ${name}` },
 ];
 
-const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps };
+const aptSteps = (origin, name) => [
+  {
+    titleKey: 'publish',
+    // The folders are the suite and the component; curl adds the file name
+    code: `curl -f -u 'ci:${API_KEY_PLACEHOLDER}' -T my-package_1.0_amd64.deb \\\n  ${origin}/apt/${name}/pool/stable/main/`,
+  },
+  {
+    titleKey: 'configure',
+    code: [
+      'sudo install -d -m 0755 /etc/apt/keyrings',
+      `curl -fsS -u 'ci:${API_KEY_PLACEHOLDER}' ${origin}/apt/${name}/key.asc \\`,
+      `  | sudo tee /etc/apt/keyrings/${name}.asc >/dev/null`,
+      '',
+      `sudo install -m 0600 /dev/null /etc/apt/auth.conf.d/${name}.conf`,
+      `echo 'machine ${hostOf(origin)}/apt/${name} login ci password ${API_KEY_PLACEHOLDER}' \\`,
+      `  | sudo tee /etc/apt/auth.conf.d/${name}.conf >/dev/null`,
+      '',
+      `sudo tee /etc/apt/sources.list.d/${name}.sources >/dev/null <<'EOF'`,
+      'Types: deb',
+      `URIs: ${origin}/apt/${name}`,
+      'Suites: stable',
+      'Components: main',
+      `Signed-By: /etc/apt/keyrings/${name}.asc`,
+      'EOF',
+    ].join('\n'),
+  },
+  { titleKey: 'install', code: 'sudo apt update\nsudo apt install my-package' },
+];
+
+const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps };
 
 // Pull-only commands for remote (proxy) repositories. Packages come from the
 // public registry through SecureStor, which caches, checks and gates them.

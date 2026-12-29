@@ -569,7 +569,7 @@ var unsafeNameChars = regexp.MustCompile(`[^A-Za-z0-9._+-]`)
 // knownExtensions are suffixes syft's catalogers key on.
 var knownExtensions = []string{
 	".tar.gz", ".tgz", ".tar", ".zip", ".jar", ".war", ".ear", ".jpi", ".hpi", ".whl", ".egg",
-	".gem", ".nupkg", ".apk", ".deb", ".rpm", ".tar.xz", ".tar.bz2",
+	".gem", ".nupkg", ".apk", ".deb", ".rpm", ".tar.xz", ".tar.bz2", ".tar.zst",
 }
 
 // StageName returns a safe file name for the staged artifact: the base name of hint with
@@ -618,6 +618,8 @@ func inferExtension(artifactType string, head []byte) string {
 		if isZip || len(head) == 0 {
 			return ".nupkg"
 		}
+	case "apt":
+		return ".deb"
 	case "docker", "oci":
 		if isTar || len(head) == 0 {
 			return ".tar"

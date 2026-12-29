@@ -175,6 +175,16 @@ func (r *ScannerRegistry) initializeDefaultWorkflows() {
 		Priority:      []string{"Syft/Grype"},
 	}
 
+	// Debian packages: known vulnerabilities of the programs and libraries they bring, and secrets
+	r.workflows["apt"] = &WorkflowConfig{
+		Name:          "apt",
+		ArtifactTypes: []string{"apt", "deb"},
+		Scanners:      []string{"Syft/Grype", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{"Syft/Grype"},
+	}
+
 	r.workflows["firmware"] = &WorkflowConfig{
 		Name:          "firmware",
 		ArtifactTypes: []string{"firmware"},

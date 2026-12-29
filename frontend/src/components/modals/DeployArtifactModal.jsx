@@ -540,6 +540,8 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit, defaultReposito
                         ? 'Go module zip from git archive. The name is the module path'
                         : selectedRepository?.type === 'cargo'
                         ? 'Not available for Rust crates. Use cargo publish'
+                        : selectedRepository?.type === 'apt'
+                        ? 'Not available for Debian packages. Use curl, as the Set me up tab shows'
                         : selectedRepository?.type === 'helm'
                         ? 'Helm chart (.tgz)'
                         : 'JAR, WAR, ZIP, TAR.GZ, or any file type'

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/therootcompany/xz"
 )
 
@@ -34,8 +35,10 @@ const maxBytes = 8 << 30
 
 const maxXZDict = 128 << 20 // allocated up front; xz -9 needs 64 MiB
 
-// File writes the regular files of a zip, tar, tar.gz, tar.bz2 or tar.xz into
-// dir. The content decides the format, not the name.
+const maxZstdWindow = 128 << 20 // zstd --long=27
+
+// File writes the regular files of a zip or ar archive, or of a tar that can be
+// compressed with gzip, bzip2, xz or zstd, into dir. The content decides the format, not the name.
 func File(ctx context.Context, file, dir string) error {
 	_, _, err := unpackTo(ctx, file, dir, maxBytes, maxFiles)
 	return err
@@ -70,23 +73,17 @@ func walk(ctx context.Context, file string, fn func(name string, src io.Reader) 
 	if err != nil && err != io.EOF {
 		return err
 	}
-	var r io.Reader = br
 	switch {
 	case bytes.HasPrefix(head, []byte("PK\x03\x04")), bytes.HasPrefix(head, []byte("PK\x05\x06")):
 		return walkZip(ctx, f, fn)
-	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
-		r, err = gzip.NewReader(br)
-	case bytes.HasPrefix(head, []byte("BZh")):
-		r = bzip2.NewReader(br)
-	case bytes.HasPrefix(head, []byte("\xfd7zXZ\x00")):
-		r, err = xz.NewReader(br, maxXZDict)
-	case len(head) >= 262 && string(head[257:262]) == "ustar":
-	default:
-		return errFormat
+	case bytes.HasPrefix(head, []byte(arMagic)):
+		return walkAr(ctx, f, fn)
 	}
-	if err != nil && err != io.EOF {
+	r, err := TarStream(br)
+	if err != nil {
 		return err
 	}
+	defer r.Close()
 	tr := tar.NewReader(r)
 	for {
 		h, err := tr.Next()
@@ -103,6 +100,54 @@ func walk(ctx context.Context, file string, fn func(name string, src io.Reader) 
 			return err
 		}
 	}
+}
+
+// TarStream decompresses a tar stream; its content decides the compression. It
+// fails when the stream is not a tar file as far as the start shows.
+func TarStream(src io.Reader) (io.ReadCloser, error) {
+	br := bufio.NewReader(src)
+	head, err := br.Peek(512)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	switch {
+	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
+		return gzip.NewReader(br)
+	case bytes.HasPrefix(head, []byte("BZh")):
+		return io.NopCloser(bzip2.NewReader(br)), nil
+	case bytes.HasPrefix(head, []byte("\xfd7zXZ\x00")):
+		r, err := xz.NewReader(br, maxXZDict)
+		if err != nil {
+			return nil, err
+		}
+		return io.NopCloser(r), nil
+	case bytes.HasPrefix(head, []byte{0x28, 0xb5, 0x2f, 0xfd}):
+		r, err := zstd.NewReader(br, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(maxZstdWindow))
+		if err != nil {
+			return nil, err
+		}
+		return r.IOReadCloser(), nil
+	case len(head) >= 262 && string(head[257:262]) == "ustar":
+		return io.NopCloser(br), nil
+	}
+	return nil, errFormat
+}
+
+func walkAr(ctx context.Context, f *os.File, fn func(name string, src io.Reader) error) error {
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	members, err := ArMembers(f, st.Size())
+	if err != nil {
+		return err
+	}
+	for _, m := range members {
+		if err := fn(m.Name, contextReader{ctx, m.Open(f)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func walkZip(ctx context.Context, f *os.File, fn func(name string, src io.Reader) error) error {

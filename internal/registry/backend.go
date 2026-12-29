@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -42,6 +44,9 @@ type Backend interface {
 	FindArtifact(ctx context.Context, repo *models.Repository, name, version string) (*models.Artifact, error)
 	// ListArtifacts lists artifacts named name in repo, oldest first (all when name is "").
 	ListArtifacts(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error)
+	// ListRecords lists all artifacts in repo without tags, scan results and encryption keys:
+	// enough for an index of the whole repository, and one query however many there are.
+	ListRecords(ctx context.Context, repo *models.Repository) ([]*models.Artifact, error)
 	// ListNames lists the distinct artifact names in repo that start with prefix.
 	ListNames(ctx context.Context, repo *models.Repository, prefix string) ([]string, error)
 	// ImagesUsingBlob lists the image manifests in repo whose config or
@@ -106,9 +111,15 @@ type Service struct {
 	// Virtual, if set, resolves virtual repositories (virtualrepo); the
 	// Backend must then be wrapped with WithVirtual.
 	Virtual VirtualMembers
+	// SigningKeys keeps the keys that sign package indexes (APT).
+	SigningKeys SigningKeyStore
 	// StageViews, if set, limits virtual repositories that are stage views
 	// to the artifacts of builds that reached their stage (promotion).
 	StageViews StageViews
+
+	signers       sync.Map // repository ID to *openpgp.Entity
+	aptIndexes    aptIndexCache
+	aptPublishing sync.Mutex
 }
 
 func (s *Service) maxBlob() int64 {
@@ -412,6 +423,32 @@ func (b *SQLBackend) ListArtifacts(ctx context.Context, repo *models.Repository,
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// ListRecords implements Backend.
+func (b *SQLBackend) ListRecords(ctx context.Context, repo *models.Repository) ([]*models.Artifact, error) {
+	rows, err := b.DB.QueryContext(ctx, `
+		SELECT artifact_id, name, version, type, size, checksum, uploaded_at, metadata FROM artifacts
+		WHERE repository_id = $1 AND tenant_id = $2 ORDER BY uploaded_at, artifact_id`, repo.ID, repo.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*models.Artifact
+	for rows.Next() {
+		a := &models.Artifact{TenantID: repo.TenantID, RepositoryID: repo.ID, Repository: repo.Name}
+		var meta []byte
+		if err := rows.Scan(&a.ID, &a.Name, &a.Version, &a.Type, &a.Size, &a.Checksum, &a.UploadedAt, &meta); err != nil {
+			return nil, err
+		}
+		if len(meta) > 0 {
+			if err := json.Unmarshal(meta, &a.Metadata); err != nil {
+				return nil, fmt.Errorf("metadata of artifact %s: %w", a.ID, err)
+			}
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // ImagesUsingBlob implements Backend. The containment query uses the GIN
