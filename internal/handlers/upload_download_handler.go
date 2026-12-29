@@ -153,11 +153,21 @@ func (h *UploadDownloadHandler) RegisterRoutes(rg *gin.RouterGroup) {
 // could set them could pass one file off as another.
 var serverMetadata = map[string]bool{
 	"registry": true, "artifact_type": true, "media_type": true, "manifest_digest": true, "layer_digests": true,
-	"child_digests": true, "image": true, "npm_manifest": true, "npm_shasum": true, "npm_integrity": true,
+	"child_digests": true, "subject_digest": true, "image": true, "npm_manifest": true, "npm_shasum": true, "npm_integrity": true,
 	"npm_dist_tags": true, "nuget_id": true, "nuget_version": true, "nuget_manifest": true, "nuget_listed": true,
 	gomodule.MetaGoMod: true, gomodule.MetaSum: true, gomodule.MetaGoModSum: true, gomodule.MetaTime: true,
 	"cargo_index": true, "cargo_yanked": true, "deb_control": true, "deb_suites": true, "rpm_channels": true,
 	"storage_id": true, "storage_type": true, "file_path": true,
+}
+
+func rejectServerMetadata(c *gin.Context, metadata map[string]interface{}) bool {
+	for key := range metadata {
+		if serverMetadata[key] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "The metadata field " + strconv.Quote(key) + " is set by the server. Choose another name."})
+			return true
+		}
+	}
+	return false
 }
 
 // UploadArtifact handles artifact upload with streaming and encryption
@@ -326,11 +336,8 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 		}
 	}
 
-	for key := range metadata {
-		if serverMetadata[key] {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "The metadata field " + strconv.Quote(key) + " is set by the server. Choose another name."})
-			return
-		}
+	if rejectServerMetadata(c, metadata) {
+		return
 	}
 
 	if repo.Type == "docker" && (artifactType == "manifest" || artifactType == "blob") {

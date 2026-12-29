@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +13,24 @@ import (
 
 	"github.com/securestor/securestor/internal/service"
 )
+
+func TestOCISubjectMetadataReserved(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	if rejectServerMetadata(c, map[string]interface{}{"description": "build output"}) {
+		t.Fatal("ordinary client metadata was rejected")
+	}
+	if !rejectServerMetadata(c, map[string]interface{}{"subject_digest": "value"}) || w.Code != http.StatusBadRequest {
+		t.Fatalf("reserved subject metadata: status %d, want 400", w.Code)
+	}
+	var reply struct{ Error string }
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Error != "The metadata field \"subject_digest\" is set by the server. Choose another name." {
+		t.Fatalf("unexpected message: %q", reply.Error)
+	}
+}
 
 // What the caller got wrong is a 4xx with a reason; anything else stays a 500
 // that does not say what happened.
