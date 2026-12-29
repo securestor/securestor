@@ -950,28 +950,22 @@ incident_response:
 
 **Security is an ongoing process. Regularly review and update your security measures.**
 
-### Post-quantum hybrid artifact signatures
+### Post-quantum signatures
 
-Repositories can accept `hybrid-pq` signatures: an ECDSA P-256 signature and an
-ML-DSA-65 (FIPS 204) signature over the same message. Verification succeeds only
-if **both** verify, so removing one half cannot downgrade a signature.
+SecureStor can check an ML-DSA-65 (FIPS 204) signature next to the classical one in
+two places. Both are off until you add a key. Once a key is set, **both** signatures
+must verify, so removing one cannot downgrade the result.
 
-- Enable per repository with `pq_signature_enabled` (default off), then upload with
-  `signature_type: "hybrid-pq"` (algorithm `ECDSA-P256-SHA256+ML-DSA-65`).
-- `signature_data` is JSON `{"ecdsa_signature": <ASN.1 DER, base64>, "ml_dsa_signature": <base64>}`;
-  `public_key` is JSON `{"ecdsa_public_key": <PKIX DER, base64>, "ml_dsa_public_key": <raw, base64>}`.
-- The signed message is the artifact checksum. ECDSA signs
-  `SHA-256("securestor-hybrid-v1" || 0x00 || message)`; ML-DSA signs the message with
-  context `securestor-hybrid-v1`.
-- A signer is reported as trusted when the key fingerprint (SHA-256 over both public keys,
-  see `HybridPublicKey.Fingerprint`) matches a trusted key's fingerprint.
-- Scope: verification only. SecureStor does not sign artifacts, and stock Cosign cannot yet
-  produce ML-DSA signatures, so clients need their own tooling. The existing Cosign
-  key-based verification path remains a simplified check; it is unchanged.
-- Build provenance can require the same kind of hybrid: a classical signature checked by
-  cosign plus an ML-DSA-65 co-signature in the DSSE envelope. `securestor-cli pq-keygen`
-  and `attest --pq-key` produce it; see [CI/CD integration](CI_CD_INTEGRATION.md#post-quantum-co-signatures-ml-dsa-65).
-- Air-gapped bundles can be signed with Ed25519 and ML-DSA-65 (context
-  `securestor-bundle-v1`). An importing site that pairs the exporter's Ed25519 key
-  with its ML-DSA-65 key requires both signatures; see `deploy/compose/README.md`.
-  Bundle contents are still not encrypted: protect the media in transit.
+- **Build provenance:** a classical signature checked by cosign, plus an ML-DSA-65
+  co-signature in the DSSE envelope. Make the key with `securestor-cli pq-keygen`, add
+  the public key to the repository's trust policy, and co-sign with
+  `securestor-cli attest --pq-key`. See
+  [CI/CD integration](CI_CD_INTEGRATION.md#post-quantum-co-signatures-ml-dsa-65).
+- **Signed transfer bundles** (Enterprise): Ed25519 plus ML-DSA-65. An importing site
+  that pairs the exporter's Ed25519 key with its ML-DSA-65 key requires both; see the
+  [Compose bundle](../deploy/compose/README.md). Bundle contents are not encrypted:
+  protect the media in transit.
+
+Signatures on the artifact files themselves are classical only: cosign checks them, and
+it does not support ML-DSA in a stable release. See
+[Artifact signing and verification](SIGNING_INTEGRITY.md).
