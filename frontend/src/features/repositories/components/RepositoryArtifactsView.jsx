@@ -75,20 +75,25 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
     artifact => String(artifact.id) === String(selectedArtifactId)
   );
 
-  // Fetch repository artifacts
+  // Fetch repository artifacts. The list stays usable meanwhile, so a second
+  // request can start before the first one is answered: only the latest counts.
+  const latestRequest = useRef(0);
   const fetchArtifacts = useCallback(async () => {
+    const request = ++latestRequest.current;
     try {
       setLoading(true);
       setError(null);
       const response = await repositoryArtifactsAPI.getRepositoryArtifacts(repository.id, filters);
+      if (request !== latestRequest.current) return;
       setArtifacts(response.artifacts || []);
       setStats(response.stats || {});
       setPagination(response.pagination || {});
     } catch (err) {
+      if (request !== latestRequest.current) return;
       logger.error('Failed to fetch repository artifacts:', err);
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   }, [repository.id, filters]);
 
@@ -329,7 +334,8 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
     return null;
   };
 
-  if (loading) {
+  // Only the first time: later the screen stays while the list is loaded again
+  if (loading && stats === null) {
     return (
       <div className="text-center py-12">
         <p className="text-gray-500">{t('artifactsView.loading')}</p>
@@ -567,7 +573,9 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
       <div className={`grid items-start gap-6 ${selectedArtifact ? 'xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,0.8fr)]' : ''}`}>
       <Card>
         <CardContent className="p-0">
-          {artifacts.length === 0 ? (
+          {loading && artifacts.length === 0 ? (
+            <p className="text-center py-12 text-gray-500">{t('artifactsView.loading')}</p>
+          ) : artifacts.length === 0 ? (
             <div className="text-center py-12">
               <p className="text-gray-500">{t('artifactsView.emptyTitle')}</p>
               <button
@@ -579,7 +587,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
               </button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" aria-busy={loading}>
               <table className="w-full">
                 <thead className="bg-gray-50">
                   <tr>

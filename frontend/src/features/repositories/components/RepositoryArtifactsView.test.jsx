@@ -85,3 +85,36 @@ test('warns that a digest can be part of a tagged image', async () => {
   userEvent.click(screen.getByRole('button', { name: `artifactsView.deleteLabel nightly ${version}` }));
   expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ title: `artifactsView.deletePartConfirm nightly ${version}` }));
 });
+
+// answers holds the requests, to be answered in any order.
+const pendingAnswers = () => {
+  const answers = [];
+  repositoryArtifactsAPI.getRepositoryArtifacts.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+  return answers;
+};
+const page = (...names) => ({ artifacts: names.map((name) => ({ ...nightly, id: name, name })), stats: {}, pagination: {} });
+
+test('keeps the list while it is loaded again', async () => {
+  await show();
+  const answers = pendingAnswers();
+  userEvent.type(screen.getByPlaceholderText('Search artifacts...'), 'w');
+  await waitFor(() => expect(answers).toHaveLength(1));
+  expect(screen.getByText('nightly')).toBeInTheDocument();
+  expect(screen.queryByText('artifactsView.loading')).not.toBeInTheDocument();
+  answers[0](page('weekly'));
+  expect(await screen.findByText('weekly')).toBeInTheDocument();
+  expect(screen.queryByText('nightly')).not.toBeInTheDocument();
+});
+
+test('ignores the answer to an earlier search that arrives last', async () => {
+  await show();
+  const answers = pendingAnswers();
+  userEvent.type(screen.getByPlaceholderText('Search artifacts...'), 'we');
+  await waitFor(() => expect(answers).toHaveLength(2));
+  answers[1](page('latest-answer'));
+  await screen.findByText('latest-answer');
+  answers[0](page('earlier-answer'));
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  expect(screen.getByText('latest-answer')).toBeInTheDocument();
+  expect(screen.queryByText('earlier-answer')).not.toBeInTheDocument();
+});

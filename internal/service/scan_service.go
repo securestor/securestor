@@ -370,7 +370,10 @@ func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifac
 		"dependency", results.DependencyResults.Status, "dependencies", results.DependencyResults.TotalDependencies)
 
 	// Save scan results
-	if err := s.scanRepo.SaveResults(results); err != nil {
+	if err := s.scanRepo.SaveResults(results); errors.Is(err, repository.ErrScanDeleted) {
+		slog.InfoContext(ctx, "scan results dropped, the artifact was deleted meanwhile", "component", "scan", "artifact_id", artifact.ID, "scan_id", scan.ID)
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("failed to save scan results: %w", err)
 	}
 
