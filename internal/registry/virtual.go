@@ -227,16 +227,28 @@ func (v virtualBackend) FindArtifact(ctx context.Context, repo *models.Repositor
 // ListArtifacts merges the members' artifacts; for a version present in more
 // than one member, the earlier member wins.
 func (v virtualBackend) ListArtifacts(ctx context.Context, repo *models.Repository, name string) ([]*models.Artifact, error) {
+	return v.merge(ctx, repo, func(m *models.Repository) ([]*models.Artifact, error) {
+		return v.Backend.ListArtifacts(ctx, m, name)
+	})
+}
+
+func (v virtualBackend) ListRecords(ctx context.Context, repo *models.Repository) ([]*models.Artifact, error) {
+	return v.merge(ctx, repo, func(m *models.Repository) ([]*models.Artifact, error) {
+		return v.Backend.ListRecords(ctx, m)
+	})
+}
+
+func (v virtualBackend) merge(ctx context.Context, repo *models.Repository, read func(*models.Repository) ([]*models.Artifact, error)) ([]*models.Artifact, error) {
 	members, ok := v.members(ctx, repo)
 	if !ok {
-		return v.Backend.ListArtifacts(ctx, repo, name)
+		return read(repo)
 	}
 	type nv struct{ n, v string }
 	seen := map[nv]bool{}
 	var out []*models.Artifact
 	rv := virtualFrom(ctx, repo)
 	for _, m := range members {
-		list, err := v.Backend.ListArtifacts(ctx, m, name)
+		list, err := read(m)
 		if err != nil {
 			return nil, err
 		}

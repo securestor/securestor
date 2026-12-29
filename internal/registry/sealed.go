@@ -207,6 +207,11 @@ func (s *Service) openBlob(ctx context.Context, repo *models.Repository, id stri
 	if err != nil {
 		return nil, err
 	}
+	return s.unsealBlob(ctx, repo.TenantID, b)
+}
+
+// unsealBlob gives access to the plaintext of b, which it closes on failure.
+func (s *Service) unsealBlob(ctx context.Context, tenantID uuid.UUID, b Blob) (*plainBlob, error) {
 	magic, h, err := readSealHeader(b)
 	if err != nil {
 		b.Close()
@@ -221,7 +226,7 @@ func (s *Service) openBlob(ctx context.Context, repo *models.Repository, id stri
 	}
 	if magic == sealMagicV2 {
 		ct := io.NewSectionReader(b, sealHeaderSize, b.Size()-sealHeaderSize)
-		ra, size, err := s.Sealer.OpenStream(ctx, repo.TenantID, h, ct, ct.Size())
+		ra, size, err := s.Sealer.OpenStream(ctx, tenantID, h, ct, ct.Size())
 		if err != nil {
 			b.Close()
 			return nil, fmt.Errorf("decrypt: %w", err)
@@ -237,7 +242,7 @@ func (s *Service) openBlob(ctx context.Context, repo *models.Repository, id stri
 	if _, err := b.ReadAt(sealed, 0); err != nil && err != io.EOF {
 		return nil, err
 	}
-	plain, err := s.Sealer.Open(ctx, repo.TenantID, sealed)
+	plain, err := s.Sealer.Open(ctx, tenantID, sealed)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt: %w", err)
 	}

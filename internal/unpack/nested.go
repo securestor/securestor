@@ -22,7 +22,7 @@ const (
 
 // suffixes are the archives Syft does not open by itself when they are inside a
 // package. It does open Java archives.
-var suffixes = []string{".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".whl", ".egg", ".nupkg"}
+var suffixes = []string{".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".whl", ".egg", ".nupkg"}
 
 func isArchive(name string) bool {
 	name = strings.ToLower(name)
@@ -34,16 +34,21 @@ func isArchive(name string) bool {
 	return false
 }
 
+func isDeb(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".deb") }
+
 // Nested unpacks a package that contains other archives into dir, with each of
 // those as a folder in its own place, so that paths stay readable
 // ("tools.zip/package-lock.json"). It returns false, and leaves dir empty, for
 // any other file: that needs no unpacking.
 //
+// The files of a Debian package are in such an inner archive. The package itself
+// is in dir, too, because it says what name and version the files belong to.
+//
 // skipped is the number of inner archives left as they are because of a limit.
 // Those that are damaged or encrypted stay as they are, too, but are not
 // counted: source packages have such files for their own tests.
 func Nested(ctx context.Context, file, name, dir string) (found bool, skipped int, err error) {
-	if !isArchive(name) {
+	if !isArchive(name) && !isDeb(name) {
 		return false, 0, nil
 	}
 	errFound := errors.New("found")
@@ -64,6 +69,9 @@ func Nested(ctx context.Context, file, name, dir string) (found bool, skipped in
 		n.files -= files
 		err = n.expand(dir, 1)
 	}
+	if err == nil && isDeb(name) {
+		err = place(ctx, file, name, dir)
+	}
 	if err != nil {
 		if cerr := empty(dir); cerr != nil {
 			return false, 0, cerr
@@ -77,6 +85,32 @@ func Nested(ctx context.Context, file, name, dir string) (found bool, skipped in
 		return false, 0, nil // the tool may read what this package cannot
 	}
 	return true, n.skipped, nil
+}
+
+// place copies the package into dir. Both sides are opened in their folder, so that a name
+// cannot lead out of it.
+func place(ctx context.Context, file, name, dir string) error {
+	file, err := filepath.EvalSymlinks(file) // staged as a link when it is on another file system
+	if err != nil {
+		return err
+	}
+	from, err := os.OpenRoot(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	in, err := from.Open(filepath.Base(file))
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	to, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	left := int64(maxBytes)
+	return writeFile(to, filepath.Base(name), contextReader{ctx, in}, &left)
 }
 
 type nested struct {

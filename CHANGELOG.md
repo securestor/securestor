@@ -5,6 +5,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Debian and Ubuntu packages.** The new repository type `apt` serves `.deb` packages to `apt`, with
+  an index that SecureStor signs. Publish with `curl`. Caching Debian or Ubuntu mirrors is not
+  supported yet. **If you run your own reverse proxy**, send `/apt/` to the API as well. See
+  [Debian packages](docs/NATIVE_REGISTRIES.md#debian-packages).
+- Scans look into `.deb` files and `.tar.zst` archives.
 - **Rust crates.** The new repository type `cargo` is a private registry for `cargo publish`,
   `cargo build`, `cargo yank` and `cargo search`. Caching crates.io is not supported yet. **If you run
   your own reverse proxy**, send `/cargo/` to the API as well. See

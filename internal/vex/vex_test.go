@@ -86,6 +86,7 @@ func TestPURL(t *testing.T) {
 		"pkg:npm/left-pad@1.0.0":             {Name: "left-pad", Version: "1.0.0", Type: "npm"},
 		"pkg:maven/org.acme/core@2.1":        {Name: "org.acme:core", Version: "2.1", Type: "maven"},
 		"pkg:golang/example.com/a/b@v1.0.0":  {Name: "example.com/a/b", Version: "v1.0.0", Type: "go"},
+		"pkg:deb/hello@1.0-1?arch=amd64":     {Name: "hello", Version: "1.0-1_amd64", Type: "apt"},
 		"pkg:oci/app@sha?checksum=sha256:ff": {Name: "app", Version: "sha", Type: "docker", Checksum: "sha256:ff"},
 	}
 	for want, a := range cases {

@@ -18,8 +18,8 @@ func TestDockerChunkedUploadAcrossReplicas(t *testing.T) {
 	f.svc.Uploads = shared
 
 	// A second replica: same backend and object store, its own empty disk.
-	other := *f.svc
-	other.UploadDir = t.TempDir()
+	other := &Service{Backend: f.svc.Backend, Auth: f.svc.Auth, Gate: f.svc.Gate, Scan: f.svc.Scan,
+		MaxBlobBytes: f.svc.MaxBlobBytes, Uploads: shared, UploadDir: t.TempDir()}
 	r2 := gin.New()
 	other.RegisterDocker(r2)
 	on := func(r *gin.Engine, method, path string, body []byte, headers ...string) int {

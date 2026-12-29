@@ -11,6 +11,7 @@ export const FALLBACK_FORMATS = [
   { value: 'nuget', label: 'NuGet', description: '.NET packages', category: 'packages' },
   { value: 'go', label: 'Go', description: 'Go modules', category: 'packages' },
   { value: 'cargo', label: 'Cargo', description: 'Rust crates', category: 'packages' },
+  { value: 'apt', label: 'APT', description: 'Debian and Ubuntu packages', category: 'packages' },
   { value: 'model', label: 'AI Model', description: 'Machine learning models', category: 'ai' },
   { value: 'dataset', label: 'Dataset', description: 'Training and evaluation datasets', category: 'ai' },
   { value: 'firmware', label: 'Firmware', description: 'Device firmware images', category: 'embedded' },
