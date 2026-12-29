@@ -23,7 +23,12 @@ func TestNestedDebianPackage(t *testing.T) {
 		if err := os.WriteFile(file, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		found, skipped, err := Nested(context.Background(), file, filepath.Base(file), out)
+		// Staged as a link when the package is on another file system
+		staged := filepath.Join(t.TempDir(), filepath.Base(file))
+		if err := os.Symlink(file, staged); err != nil {
+			t.Fatal(err)
+		}
+		found, skipped, err := Nested(context.Background(), staged, filepath.Base(file), out)
 		if !found || skipped != 0 || err != nil {
 			t.Fatalf("%q: %t %d %v", compression, found, skipped, err)
 		}
@@ -35,6 +40,9 @@ func TestNestedDebianPackage(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(out, want)); err != nil {
 				t.Errorf("%q: %v", compression, err)
 			}
+		}
+		if st, err := os.Lstat(filepath.Join(out, "app_1.0_amd64.deb")); err != nil || !st.Mode().IsRegular() || st.Size() != int64(len(data)) {
+			t.Errorf("%q: the package is not a copy: %v %v", compression, st, err)
 		}
 	}
 }

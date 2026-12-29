@@ -70,7 +70,7 @@ func Nested(ctx context.Context, file, name, dir string) (found bool, skipped in
 		err = n.expand(dir, 1)
 	}
 	if err == nil && isDeb(name) {
-		err = place(file, filepath.Join(dir, filepath.Base(name)))
+		err = place(ctx, file, name, dir)
 	}
 	if err != nil {
 		if cerr := empty(dir); cerr != nil {
@@ -87,25 +87,30 @@ func Nested(ctx context.Context, file, name, dir string) (found bool, skipped in
 	return true, n.skipped, nil
 }
 
-// place puts a file at dst, without a second copy where the file system allows.
-func place(file, dst string) error {
-	if os.Link(file, dst) == nil {
-		return nil
+// place copies the package into dir. Both sides are opened in their folder, so that a name
+// cannot lead out of it.
+func place(ctx context.Context, file, name, dir string) error {
+	file, err := filepath.EvalSymlinks(file) // staged as a link when it is on another file system
+	if err != nil {
+		return err
 	}
-	in, err := os.Open(file)
+	from, err := os.OpenRoot(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	in, err := from.Open(filepath.Base(file))
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	to, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, in)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	defer to.Close()
+	left := int64(maxBytes)
+	return writeFile(to, filepath.Base(name), contextReader{ctx, in}, &left)
 }
 
 type nested struct {
