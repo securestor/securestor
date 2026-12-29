@@ -88,6 +88,11 @@ type Event struct {
 	CVE          string    `json:"cve,omitempty"`
 	Source       string    `json:"source,omitempty"` // the list that names the CVE as exploited
 	Time         time.Time `json:"time"`
+
+	// EventExploitedVulnerability only: every artifact the alert is about (the
+	// fields above describe the first) and the product releases that contain them.
+	Artifacts []Artifact `json:"artifacts,omitempty"`
+	Products  []Product  `json:"products,omitempty"`
 }
 
 // Notifier delivers events. A nil *Notifier is valid and sends nothing.
@@ -200,7 +205,7 @@ func EmailSubject(ev Event) string {
 	case EventAuditIntegrity:
 		return "[SecureStor] URGENT: audit log integrity check failed"
 	case EventExploitedVulnerability:
-		return fmt.Sprintf("[SecureStor] URGENT: actively exploited %s in %s", ev.CVE, artifactLabel(ev))
+		return fmt.Sprintf("[SecureStor] URGENT: actively exploited %s in %s", ev.CVE, ExploitedIn(ev))
 	default:
 		return fmt.Sprintf("[SecureStor] Vulnerabilities found in %s (%d critical, %d high)", artifactLabel(ev), ev.Critical, ev.High)
 	}
@@ -217,10 +222,10 @@ func PlainText(ev Event) string {
 			"Run the verification (GET /api/v1/audit/integrity/verify) and compare with your SIEM copy.\n", ev.Reason)
 	case EventExploitedVulnerability:
 		fmt.Fprintf(&b, "An artifact contains a vulnerability that is being exploited in the wild "+
-			"(%s).\n\nVulnerability: %s\nArtifact: %s\n%s\n"+
-			"If this product is affected, the EU Cyber Resilience Act (Art. 14) requires an early warning "+
+			"(%s).\n\nVulnerability: %s\nArtifact: %s\n%s\n\n%s\n\n"+
+			"If a product is affected, the EU Cyber Resilience Act (Art. 14) requires an early warning "+
 			"within 24 hours of becoming aware. Review it in SecureStor under Compliance > CRA Reporting: "+
-			"open a CRA report or dismiss it with a justification.\n", ev.Source, ev.CVE, artifactLabel(ev), ev.Reason)
+			"open a CRA report or dismiss it with a justification.\n", ev.Source, ev.CVE, ArtifactList(ev), ev.Reason, ProductsText(ev))
 	default:
 		fmt.Fprintf(&b, "SecureStor found vulnerabilities.\n\nArtifact: %s\nCritical: %d  High: %d  Medium: %d  Low: %d\n",
 			artifactLabel(ev), ev.Critical, ev.High, ev.Medium, ev.Low)
@@ -289,8 +294,8 @@ func SlackText(ev Event) string {
 	case EventDownloadBlocked:
 		return fmt.Sprintf(":no_entry: *SecureStor blocked a download*\n*Artifact:* %s\n*Reason:* %s", name, ev.Reason)
 	case EventExploitedVulnerability:
-		return fmt.Sprintf(":rotating_light: *Actively exploited %s in %s*\n%s\nListed in %s.\nCRA Art. 14: early warning due within 24 hours of awareness. Review under CRA Reporting.",
-			ev.CVE, name, ev.Reason, ev.Source)
+		return fmt.Sprintf(":rotating_light: *Actively exploited %s in %s*\n%s\nListed in %s.\n*Artifact:* %s\n%s\nCRA Art. 14: early warning due within 24 hours of awareness. Review under CRA Reporting.",
+			ev.CVE, ExploitedIn(ev), ev.Reason, ev.Source, ArtifactList(ev), ProductsText(ev))
 	default:
 		return fmt.Sprintf(":rotating_light: *SecureStor found vulnerabilities*\n*Artifact:* %s\n*Critical:* %d  *High:* %d  *Medium:* %d  *Low:* %d",
 			name, ev.Critical, ev.High, ev.Medium, ev.Low)

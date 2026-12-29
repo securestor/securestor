@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/securestor/securestor/internal/conan"
 	"github.com/securestor/securestor/internal/crate"
 )
 
@@ -26,6 +27,7 @@ import (
 // packageComponent is one package version for vulnerability matching.
 type packageComponent struct {
 	Name, Version, PURL string
+	CPE                 string // for databases that do not know the PURL
 }
 
 const (
@@ -135,7 +137,7 @@ func cargoComponents(r io.Reader) []packageComponent {
 	var comps []packageComponent
 	add := func(name, version string) {
 		if crate.ValidName(name) && crate.ValidVersion(version) {
-			comps = append(comps, packageComponent{name, version, "pkg:cargo/" + name + "@" + strings.ReplaceAll(version, "+", "%2B")})
+			comps = append(comps, packageComponent{Name: name, Version: version, PURL: "pkg:cargo/" + name + "@" + strings.ReplaceAll(version, "+", "%2B")})
 		}
 	}
 	add(m.Package.Name, m.Package.Version)
@@ -158,6 +160,22 @@ func cargoComponents(r io.Reader) []packageComponent {
 		addAll(t.Dependencies)
 	}
 	return comps
+}
+
+// conanComponents lists the library in a stored Conan revision, and those built into it, once for
+// each other name that vulnerability databases use.
+func conanComponents(p string) ([]packageComponent, error) {
+	refs, err := conan.ReadLock(p)
+	if err != nil {
+		return nil, err
+	}
+	var comps []packageComponent
+	for _, r := range refs {
+		for _, cpe := range r.CPEs() {
+			comps = append(comps, packageComponent{Name: r.Name, Version: r.Version, PURL: r.PURL(), CPE: cpe})
+		}
+	}
+	return comps, nil
 }
 
 func npmPURL(name, version string) string {
@@ -184,7 +202,7 @@ func npmComponents(r io.Reader) []packageComponent {
 			name, spec = rest[:at], rest[at+1:]
 		}
 		if m := npmExactRe.FindStringSubmatch(spec); m != nil && name != "" {
-			comps = append(comps, packageComponent{name, m[1], npmPURL(name, m[1])})
+			comps = append(comps, packageComponent{Name: name, Version: m[1], PURL: npmPURL(name, m[1])})
 		}
 	}
 	add(name, version)
@@ -215,7 +233,7 @@ func pythonComponents(r io.Reader) []packageComponent {
 		n := strings.ToLower(pypiNameSepRe.ReplaceAllString(strings.TrimSpace(name), "-"))
 		v := strings.TrimSpace(version)
 		if n != "" && v != "" {
-			comps = append(comps, packageComponent{n, v, "pkg:pypi/" + n + "@" + strings.ReplaceAll(v, "+", "%2B")})
+			comps = append(comps, packageComponent{Name: n, Version: v, PURL: "pkg:pypi/" + n + "@" + strings.ReplaceAll(v, "+", "%2B")})
 		}
 	}
 	add(hdr.Get("Name"), hdr.Get("Version"))
@@ -239,10 +257,11 @@ func componentSBOM(comps []packageComponent) []byte {
 		Name    string `json:"name"`
 		Version string `json:"version"`
 		PURL    string `json:"purl"`
+		CPE     string `json:"cpe,omitempty"`
 	}
 	list := make([]component, 0, len(comps))
 	for _, c := range comps {
-		list = append(list, component{"library", c.PURL, c.Name, c.Version, c.PURL})
+		list = append(list, component{"library", c.PURL + c.CPE, c.Name, c.Version, c.PURL, c.CPE})
 	}
 	out, _ := json.Marshal(map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "components": list})
 	return out

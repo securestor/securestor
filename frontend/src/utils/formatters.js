@@ -173,6 +173,7 @@ export const formatArtifactType = (type) => {
     cargo: { color: 'amber', label: 'Cargo', bgColor: 'bg-amber-100', textColor: 'text-amber-800' },
     apt: { color: 'rose', label: 'APT', bgColor: 'bg-rose-100', textColor: 'text-rose-800' },
     rpm: { color: 'red', label: 'RPM', bgColor: 'bg-red-100', textColor: 'text-red-800' },
+    conan: { color: 'sky', label: 'Conan', bgColor: 'bg-sky-100', textColor: 'text-sky-800' },
     helm: { color: 'purple', label: 'Helm', bgColor: 'bg-purple-100', textColor: 'text-purple-800' },
     docker: { color: 'cyan', label: 'Docker', bgColor: 'bg-cyan-100', textColor: 'text-cyan-800' }
   };

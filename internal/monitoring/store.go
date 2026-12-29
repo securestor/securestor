@@ -62,6 +62,9 @@ type Exposure struct {
 	KnownRansomware   bool       `json:"known_ransomware"`
 	EUVDID            string     `json:"euvd_id,omitempty"`
 	Sources           []string   `json:"sources"` // who lists it: cisa, eu
+
+	// Products are the product releases that contain the artifact.
+	Products []ExposedRelease `json:"products"`
 }
 
 // ListedIn names the lists the vulnerability is on, for a sentence.
@@ -324,7 +327,20 @@ const exposureSelect = `
 	       COALESCE(NULLIF(k.vulnerability_name, ''), concat_ws(' ', NULLIF(k.vendor_project, ''), NULLIF(k.product, ''))),
 	       COALESCE(k.short_description, ''),
 	       COALESCE(k.required_action, ''), k.date_added, COALESCE(k.known_ransomware, false),
-	       COALESCE(k.euvd_id, ''), COALESCE(k.sources, '{}')
+	       COALESCE(k.euvd_id, ''), COALESCE(k.sources, '{}'),
+	       (SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', p.product_id, 'release_id', pr.release_id,
+	                   'name', p.name, 'version', pr.version, 'status', pr.status)
+	                   ORDER BY p.name, p.product_id, pr.released_at DESC NULLS FIRST, pr.version DESC), '[]')
+	        FROM product_releases pr
+	        JOIN products p ON p.product_id = pr.product_id
+	        WHERE pr.release_id IN (
+	            SELECT l.release_id FROM product_release_artifacts l
+	            WHERE l.tenant_id = e.tenant_id AND l.artifact_id = e.artifact_id
+	            UNION -- the image of one platform belongs to the images that refer to it
+	            SELECT l.release_id FROM artifacts i
+	            JOIN product_release_artifacts l ON l.tenant_id = i.tenant_id AND l.artifact_id = i.artifact_id
+	            WHERE a.metadata ? 'manifest_digest' AND i.tenant_id = a.tenant_id AND i.repository_id = a.repository_id
+	              AND i.name = a.name AND i.metadata @> jsonb_build_object('child_digests', jsonb_build_array(a.checksum))))
 	FROM exploited_exposures e
 	LEFT JOIN artifacts a ON a.artifact_id = e.artifact_id
 	LEFT JOIN repositories r ON r.repository_id = a.repository_id
@@ -335,14 +351,18 @@ func scanExposure(sc interface{ Scan(...interface{}) error }) (Exposure, error) 
 	var resolved, dismissedAt sql.NullTime
 	var report uuid.NullUUID
 	var added sql.NullTime
+	var releases []byte
 	err := sc.Scan(&e.ID, &e.TenantID, &e.ArtifactID, &e.ArtifactName, &e.ArtifactVersion,
 		&e.ArtifactType, &e.RepositoryName, &e.CVEID, &e.Components,
 		&e.Severity, &e.Status, &e.DetectedAt, &e.LastSeenAt, &resolved,
 		&report, &e.DismissedReason, &e.DismissedBy, &dismissedAt,
 		&e.VulnerabilityName, &e.ShortDescription, &e.RequiredAction, &added, &e.KnownRansomware,
-		&e.EUVDID, pq.Array(&e.Sources))
+		&e.EUVDID, pq.Array(&e.Sources), &releases)
 	if err != nil {
 		return e, err
+	}
+	if err := json.Unmarshal(releases, &e.Products); err != nil {
+		return e, fmt.Errorf("read the products of an exposure: %w", err)
 	}
 	if resolved.Valid {
 		e.ResolvedAt = &resolved.Time
@@ -360,7 +380,7 @@ func scanExposure(sc interface{ Scan(...interface{}) error }) (Exposure, error) 
 	return e, nil
 }
 
-// ExposuresByID loads exposures across tenants, for alerting.
+// ExposuresByID loads exposures across tenants, for alerting, in a fixed order.
 func (s *Store) ExposuresByID(ctx context.Context, ids []uuid.UUID) ([]Exposure, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -369,7 +389,8 @@ func (s *Store) ExposuresByID(ctx context.Context, ids []uuid.UUID) ([]Exposure,
 	for i, id := range ids {
 		strs[i] = id.String()
 	}
-	rows, err := s.db.QueryContext(ctx, exposureSelect+` WHERE e.exposure_id = ANY($1::uuid[])`, pq.Array(strs))
+	rows, err := s.db.QueryContext(ctx, exposureSelect+` WHERE e.exposure_id = ANY($1::uuid[])
+		ORDER BY e.tenant_id, e.cve_id, a.name, a.version, e.exposure_id`, pq.Array(strs))
 	if err != nil {
 		return nil, err
 	}

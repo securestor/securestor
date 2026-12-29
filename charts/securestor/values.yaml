@@ -214,7 +214,8 @@ downloadGate:
   maxCritical: 0
   maxHigh: -1
   blockUnscanned: false
-  blockFailed: true
+  blockFailed: true        # the latest scan, or its malware part, failed
+  requireMalwareScan: false # also refuse artifacts ClamAV has not checked
   blockMalicious: true     # packages known as malware, and artifacts that contain one
   minAgeDays: 0            # days a public version must exist before it is served; 3 is a good start
   exceptions: []           # packages that need not wait: ["@acme/*", "npm:react"]

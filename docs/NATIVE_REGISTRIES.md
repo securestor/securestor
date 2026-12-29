@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT and RPM
+# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM and Conan
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -16,6 +16,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | Rust crates | `sparse+https://<host>/cargo/<repository>/index/`, see [Rust crates](#rust-crates) | `cargo` |
 | Debian packages | `https://<host>/apt/<repository>`, see [Debian packages](#debian-packages) | `apt` |
 | RPM packages | `https://<host>/rpm/<repository>/<channel>/`, see [RPM packages](#rpm-packages) | `rpm` |
+| C/C++ packages (Conan 2) | `https://<host>/conan/<repository>`, see [Conan packages](#conan-packages) | `conan` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -392,7 +393,7 @@ machine must trust it (`update-ca-certificates`).
   show the reason; you find it in SecureStor.
 
 **Scanning.** Syft and Grype report known vulnerabilities of what the package brings along, such as
-Go and Rust programs, Java archives and Node.js modules. The packages it depends on come from your
+Go and Rust programs, Java archives, Python and npm packages. The packages it depends on come from your
 distribution, and its security updates cover those. They are not scanned, and neither are C and C++
 libraries that are linked into a program. TruffleHog looks for secrets.
 
@@ -463,13 +464,76 @@ machine must trust it (`update-ca-trust`).
   show the reason; you find it in SecureStor.
 
 **Scanning.** Syft and Grype report known vulnerabilities of what the package brings along, such as
-Go and Rust programs, Java archives and Node.js modules. The packages it depends on come from your
+Go and Rust programs, Java archives, Python and npm packages. The packages it depends on come from your
 distribution, and its security updates cover those. They are not scanned, and neither are C and C++
 libraries that are linked into a program. TruffleHog looks for secrets. Of packages compressed with
 lzma or with files over 4 GiB, the content is not scanned for vulnerabilities.
 
 Not supported: remote repositories that cache a mirror, module streams, package groups and
 advisories (`dnf updateinfo`).
+
+## Conan packages
+
+A `conan` repository is a remote for Conan 2, for C and C++ libraries and tools.
+
+### Connecting Conan
+
+```bash
+conan remote add securestor https://securestor.example.com/conan/cpp
+conan remote login securestor ci -p '<key_id>:<secret>'
+```
+
+The user name can be anything; the password is the API key. Conan keeps it in its folder on this
+computer (`~/.conan2`). In CI, set `CONAN_LOGIN_USERNAME=ci` and `CONAN_PASSWORD=<key_id>:<secret>`
+instead. If SecureStor uses a private CA, add
+`core.net.http:cacert_path=/path/to/ca.pem` to `~/.conan2/global.conf`.
+
+Conan also asks its other remotes, such as ConanCenter, for a package. **If someone publishes a
+package with the name of yours there, Conan can take that one.** Give your packages a user name
+(`mylib/1.0@acme`) that nobody else uses, and give `-r securestor` when you need nothing from other
+remotes. If you do not use ConanCenter at all, run `conan remote disable conancenter`.
+
+### Publishing and using packages
+
+```bash
+conan create . --version=1.0
+conan upload "mylib/1.0" -r securestor -c
+
+conan install --requires=mylib/1.0 -r securestor
+```
+
+- **Published revisions are immutable.** A changed recipe or binary gets a new revision, and Conan
+  uses the latest one. To always get the same, use a lock file (`conan lock create`) or
+  `mylib/1.0#<revision>`.
+- `conan upload` sends the recipe and its binaries. `conan upload "mylib/1.0" --only-recipe` sends
+  the recipe alone.
+- Files in Conan's metadata folder (build logs, signatures) can be added to a published revision
+  with `conan upload … --metadata="*"`: up to 100 files of 64 MB for each revision.
+- One file can have up to `REGISTRY_MAX_BLOB_MB`.
+- `conan remove -r securestor` is refused. Delete packages in the UI or API, where retention rules
+  and legal holds apply.
+
+In the UI, each revision is an artifact: `1.0#<revision>` for a recipe, and
+`1.0#<revision>:<package id>#<package revision>` for a binary. It downloads as one `.tar` with the
+files that Conan sent. The upload API and the web interface do not accept packages.
+
+**Scanning.** Syft and Grype report known vulnerabilities of the library itself, found by name and
+version. For over 200 common libraries, SecureStor also searches with the name that the
+vulnerability databases use, for example `curl` for `libcurl`. Keep in mind:
+
+- A library that no database lists, such as your own, has no findings. Its dependencies are
+  packages of their own, with their own scans.
+- For a program or shared library, the libraries that are built into it are scanned as well, when
+  Conan records their exact version (static libraries, by default). Conan records others only as a
+  range, such as `zlib/1.3.Z`; these are not scanned with this package.
+- A recipe can contain a patch for a vulnerability. The scan does not see that and still reports
+  the version. Record such cases with [VEX](CRA_PRODUCTS_AND_TECHNICAL_FILE.md#how-a-finding-becomes-a-vex-status).
+- Versions that are not those of the library, such as `cci.20200101`, may not match correctly.
+
+TruffleHog looks for secrets. A binary or recipe that the download policy blocks answers `403`,
+and Conan shows the reason.
+
+Not supported: remote repositories that cache ConanCenter, Conan 1, and `conan remove`.
 
 ## Remote repositories
 

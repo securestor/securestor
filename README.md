@@ -48,7 +48,7 @@ With Helm, set `scanWorkers.enabled=true`. See the [scan worker guide](docs/SCAN
 
 | | |
 |---|---|
-| **Formats** | Docker/OCI, npm, PyPI, NuGet, Maven, Go modules, Rust crates, Debian and RPM packages (APT, YUM/DNF), Helm and generic files; AI models and datasets; firmware, SDK, FPGA and OTA files |
+| **Formats** | Docker/OCI, npm, PyPI, NuGet, Maven, Go modules, Rust crates, Debian and RPM packages (APT, YUM/DNF), C/C++ packages (Conan), Helm and generic files; AI models and datasets; firmware, SDK, FPGA and OTA files |
 | **Native clients** | `docker`, `npm`, `pip`, `twine` and `dotnet` work directly ([guide](docs/NATIVE_REGISTRIES.md)) |
 | **Repositories** | Local, remote (caches a public registry) and virtual (several behind one address) |
 | **Scanning** | Vulnerabilities, malware, secrets and licenses, with Trivy, Grype, OSV-Scanner, dep-scan, Blint, TruffleHog and ClamAV |

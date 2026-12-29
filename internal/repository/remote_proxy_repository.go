@@ -124,6 +124,7 @@ func (r *RemoteProxyRepository) UpsertCachedArtifact(ctx context.Context, a Remo
 				WHEN cached_artifacts.checksum IS DISTINCT FROM EXCLUDED.checksum
 				THEN EXCLUDED.scan_status
 				ELSE cached_artifacts.scan_status END,
+			malware_scanned = cached_artifacts.malware_scanned AND cached_artifacts.checksum IS NOT DISTINCT FROM EXCLUDED.checksum,
 			content_kind = EXCLUDED.content_kind,
 			size_bytes = EXCLUDED.size_bytes,
 			checksum = EXCLUDED.checksum,

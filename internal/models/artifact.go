@@ -72,11 +72,13 @@ type Vulnerability struct {
 	Medium     int       `json:"medium"`
 	Low        int       `json:"low"`
 	Total      int       `json:"total"`
-	Malware    int       `json:"malware"`     // malware detections in the latest scan
-	ScanID     uuid.UUID `json:"scan_id"`     // the latest finished scan
-	ScanStatus string    `json:"scan_status"` // completed or failed; a failed scan's counts mean nothing
-	ScannedAt  time.Time `json:"scanned_at"`
-	LastScan   string    `json:"last_scan"`
+	Malware    int       `json:"malware"` // malware detections in the latest scan
+	// MalwareScanFailed: the latest scan's malware part failed, so Malware means nothing
+	MalwareScanFailed bool      `json:"malware_scan_failed,omitempty"`
+	ScanID            uuid.UUID `json:"scan_id"`     // the latest finished scan
+	ScanStatus        string    `json:"scan_status"` // completed or failed; a failed scan's counts mean nothing
+	ScannedAt         time.Time `json:"scanned_at"`
+	LastScan          string    `json:"last_scan"`
 }
 
 type ArtifactIndexing struct {

@@ -20,6 +20,7 @@ func TestTenantStatus(t *testing.T) {
 	for _, register := range []func(){
 		func() { f.svc.RegisterMaven(f.router) }, func() { f.svc.RegisterNuGet(f.router) }, func() { f.svc.RegisterGo(f.router) },
 		func() { f.svc.RegisterCargo(f.router) }, func() { f.svc.RegisterAPT(f.router) }, func() { f.svc.RegisterRPM(f.router) },
+		func() { f.svc.RegisterConan(f.router) },
 	} {
 		register()
 	}
@@ -60,6 +61,10 @@ func TestTenantStatus(t *testing.T) {
 		"rpm": {
 			reads:  []request{{"GET", "/rpm/t-rpm/key.asc"}, {"GET", "/rpm/t-rpm/el9/repodata/repomd.xml"}},
 			writes: []request{{"PUT", "/rpm/t-rpm/el9/a.rpm"}},
+		},
+		"conan": {
+			reads:  []request{{"GET", "/conan/t-conan/v1/ping"}, {"GET", "/conan/t-conan/v2/users/check_credentials"}, {"GET", "/conan/t-conan/v2/conans/search?q=*"}, {"GET", "/conan/t-conan/v2/conans/a1/1/_/_/latest"}},
+			writes: []request{{"PUT", "/conan/t-conan/v2/conans/a1/1/_/_/revisions/ab/files/conanfile.py"}},
 		},
 	}
 	// A new format needs a line above

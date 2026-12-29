@@ -16,6 +16,7 @@ import (
 
 func TestComplianceFromScan(t *testing.T) {
 	clean, threat := &models.MalwareResults{}, &models.MalwareResults{ThreatsFound: 2}
+	failed := &models.MalwareResults{ScanCoverage: models.ScanCoverage{Status: models.ScanTypeFailed}}
 	for name, tc := range map[string]struct {
 		vulns   *models.VulnerabilityResults
 		malware *models.MalwareResults
@@ -23,11 +24,13 @@ func TestComplianceFromScan(t *testing.T) {
 		score   int
 		ok      bool
 	}{
-		"nothing checked":         {nil, clean, "", 0, false},
-		"malware only":            {nil, threat, "non-compliant", 0, true},
-		"malware, no other flaws": {&models.VulnerabilityResults{}, threat, "non-compliant", 0, true},
-		"clean":                   {&models.VulnerabilityResults{}, clean, "compliant", 100, true},
-		"no malware scan":         {&models.VulnerabilityResults{}, nil, "compliant", 100, true},
+		"nothing checked":          {nil, clean, "", 0, false},
+		"malware only":             {nil, threat, "non-compliant", 0, true},
+		"malware, no other flaws":  {&models.VulnerabilityResults{}, threat, "non-compliant", 0, true},
+		"clean":                    {&models.VulnerabilityResults{}, clean, "compliant", 100, true},
+		"malware scan failed":      {&models.VulnerabilityResults{}, failed, "review", 100, true},
+		"failed, critical finding": {&models.VulnerabilityResults{Critical: 1}, failed, "non-compliant", 60, true},
+		"no malware scan":          {&models.VulnerabilityResults{}, nil, "compliant", 100, true},
 	} {
 		status, score, detail, ok := ComplianceFromScan(tc.vulns, tc.malware)
 		if status != tc.status || score != tc.score || ok != tc.ok {

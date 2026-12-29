@@ -5,13 +5,24 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
-- Retention rules keep untagged OCI referrers while their subject manifest exists in the same
-  repository and image. After the last subject record is deleted, a later retention evaluation
-  applies the usual rules to those referrers.
+- **Warnings about exploited vulnerabilities name your products.** The message, the email and the
+  webhook say which product releases contain the artifact, or that no released product is recorded.
+  Several artifacts of one product now come in one message. The webhook has the new fields `products`
+  and `artifacts`. See [Which products are affected](docs/POST_RELEASE_MONITORING.md#which-products-are-affected).
 - **Security: suspending a tenant now also stops its package clients.** Docker, npm, PyPI, Maven,
   NuGet, Go, Cargo, APT and RPM clients of a suspended tenant could still download and publish. They
   are refused with `403` now, and a tenant scheduled for deletion can only download. The web API and
   Helm already did this.
+- **Security: a failed malware scan no longer counts as clean.** When ClamAV failed or ran out of time,
+  the artifact could be downloaded as if nothing had been found. Such downloads are refused now, as
+  they are when the whole scan fails (`DOWNLOAD_GATE_BLOCK_FAILED=false` allows both). The artifact
+  shows "Malware scan failed" and is no longer "Compliant". **After the upgrade, check for artifacts
+  with this label** and scan them again. The usual cause is that ClamAV had no signatures yet.
+- Malware that was found stays blocked when a later scan leaves out malware or fails. Scanning a
+  cached remote package by hand now looks for malware too; it could lift the quarantine of one before.
+- `DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN=true` refuses everything that ClamAV has not checked, also when
+  ClamAV is not installed. Off by default. This adds a column to the database, which happens by
+  itself at the next start.
 - **Debian and Ubuntu packages.** The new repository type `apt` serves `.deb` packages to `apt`, with
   an index that SecureStor signs. Publish with `curl`. Caching Debian or Ubuntu mirrors is not
   supported yet. **If you run your own reverse proxy**, send `/apt/` to the API as well. See
@@ -20,7 +31,14 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `yum`, with an index that SecureStor signs. Publish with `curl`. Caching a mirror is not supported
   yet. **If you run your own reverse proxy**, send `/rpm/` to the API as well. See
   [RPM packages](docs/NATIVE_REGISTRIES.md#rpm-packages).
-- Scans look into `.deb` and `.rpm` files and `.tar.zst` archives.
+- **C and C++ packages.** The new repository type `conan` is a private remote for Conan 2, with recipe
+  and package revisions. Scans find known vulnerabilities of common libraries also when databases
+  know them by another name (`libcurl` is `curl`). Caching ConanCenter is not supported yet. **If you
+  run your own reverse proxy**, send `/conan/` to the API as well. See
+  [Conan packages](docs/NATIVE_REGISTRIES.md#conan-packages).
+- Scans look into `.deb` and `.rpm` files and `.tar.zst` archives. npm packages in a `.deb` or `.rpm`
+  file are found without a lock file, too. **Scan packages again** that you scanned with a development
+  version before this.
 - **Rust crates.** The new repository type `cargo` is a private registry for `cargo publish`,
   `cargo build`, `cargo yank` and `cargo search`. Caching crates.io is not supported yet. **If you run
   your own reverse proxy**, send `/cargo/` to the API as well. See
@@ -35,6 +53,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   them, also rules that do not protect product releases. An administrator can lift the protection of
   a release with a reason. See
   [Released files stay available](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#released-files-stay-available).
+- Retention rules keep untagged OCI referrers while their subject manifest exists in the same
+  repository and image. After the last subject record is deleted, a later retention evaluation
+  applies the usual rules to those referrers.
 - Warnings about exploited vulnerabilities also use the EU list, published by ENISA. **Servers
   without internet access** need a copy of it (`KEV_EU_FEED_URL`), or set it to `off`. See
   [The two lists](docs/POST_RELEASE_MONITORING.md#the-two-lists).

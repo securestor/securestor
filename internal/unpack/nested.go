@@ -22,7 +22,7 @@ const (
 
 // suffixes are the archives Syft does not open by itself when they are inside a
 // package. It does open Java archives.
-var suffixes = []string{".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".whl", ".egg", ".nupkg"}
+var suffixes = []string{".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".whl", ".egg", ".nupkg"}
 
 func isArchive(name string) bool {
 	name = strings.ToLower(name)
@@ -36,6 +36,9 @@ func isArchive(name string) bool {
 
 func isDeb(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".deb") }
 func isRPM(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".rpm") }
+
+// IsSystemPackage reports whether the file is a Debian or RPM package, by its name.
+func IsSystemPackage(name string) bool { return isDeb(name) || isRPM(name) }
 
 // Nested unpacks a package that contains other archives into dir, with each of
 // those as a folder in its own place, so that paths stay readable

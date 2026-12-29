@@ -63,7 +63,8 @@ const (
 		       COALESCE((sr.vulnerability_results->>'low')::int, 0) AS low,
 		       COALESCE((sr.vulnerability_results->>'total_found')::int, 0) AS total,
 		       CASE WHEN jsonb_typeof(sr.malware_results->'threats_found') = 'number'
-		            THEN (sr.malware_results->>'threats_found')::int ELSE 0 END AS malware
+		            THEN (sr.malware_results->>'threats_found')::int ELSE 0 END AS malware,
+		       ss.status = 'completed' AND COALESCE(sr.malware_results->>'status', '') = 'failed' AS malware_failed
 		FROM security_scans ss
 		LEFT JOIN scan_results sr ON sr.scan_id = ss.scan_id
 		WHERE ss.tenant_id = a.tenant_id AND ss.artifact_id = a.artifact_id
@@ -163,13 +164,13 @@ func buildArtifactListQuery(tenantID uuid.UUID, f *models.ArtifactFilter) (*arti
 		q.where = append(q.where, "ls.status = 'completed' AND ls.total > 0")
 	case "none":
 		q.needScan = true
-		q.where = append(q.where, "ls.status = 'completed' AND ls.total = 0 AND ls.malware = 0")
+		q.where = append(q.where, "ls.status = 'completed' AND ls.total = 0 AND ls.malware = 0 AND NOT ls.malware_failed")
 	case "malware":
 		q.needScan = true
 		q.where = append(q.where, "ls.status = 'completed' AND ls.malware > 0")
 	case "failed":
 		q.needScan = true
-		q.where = append(q.where, "ls.status = 'failed'")
+		q.where = append(q.where, "(ls.status = 'failed' OR ls.malware_failed)")
 	case "unscanned":
 		q.needScan = true
 		q.where = append(q.where, "ls.scan_id IS NULL")
@@ -257,7 +258,7 @@ func (r *ArtifactRepository) ListByTenantContext(ctx context.Context, tenantID u
 		COALESCE((SELECT array_agg(t.tag ORDER BY t.tag) FROM artifact_tags t WHERE t.artifact_id = a.artifact_id), '{}'),
 		ca.audit_id, ca.status, ca.score, ca.auditor, ca.license_compliance, ca.security_scan,
 		ca.code_quality, ca.data_privacy, ca.audited_at, ca.created_at, ca.updated_at,
-		ls.scan_id, ls.status, ls.finished_at, ls.critical, ls.high, ls.medium, ls.low, ls.total, ls.malware,
+		ls.scan_id, ls.status, ls.finished_at, ls.critical, ls.high, ls.medium, ls.low, ls.total, ls.malware, ls.malware_failed,
 		` + legalHoldExpr + `
 		` + q.from(true, true) + "\n" + artifactOrderBy(filter)
 	args := q.args
@@ -309,7 +310,7 @@ func (r *ArtifactRepository) StreamByTenant(ctx context.Context, tenantID uuid.U
 		COALESCE((SELECT array_agg(t.tag ORDER BY t.tag) FROM artifact_tags t WHERE t.artifact_id = a.artifact_id), '{}'),
 		ca.audit_id, ca.status, ca.score, ca.auditor, ca.license_compliance, ca.security_scan,
 		ca.code_quality, ca.data_privacy, ca.audited_at, ca.created_at, ca.updated_at,
-		ls.scan_id, ls.status, ls.finished_at, ls.critical, ls.high, ls.medium, ls.low, ls.total, ls.malware,
+		ls.scan_id, ls.status, ls.finished_at, ls.critical, ls.high, ls.medium, ls.low, ls.total, ls.malware, ls.malware_failed,
 		` + legalHoldExpr + `
 		` + q.from(true, true) + "\n" + artifactOrderBy(&f)
 	args := q.args
@@ -349,6 +350,7 @@ func scanListedArtifact(rows *sql.Rows) (*models.Artifact, error) {
 		sStatus                                sql.NullString
 		sFinished                              sql.NullTime
 		crit, high, med, low, total, malware   sql.NullInt64
+		malwareFailed                          sql.NullBool
 		hold                                   sql.NullString
 	)
 	if err := rows.Scan(
@@ -357,7 +359,7 @@ func scanListedArtifact(rows *sql.Rows) (*models.Artifact, error) {
 		&a.CreatedAt, &a.UpdatedAt, &a.Encrypted, &a.EncryptionAlgorithm, &tags,
 		&auditID, &cStatus, &cScore, &cAuditor, &cLicense, &cSecurity, &cQuality, &cPrivacy,
 		&cAuditedAt, &cCreatedAt, &cUpdatedAt,
-		&scanID, &sStatus, &sFinished, &crit, &high, &med, &low, &total, &malware,
+		&scanID, &sStatus, &sFinished, &crit, &high, &med, &low, &total, &malware, &malwareFailed,
 		&hold,
 	); err != nil {
 		return nil, fmt.Errorf("failed to scan artifact: %w", err)
@@ -390,7 +392,7 @@ func scanListedArtifact(rows *sql.Rows) (*models.Artifact, error) {
 		a.Vulnerabilities = &models.Vulnerability{
 			ArtifactID: a.ID, ScanID: scanID.UUID, ScanStatus: sStatus.String,
 			Critical: int(crit.Int64), High: int(high.Int64), Medium: int(med.Int64), Low: int(low.Int64),
-			Total: int(total.Int64), Malware: int(malware.Int64),
+			Total: int(total.Int64), Malware: int(malware.Int64), MalwareScanFailed: malwareFailed.Bool,
 			ScannedAt: sFinished.Time, LastScan: sFinished.Time.Format(time.RFC3339),
 		}
 	}
@@ -407,7 +409,7 @@ type ArtifactSummary struct {
 	NeedsReview      int   `json:"needs_review"`  // audit status review or non-compliant
 	NotAudited       int   `json:"not_audited"`   // no compliance audit yet
 	Unscanned        int   `json:"unscanned"`     // no finished scan
-	ScanFailed       int   `json:"scan_failed"`   // latest scan failed
+	ScanFailed       int   `json:"scan_failed"`   // latest scan, or its malware part, failed
 	WithCritical     int   `json:"with_critical"` // latest scan has critical findings
 	WithHigh         int   `json:"with_high"`     // latest scan has high (and no critical) findings
 	CriticalFindings int   `json:"critical_findings"`
@@ -432,7 +434,7 @@ func (r *ArtifactRepository) SummaryByTenant(ctx context.Context, tenantID uuid.
 		COUNT(*) FILTER (WHERE ca.status IN ('review', 'non-compliant')),
 		COUNT(*) FILTER (WHERE ca.audit_id IS NULL),
 		COUNT(*) FILTER (WHERE ls.scan_id IS NULL),
-		COUNT(*) FILTER (WHERE ls.status = 'failed'),
+		COUNT(*) FILTER (WHERE ls.status = 'failed' OR ls.malware_failed),
 		COUNT(*) FILTER (WHERE ls.status = 'completed' AND ls.critical > 0),
 		COUNT(*) FILTER (WHERE ls.status = 'completed' AND ls.critical = 0 AND ls.high > 0),
 		COALESCE(SUM(ls.critical) FILTER (WHERE ls.status = 'completed'), 0),

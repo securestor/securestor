@@ -93,8 +93,9 @@ func TestGateRuleEvaluate(t *testing.T) {
 			s.WorkflowVersion = 3
 			return s
 		}(),
-		"malware detected": func() downloadgate.ScanState { s := clean; s.Malware = 1; return s }(),
-		"quarantined":      func() downloadgate.ScanState { s := clean; s.Quarantined = true; return s }(),
+		"latest malware scan failed": func() downloadgate.ScanState { s := clean; s.MalwareScanFailed = true; return s }(),
+		"malware detected":           func() downloadgate.ScanState { s := clean; s.Malware = 1; return s }(),
+		"quarantined":                func() downloadgate.ScanState { s := clean; s.Quarantined = true; return s }(),
 	}
 	for want, state := range cases {
 		v := rule.Evaluate(GateDownload, w, state, now)

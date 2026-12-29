@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -192,35 +191,23 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 	// artifacts whose last scan is old (MONITORING_*, KEV_*, SCAN_REFRESH_* settings)
 	monitor := monitoring.New(db, monitoring.ConfigFromEnv(config.GetEnvWithFallback))
 	monitor.SetRescanner(scanService.RefreshScan)
-	monitor.SetAlerter(func(ctx context.Context, e monitoring.Exposure) {
-		ev := alerts.Event{
-			Type: alerts.EventExploitedVulnerability, TenantID: e.TenantID.String(),
-			ArtifactID: e.ArtifactID.String(), ArtifactName: e.ArtifactName, Version: e.ArtifactVersion,
-			ArtifactType: e.ArtifactType, CVE: e.CVEID, Reason: e.VulnerabilityName,
-			Source: e.ListedIn(),
-		}
+	monitor.SetAlerter(func(ctx context.Context, group []monitoring.Exposure) {
+		tenantID := group[0].TenantID
+		ev, notice := exploitedAlert(group)
 		alertNotifier.SendAsync(ev)
-		sc.notifications.Publish(notify.Event{
-			TenantID: e.TenantID, Category: notify.CategoryExploited, Severity: notify.SeverityCritical,
-			Title: fmt.Sprintf("Actively exploited %s in %s %s", e.CVEID, e.ArtifactName, e.ArtifactVersion),
-			Message: strings.TrimPrefix(e.VulnerabilityName+". ", ". ") + "It is in " + e.ListedIn() + ". " +
-				"If the product is affected, the Cyber Resilience Act (Art. 14) requires an early warning within 24 hours: " +
-				"open a CRA report or dismiss it with a justification.",
-			Link: "tab:cra-reporting", ResourceType: "artifact", ResourceID: e.ArtifactID.String(),
-			DedupeKey: "kev:" + e.ArtifactID.String() + ":" + e.CVEID,
-		})
+		sc.notifications.Publish(notice)
 		// The tenant's own administrators are told too: the reporting duty is theirs.
-		contacts, err := monitor.Store().TenantSecurityContacts(ctx, e.TenantID)
+		contacts, err := monitor.Store().TenantSecurityContacts(ctx, tenantID)
 		if err != nil {
-			slog.ErrorContext(ctx, "tenant security contacts lookup failed", "component", "monitoring", "tenant_id", e.TenantID, "error", err)
+			slog.ErrorContext(ctx, "tenant security contacts lookup failed", "component", "monitoring", "tenant_id", tenantID, "error", err)
 			return
 		}
 		for _, addr := range contacts {
 			if err := emailOutbox.Enqueue(ctx, service.Message{
-				TenantID: e.TenantID, To: addr, Subject: alerts.EmailSubject(ev), Text: alerts.PlainText(ev),
+				TenantID: tenantID, To: addr, Subject: alerts.EmailSubject(ev), Text: alerts.PlainText(ev),
 				Kind: alerts.EventExploitedVulnerability,
 			}); err != nil {
-				slog.ErrorContext(ctx, "alert email enqueue failed", "component", "monitoring", "tenant_id", e.TenantID, "error", err)
+				slog.ErrorContext(ctx, "alert email enqueue failed", "component", "monitoring", "tenant_id", tenantID, "error", err)
 			}
 		}
 	})

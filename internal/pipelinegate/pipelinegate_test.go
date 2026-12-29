@@ -44,6 +44,24 @@ func TestDecide(t *testing.T) {
 		t.Errorf("failed scan with BlockFailed: %+v", r)
 	}
 
+	noMalwareScan := downloadgate.ScanState{Scanned: true, MalwareScanFailed: true}
+	if r := Decide(base(noMalwareScan)); r.Decision != DecisionFail || status(r, "scan") != StatusFail {
+		t.Errorf("failed malware scan: %+v", r)
+	}
+	lenient := policy
+	lenient.BlockFailed = false
+	if r := Decide(Input{Policy: lenient, State: noMalwareScan, Verdict: lenient.Evaluate(noMalwareScan), SignsInStore: true}); !r.Allowed || status(r, "scan") != StatusWarn {
+		t.Errorf("failed malware scan, allowed: %+v", r)
+	}
+	// The decision agrees with the download gate, also when the latest scan failed
+	for _, state := range []downloadgate.ScanState{{ScanFailed: true, Malware: 1, MalwareScanned: true}, {ScanFailed: true}, {Scanned: true}} {
+		p := lenient
+		p.RequireMalwareScan = true
+		if r := Decide(Input{Policy: p, State: state, Verdict: p.Evaluate(state), SignsInStore: true}); r.Allowed {
+			t.Errorf("%+v is refused for download but passes: %+v", state, r)
+		}
+	}
+
 	warn := policy
 	warn.Mode = downloadgate.ModeWarn
 	w := Input{Policy: warn, State: critical, Verdict: warn.Evaluate(critical), SignsInStore: true}

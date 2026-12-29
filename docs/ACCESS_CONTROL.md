@@ -119,7 +119,7 @@ groups to SCIM or sign-in sync keeps repository access working:
 
 ## Package clients
 
-Docker, npm, pip, Maven, NuGet, Go, Cargo, APT and RPM clients follow the same rules as the API:
+Docker, npm, pip, Maven, NuGet, Go, Cargo, APT, RPM and Conan clients follow the same rules as the API:
 the account must be active, and reads need `artifacts:read`. Pushes need a publishing role and, for
 API keys, `artifacts:write`. When a platform administrator suspends a tenant, its clients are
 refused with `403` within seconds, whatever credential they use; those of a tenant that is scheduled

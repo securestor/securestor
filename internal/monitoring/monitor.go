@@ -29,8 +29,9 @@ const (
 // Rescanner scans an artifact again on the system's behalf.
 type Rescanner func(ctx context.Context, artifactID uuid.UUID) error
 
-// Alerter is told about each exposure the first time it is seen.
-type Alerter func(ctx context.Context, e Exposure)
+// Alerter is told about exposures the first time they are seen. A group is about
+// one vulnerability in one tenant: a single artifact, or several of the same product.
+type Alerter func(ctx context.Context, group []Exposure)
 
 // FeedFetcher loads a list of exploited vulnerabilities.
 type FeedFetcher func(ctx context.Context) ([]KEVEntry, string, error)
@@ -198,9 +199,9 @@ func (m *Monitor) MatchKEV(ctx context.Context) (MatchResult, error) {
 		if err != nil {
 			return res, fmt.Errorf("load new exposures: %w", err)
 		}
-		for _, e := range exposures {
-			if m.alert != nil {
-				m.alert(ctx, e)
+		if m.alert != nil {
+			for _, group := range groupByProduct(exposures) {
+				m.alert(ctx, group)
 			}
 		}
 	}

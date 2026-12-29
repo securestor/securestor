@@ -195,6 +195,17 @@ func (r *ScannerRegistry) initializeDefaultWorkflows() {
 		Priority:      []string{"Syft/Grype"},
 	}
 
+	// Conan recipes and packages: known vulnerabilities of the library and what is built into it,
+	// and secrets
+	r.workflows["conan"] = &WorkflowConfig{
+		Name:          "conan",
+		ArtifactTypes: []string{"conan"},
+		Scanners:      []string{"Syft/Grype", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{"Syft/Grype"},
+	}
+
 	r.workflows["firmware"] = &WorkflowConfig{
 		Name:          "firmware",
 		ArtifactTypes: []string{"firmware"},

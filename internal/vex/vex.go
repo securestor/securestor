@@ -47,7 +47,7 @@ type Artifact struct {
 // PURL is a package URL for the artifact.
 func (a Artifact) PURL() string {
 	typ := map[string]string{
-		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang", "cargo": "cargo", "apt": "deb", "rpm": "rpm",
+		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang", "cargo": "cargo", "apt": "deb", "rpm": "rpm", "conan": "conan",
 	}[a.Type]
 	if typ == "" {
 		typ = "generic"
@@ -74,6 +74,19 @@ func (a Artifact) PURL() string {
 		}
 		if e, rest, ok := strings.Cut(version, ":"); ok {
 			epoch, version = e, rest
+		}
+	}
+	if typ == "conan" { // "<version>[@<user>[/<channel>]]#<recipe revision>[:<package id>#<package revision>]"
+		full, rest, _ := strings.Cut(version, "#")
+		var owner string
+		version, owner, _ = strings.Cut(full, "@")
+		user, channel, _ := strings.Cut(owner, "/")
+		rrev, pkg, _ := strings.Cut(rest, ":")
+		_, prev, _ := strings.Cut(pkg, "#")
+		for _, q := range [][2]string{{"channel", channel}, {"prev", prev}, {"rrev", rrev}, {"user", user}} {
+			if q[1] != "" {
+				qualifiers = append(qualifiers, q[0]+"="+url.QueryEscape(q[1]))
+			}
 		}
 	}
 	p := fmt.Sprintf("pkg:%s/%s@%s", typ, name, url.PathEscape(version))
