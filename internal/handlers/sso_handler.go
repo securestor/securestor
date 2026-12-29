@@ -389,8 +389,8 @@ func (h *SSOHandler) TestSSOConnection(c *gin.Context) {
 
 // checkSSOProviderWithoutSignIn runs the connection checks that need no sign-in
 // and never contact the identity provider. A SAML provider is "checked" when its
-// single sign-on address is https and its certificate can be read and has not
-// expired. LDAP is a preview, so it is "not_testable", never a success.
+// single sign-on address is http(s) and its certificate can be read and is
+// within its validity period. LDAP is a preview, so it is "not_testable", never a success.
 func checkSSOProviderWithoutSignIn(provider *models.SSOProviderConfig, now time.Time) (status, message string, err error) {
 	protocol := provider.Protocol
 	if protocol == "" {
@@ -411,12 +411,17 @@ func checkSSOProviderWithoutSignIn(provider *models.SSOProviderConfig, now time.
 // checkSAMLConfiguration checks the SAML single sign-on address and signing certificate.
 func checkSAMLConfiguration(provider *models.SSOProviderConfig, now time.Time) error {
 	u, err := url.Parse(provider.SAMLSSOServiceURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return errors.New("SAML single sign-on URL must be a valid https:// address")
+	// http is allowed as it is on save and at sign-in, for a local identity provider.
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return errors.New("SAML single sign-on URL must be a valid http:// or https:// address")
 	}
 	cert, err := parseSAMLCertificate(provider.SAMLX509Certificate)
 	if err != nil {
 		return err
+	}
+	// Sign-in refuses a certificate outside its validity period, at either end.
+	if now.Before(cert.NotBefore) {
+		return fmt.Errorf("SAML certificate is not valid until %s", cert.NotBefore.Format(time.RFC3339))
 	}
 	if now.After(cert.NotAfter) {
 		return fmt.Errorf("SAML certificate expired on %s", cert.NotAfter.Format(time.RFC3339))

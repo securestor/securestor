@@ -42,6 +42,7 @@ func TestSSOConnectionCheckWithoutSignIn(t *testing.T) {
 	now := time.Now()
 	valid := selfSignedPEM(t, now.Add(-time.Hour), now.Add(24*time.Hour))
 	expired := selfSignedPEM(t, now.Add(-48*time.Hour), now.Add(-time.Hour))
+	notYetValid := selfSignedPEM(t, now.Add(time.Hour), now.Add(24*time.Hour))
 
 	saml := func(url, cert string) *models.SSOProviderConfig {
 		return &models.SSOProviderConfig{
@@ -59,7 +60,10 @@ func TestSSOConnectionCheckWithoutSignIn(t *testing.T) {
 	}{
 		{"valid certificate", saml("https://idp.example.com/sso", valid), "checked", ""},
 		{"expired certificate", saml("https://idp.example.com/sso", expired), "failed", "expired"},
-		{"address is not https", saml("http://idp.example.com/sso", valid), "failed", "https://"},
+		{"not yet valid certificate", saml("https://idp.example.com/sso", notYetValid), "failed", "not valid until"},
+		{"http address, as sign-in accepts", saml("http://localhost:8080/sso", valid), "checked", ""},
+		{"address is not http or https", saml("ftp://idp.example.com/sso", valid), "failed", "https://"},
+		{"address is missing", saml("", valid), "failed", "https://"},
 		{"LDAP is not testable", &models.SSOProviderConfig{ProviderType: "ldap"}, "not_testable", ""},
 	}
 
