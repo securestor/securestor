@@ -533,27 +533,59 @@ func (bs *BlobStorage) GetMetadata(ctx context.Context, tenantID, repositoryID, 
 	return bs.readMetadata(tenantID, repositoryID, artifactID)
 }
 
-// ListArtifacts lists all stored artifact IDs
+// ListArtifacts lists the IDs of all stored artifacts, sorted and without duplicates.
+// Current metadata sits at {basePath}/{tenant}/{repository}/{artifact}/metadata.json;
+// the flat {basePath}/metadata/{artifact}.json of older stores is listed too.
 func (bs *BlobStorage) ListArtifacts(ctx context.Context) ([]string, error) {
 	if bs.objects != nil {
 		return bs.objList(ctx)
 	}
+
+	seen := map[string]bool{}
 
 	metadataDir := filepath.Join(bs.basePath, "metadata")
 	entries, err := os.ReadDir(metadataDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read metadata directory: %w", err)
 	}
-
-	var artifactIDs []string
 	for _, entry := range entries {
 		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".json" {
-			// Remove .json extension to get artifact ID
-			artifactID := entry.Name()[:len(entry.Name())-5]
-			artifactIDs = append(artifactIDs, artifactID)
+			seen[entry.Name()[:len(entry.Name())-5]] = true
 		}
 	}
 
+	err = filepath.WalkDir(bs.basePath, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if d.IsDir() || d.Name() != "metadata.json" {
+			return nil
+		}
+		rel, err := filepath.Rel(bs.basePath, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		// {tenant}/{repository}/{artifact}: the artifact ID is what follows the first two levels
+		if parts := strings.Split(filepath.ToSlash(rel), "/"); len(parts) > 2 {
+			seen[strings.Join(parts[2:], "/")] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var artifactIDs []string
+	for id := range seen {
+		artifactIDs = append(artifactIDs, id)
+	}
+	sort.Strings(artifactIDs)
 	return artifactIDs, nil
 }
 
