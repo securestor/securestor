@@ -366,10 +366,16 @@ const SSOConfiguration = () => {
       const result = await response.json();
       setTestResult(result);
 
-      if (response.ok && (result.success ?? result.status === 'success')) {
-        setSuccess('Connection test successful');
-      } else {
+      if (!response.ok || result.status === 'failed') {
         setError('Connection test failed: ' + (result.error || result.message || `HTTP ${response.status}`));
+      } else if (result.status === 'success') {
+        setSuccess('Connection test successful');
+      } else if (result.status === 'checked') {
+        // SAML: the address and certificate were checked, but the provider was not contacted.
+        setSuccess('Checks passed. ' + result.message);
+      } else {
+        // LDAP (preview) and anything else that was not actually tested.
+        setError('Not tested. ' + (result.message || 'This provider cannot be tested yet.'));
       }
     } catch (err) {
       setError(err.message || 'Failed to test connection');

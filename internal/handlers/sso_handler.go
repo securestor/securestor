@@ -2,10 +2,14 @@ package handlers
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
+	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -335,13 +339,12 @@ func (h *SSOHandler) TestSSOConnection(c *gin.Context) {
 		protocol = "ldap"
 	}
 
+	now := time.Now()
 	result := map[string]interface{}{
 		"provider_id":   provider.ProviderID,
 		"provider_type": provider.ProviderType,
 		"protocol":      protocol,
-		"status":        "success",
-		"success":       true,
-		"tested_at":     time.Now().Format(time.RFC3339),
+		"tested_at":     now.Format(time.RFC3339),
 	}
 
 	switch protocol {
@@ -353,19 +356,91 @@ func (h *SSOHandler) TestSSOConnection(c *gin.Context) {
 			c.JSON(http.StatusOK, result)
 			return
 		}
+		result["status"] = "success"
+		result["success"] = true
 		result["endpoints_discovered"] = true
 		result["issuer"] = provider.OIDCIssuerURL
 
-	case "saml":
-		result["entity_id"] = provider.SAMLEntityID
-		result["sso_url"] = provider.SAMLSSOServiceURL
+	case "saml", "ldap":
+		status, message, err := checkSSOProviderWithoutSignIn(provider, now)
+		result["status"] = status
+		// Only a test that reached the provider is a full success; "checked" is partial.
+		result["success"] = false
+		result["message"] = message
+		if protocol == "saml" {
+			result["entity_id"] = provider.SAMLEntityID
+			result["sso_url"] = provider.SAMLSSOServiceURL
+		} else {
+			result["server_url"] = provider.LDAPServerURL
+			result["base_dn"] = provider.LDAPBaseDN
+		}
+		if err != nil {
+			result["error"] = err.Error()
+		}
 
-	case "ldap":
-		result["server_url"] = provider.LDAPServerURL
-		result["base_dn"] = provider.LDAPBaseDN
+	default:
+		result["status"] = "failed"
+		result["success"] = false
+		result["error"] = "unsupported protocol: " + protocol
 	}
 
 	c.JSON(http.StatusOK, result)
+}
+
+// checkSSOProviderWithoutSignIn runs the connection checks that need no sign-in
+// and never contact the identity provider. A SAML provider is "checked" when its
+// single sign-on address is https and its certificate can be read and has not
+// expired. LDAP is a preview, so it is "not_testable", never a success.
+func checkSSOProviderWithoutSignIn(provider *models.SSOProviderConfig, now time.Time) (status, message string, err error) {
+	protocol := provider.Protocol
+	if protocol == "" {
+		protocol = provider.ProviderType
+	}
+	if protocol == "ad" {
+		protocol = "ldap"
+	}
+	if protocol == "ldap" {
+		return "not_testable", "LDAP connection testing is not available yet. The directory server was not contacted.", nil
+	}
+	if checkErr := checkSAMLConfiguration(provider, now); checkErr != nil {
+		return "failed", "", checkErr
+	}
+	return "checked", "The address and certificate are valid. The identity provider was not contacted, so sign-in is not verified.", nil
+}
+
+// checkSAMLConfiguration checks the SAML single sign-on address and signing certificate.
+func checkSAMLConfiguration(provider *models.SSOProviderConfig, now time.Time) error {
+	u, err := url.Parse(provider.SAMLSSOServiceURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("SAML single sign-on URL must be a valid https:// address")
+	}
+	cert, err := parseSAMLCertificate(provider.SAMLX509Certificate)
+	if err != nil {
+		return err
+	}
+	if now.After(cert.NotAfter) {
+		return fmt.Errorf("SAML certificate expired on %s", cert.NotAfter.Format(time.RFC3339))
+	}
+	return nil
+}
+
+// parseSAMLCertificate reads a PEM certificate, or bare base64 DER as found in IdP metadata.
+func parseSAMLCertificate(raw string) (*x509.Certificate, error) {
+	der := []byte(strings.TrimSpace(raw))
+	if block, _ := pem.Decode(der); block != nil {
+		der = block.Bytes
+	} else {
+		decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(raw), ""))
+		if err != nil {
+			return nil, errors.New("SAML certificate is missing or cannot be read")
+		}
+		der = decoded
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, fmt.Errorf("SAML certificate cannot be read: %w", err)
+	}
+	return cert, nil
 }
 
 // GetSSOTemplates returns pre-configured SSO templates
