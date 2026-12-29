@@ -1,6 +1,6 @@
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Download, FileArchive, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, Download, FileArchive, FileText, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import { useDashboard } from '../../../../context/DashboardContext/useDashboard';
 import { useToast } from '../../../../context/ToastContext';
@@ -22,6 +22,8 @@ import { confirmAction } from '../../../../components/common/ConfirmDialog/confi
 
 // The documents and frozen files of a release, if this build has them
 const TechnicalFiles = paidPanel('release-technical-files');
+// The security advisories of a product, too
+const Advisories = paidPanel('product-advisories');
 
 const formatDate = (value) => {
   if (!value) return '';
@@ -63,11 +65,13 @@ export const ProductsPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const productId = searchParams.get('product');
   const releaseId = searchParams.get('release');
+  const advisory = Advisories ? searchParams.get('advisory') : null; // a vulnerability ID
 
   const go = (next) => {
     const params = new URLSearchParams();
     if (next.product) params.set('product', next.product);
     if (next.release) params.set('release', next.release);
+    if (next.advisory) params.set('advisory', next.advisory);
     setSearchParams(params);
   };
 
@@ -75,7 +79,12 @@ export const ProductsPage = () => {
     return <ReleaseView productId={productId} releaseId={releaseId} onBack={() => go({ product: productId })} />;
   }
   if (productId) {
-    return <ProductView productId={productId} onBack={() => go({})} onOpenRelease={(id) => go({ product: productId, release: id })} />;
+    return (
+      <ProductView
+        productId={productId} advisory={advisory} onBack={() => go({})}
+        onOpenRelease={(id) => go({ product: productId, release: id })} onAdvisory={(id) => go({ product: productId, advisory: id })}
+      />
+    );
   }
   return <ProductList onOpen={(id) => go({ product: id })} />;
 };
@@ -170,12 +179,14 @@ const ProductList = ({ onOpen }) => {
   );
 };
 
-const ProductView = ({ productId, onBack, onOpenRelease }) => {
+const ProductView = ({ productId, advisory, onBack, onOpenRelease, onAdvisory }) => {
   const { t } = useTranslation('compliance');
   const { showDeleted, showError } = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [tab, setTab] = useState('releases');
+  const [chosen, setTab] = useState('releases');
+  const tab = advisory ? 'advisories' : chosen;
+  const unsaved = useRef(false); // text in an advisory
   const [editing, setEditing] = useState(false);
   const [releaseDialog, setReleaseDialog] = useState(false);
 
@@ -191,6 +202,15 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
   useEffect(() => {
     load();
   }, [load]);
+
+  const setUnsaved = useCallback((value) => { unsaved.current = value; }, []);
+  // leave asks before unsaved text is lost
+  const leave = async (next) => {
+    if (unsaved.current && !(await confirmAction({ action: 'discard', title: t('products.unsaved'), message: t('products.unsavedNote') }))) return;
+    unsaved.current = false;
+    next();
+  };
+  const openAdvisory = (id) => leave(() => { setTab('advisories'); onAdvisory(id); });
 
   if (error) {
     return (
@@ -217,7 +237,7 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
 
   return (
     <div className="space-y-6 p-6">
-      <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-sm text-blue-700 hover:underline">
+      <button type="button" onClick={() => leave(onBack)} className="inline-flex items-center gap-1 text-sm text-blue-700 hover:underline">
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />{t('products.back')}
       </button>
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -261,13 +281,13 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
       <ProductProjects productId={product.id} projects={projects} onChange={(next) => setData((d) => ({ ...d, projects: next }))} />
 
       <div className="flex gap-1 border-b border-gray-200" role="tablist" aria-label={product.name}>
-        {['releases', 'vulnerabilities'].map((id) => (
+        {['releases', 'vulnerabilities', ...(Advisories ? ['advisories'] : [])].map((id) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={tab === id}
-            onClick={() => setTab(id)}
+            onClick={() => leave(() => { setTab(id); if (advisory) onAdvisory(null); })}
             className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${tab === id ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-600 hover:text-gray-900'}`}
           >
             {t(`products.tabs.${id}`)}
@@ -275,7 +295,13 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
         ))}
       </div>
 
-      {tab === 'releases' ? (
+      {tab === 'advisories' && Advisories && (
+        <Suspense fallback={<p className="text-gray-500" aria-busy="true">{t('products.loading')}</p>}>
+          <Advisories productId={product.id} vulnerabilityId={advisory} onOpen={openAdvisory} onUnsaved={setUnsaved} />
+        </Suspense>
+      )}
+      {tab === 'vulnerabilities' && <ProductVulnerabilities product={product} onAdvisory={Advisories && openAdvisory} />}
+      {tab === 'releases' && (
         <section className="space-y-3">
           <div className="flex justify-end">
             <button type="button" onClick={() => setReleaseDialog(true)} className={primaryClass}>
@@ -315,8 +341,6 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
             </table>
           </div>
         </section>
-      ) : (
-        <ProductVulnerabilities product={product} />
       )}
 
       <ProductDialog open={editing} product={product} onClose={() => setEditing(false)} onSaved={load} />
@@ -330,7 +354,7 @@ const ProductView = ({ productId, onBack, onOpenRelease }) => {
   );
 };
 
-const ProductVulnerabilities = ({ product }) => {
+const ProductVulnerabilities = ({ product, onAdvisory }) => {
   const { t } = useTranslation('compliance');
   const [vulns, setVulns] = useState(null);
   const [error, setError] = useState(null);
@@ -380,7 +404,12 @@ const ProductVulnerabilities = ({ product }) => {
                     ))}
                   </div>
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="space-x-2 whitespace-nowrap px-4 py-3 text-right">
+                  {onAdvisory && (
+                    <button type="button" className={buttonClass} onClick={() => onAdvisory(v.vulnerability_id)} aria-label={t('products.vulns.advisoryFor', { id: v.vulnerability_id })}>
+                      <FileText className="h-4 w-4" aria-hidden="true" />{t('products.vulns.advisory')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={buttonClass}

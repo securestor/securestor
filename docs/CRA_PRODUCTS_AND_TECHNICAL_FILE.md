@@ -96,14 +96,18 @@ The advisory is a CSAF 2.0 `csaf_security_advisory` for one vulnerability of one
 
 The advisory also says:
 
-- **How severe it is.** The CVSS 3 base score and its vector, for the releases that are or may be affected. They come from SecureStor's [vulnerability database](VULNERABILITY_DATABASE.md), and the advisory names the source. CSAF 2.0 has no field for CVSS 4.0, so that vector is a note. There is no score if the database is switched off or has no vector: a scan's own number is sometimes an estimate, so it is not used.
+- **How severe it is.** The CVSS 3 base score and its vector, for the releases that are or may be affected. They come from SecureStor's [vulnerability database](VULNERABILITY_DATABASE.md), and the advisory names the source. CSAF 2.0 has no field for CVSS 4.0, so that vector is a note. There is no score if the database is switched off or has no vector: a scan's own number is sometimes an estimate, so it is not used. In a [stored advisory](#stored-advisories) you can enter a vector yourself.
 - **Which files it is about.** The package URL, file name and SHA-256 of each release's artifacts, so that tools can find them. CSAF 2.0 has room for one package URL per release. For a release with several artifacts, the package URLs are in `x_generic_uris` instead. A container image has no file name: its digest is in the package URL.
 
 This document is made anew for each request, until a stored advisory about the vulnerability is published. From then on, the request returns the published one, whatever the `status`.
 
 ### Stored advisories
 
-An advisory that you publish must keep its first date and count its versions. For that, store it. There is one for each product and vulnerability:
+An advisory that you publish must keep its first date and count its versions. For that, store it. There is one for each product and vulnerability.
+
+Open a product and its **Advisories** tab, or select **Advisory** next to a vulnerability. There you write the text, see the advisory as its readers will, submit it for review, delay or publish it, and find every earlier version with who did what. The preview shows the saved text: save the draft to update it.
+
+The API does the same:
 
 ```
 GET    /api/v1/products/:id/advisories                              all, with their versions
@@ -119,7 +123,7 @@ DELETE /api/v1/products/:id/advisories/:vulnId/delay
 GET    /api/v1/products/:id/advisories/:vulnId/versions/:version    the CSAF document (?download=true)
 ```
 
-The text is `{"title", "summary", "advice", "changes", "tracking_status"}`. All of it is optional: SecureStor writes a title and a summary itself. `advice` tells users what to do. `changes` says what is new, and is required from version 2 on. `tracking_status` is `interim` or `final`; without it, an advisory is `interim` while a release is still under investigation.
+The text is `{"title", "summary", "advice", "changes", "tracking_status", "cvss_vector"}`. All of it is optional: SecureStor writes a title and a summary itself. `advice` tells users what to do. `changes` says what is new, and is required from version 2 on. `tracking_status` is `interim` or `final`; without it, an advisory is `interim` while a release is still under investigation. `cvss_vector` is your own CVSS 3.0 or 3.1 vector, for a vulnerability without a score or one that affects your product differently. It replaces the database's score and its CVSS 4.0 note, and the advisory names no source for it.
 
 - **A draft shows today's data.** With `submit`, the document is fixed: what is published is what was reviewed, with the date of publication. To change it, use `return`.
 - **A published version never changes.** The database refuses it. A correction is a new version, which keeps the ID and the first date, also when the product gets a new name. It goes with its product, which cannot be deleted while a [release is protected](#released-files-stay-available).

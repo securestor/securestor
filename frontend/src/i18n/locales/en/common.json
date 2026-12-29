@@ -179,6 +179,7 @@
     "discard": "Discard changes",
     "replace": "Replace",
     "restore": "Restore",
-    "flush": "Flush cache"
+    "flush": "Flush cache",
+    "publish": "Publish"
   }
 }
