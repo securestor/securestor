@@ -355,6 +355,8 @@ Credentials come from the platform: IRSA or EKS Pod Identity, GKE Workload Ident
 - Add a rule that deletes objects under `uploads/` after one day, which clears pushes that clients abandoned.
 - Block public access.
 
+To try these settings without a cloud account, see [testing cloud storage locally](CLOUD_STORAGE_TESTING.md).
+
 To move an existing installation, copy the blobs, then start the API with the `BLOB_*` settings:
 
 ```bash
