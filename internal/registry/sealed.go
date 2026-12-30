@@ -62,10 +62,8 @@ type EnvelopeSealer struct {
 // SealStream implements Sealer.
 func (e *EnvelopeSealer) SealStream(ctx context.Context, tenantID uuid.UUID, r io.Reader) (io.Reader, error) {
 	if e.TMK != nil {
-		if _, err := e.TMK.GetActiveTMK(ctx, tenantID); err != nil {
-			if _, err := e.TMK.CreateTMK(ctx, tenantID, uuid.Nil, e.KMSKeyID); err != nil {
-				return nil, fmt.Errorf("initialize tenant encryption key: %w", err)
-			}
+		if err := e.TMK.EnsureTMK(ctx, tenantID, uuid.Nil, e.KMSKeyID); err != nil {
+			return nil, fmt.Errorf("initialize tenant encryption key: %w", err)
 		}
 	}
 	enc, env, err := e.Encryption.EncryptStreaming(tenantID.String(), r, e.KMSKeyID)
