@@ -38,7 +38,7 @@ func newReferrerFixture(t *testing.T, encrypted bool) *referrerFixture {
 		sealer = &registry.EnvelopeSealer{Encryption: encrypt.NewEncryptionService(encrypt.NewMockKMSClient())}
 	}
 	return &referrerFixture{removalFixture: f, sealer: sealer,
-		service: &registry.Service{Backend: &registry.SQLBackend{DB: f.db, Blobs: f.blobs}, Sealer: sealer}}
+		service: &registry.Service{Backend: registry.WithVirtual(&registry.SQLBackend{DB: f.db, Blobs: f.blobs}), Sealer: sealer}}
 }
 
 func (f *referrerFixture) dockerRepo() uuid.UUID {

@@ -57,9 +57,9 @@ func (s *Service) BackfillReferrerSubjects(ctx context.Context) (out ReferrerBac
 			slog.InfoContext(ctx, "referrer subject backfill finished", fields...)
 		}
 	}()
-	b, ok := s.Backend.(*SQLBackend)
+	b, ok := s.sqlBackend()
 	if !ok {
-		return out, nil
+		return out, errNoSQLBackend
 	}
 	conn, err := b.DB.Conn(ctx)
 	if err != nil {
