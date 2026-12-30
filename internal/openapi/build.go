@@ -112,6 +112,12 @@ var nativeProtocols = []nativeProtocol{
 		docs:        "https://docs.conan.io/2/",
 	},
 	{
+		prefix: "/hf/", tag: "native-huggingface", name: "Hugging Face models and datasets",
+		layout:      "/hf/<repository>/api/models/<name>/ (information, files, commits, branches and tags), /hf/<repository>/api/datasets/<name>/, /hf/<repository>/<name>/resolve/<revision>/<file>",
+		description: "Private models and datasets for the `hf` command, `huggingface_hub`, `transformers` and `datasets`. Set `HF_ENDPOINT=https://<host>/hf/<repo>`, `HF_TOKEN=<key_id>:<secret>` and `HF_HUB_DISABLE_XET=1`, then `hf upload <name> <folder>` and `hf download <name>`.",
+		docs:        "https://huggingface.co/docs/huggingface_hub/",
+	},
+	{
 		prefix: "/helm/", tag: "native-helm", name: "Helm chart repository",
 		layout:      "/helm/<repository>/index.yaml, /helm/<repository>/charts/<file>, /helm/<repository>/api/charts (upload)",
 		description: "Native Helm chart repository (index.yaml and chart downloads) with a ChartMuseum-compatible upload API for helm-push. `helm repo add my https://<host>/helm/<repo> --username <user> --password <key_id>:<secret>`.",
@@ -430,7 +436,7 @@ named with the ` + "`X-Tenant-Slug`" + ` header or the host's subdomain; a misma
 authenticates with ` + "`Authorization: Bearer`" + `, the WebSocket subprotocol ` + "`bearer.<token>`" + `, or the session cookie
 (same-origin only). It is not modelled here because OpenAPI cannot describe WebSocket messages.
 
-**Native protocols.** Docker/OCI (/v2/), npm (/npm/), PyPI (/pypi/), Maven (/maven/), NuGet (/nuget/), Go (/go/), Cargo (/cargo/), APT (/apt/), RPM (/rpm/), Conan (/conan/) and Helm (/helm/) are
+**Native protocols.** Docker/OCI (/v2/), npm (/npm/), PyPI (/pypi/), Maven (/maven/), NuGet (/nuget/), Go (/go/), Cargo (/cargo/), APT (/apt/), RPM (/rpm/), Conan (/conan/), Hugging Face (/hf/) and Helm (/helm/) are
 standard wire protocols; each appears once below with a link to its specification.
 
 Operations marked ` + "`x-securestor-undocumented: true`" + ` are known from the route table; their bodies are

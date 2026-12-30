@@ -124,11 +124,20 @@ type Service struct {
 	// to the artifacts of builds that reached their stage (promotion).
 	StageViews StageViews
 
+	// Lock, if set, waits until no other replica holds the lock with this name. The caller must
+	// release it.
+	Lock func(ctx context.Context, name string) (release func(), err error)
+
 	signers          sync.Map // repository ID to *openpgp.Entity
 	aptIndexes       indexCache[*deb.Index]
 	rpmIndexes       indexCache[*rpm.Index]
 	distroPublishing sync.Mutex
 	conanMetadata    sync.Mutex // one change of a stored Conan package at a time
+	hfChanging       sync.Mutex // one new commit, branch or tag of a model at a time
+	hfRecent         struct {
+		sync.Mutex
+		list []hfCached
+	}
 }
 
 func (s *Service) maxBlob() int64 {
@@ -574,6 +583,19 @@ func (b *SQLBackend) DeleteArtifact(ctx context.Context, a *models.Artifact) err
 // HoldBlobs implements Backend.
 func (b *SQLBackend) HoldBlobs(ctx context.Context, repo *models.Repository, ids []string, erasures bool) ([]string, error) {
 	return repository.NewContentDeletionRepository(b.DB).Hold(ctx, repo.TenantID, repo.ID, ids, erasures)
+}
+
+// Lock takes a lock that all replicas share, for Service.Lock.
+func (b *SQLBackend) Lock(ctx context.Context, name string) (release func(), err error) {
+	tx, err := b.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('registry:' || $1, 0))`, name); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return func() { _ = tx.Rollback() }, nil // nothing was changed; this ends the lock
 }
 
 // ---------------------------------------------------------------------------

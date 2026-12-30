@@ -21,7 +21,7 @@
 	# API, live updates (/ws), user sync (/scim), Docker (/v2), npm, PyPI, Maven,
 	# NuGet and Helm registries, security.txt, public security advisories (/csaf).
 	# Bodies stream through unbuffered and without a size limit (the API enforces its own).
-	@api path /api/* /ws/* /scim/* /v2 /v2/* /npm/* /pypi/* /maven/* /nuget/* /go/* /cargo/* /apt/* /rpm/* /conan/* /helm/* /.well-known/security.txt /csaf/*
+	@api path /api/* /ws/* /scim/* /v2 /v2/* /npm/* /pypi/* /maven/* /nuget/* /go/* /cargo/* /apt/* /rpm/* /conan/* /hf/* /helm/* /.well-known/security.txt /csaf/*
 	handle @api {
 		reverse_proxy api:8080 {
 			flush_interval -1

@@ -285,9 +285,10 @@ func calculateChecksum(data []byte) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// artifactDir returns {root}/{tenantID}/{repositoryID}/{artifactID}
+// artifactDir returns {root}/{tenantID}/{repositoryID}/{artifactID}. Callers check the parts with
+// validBlobKey; cleaning them as an absolute path keeps the result under root in any case.
 func artifactDir(root, tenantID, repositoryID, artifactID string) string {
-	return filepath.Join(root, tenantID, repositoryID, artifactID)
+	return filepath.Join(root, filepath.Clean("/"+filepath.Join(tenantID, repositoryID, artifactID)))
 }
 
 // getArtifactPath returns the base path for an artifact
