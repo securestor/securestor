@@ -120,7 +120,7 @@ const ArtifactsManagement = () => {
 
   return (
     <div className="min-h-full w-full bg-slate-50 p-4 md:p-6">
-      <div className="mx-auto max-w-[1600px]">
+      <div className="max-w-[1600px]">
         <header className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <div className="flex items-center gap-2 text-sm font-medium text-blue-700">
