@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/config"
 )
 
@@ -233,8 +234,8 @@ func (rs *ReplicationService) autoRegisterNodesFromEnv() error {
 }
 
 // ReplicateFile performs 3-way synchronous replication of an in-memory file.
-func (rs *ReplicationService) ReplicateFile(ctx context.Context, bucketName, filename string, fileBytes []byte) (*ReplicationResult, error) {
-	return rs.ReplicateStream(ctx, bucketName, filename, func() (io.ReadSeekCloser, error) {
+func (rs *ReplicationService) ReplicateFile(ctx context.Context, repositoryID uuid.UUID, bucketName, filename string, fileBytes []byte) (*ReplicationResult, error) {
+	return rs.ReplicateStream(ctx, repositoryID, bucketName, filename, func() (io.ReadSeekCloser, error) {
 		return nopSeekCloser{bytes.NewReader(fileBytes)}, nil
 	})
 }
@@ -246,7 +247,26 @@ func (nopSeekCloser) Close() error { return nil }
 // ReplicateStream replicates a file to every storage node without holding it
 // in memory: open is called once per node (and once for the checksum) and
 // must return a fresh reader positioned at the start each time.
-func (rs *ReplicationService) ReplicateStream(ctx context.Context, bucketName, filename string, open func() (io.ReadSeekCloser, error)) (*ReplicationResult, error) {
+//
+// repositoryID is the repository the file belongs to, uuid.Nil for a file
+// without one. This is the only way files get to the nodes, so the settings of
+// the tenant and the repository are checked here: ErrCopiesOff means that they
+// want no copy.
+func (rs *ReplicationService) ReplicateStream(ctx context.Context, repositoryID uuid.UUID, bucketName, filename string, open func() (io.ReadSeekCloser, error)) (*ReplicationResult, error) {
+	if rs.db != nil {
+		tenantID, err := uuid.Parse(rs.tenantID)
+		if err != nil {
+			return nil, fmt.Errorf("copy a file: invalid tenant: %w", err)
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, maxCopyTime) // or the caller's, if sooner
+		defer cancel()
+		end, err := rs.begin(ctx, tenantID, repositoryID)
+		if err != nil {
+			return nil, err
+		}
+		defer end()
+	}
 	// Auto-register nodes from environment if DB is available
 	if rs.db != nil {
 		rs.autoRegisterNodesFromEnv()
@@ -331,7 +351,7 @@ func (rs *ReplicationService) replicateToNode(ctx context.Context, node StorageN
 	}
 }
 
-func (rs *ReplicationService) replicateToLocal(_ context.Context, node StorageNode, bucketName, filename string, r io.Reader) error {
+func (rs *ReplicationService) replicateToLocal(ctx context.Context, node StorageNode, bucketName, filename string, r io.Reader) error {
 	replicaPath := filepath.Join(node.Path, bucketName)
 	if err := os.MkdirAll(replicaPath, 0700); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
@@ -345,7 +365,7 @@ func (rs *ReplicationService) replicateToLocal(_ context.Context, node StorageNo
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
 
-	if _, err := io.Copy(file, r); err != nil {
+	if _, err := io.Copy(file, limitedReader{ctx, r}); err != nil {
 		file.Close()
 		os.Remove(tempPath)
 		return fmt.Errorf("failed to write file: %w", err)

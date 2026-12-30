@@ -50,11 +50,7 @@ class RepositoryAPI {
       encryption_key: repositoryData.encryptionKey || '',
       
       // Replication settings
-      enable_replication: repositoryData.enableReplication || false,
-      replication_buckets: (repositoryData.enableReplication && repositoryData.replicationBuckets?.length > 0) 
-        ? repositoryData.replicationBuckets 
-        : null,
-      sync_frequency: repositoryData.syncFrequency || 'daily',
+      copy_policy: repositoryData.neverCopy ? 'never' : 'inherit',
       
       // Cloud storage settings
       cloud_provider: repositoryData.cloudProvider || '',

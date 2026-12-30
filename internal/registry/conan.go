@@ -496,7 +496,7 @@ func (s *Service) conanStage(c *gin.Context, p *Principal, repo *models.Reposito
 		return
 	}
 	h := sha1.New() // #nosec G401 -- compared with the checksum Conan sends
-	if _, err := uploads.Append(ctx, id, 0, io.TeeReader(c.Request.Body, h)); err != nil {
+	if _, err := uploads.Append(ctx, id, sess, 0, io.TeeReader(c.Request.Body, h)); err != nil {
 		uploads.Remove(context.WithoutCancel(ctx), id)
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -554,7 +554,7 @@ func (s *Service) conanWaiting(ctx context.Context, p *Principal, repo *models.R
 				continue
 			}
 			created = sess.Created
-			best = conanSource{file, size, sess.SHA1, func() (io.ReadCloser, error) { return uploads.Open(ctx, id) }}
+			best = conanSource{file, size, sess.SHA1, func() (io.ReadCloser, error) { return uploads.Open(ctx, id, sess) }}
 		}
 		if best.name != "" {
 			out = append(out, best)

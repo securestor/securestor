@@ -17,7 +17,6 @@ import {
   Wrench,
   Lock,
   LogIn,
-  Globe,
   Trash2,
   FileCheck,
   ShieldCheck,
@@ -113,7 +112,6 @@ export const NAV_ITEMS = [
       { id: "replication", icon: RefreshCw, label: "Replication" },
       { id: "cache", icon: HardDrive, label: "Cache Management" },
       { id: "air-gapped-mode", icon: Package, label: "Transfer Bundles" },
-      { id: "sovereign-deployment", icon: Globe, label: "Sovereign Cloud" },
     ],
   },
 

@@ -70,12 +70,13 @@ describe('CreateRepositoryModal', () => {
     userEvent.click(screen.getByText('create.wizard.next'));
 
     expect(screen.getByText('create.wizard.securityScan')).toBeInTheDocument();
+    userEvent.click(screen.getByLabelText(/create.neverCopyLabel/));
     userEvent.click(screen.getByText('create.createButton'));
 
     await waitFor(() => expect(location.pathname).toBe('/repositories/docker-prod'));
     expect(location.search).toBe('?view=setup');
     expect(RepositoryAPI.createRepository).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'docker', name: 'docker-prod', repositoryType: 'local',
+      type: 'docker', name: 'docker-prod', repositoryType: 'local', neverCopy: true,
     }));
     expect(onSubmit).toHaveBeenCalledWith({ repository: { id: 'r1', name: 'docker-prod' } });
   });

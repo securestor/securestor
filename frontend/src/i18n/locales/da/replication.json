@@ -39,8 +39,7 @@
     "failoverTimeout": {
       "label": "Failover timeout (sekunder)",
       "help": "Timeout for node-failover (5-300 sekunder)"
-    },
-    "enabled": "Aktiver replikering"
+    }
   },
   "nodes": {
     "title": "Lagernoder",
@@ -149,10 +148,58 @@
     "nodeDeleteSuccess": "Lagernoden \"{{name}}\" er slettet",
     "nodeDeleteFailed": "Kunne ikke slette lagernode",
     "syncSuccess": "Node synkroniseret succesfuldt!",
-    "syncFailed": "Kunne ikke synkronisere node"
+    "syncFailed": "Kunne ikke synkronisere node",
+    "refreshed": "Indstillingerne er genindlæst",
+    "planNeeded": "Disse indstillinger og lagernoderne kan kun ændres med Enterprise-planen. Kopikontakten ovenfor virker i alle udgaver.",
+    "licenseReadOnly": "Jeres licens er skrivebeskyttet lige nu, så indstillingerne kan ikke ændres."
   },
   "healthStatus": {
     "pathNotFound": "Lagersti findes ikke",
     "pathInaccessible": "Lagersti er ikke tilgængelig"
+  },
+  "copies": {
+    "title": "Kopier af jeres filer",
+    "intro": "SecureStor kopierer hver gemt fil til lagernoderne nedenfor. Slå det fra for kun at gemme filer i hovedlageret. Findes i alle udgaver.",
+    "on": "Kopiér nye filer til lagernoderne",
+    "onState": "Nye filer kopieres.",
+    "offState": "Nye filer kopieres ikke. Tidligere kopier bliver liggende, indtil I tilbagekalder dem.",
+    "offTitle": "Stop kopiering af filer?",
+    "offMessage": "Nye filer gemmes kun i hovedlageret. Går det tabt, er filerne også tabt, medmindre I har en sikkerhedskopi.",
+    "saved": "Indstillingen er gemt",
+    "saveFailed": "Indstillingen kunne ikke gemmes",
+    "loadFailed": "Kopiindstillingerne kunne ikke indlæses",
+    "retry": "Prøv igen",
+    "loading": "Indlæser...",
+    "never": "Repositories, der aldrig kopieres",
+    "repoTitle": "Kopier af dette repository",
+    "repoIntro": "Vælg, om filerne i dette repository kopieres til jeres lagernoder.",
+    "inherit": "Følg organisationens indstilling",
+    "inheritOn": "Kopiering er slået til: nye filer kopieres.",
+    "inheritOff": "Kopiering er slået fra: nye filer kopieres ikke.",
+    "neverPolicy": "Kopiér aldrig",
+    "neverHint": "Nye filer bliver i hovedlageret, uanset hvad organisationen vælger.",
+    "recallTitle": "Tilbagekald kopier",
+    "recallIntro": "Fjerner de kopier, der allerede er lavet, ser hver lagernode efter igen og giver jer en signeret kvittering. De originale filer bliver.",
+    "recallNeedsOff": "Slå først kopiering fra.",
+    "recallButton": "Tilbagekald eksisterende kopier",
+    "recallConfirmTitle": "Fjern alle kopier?",
+    "recallConfirm": "Alle kopier på lagernoderne slettes for altid, også ældre versioner i buckets. De originale filer bliver. Kopiering kan ikke slås til igen, før det er færdigt.",
+    "recallFailed": "Tilbagekaldelsen kunne ikke startes",
+    "cancel": "Annuller tilbagekaldelse",
+    "cancelFailed": "Tilbagekaldelsen kunne ikke annulleres",
+    "receipt": "Signeret kvittering",
+    "receiptFailed": "Kvitteringen kunne ikke downloades",
+    "wholeTenant": "Alle repositories",
+    "state": {
+      "open": "I gang",
+      "done": "Færdig",
+      "cancelled": "Annulleret"
+    },
+    "waiting": "Venter på: {{what}}. SecureStor prøver selv igen.",
+    "targetDone": "{{files}} filer og {{versions}} ældre versioner fjernet, intet tilbage",
+    "versionsUnknown": "Denne bucket oplyser ikke, om den gemmer ældre versioner.",
+    "noTargets": "Der var ingen lagernoder.",
+    "adminRecall": "En administrator i organisationen kan tilbagekalde kopier.",
+    "forbidden": "Du har ikke adgang til kopiindstillingerne for dette repository."
   }
 }

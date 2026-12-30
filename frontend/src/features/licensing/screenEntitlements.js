@@ -22,7 +22,6 @@ export const SCREEN_ENTITLEMENTS = {
   replication: { feature: 'geo_replication', mode: 'view-only' },
   'policy-editor': { feature: 'policy_gates', mode: 'view-only', enterpriseImage: true },
   'scim-provisioning': { feature: 'scim_provisioning', mode: 'locked', preview: true, enterpriseImage: true },
-  'sovereign-deployment': { feature: 'federation', mode: 'locked', preview: true },
 };
 
 // Older tab IDs that open the same screens.
@@ -32,7 +31,6 @@ export const SCREEN_ALIASES = {
   'enterprise-compliance': 'evidence-export',
   'enterprise-evidence': 'evidence-export',
   'enterprise-scim': 'scim-provisioning',
-  'enterprise-sovereign': 'sovereign-deployment',
 };
 
 // Human names for paid features, for upgrade notices.
@@ -44,7 +42,7 @@ export const FEATURE_NAMES = {
   policy_gates: 'Compliance policies',
   saml_sso: 'SAML single sign-on',
   scim_provisioning: 'SCIM provisioning',
-  federation: 'Sovereign cloud federation',
+  federation: 'Federation',
   ha_replication: 'High availability',
   evidence_export: 'Evidence export',
 };

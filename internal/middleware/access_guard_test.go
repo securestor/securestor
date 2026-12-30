@@ -80,6 +80,12 @@ func accessRouter(t *testing.T, account Account, found bool, lookupErr error) (*
 	api.POST("/promotions/:promotion_id/cancel", ok)
 	api.PUT("/repositories/:id/stage-view", ok)
 	api.GET("/teams", ok)
+	api.GET("/copies", ok)
+	api.PUT("/copies", ok)
+	api.POST("/copies/recalls", ok)
+	api.GET("/copies/recalls/:recall_id/receipt", ok)
+	api.GET("/repositories/:id/copies", ok)
+	api.PUT("/repositories/:id/copies", ok)
 	api.GET("/promotions/keys", ok)
 	api.GET("/promotions/:promotion_id/proof", ok)
 	api.GET("/builds/:build_id/evidence", ok)
@@ -132,6 +138,8 @@ func TestAccessGuardRoles(t *testing.T) {
 		{"developer can upload but not manage", []string{"developer"}, false, map[string]int{
 			"POST /api/v1/artifacts/upload":                 200,
 			"POST /api/v1/repositories":                     403,
+			"GET /api/v1/copies":                            403,
+			"PUT /api/v1/repositories" + id + "/copies":     403,
 			"PUT /api/v1/compliance/policies/x":             403,
 			"PATCH /api/v1/users" + id:                      403,
 			"POST /api/v1/security/waivers":                 403,
@@ -139,9 +147,13 @@ func TestAccessGuardRoles(t *testing.T) {
 			"POST /api/v1/artifacts" + id + "/attestations": 200,
 		}},
 		{"artifact admin manages repositories", []string{"artifact_admin"}, false, map[string]int{
-			"POST /api/v1/repositories":        200,
-			"DELETE /api/v1/repositories" + id: 200,
-			"POST /api/v1/roles":               403,
+			"POST /api/v1/repositories":                    200,
+			"DELETE /api/v1/repositories" + id:             200,
+			"PUT /api/v1/repositories" + id + "/copies":    200,
+			"PUT /api/v1/copies":                           403,
+			"POST /api/v1/copies/recalls":                  403,
+			"GET /api/v1/copies/recalls" + id + "/receipt": 403,
+			"POST /api/v1/roles":                           403,
 		}},
 		{"security admin manages policies", []string{"security_admin"}, false, map[string]int{
 			"PUT /api/v1/compliance/policies/x":                            200,
@@ -162,6 +174,8 @@ func TestAccessGuardRoles(t *testing.T) {
 		}},
 		{"admin can do everything", []string{"admin"}, false, map[string]int{
 			"PATCH /api/v1/users" + id:                                     200,
+			"PUT /api/v1/copies":                                           200,
+			"POST /api/v1/copies/recalls":                                  200,
 			"POST /api/v1/encryption/backups/create":                       200,
 			"POST /api/v1/some/new/route":                                  200,
 			"PUT /api/v1/products" + id + "/releases" + id + "/protection": 200,

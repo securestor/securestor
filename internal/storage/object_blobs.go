@@ -242,3 +242,24 @@ func (r *remoteBlob) close() {
 		r.body = nil
 	}
 }
+
+// ObjectReader reads one object at any position, for objects that are not
+// blobs. Use it from one goroutine at a time.
+type ObjectReader struct{ r remoteBlob }
+
+// NewObjectReader reads the object key, which has size bytes. ctx covers all reads.
+func NewObjectReader(ctx context.Context, store ObjectStore, key string, size int64) *ObjectReader {
+	return &ObjectReader{remoteBlob{ctx: ctx, store: store, key: key, size: size}}
+}
+
+// ReadAt implements io.ReaderAt.
+func (o *ObjectReader) ReadAt(p []byte, off int64) (int, error) { return o.r.readAt(p, off) }
+
+// Size is the length of the object.
+func (o *ObjectReader) Size() int64 { return o.r.size }
+
+// Close ends the request that is open.
+func (o *ObjectReader) Close() error {
+	o.r.close()
+	return nil
+}

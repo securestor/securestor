@@ -103,7 +103,7 @@ This is an open-core project. The Community edition is complete and not limited 
 | SCIM provisioning | | | ✓ |
 | CRA reports, technical file, CSAF advisories, evidence export | | | ✓ |
 | Signed transfer bundles for sites without a network | | | ✓ |
-| Replication settings: copies on more storage nodes | | | ✓ |
+| Replication settings: copies on more storage nodes (turning copies off and recalling them is free) | | | ✓ |
 | License | Apache-2.0 | Apache-2.0, paid features commercial | Apache-2.0, paid features commercial |
 
 - Compliance policies can stop a build at a promotion, and are kept as evidence for your audits. They do not block downloads: the download gate does, and that is free.

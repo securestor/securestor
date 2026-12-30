@@ -32,6 +32,7 @@ import { useSearchParams } from 'react-router-dom';
 import { DeployArtifactModal } from '../../../components/modals/DeployArtifactModal';
 import RepositorySetupPanel from './RepositorySetupPanel';
 import RepositoryTrustPolicyPanel from './RepositoryTrustPolicyPanel';
+import RepositoryCopiesPanel from './RepositoryCopiesPanel';
 import RepositoryAccessPanel from './RepositoryAccessPanel';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
@@ -64,7 +65,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
   const { openArtifact } = useDashboard();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedView = searchParams.get('view');
-  const view = ['setup', 'trust', 'access'].includes(requestedView) ? requestedView : 'artifacts';
+  const view = ['setup', 'trust', 'access', 'copies'].includes(requestedView) ? requestedView : 'artifacts';
   const [showDeploy, setShowDeploy] = useState(false);
   const selectView = (next) => {
     const params = new URLSearchParams(searchParams);
@@ -436,6 +437,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
           { id: 'setup', label: t('artifactsView.tabs.setup') },
           { id: 'trust', label: t('artifactsView.tabs.trust') },
           { id: 'access', label: t('artifactsView.tabs.access') },
+          { id: 'copies', label: t('artifactsView.tabs.copies') },
         ].map(tab => (
           <button
             key={tab.id}
@@ -457,6 +459,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
       )}
       {view === 'trust' && <RepositoryTrustPolicyPanel repository={repository} />}
       {view === 'access' && <RepositoryAccessPanel repository={repository} />}
+      {view === 'copies' && <RepositoryCopiesPanel repository={repository} />}
       {view === 'artifacts' && (
       <>
       {/* Repository Statistics */}

@@ -1,12 +1,14 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/replicate"
 	"github.com/securestor/securestor/internal/service"
 )
 
@@ -67,6 +69,10 @@ func (h *ReplicationSettingsHandler) HandleUpdateGlobalReplicationConfig(c *gin.
 	}
 
 	config, err := h.replicationConfigService.UpdateGlobalConfig(tenantID, &req)
+	if errors.Is(err, replicate.ErrRecallOpen) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		respondInternal(c, err, "")
 		return

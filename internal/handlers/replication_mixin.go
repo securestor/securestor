@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -55,7 +56,9 @@ func (rm *ReplicationMixin) replicateWithRecovery(req *replicate.ReplicationRequ
 	defer cancel()
 
 	result, err := rm.replicator.ReplicateArtifact(ctx, req)
-
+	if errors.Is(err, replicate.ErrCopiesOff) {
+		return
+	}
 	if err != nil {
 		slog.ErrorContext(ctx, "replication failed", "component", "replication", "artifact_type", req.ArtifactType, "artifact_id", req.ArtifactID, "error", err)
 		return
