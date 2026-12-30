@@ -24,6 +24,7 @@ import (
 	"github.com/securestor/securestor/internal/promotion"
 	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/service"
+	"github.com/securestor/securestor/internal/storage"
 	"github.com/securestor/securestor/internal/tenantpolicy"
 	"golang.org/x/crypto/hkdf"
 )
@@ -203,6 +204,9 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 	// An expired license makes the whole installation read-only, native registries
 	// included, and licensed artifact/storage limits apply to pushes too
 	registryService.WriteGate = func(ctx context.Context, tenantID uuid.UUID) error {
+		if p.storageMove.Paused() {
+			return storage.ErrWritesPaused
+		}
 		return licenseManager.ContentWritesAllowed()
 	}
 	return registryService

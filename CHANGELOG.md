@@ -5,6 +5,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Connect cloud storage on the Storage page.** Platform administrators can connect S3, Google Cloud
+  Storage or Azure, copy the artifacts there while the servers work, and switch. Uploads pause for the
+  last files and until every API server has been restarted; the files on the old disk are kept. With
+  `BLOB_BACKEND` set, nothing changes. See
+  [Move the artifacts to an object store](docs/production-hardening.md#move-the-artifacts-to-an-object-store).
 - **The first uploads of a new tenant can arrive together.** With encryption on, only one of them worked
   and the others failed with `500`. When the key service cannot be reached, the server's log now says so.
 - **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
