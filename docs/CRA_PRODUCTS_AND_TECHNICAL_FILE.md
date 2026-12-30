@@ -132,7 +132,49 @@ The text is `{"title", "summary", "advice", "changes", "tracking_status", "cvss_
 - **Who may do what:** security administrators change advisories, auditors can read them all. The published document is for every user of the tenant. One person can do all the steps: the audit log says who did each.
 - A technical file contains the published advisory instead of a draft.
 
-`publish` does not send the advisory to anyone and does not put it on a website. Do that with your CSAF provider.
+`publish` does not send the advisory to anyone. It also puts it on your [public address](#publish-advisories-on-a-public-address), if you have switched that on.
+
+### Publish advisories on a public address
+
+Each tenant can have a public address, where everyone can read its advisories without signing in and programs can fetch them as a CSAF trusted provider. It is **off until a tenant administrator switches it on**, under the list of products or with the API. The server needs an https address in `PUBLIC_URL`.
+
+```
+GET    /api/v1/advisories/publication                    whether it is on, the addresses and the key's fingerprint
+PUT    /api/v1/advisories/publication                    {"publisher": "ACME", "namespace": "https://acme.example", "contact": "", "aggregators": false}
+DELETE /api/v1/advisories/publication                    switch it off
+POST   /api/v1/advisories/publication/key                replace the signing key and sign everything again
+GET    /api/v1/advisories/publication/export             all files as a zip archive (?base_url=https://acme.example/csaf/)
+```
+
+The files are at `<PUBLIC_URL>/csaf/<name>/`. The name is the tenant's slug when it was first switched on, and never changes.
+
+| File | Content |
+|------|---------|
+| *(the address itself)* | A page that lists the advisories |
+| `provider-metadata.json` | Who publishes, the feed and the key. This is the address to give to CSAF tools |
+| `service.json`, `white/csaf-feed-tlp-white.json` | The ROLIE service document and feed |
+| `openpgp-key.asc` | The public key |
+| `white/<year>/<id>.json` | The advisory, with `.json.sha256` and the signature `.json.asc` |
+| `white/<year>/<id>.html` | The same advisory as a page |
+
+**What becomes public**
+
+- Only versions that you publish while the address is on. Advisories from before do not appear: publish a new version of those that should.
+- The whole CSAF document: the product's releases, file names, package URLs, checksums, the reasons why a release is not affected, and the change notes of all versions, also of those from before. The preview shows the text and the releases; **Download CSAF file** gives you every detail. Read both before you publish. Give the product a manufacturer: without one, the product tree has the tenant's name.
+- Not drafts, versions in review, delays and their reasons, or who wrote and published a version.
+- An advisory that is public stays public in its next versions. While the address is off, they are prepared, and appear when it is on again.
+
+To publish exactly what you were shown, send `{"public": true}` or `{"public": false}` with `publish`: it answers `409` if the address was switched on or off in the meantime.
+
+**Good to know**
+
+- **Let programs find it.** Put `CSAF: <address>/provider-metadata.json` in the `security.txt` of your own website. SecureStor's own `security.txt` (with `SECURITY_CONTACT` set) has the line too: at a tenant's own address only for that tenant, elsewhere for **all tenants** whose public address is on.
+- **The signing key** is made for the tenant, and stored encrypted like its packages (unencrypted if encryption at rest is off). It signs with OpenPGP, when you publish.
+- **Switching off** answers every visitor `404`, as if there had never been anything. Copies that others have made stay with them. A suspended tenant's address is off too.
+- **When the plan ends,** the address stays online. You can still switch it off and export it, but not publish anything new.
+- **Deleting a product** takes its advisories offline.
+- **To use another web server,** export the files with its address as `base_url`. The signed documents still name SecureStor's address as their own, because a change would break the signature.
+- **Behind your own reverse proxy,** forward `/csaf/` to the API. The configurations that come with SecureStor do. `RATE_LIMIT_PUBLIC_PER_MINUTE` limits the requests per IP address.
 
 ## The technical file
 
@@ -208,9 +250,9 @@ Backups must include the stored files, not only the database.
 
 ## Licensing
 
-Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, and CSAF advisories are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories stay readable when the plan ends.
+Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, and CSAF advisories are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories stay readable when the plan ends, and the public address stays online.
 
 ## What is not covered
 
-- CSAF advisories are stored, but SecureStor is not a CSAF provider: it does not put them on a website.
+- SecureStor does not send advisories to your customers. They read them on the public address, or you send them.
 - The conformity assessment itself, CE marking and notified body procedures happen outside SecureStor.

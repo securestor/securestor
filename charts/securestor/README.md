@@ -56,7 +56,7 @@ The bundled PostgreSQL and Redis are single instances for evaluation only.
 - Artifact shards live on one volume. More than one API replica needs a
   `ReadWriteMany` storage class (NFS, EFS, CephFS); the chart refuses otherwise.
 - The ingress sends `/api`, `/v2` (Docker), `/npm`, `/pypi`, `/maven`, `/nuget`, `/go`, `/cargo`, `/apt`, `/rpm`, `/conan` and
-  `/helm` to the API and everything else to the UI, with no body-size limit so large
+  `/helm` and `/csaf` (public security advisories) to the API and everything else to the UI, with no body-size limit so large
   layers can be pushed.
 - Register `<publicUrl>/api/v1/auth/sso/callback` (OIDC) and
   `<publicUrl>/api/v1/auth/sso/saml/acs` (SAML) with your identity provider.

@@ -108,3 +108,22 @@ func TestPlainBlobsStillReadable(t *testing.T) {
 		t.Fatalf("legacy size %q", w.Header().Get("Content-Length"))
 	}
 }
+
+func TestSecrets(t *testing.T) {
+	ctx, tenant, plain := context.Background(), uuid.New(), []byte("a private key")
+	for name, s := range map[string]Secrets{"encrypted": {Sealer: testSealer()}, "encryption off": {}} {
+		stored, err := s.Seal(ctx, tenant, plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(stored, plain) != (s.Sealer == nil) {
+			t.Errorf("%s: stored as %q", name, stored)
+		}
+		if got, err := s.Open(ctx, tenant, stored); err != nil || !bytes.Equal(got, plain) {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+		if _, err := s.Open(ctx, uuid.New(), stored); (err == nil) != (s.Sealer == nil) {
+			t.Errorf("%s: opened for another tenant: %v", name, err)
+		}
+	}
+}

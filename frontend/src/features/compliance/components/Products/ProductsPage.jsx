@@ -24,6 +24,8 @@ import { confirmAction } from '../../../../components/common/ConfirmDialog/confi
 const TechnicalFiles = paidPanel('release-technical-files');
 // The security advisories of a product, too
 const Advisories = paidPanel('product-advisories');
+// The public address for them, which belongs to the whole tenant
+const PublicAdvisories = paidPanel('public-advisories');
 
 const formatDate = (value) => {
   if (!value) return '';
@@ -173,6 +175,8 @@ const ProductList = ({ onOpen }) => {
           </tbody>
         </table>
       </div>
+
+      {PublicAdvisories && <Suspense fallback={null}><PublicAdvisories /></Suspense>}
 
       <ProductDialog open={creating} onClose={() => setCreating(false)} onSaved={(p) => onOpen(p.id)} />
     </div>

@@ -107,6 +107,32 @@ func (e *EnvelopeSealer) Open(ctx context.Context, tenantID uuid.UUID, sealed []
 	}, e.KMSKeyID)
 }
 
+// Secrets encrypts small secrets, such as a private key, for a tenant. Without a Sealer
+// (encryption is off) they are stored as they are, like everything else.
+type Secrets struct{ Sealer Sealer }
+
+// Seal returns the form to store.
+func (s Secrets) Seal(ctx context.Context, tenantID uuid.UUID, plain []byte) ([]byte, error) {
+	if s.Sealer == nil {
+		return plain, nil
+	}
+	r, err := s.Sealer.SealStream(ctx, tenantID, bytes.NewReader(plain))
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(r)
+}
+
+// Open returns what Seal was given.
+func (s Secrets) Open(ctx context.Context, tenantID uuid.UUID, stored []byte) ([]byte, error) {
+	b, err := (&Service{Sealer: s.Sealer}).unsealBlob(ctx, tenantID, memoryBlob{bytes.NewReader(stored)})
+	if err != nil {
+		return nil, err
+	}
+	defer b.Close()
+	return io.ReadAll(b.Reader())
+}
+
 func packHeader(magic string, h sealHeader) ([]byte, error) {
 	js, err := json.Marshal(h)
 	if err != nil {

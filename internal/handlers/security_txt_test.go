@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -72,5 +73,27 @@ func TestSecurityTxtHandler(t *testing.T) {
 
 	if w := serve(SecurityTxtConfig{}); w.Code != http.StatusNotFound {
 		t.Fatalf("unconfigured file must not be published: %d", w.Code)
+	}
+}
+
+func TestSecurityTxtNamesPublicAdvisories(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var asked []string
+	h := NewSecurityTxtHandler(SecurityTxtConfig{Contact: "mailto:security@example.com"})
+	h.CSAF = func(_ context.Context, slug string) []string {
+		asked = append(asked, slug)
+		return []string{"https://example.com/csaf/alpha/provider-metadata.json", "http://example.com/x", "https://example.com/a\nContact: mailto:evil@example.com"}
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set("requested_tenant_slug", "alpha") })
+	h.RegisterRoutes(r)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/.well-known/security.txt", nil))
+	if body := w.Body.String(); !strings.Contains(body, "\nCSAF: https://example.com/csaf/alpha/provider-metadata.json\n") ||
+		strings.Count(body, "CSAF:") != 1 || strings.Contains(body, "evil") {
+		t.Errorf("body: %s", body)
+	}
+	if len(asked) != 1 || asked[0] != "alpha" || w.Header().Get("Vary") == "" {
+		t.Errorf("asked for %v, Vary %q", asked, w.Header().Get("Vary"))
 	}
 }
