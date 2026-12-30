@@ -86,6 +86,18 @@ describe('buildSetupInstructions', () => {
     expect(code).toContain('conan upload "my-package/1.0.0" -r cpp -c');
   });
 
+  it('points the Hugging Face client at model and dataset repositories', () => {
+    const models = buildSetupInstructions({ name: 'ml', type: 'model' }, origin);
+    expect(models.kind).toBe('native');
+    expect(models.steps.map(s => s.titleKey)).toEqual(['configure', 'publish', 'install']);
+    expect(codeOf(models)).toContain("export HF_ENDPOINT=https://registry.example.com/hf/ml\nexport HF_TOKEN='<API_KEY>'\nexport HF_HUB_DISABLE_XET=1");
+    expect(codeOf(models)).toContain('hf upload my-team/my-model ./my-folder');
+    expect(codeOf(models)).not.toContain('--repo-type');
+    const data = codeOf(buildSetupInstructions({ name: 'data', type: 'dataset' }, origin));
+    expect(data).toContain('hf upload my-team/my-dataset ./my-folder --repo-type dataset');
+    expect(data).toContain('hf download my-team/my-dataset --repo-type dataset');
+  });
+
   it('uses the Helm repository and chart upload endpoints', () => {
     const code = codeOf(buildSetupInstructions({ name: 'charts', type: 'helm' }, origin));
     expect(code).toContain('helm repo add charts https://registry.example.com/helm/charts');

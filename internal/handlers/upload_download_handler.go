@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -58,8 +59,31 @@ type UploadDownloadHandler struct {
 	// downloadGate, if set, can veto a download (for example an unsigned firmware image).
 	downloadGate func(ctx context.Context, artifact *models.Artifact) error
 
+	// registryContent, if set, opens artifacts that package clients published (registry.OpenContent).
+	registryContent RegistryContent
+
 	// virtual, if set, resolves uploads to virtual repositories.
 	virtual *virtualrepo.Store
+}
+
+// RegistryContent opens an artifact that a package client published. ok is false for any other
+// artifact. packed means that the content was put together from several files, so that it does not
+// have the artifact's checksum.
+type RegistryContent func(ctx context.Context, a *models.Artifact) (content artifactdata.Reader, packed, ok bool, err error)
+
+// SetRegistryContent sets how artifacts that package clients published are opened.
+func (h *UploadDownloadHandler) SetRegistryContent(open RegistryContent) {
+	h.registryContent = open
+}
+
+func (h *UploadDownloadHandler) openContent(ctx context.Context, a *models.Artifact) (content artifactdata.Reader, packed bool, err error) {
+	if h.registryContent != nil {
+		if content, packed, ok, err := h.registryContent(ctx, a); ok {
+			return content, packed, err
+		}
+	}
+	content, err = h.store().Open(ctx, a)
+	return content, false, err
 }
 
 // SetVirtualRepositories lets uploads to a virtual repository go to its
@@ -157,9 +181,12 @@ var serverMetadata = map[string]bool{
 	"npm_dist_tags": true, "nuget_id": true, "nuget_version": true, "nuget_manifest": true, "nuget_listed": true,
 	gomodule.MetaGoMod: true, gomodule.MetaSum: true, gomodule.MetaGoModSum: true, gomodule.MetaTime: true,
 	"cargo_index": true, "cargo_yanked": true, "deb_control": true, "deb_suites": true, "rpm_channels": true,
-	"conan_files": true, "conan_time": true, "conan_info": true,
+	"conan_files": true, "conan_time": true, "conan_info": true, "hf_commit": true,
 	"storage_id": true, "storage_type": true, "file_path": true,
 }
+
+// commitVersion is the version of a model or dataset that a Hugging Face client uploaded.
+var commitVersion = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func rejectServerMetadata(c *gin.Context, metadata map[string]interface{}) bool {
 	for key := range metadata {
@@ -358,6 +385,11 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 
 	if repo.Type == "rpm" { // nor which channel
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "Publish RPM packages with curl to the repository's /rpm/ address. Its Set me up tab shows how"})
+		return
+	}
+
+	if (repo.Type == "model" || repo.Type == "dataset") && commitVersion.MatchString(version) { // it would replace the commit
+		c.JSON(http.StatusBadRequest, gin.H{"error": "A version of 40 hexadecimal digits is a commit, which only Hugging Face clients make. Choose another version"})
 		return
 	}
 
@@ -595,7 +627,7 @@ func (h *UploadDownloadHandler) DownloadArtifact(c *gin.Context) {
 
 	// Open the content (decrypting on the fly); nothing is read until served
 	ctx := c.Request.Context()
-	content, err := h.store().Open(ctx, artifact)
+	content, packed, err := h.openContent(ctx, artifact)
 	if err != nil {
 		if errors.Is(err, artifactdata.ErrNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Artifact data not found. This artifact may need to be re-uploaded."})
@@ -695,7 +727,9 @@ func (h *UploadDownloadHandler) DownloadArtifact(c *gin.Context) {
 	// Stream the response; ServeContent answers Range, If-Range and HEAD
 	c.Header("Content-Disposition", attachment(filename))
 	c.Header("Content-Type", contentType)
-	c.Header("X-Checksum", artifact.Checksum)
+	if !packed {
+		c.Header("X-Checksum", artifact.Checksum)
+	}
 	c.Header("X-Artifact-Type", artifact.Type)
 	c.Header("Cache-Control", "private, no-store")
 	http.ServeContent(c.Writer, c.Request, filename, artifact.UpdatedAt, content)

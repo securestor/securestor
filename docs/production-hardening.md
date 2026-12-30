@@ -174,7 +174,7 @@ across replicas, in memory when Redis is unavailable; never fails open):
 | `RATE_LIMIT_ENABLED` | `true` | All limits below |
 | `RATE_LIMIT_AUTH_PER_MINUTE` | `20` per IP | Sign-in, password reset, invitations, MFA, SSO |
 | `RATE_LIMIT_IP_PER_MINUTE` | `3000` per IP | Every other request |
-| `RATE_LIMIT_REGISTRY_PER_MINUTE` | `12000` per IP | `/v2`, `/npm`, `/pypi`, `/maven`, `/nuget`, `/go`, `/cargo`, `/apt`, `/rpm`, `/conan`, `/helm` |
+| `RATE_LIMIT_REGISTRY_PER_MINUTE` | `12000` per IP | `/v2`, `/npm`, `/pypi`, `/maven`, `/nuget`, `/go`, `/cargo`, `/apt`, `/rpm`, `/conan`, `/hf`, `/helm` |
 | `RATE_LIMIT_USER_PER_MINUTE` | `1200` per user | Signed-in API calls |
 | `TRUSTED_PROXIES` | loopback and private networks | Peers whose `X-Forwarded-For` is believed. List your load balancers' CIDRs, or `none`. |
 

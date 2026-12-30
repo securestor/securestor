@@ -58,6 +58,13 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `yum`, with an index that SecureStor signs. Publish with `curl`. Caching a mirror is not supported
   yet. **If you run your own reverse proxy**, send `/rpm/` to the API as well. See
   [RPM packages](docs/NATIVE_REGISTRIES.md#rpm-packages).
+- **Hugging Face models and datasets.** `hf upload`, `hf download` and `huggingface_hub` now work with
+  repositories of the types `model` and `dataset`, with branches, tags and history. Every commit is
+  scanned, and the download policy applies. Caching public models is not supported yet. **If you run
+  your own reverse proxy**, send `/hf/` to the API as well. See
+  [Hugging Face models and datasets](docs/NATIVE_REGISTRIES.md#hugging-face-models-and-datasets).
+- **Fixed: with encryption on, downloading a package in the web interface or API gave the encrypted
+  file**, if a client such as npm or Docker had published it. Package clients were not affected.
 - **C and C++ packages.** The new repository type `conan` is a private remote for Conan 2, with recipe
   and package revisions. Scans find known vulnerabilities of common libraries also when databases
   know them by another name (`libcurl` is `curl`). Caching ConanCenter is not supported yet. **If you

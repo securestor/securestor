@@ -13,6 +13,7 @@ import (
 	"github.com/securestor/securestor/internal/config"
 	"github.com/securestor/securestor/internal/downloadgate"
 	"github.com/securestor/securestor/internal/handlers"
+	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/repoaccess"
 	"github.com/securestor/securestor/internal/repository"
@@ -165,6 +166,9 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	registryService.Virtual = virtualRepos
 	registryService.Backend = registry.WithVirtual(registryService.Backend)
 	scanService.SetScanSourceProvider(registryService.ScanSource)
+	uploadDownloadHandler.SetRegistryContent(func(ctx context.Context, a *models.Artifact) (artifactdata.Reader, bool, bool, error) {
+		return registryService.OpenContent(ctx, a)
+	})
 	helmHandler.SetDownloadGate(downloadgate.Chain(embeddedService.CheckDownload, downloadGate.CheckArtifact, g.workflowEnforcer.CheckDownload))
 	// Charts pushed with the Helm API are stored, encrypted and scanned like every upload.
 	helmHandler.SetContentStore(&artifactdata.Store{

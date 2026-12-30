@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM and Conan
+# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM, Conan and Hugging Face
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -17,6 +17,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | Debian packages | `https://<host>/apt/<repository>`, see [Debian packages](#debian-packages) | `apt` |
 | RPM packages | `https://<host>/rpm/<repository>/<channel>/`, see [RPM packages](#rpm-packages) | `rpm` |
 | C/C++ packages (Conan 2) | `https://<host>/conan/<repository>`, see [Conan packages](#conan-packages) | `conan` |
+| Hugging Face models and datasets | `https://<host>/hf/<repository>`, see [Hugging Face](#hugging-face-models-and-datasets) | `model`, `dataset` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -535,6 +536,65 @@ and Conan shows the reason.
 
 Not supported: remote repositories that cache ConanCenter, Conan 1, and `conan remove`.
 
+## Hugging Face models and datasets
+
+A `model` repository serves models and a `dataset` repository serves datasets to the `hf` command and
+to Python libraries that use `huggingface_hub`. This was tested with `huggingface_hub` 2.8.
+
+### Connecting the client
+
+```bash
+export HF_ENDPOINT=https://securestor.example.com/hf/ml-models
+export HF_TOKEN='<key_id>:<secret>'
+export HF_HUB_DISABLE_XET=1
+```
+
+- `HF_HUB_DISABLE_XET=1` is needed for uploads. SecureStor does not support Xet, the storage protocol
+  of the Hugging Face Hub. Without this setting, uploads of large or binary files fail with
+  `400 Bad Request` and an address that contains `xet-write-token`.
+- `HF_ENDPOINT` applies to everything the client does in this shell. **Public models are not
+  available through it.** Unset it to use the Hugging Face Hub. For datasets, set it to the dataset
+  repository.
+- If SecureStor uses a private CA, set `SSL_CERT_FILE=/path/to/ca.pem`.
+
+### Uploading and downloading
+
+```bash
+hf upload acme/sentiment ./my-model
+hf download acme/sentiment
+
+hf upload acme/reviews ./my-data --repo-type dataset
+hf download acme/reviews --repo-type dataset
+```
+
+In Python, `hf_hub_download`, `snapshot_download` and the other functions of `huggingface_hub` work
+the same way. Set the variables before Python starts.
+
+- **Each upload is a commit, and commits are immutable.** Files that did not change are stored once.
+  To always get the same model, give the commit ID or a tag: `--revision <commit>`.
+- Branches and tags work: `hf upload … --revision dev` uploads to a branch. A tag can be deleted and
+  set again; only the commit ID is fixed. `main` cannot be deleted.
+- `license`, `tags`, `pipeline_tag` and `library_name` are read from the metadata in `README.md`.
+- One file can have up to `REGISTRY_MAX_BLOB_MB` (1 GB by default). **Raise it for large models.** All
+  files of a commit together can have up to eight times that, and a commit up to 10,000 files.
+- Models are deleted in the UI or API, one commit at a time, where retention rules and legal holds
+  apply. A branch then continues at the commit before.
+
+In the UI, each commit is an artifact with the model's name; its version is the commit ID. It
+downloads as one `.tar` with all files. Single files can still be uploaded in the UI or with the API;
+the Hugging Face client does not see them.
+
+**Scanning.** Every commit is scanned as a whole for unsafe pickle files, malware and secrets (see
+[model scans](AI_MODEL_TESTING.md#what-the-model-scan-checks)). If the download policy blocks a
+commit, none of its files can be downloaded, and `hf` shows the reason. An older commit without the
+problem can still be downloaded. Names, file lists and model information stay visible.
+
+A [Cosign](https://docs.sigstore.dev/) signature of a file does not work for a commit: the checksum of
+the artifact is that of its list of files, not of the `.tar`.
+
+Not supported: remote repositories that cache the Hugging Face Hub, `git clone`, pull requests,
+discussions, Spaces, renaming, and `hf repo delete`.
+
 ## Remote repositories
 
 A remote repository serves packages from a public registry through SecureStor's
@@ -588,6 +648,6 @@ Limits:
 | `PUBLIC_URL` | derived from the request (the compose bundle sets it from `SECURESTOR_DOMAIN` and `HTTPS_PORT`) | Used to build npm tarball URLs and NuGet resource URLs behind a proxy |
 | `ENCRYPTION_ENABLED=true` | | Every stored layer, manifest, tarball and Python file is envelope-encrypted with the tenant's keys (streamed, segmented AES-256-GCM), bound to the tenant, and decrypted only to serve or scan it. Layers can be pulled in byte ranges. Blobs stored before encryption was enabled, and blobs sealed by earlier releases, stay readable. |
 
-Chunked Docker uploads are staged in `<STORAGE_PATH>/registry-uploads`. With several
+Chunked Docker uploads and large Hugging Face files are staged in `<STORAGE_PATH>/registry-uploads`. With several
 replicas, that directory must be on shared storage, or uploads must be pinned to one
 replica (sticky sessions).

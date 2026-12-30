@@ -296,6 +296,9 @@ type uploadSession struct {
 	Image    string    `json:"image"`
 	Created  time.Time `json:"created"`
 	SHA1     string    `json:"sha1,omitempty"` // what the client says, if it does (Conan)
+	// The one file the upload is for (Hugging Face)
+	SHA256 string `json:"sha256,omitempty"`
+	Size   int64  `json:"size,omitempty"`
 }
 
 func (s *Service) uploads() UploadStore {
@@ -443,29 +446,33 @@ func (s *Service) finishBlob(c *gin.Context, repo *models.Repository, d dockerPa
 		dockerError(c, http.StatusBadRequest, "DIGEST_INVALID", "uploaded content does not match digest")
 		return
 	}
-	if f, err = open(); err != nil {
-		dockerError(c, http.StatusInternalServerError, "UNKNOWN", "cannot read upload")
-		return
-	}
-	defer f.Close()
 	ctx := c.Request.Context()
-	// Stored again if it was to be removed: the removal spares newer content
-	held, err := s.Backend.HoldBlobs(ctx, repo, []string{blobID(digest)}, true)
-	if err != nil {
-		slog.ErrorContext(ctx, "docker blob not held", "component", "registry", "repository_id", repo.ID, "digest", digest, "error", err)
+	if err := s.storeContent(ctx, repo, digest, open); err != nil {
+		slog.ErrorContext(ctx, "docker blob store failed", "component", "registry", "repository_id", repo.ID, "digest", digest, "error", err)
 		dockerError(c, http.StatusInternalServerError, "UNKNOWN", "failed to store blob")
 		return
-	}
-	if _, err := s.blobSize(ctx, repo, blobID(digest)); err != nil || len(held) > 0 {
-		if err := s.putStream(ctx, repo, blobID(digest), f); err != nil {
-			slog.ErrorContext(ctx, "docker blob store failed", "component", "registry", "repository_id", repo.ID, "digest", digest, "error", err)
-			dockerError(c, http.StatusInternalServerError, "UNKNOWN", "failed to store blob")
-			return
-		}
 	}
 	c.Header("Location", fmt.Sprintf("/v2/%s/%s/blobs/%s", d.repo, d.image, digest))
 	c.Header("Docker-Content-Digest", digest)
 	c.Status(http.StatusCreated)
+}
+
+// storeContent stores content under its digest, which the caller has checked, unless it is there.
+func (s *Service) storeContent(ctx context.Context, repo *models.Repository, digest string, open func() (io.ReadCloser, error)) error {
+	// Stored again if it was to be removed: the removal spares newer content
+	held, err := s.Backend.HoldBlobs(ctx, repo, []string{blobID(digest)}, true)
+	if err != nil {
+		return fmt.Errorf("hold: %w", err)
+	}
+	if _, err := s.blobSize(ctx, repo, blobID(digest)); err == nil && len(held) == 0 {
+		return nil
+	}
+	f, err := open()
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return s.putStream(ctx, repo, blobID(digest), f)
 }
 
 // --- manifests -------------------------------------------------------------
@@ -782,6 +789,15 @@ func (s *Service) ScanSource(ctx context.Context, a *models.Artifact, w io.Write
 		return false, nil
 	}
 	repo := &models.Repository{ID: a.RepositoryID, TenantID: a.TenantID, Type: a.Type}
+	if isHFCommit(a) {
+		files, err := s.hfOpenTar(ctx, repo, a)
+		if err != nil {
+			return true, err
+		}
+		defer files.Close()
+		_, err = io.Copy(w, files)
+		return true, err
+	}
 	if a.Type != "docker" {
 		blob, err := s.openArtifact(ctx, repo, a)
 		if err != nil {

@@ -20,7 +20,7 @@ func TestTenantStatus(t *testing.T) {
 	for _, register := range []func(){
 		func() { f.svc.RegisterMaven(f.router) }, func() { f.svc.RegisterNuGet(f.router) }, func() { f.svc.RegisterGo(f.router) },
 		func() { f.svc.RegisterCargo(f.router) }, func() { f.svc.RegisterAPT(f.router) }, func() { f.svc.RegisterRPM(f.router) },
-		func() { f.svc.RegisterConan(f.router) },
+		func() { f.svc.RegisterConan(f.router) }, func() { f.svc.RegisterHuggingFace(f.router) },
 	} {
 		register()
 	}
@@ -66,6 +66,10 @@ func TestTenantStatus(t *testing.T) {
 			reads:  []request{{"GET", "/conan/t-conan/v1/ping"}, {"GET", "/conan/t-conan/v2/users/check_credentials"}, {"GET", "/conan/t-conan/v2/conans/search?q=*"}, {"GET", "/conan/t-conan/v2/conans/a1/1/_/_/latest"}},
 			writes: []request{{"PUT", "/conan/t-conan/v2/conans/a1/1/_/_/revisions/ab/files/conanfile.py"}},
 		},
+		"hf": {
+			reads:  []request{{"GET", "/hf/t-hf/api/whoami-v2"}, {"GET", "/hf/t-hf/api/models"}, {"GET", "/hf/t-hf/api/models/a/b/revision/main"}, {"GET", "/hf/t-hf/a/b/resolve/main/x"}},
+			writes: []request{{"POST", "/hf/t-hf/api/repos/create"}, {"POST", "/hf/t-hf/api/models/a/b/commit/main"}, {"POST", "/hf/t-hf/a/b.git/info/lfs/objects/batch"}, {"DELETE", "/hf/t-hf/api/models/a/b/tag/v1"}},
+		},
 	}
 	// A new format needs a line above
 	for _, r := range f.router.Routes() {
@@ -75,8 +79,12 @@ func TestTenantStatus(t *testing.T) {
 		}
 	}
 	f.svc.SigningKeys = &memKeys{keys: map[uuid.UUID][]byte{}}
-	for typ := range formats {
-		f.mem.repos = append(f.mem.repos, &models.Repository{ID: uuid.New(), TenantID: f.tenantA, Name: "t-" + typ, Type: typ, RepositoryType: "local"})
+	for prefix := range formats {
+		typ := prefix
+		if prefix == "hf" {
+			typ = hfModel
+		}
+		f.mem.repos = append(f.mem.repos, &models.Repository{ID: uuid.New(), TenantID: f.tenantA, Name: "t-" + prefix, Type: typ, RepositoryType: "local"})
 	}
 
 	var status string

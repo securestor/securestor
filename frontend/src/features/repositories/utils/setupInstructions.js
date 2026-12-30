@@ -1,6 +1,7 @@
 // Client setup instructions for a repository, as shown on its "Set me up"
 // tab. The commands follow docs/NATIVE_REGISTRIES.md: Docker, npm, PyPI,
-// NuGet, Maven, Go, Cargo, APT, RPM and Conan are served natively for local repositories, Helm charts through
+// NuGet, Maven, Go, Cargo, APT, RPM, Conan and Hugging Face (models and
+// datasets) are served natively for local repositories, Helm charts through
 // /helm, and every other format through the REST upload API.
 //
 // Each step has a translation key for its title and a command. <API_KEY>
@@ -254,7 +255,17 @@ const conanSteps = (origin, name) => [
   { titleKey: 'install', code: `conan install --requires=my-package/1.0.0 -r ${name}` },
 ];
 
-const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps, rpm: rpmSteps, conan: conanSteps };
+// hf can only upload large files to other servers than the Hub without Xet
+const hfSteps = (option) => (origin, name) => [
+  {
+    titleKey: 'configure',
+    code: `export HF_ENDPOINT=${origin}/hf/${name}\nexport HF_TOKEN='${API_KEY_PLACEHOLDER}'\nexport HF_HUB_DISABLE_XET=1`,
+  },
+  { titleKey: 'publish', code: `hf upload my-team/my-${option || 'model'} ./my-folder${option && ` --repo-type ${option}`}` },
+  { titleKey: 'install', code: `hf download my-team/my-${option || 'model'}${option && ` --repo-type ${option}`}` },
+];
+
+const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps, rpm: rpmSteps, conan: conanSteps, model: hfSteps(''), dataset: hfSteps('dataset') };
 
 // Pull-only commands for remote (proxy) repositories. Packages come from the
 // public registry through SecureStor, which caches, checks and gates them.

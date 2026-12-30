@@ -59,6 +59,8 @@ Each upload starts a scan automatically, so no separate scan call is needed.
 | ONNX | `.onnx` | external-data paths |
 | Model repository | `.zip` `.tar` `.tar.gz` | each entry, without extracting |
 
+**With the Hugging Face client:** see [Hugging Face models and datasets](NATIVE_REGISTRIES.md#hugging-face-models-and-datasets).
+
 **In the UI:** open the repository, click Upload, drop the file, and set the name and version.
 
 **With the API:** use `POST /api/v1/artifacts/upload`, a multipart form with `file`, `name`, `version` and `repository_id`. The optional fields are `license`, `tags` (a JSON array) and `metadata` (a JSON object).
