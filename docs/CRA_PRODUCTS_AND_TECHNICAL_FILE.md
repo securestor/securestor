@@ -176,6 +176,30 @@ To publish exactly what you were shown, send `{"public": true}` or `{"public": f
 - **To use another web server,** export the files with its address as `base_url`. The signed documents still name SecureStor's address as their own, because a change would break the signature.
 - **Behind your own reverse proxy,** forward `/csaf/` to the API. The configurations that come with SecureStor do. `RATE_LIMIT_PUBLIC_PER_MINUTE` limits the requests per IP address.
 
+## Tell your customers
+
+Art. 14(8) asks you to inform the affected users about an exploited vulnerability or a severe incident, and what they can do. You can do that without telling everybody: before there is a fix, public details can help attackers. SecureStor helps you write the message and keeps a record that you sent it. **It does not send anything, and it does not store your customers' addresses.**
+
+1. Open a CRA report or a stored advisory and select **Write a message**. SecureStor writes a first text in English from what is saved there: the affected versions, what it is about, how severe it is and what customers should do. What is missing is marked, for example `[Add: what customers should do now]`.
+2. Read and complete the text. It can contain details that you wrote for the authorities. SecureStor leaves out the fields about the attacker, the way of the attack, the root cause and what is sensitive.
+3. Copy or download it, and send it your own way.
+4. Select **Note that customers were informed**: when, how, and how many or which customers, for example "42 customers with version 2.0". E-mail addresses are refused here. If customers have to wait, write down why.
+
+- After that note, the text cannot be changed or deleted. The note can be corrected, and the audit log keeps what it said before. For news, such as a fix, write another message.
+- A message of an advisory also appears in the reports about the same vulnerability and product.
+- The record is in the CRA report, in the evidence export and in the technical file. Its checklist says for how many reports customers were informed.
+- Closing a report warns you if nothing says that customers were informed, or why not yet. So does publishing an advisory about a vulnerability that attackers use and that has no fix. Neither is refused. The API does not warn, but an advisory has `exploited_without_fix`.
+- Messages of a report are for administrators only. Those of an advisory can be read by auditors and changed by security administrators.
+
+```
+POST   /api/v1/cra/reports/:id/notices                             start a message
+PUT    /api/v1/cra/reports/:id/notices/:noticeId                   {"title": "…", "body": "…", "not_yet_reason": ""}
+DELETE /api/v1/cra/reports/:id/notices/:noticeId                   delete one that customers did not get
+PUT    /api/v1/cra/reports/:id/notices/:noticeId/informed          {"informed_at": "2027-01-31T10:00:00Z", "channel": "email", "audience": "42 customers"}
+```
+
+The same four exist under `/api/v1/products/:id/advisories/:vulnId/notices`. `channel` is `email`, `portal`, `letter`, `phone`, `in_product`, `partner` or `other`. Without `informed_at`, it is now, or stays as it was in a correction.
+
 ## The technical file
 
 ```
@@ -198,7 +222,8 @@ The archive contains:
 | `vulnerabilities/openvex.json` | OpenVEX for the release |
 | `vulnerabilities/csaf/<id>.json` | The published CSAF advisories about the release's vulnerabilities, and drafts for the others that affect or may affect it |
 | `vulnerabilities/accepted-risks.json` | Active waivers that apply to the release's artifacts |
-| `incidents/cra-reports.json` | Art. 14 reports about the release's artifacts |
+| `incidents/cra-reports.json` | Art. 14 reports that name the release or are about its artifacts, with the [messages to customers](#tell-your-customers) |
+| `vulnerabilities/customer-notices.json` | What customers were told about the advisories, if they were. Drafts are not included |
 | `declaration-of-conformity-DRAFT.md` | A draft EU declaration of conformity (Annex V) with the product, manufacturer, artifact digests, category and support period filled in |
 | `documents/<kind>/<file>` | Your own documents, see below |
 | `manifest.json`, `manifest.sig` | SHA-256 of every other file, and the signature of this list |
@@ -250,9 +275,9 @@ Backups must include the stored files, not only the database.
 
 ## Licensing
 
-Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, and CSAF advisories are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories stay readable when the plan ends, and the public address stays online.
+Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, CSAF advisories and messages to customers are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories stay readable when the plan ends, and the public address stays online.
 
 ## What is not covered
 
-- SecureStor does not send advisories to your customers. They read them on the public address, or you send them.
+- SecureStor does not send advisories or messages to your customers. They read them on the public address, or you send them.
 - The conformity assessment itself, CE marking and notified body procedures happen outside SecureStor.

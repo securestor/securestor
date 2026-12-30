@@ -34,6 +34,13 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   off until an administrator switches it on, and shows only what is published from then on. It is in
   the paid plan with compliance reports. **If you run your own reverse proxy, forward `/csaf/` to the
   API.** See [Publish advisories on a public address](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#publish-advisories-on-a-public-address).
+- **Messages to customers about a vulnerability or an incident.** SecureStor writes a first text from a CRA
+  report or an advisory. You send it yourself and note when, how and to whom, or why customers have to
+  wait. The note goes into the report and the technical file. Closing a report without one, or
+  publishing an advisory about an exploited vulnerability that has no fix, shows a warning. It is in the
+  paid plan with compliance reports. See [Tell your customers](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#tell-your-customers).
+- **A technical file also contains the CRA reports that name its release.** Before, it had only those
+  about one of its artifacts. A frozen version with such a report can be downloaded by administrators only.
 - **Package URLs in OpenVEX documents changed** for scoped npm packages (`pkg:npm/%40scope/name`),
   Python packages (`my-lib` instead of `My_Lib`) and container images (`pkg:oci/name@sha256:…?tag=1.0`).
   Other tools did not recognise the old ones. The artifacts of a release also have a `filename` in the API.
