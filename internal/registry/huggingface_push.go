@@ -286,10 +286,12 @@ func (s *Service) hfBatch(c *gin.Context, r hfRequest) {
 // allows to store the one file with that digest and nothing else.
 func (s *Service) hfReceive(c *gin.Context, id string) {
 	ctx := c.Request.Context()
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
 		hfError(c, http.StatusNotFound, "", "unknown upload")
 		return
 	}
+	id = parsed.String() // Parse accepts other spellings; the ID becomes a file name
 	uploads := s.uploads()
 	sess, _, err := uploads.Load(ctx, id)
 	if err != nil || sess.SHA256 == "" || time.Since(sess.Created) > uploadSessionTTL {
