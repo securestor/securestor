@@ -182,7 +182,7 @@ var serverMetadata = map[string]bool{
 	"npm_dist_tags": true, "nuget_id": true, "nuget_version": true, "nuget_manifest": true, "nuget_listed": true,
 	gomodule.MetaGoMod: true, gomodule.MetaSum: true, gomodule.MetaGoModSum: true, gomodule.MetaTime: true,
 	"cargo_index": true, "cargo_yanked": true, "deb_control": true, "deb_suites": true, "rpm_channels": true,
-	"conan_files": true, "conan_time": true, "conan_info": true, "hf_commit": true,
+	"conan_files": true, "conan_time": true, "conan_info": true, "hf_commit": true, "oci_model": true,
 	"storage_id": true, "storage_type": true, "file_path": true,
 }
 

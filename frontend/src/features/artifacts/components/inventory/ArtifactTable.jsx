@@ -71,6 +71,9 @@ export const ArtifactTable = ({
                   </button>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium uppercase text-slate-600">{a.type}</span>
+                    {a.metadata?.oci_model && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{t('aiModel')}</span>
+                    )}
                     <HoldBadge artifact={a} t={t} />
                     {a.tags?.slice(0, 3).map((tag) => (
                       <span key={tag} title={tag} className="max-w-[9rem] truncate rounded bg-blue-50 px-1.5 py-0.5 text-[11px] text-blue-700">{tag}</span>

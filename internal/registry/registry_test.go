@@ -165,6 +165,10 @@ func (m *memBackend) DeleteBlob(_ context.Context, repo *models.Repository, id s
 	delete(m.blobs, m.key(repo, id))
 	return nil
 }
+func (m *memBackend) SetModelFormat(_ context.Context, a *models.Artifact, format string) error {
+	a.Metadata[models.MetaOCIModel] = format
+	return nil
+}
 func (m *memBackend) DeleteArtifact(_ context.Context, a *models.Artifact) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

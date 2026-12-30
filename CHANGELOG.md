@@ -73,6 +73,13 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `yum`, with an index that SecureStor signs. Publish with `curl`. Caching a mirror is not supported
   yet. **If you run your own reverse proxy**, send `/rpm/` to the API as well. See
   [RPM packages](docs/NATIVE_REGISTRIES.md#rpm-packages).
+- **AI models in Docker repositories are scanned as models.** Models pushed with Docker Model Runner,
+  KitOps, ModelPack tools or ORAS were scanned as container images, which found nothing in them.
+  Now they get the checks for unsafe pickle files, damaged weights and licenses, and the UI marks
+  them. **Scan models that you already have again.** If your own scan workflows are limited to
+  the type `docker`, they no longer apply to these models. See
+  [AI models in a Docker repository](docs/NATIVE_REGISTRIES.md#ai-models-in-a-docker-repository).
+- **Model files compressed with zstd are examined.** They passed as unknown files before.
 - **Terraform and OpenTofu modules.** The new repository type `terraform` is a private module
   registry with version ranges, for `terraform init` and `tofu init`. Every module is checked for
   insecure settings, secrets and programs it runs, and the download policy applies. Caching the public

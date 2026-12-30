@@ -33,6 +33,7 @@
     "delete": "நீக்கு"
   },
   "artifactsView": {
+    "aiModel": "AI மாதிரி",
     "backToRepositories": "களஞ்சியங்களுக்குத் திரும்பு",
     "title": "களஞ்சிய கலைப்பொருட்கள்",
     "search": "கலைப்பொருட்களைத் தேடவும்...",
@@ -238,6 +239,7 @@
       "login": "உள்நுழை",
       "push": "image ஐ push செய்",
       "pull": "image ஐ pull செய்",
+      "pushModel": "AI மாதிரியை push செய் (Docker Model Runner)",
       "configure": "கிளையண்டை இந்தக் களஞ்சியத்துடன் இணை",
       "publish": "வெளியிடு",
       "install": "நிறுவு",

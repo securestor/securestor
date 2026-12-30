@@ -76,7 +76,7 @@ Save the returned artifact `id` as `ART` for the scan and download checks. Give 
 
 ## What the model scan checks
 
-A `model` artifact runs three scanners in parallel, with a 30-minute timeout:
+A `model` artifact, and an [AI model in a Docker repository](NATIVE_REGISTRIES.md#ai-models-in-a-docker-repository), runs three scanners in parallel, with a 30-minute timeout:
 
 - `ai-model-security`, the main scanner
 - Firmware SBOM Scanner
@@ -84,7 +84,7 @@ A `model` artifact runs three scanners in parallel, with a 30-minute timeout:
 
 `ai-model-security` is fully static. It never loads a model with an ML framework. It reads only opcode streams, headers, configs and archive directories, so a multi-gigabyte safetensors file scans in seconds. Formats are detected by content as well as by extension.
 
-Compressed files (gzip, zlib, bzip2, xz, lzma, lz4: everything `joblib.dump(compress=...)` writes) are decompressed and examined, and so is every pickle in a file that holds several, such as a PyTorch checkpoint from before version 1.6.
+Compressed files (gzip, zlib, bzip2, xz, lzma, lz4 and zstd, which includes everything `joblib.dump(compress=...)` writes) are decompressed and examined, and so is every pickle in a file that holds several, such as a PyTorch checkpoint from before version 1.6.
 
 | Finding ID | Severity | Raised when |
 | --- | --- | --- |

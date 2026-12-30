@@ -40,6 +40,7 @@ const dockerSteps = (origin, name) => {
     { titleKey: 'login', code: `docker login ${host} -u ci -p '${API_KEY_PLACEHOLDER}'` },
     { titleKey: 'push', code: `docker tag my-app:1.0.0 ${image}\ndocker push ${image}` },
     { titleKey: 'pull', code: `docker pull ${image}` },
+    { titleKey: 'pushModel', code: `docker model package --gguf "$PWD/model.gguf" --push ${host}/${name}/my-model:1.0.0` },
   ];
 };
 

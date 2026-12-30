@@ -170,3 +170,15 @@ func TestAssessResultsDoesNotCallFailedScanClean(t *testing.T) {
 		t.Fatalf("summary %q risk %q", r.Summary, r.RiskLevel)
 	}
 }
+
+func TestScanTypeDoesNotChangeTheArtifact(t *testing.T) {
+	a := &models.Artifact{Name: "llm", Type: "docker"}
+	s := &ScanService{}
+	if got := s.asScanned(context.Background(), a); got.Type != "docker" {
+		t.Errorf("without a provider: %q", got.Type)
+	}
+	s.SetScanTypeProvider(func(context.Context, *models.Artifact) string { return "model" })
+	if got := s.asScanned(context.Background(), a); got.Type != "model" || got.Name != "llm" || a.Type != "docker" {
+		t.Errorf("scanned %+v, stored %+v", got, a)
+	}
+}

@@ -483,11 +483,14 @@ type descriptor struct {
 	Size      int64             `json:"size"`
 	URLs      []string          `json:"urls,omitempty"`
 	Platform  map[string]string `json:"platform,omitempty"`
+
+	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
 type manifestDoc struct {
 	SchemaVersion int          `json:"schemaVersion"`
 	MediaType     string       `json:"mediaType"`
+	ArtifactType  string       `json:"artifactType"`
 	Config        *descriptor  `json:"config"`
 	Layers        []descriptor `json:"layers"`
 	Manifests     []descriptor `json:"manifests"`
@@ -570,6 +573,12 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 		}
 	}
 
+	model, err := ociModelFormat(m)
+	if err != nil {
+		dockerError(c, http.StatusBadRequest, "MANIFEST_INVALID", err.Error())
+		return
+	}
+
 	// A subject is an association rather than a content dependency. Its
 	// manifest may be pushed later, so only validate its digest here.
 	if m.Subject != nil && !digestRe.MatchString(m.Subject.Digest) {
@@ -599,6 +608,9 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 	}
 	if len(children) > 0 {
 		meta["child_digests"] = children // the platform images of an index (stage views serve them with it)
+	}
+	if model != "" {
+		meta[models.MetaOCIModel] = model
 	}
 	if m.Subject != nil {
 		meta["subject_digest"] = m.Subject.Digest
@@ -782,7 +794,8 @@ func (s *Service) dockerTags(c *gin.Context, repo *models.Repository, d dockerPa
 // ScanSource streams the plaintext to scan for natively stored artifacts into
 // w: the decrypted file for npm and PyPI, and for Docker an OCI image-layout
 // tar so the scanners see the image instead of its manifest (for a
-// multi-platform index, the linux/amd64 image or the first one). Layers are
+// multi-platform index, the linux/amd64 image or the first one), or a tar of
+// the files of an AI model. Layers are
 // copied one at a time; nothing is held in memory but the manifests.
 func (s *Service) ScanSource(ctx context.Context, a *models.Artifact, w io.Writer) (bool, error) {
 	if a.Metadata["registry"] != "native" {
@@ -807,44 +820,13 @@ func (s *Service) ScanSource(ctx context.Context, a *models.Artifact, w io.Write
 		_, err = io.Copy(w, blob.Reader())
 		return true, err
 	}
-	digest := a.Checksum
-	body, err := s.getBlob(ctx, repo, manifestID(digest))
+	picked, err := s.manifestToScan(ctx, repo, a)
 	if err != nil {
-		return true, fmt.Errorf("manifest %s: %w", digest, err)
-	}
-	var m manifestDoc
-	if err := json.Unmarshal(body, &m); err != nil {
 		return true, err
 	}
-	mediaType, _ := a.Metadata["media_type"].(string)
-	if isIndex(mediaType) || (m.Config == nil && len(m.Manifests) > 0) {
-		if len(m.Manifests) == 0 {
-			return true, errors.New("empty image index")
-		}
-		pick := m.Manifests[0]
-		for _, child := range m.Manifests {
-			if child.Platform["os"] == "linux" && child.Platform["architecture"] == "amd64" {
-				pick = child
-				break
-			}
-		}
-		digest, mediaType = pick.Digest, pick.MediaType
-		if body, err = s.getBlob(ctx, repo, manifestID(digest)); err != nil {
-			return true, fmt.Errorf("manifest %s: %w", digest, err)
-		}
-		m = manifestDoc{}
-		if err := json.Unmarshal(body, &m); err != nil || m.Config == nil {
-			return true, errors.New("index does not reference an image manifest")
-		}
-		if m.MediaType != "" {
-			mediaType = m.MediaType
-		}
-	}
-	if m.Config == nil {
-		return true, errors.New("not an image manifest")
-	}
-	if mediaType == "" {
-		mediaType = mtOCIManifest
+	m, digest, mediaType, body := picked.doc, picked.digest, picked.mediaType, picked.body
+	if format, err := ociModelFormat(m); err == nil && format != "" {
+		return true, s.writeModelTar(ctx, repo, m, w)
 	}
 
 	tw := tar.NewWriter(w)

@@ -90,13 +90,13 @@ func (r *Resolver) Invalidate(tenantID uuid.UUID) {
 	r.mu.Unlock()
 }
 
-// SubjectOf describes an artifact for matching.
+// SubjectOf describes an artifact for matching. An AI model in a Docker repository is a model here.
 func SubjectOf(a *models.Artifact) Subject {
 	filename, _ := a.Metadata["original_filename"].(string)
 	if filename == "" {
 		filename = a.Name
 	}
-	return Subject{RepositoryID: a.RepositoryID, Type: a.Type, Tags: a.Tags, SizeBytes: a.Size, Filename: filename}
+	return Subject{RepositoryID: a.RepositoryID, Type: a.ScanType(), Tags: a.Tags, SizeBytes: a.Size, Filename: filename}
 }
 
 // Resolution is the workflow that applies to an artifact and what it will do.

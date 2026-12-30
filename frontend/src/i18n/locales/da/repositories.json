@@ -33,6 +33,7 @@
     "delete": "Slet"
   },
   "artifactsView": {
+    "aiModel": "AI-model",
     "backToRepositories": "Tilbage til Repositorier",
     "title": "Repository Artefakter",
     "search": "Søg artefakter...",
@@ -238,6 +239,7 @@
       "login": "Log ind",
       "push": "Push et image",
       "pull": "Hent et image",
+      "pushModel": "Push en AI-model (Docker Model Runner)",
       "configure": "Peg klienten på dette repository",
       "publish": "Udgiv",
       "install": "Installér",
