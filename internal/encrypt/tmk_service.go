@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -39,18 +40,40 @@ func NewTMKService(db *sql.DB, kmsClient KMSClient) *TMKService {
 	}
 }
 
-// CreateTMK generates and stores a new tenant master key
-func (s *TMKService) CreateTMK(ctx context.Context, tenantID, createdBy uuid.UUID, kmsKeyID string) (*TenantMasterKey, error) {
+// errNoTMK means that a tenant has no active master key.
+var errNoTMK = errors.New("no active TMK found")
+
+// EnsureTMK makes sure that the tenant has a usable master key and creates it
+// on first use. Several requests, also on different servers, can be the first
+// at the same time: the key that is stored first is the one for all of them.
+func (s *TMKService) EnsureTMK(ctx context.Context, tenantID, createdBy uuid.UUID, kmsKeyID string) error {
+	_, err := s.GetActiveTMK(ctx, tenantID)
+	if !errors.Is(err, errNoTMK) {
+		return err // nil, or a key that exists but cannot be read
+	}
+	created, err := s.createTMK(ctx, tenantID, createdBy, kmsKeyID)
+	if err != nil || created {
+		return err
+	}
+	_, err = s.GetActiveTMK(ctx, tenantID)
+	return err
+}
+
+// createTMK generates and stores the tenant's master key. It returns false,
+// and forgets the key it generated, if the tenant has one already.
+func (s *TMKService) createTMK(ctx context.Context, tenantID, createdBy uuid.UUID, kmsKeyID string) (bool, error) {
 	// Generate random 32-byte TMK
 	tmkPlaintext := make([]byte, 32)
 	if _, err := rand.Read(tmkPlaintext); err != nil {
-		return nil, fmt.Errorf("failed to generate TMK: %w", err)
+		return false, fmt.Errorf("failed to generate TMK: %w", err)
 	}
+
+	defer zeroBytes(tmkPlaintext)
 
 	// Encrypt TMK with KMS
 	encryptedTMK, err := s.kmsClient.Encrypt(kmsKeyID, tmkPlaintext)
 	if err != nil {
-		return nil, fmt.Errorf("failed to encrypt TMK with KMS: %w", err)
+		return false, fmt.Errorf("failed to encrypt TMK with KMS: %w", err)
 	}
 
 	// Store encrypted TMK in database
@@ -69,7 +92,7 @@ func (s *TMKService) CreateTMK(ctx context.Context, tenantID, createdBy uuid.UUI
 		INSERT INTO tenant_master_keys 
 		(id, tenant_id, encrypted_key, kms_key_id, key_version, is_active, created_at, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, created_at
+		ON CONFLICT (tenant_id) DO NOTHING
 	`
 
 	// Use sql.NullString to properly handle nil UUID
@@ -80,28 +103,27 @@ func (s *TMKService) CreateTMK(ctx context.Context, tenantID, createdBy uuid.UUI
 		createdByParam = createdBy
 	}
 
-	err = s.db.QueryRowContext(ctx, query,
+	res, err := s.db.ExecContext(ctx, query,
 		tmk.ID, tmk.TenantID, tmk.EncryptedKey, tmk.KMSKeyID,
 		tmk.KeyVersion, tmk.IsActive, tmk.CreatedAt, createdByParam,
-	).Scan(&tmk.ID, &tmk.CreatedAt)
-
+	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to store TMK: %w", err)
+		return false, fmt.Errorf("failed to store TMK: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return false, fmt.Errorf("failed to store TMK: %w", err)
+	} else if n == 0 {
+		return false, nil // another request was first; its key counts, not this one
 	}
 
 	// Cache the decrypted TMK
 	cacheKey := fmt.Sprintf("tmk:%s:v%d", tenantID.String(), tmk.KeyVersion)
 	s.keyCache.Set(cacheKey, tmkPlaintext)
 
-	// Zero out plaintext from memory
-	for i := range tmkPlaintext {
-		tmkPlaintext[i] = 0
-	}
-
 	// Log TMK creation to audit log
 	s.logKeyAudit(ctx, tenantID, createdBy, "TMK", tmk.ID.String(), "generate", true, nil, 0)
 
-	return tmk, nil
+	return true, nil
 }
 
 // GetActiveTMK retrieves the active TMK for a tenant
@@ -127,7 +149,7 @@ func (s *TMKService) GetActiveTMK(ctx context.Context, tenantID uuid.UUID) ([]by
 	)
 
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("no active TMK found for tenant %s", tenantID)
+		return nil, fmt.Errorf("%w for tenant %s", errNoTMK, tenantID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to query TMK: %w", err)

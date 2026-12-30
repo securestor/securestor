@@ -72,10 +72,8 @@ func (s *Store) Write(ctx context.Context, tenantID, repoID uuid.UUID, storageID
 			return nil, errors.New("encryption is enabled but no encryption service is configured")
 		}
 		if s.TMK != nil {
-			if _, err := s.TMK.GetActiveTMK(ctx, tenantID); err != nil {
-				if _, err := s.TMK.CreateTMK(ctx, tenantID, createdBy, s.KMSKeyID); err != nil {
-					return nil, fmt.Errorf("failed to initialize encryption for tenant: %w", err)
-				}
+			if err := s.TMK.EnsureTMK(ctx, tenantID, createdBy, s.KMSKeyID); err != nil {
+				return nil, fmt.Errorf("failed to initialize encryption for tenant: %w", err)
 			}
 		}
 		enc, e, err := s.Encryption.EncryptStreaming(tenantID.String(), plain, s.KMSKeyID)

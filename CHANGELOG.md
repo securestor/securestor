@@ -10,6 +10,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   last files and until every API server has been restarted; the files on the old disk are kept. With
   `BLOB_BACKEND` set, nothing changes. See
   [Move the artifacts to an object store](docs/production-hardening.md#move-the-artifacts-to-an-object-store).
+- **The first uploads of a new tenant can arrive together.** With encryption on, only one of them worked
+  and the others failed with `500`. When the key service cannot be reached, the server's log now says so.
 - **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
   `500`. Charts that are already uploaded work after the upgrade; you do not need to upload them again.
 - **A Helm repository can be named `charts`.** Uploads worked, but `helm repo add` failed with `400`.
