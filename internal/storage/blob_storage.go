@@ -533,27 +533,42 @@ func (bs *BlobStorage) GetMetadata(ctx context.Context, tenantID, repositoryID, 
 	return bs.readMetadata(tenantID, repositoryID, artifactID)
 }
 
-// ListArtifacts lists all stored artifact IDs
+// ListArtifacts lists the IDs of all stored artifacts, sorted and without duplicates.
+// Current metadata sits at {basePath}/{tenant}/{repository}/{artifact}/metadata.json;
+// the flat {basePath}/metadata/{artifact}.json of older stores is listed too.
 func (bs *BlobStorage) ListArtifacts(ctx context.Context) ([]string, error) {
 	if bs.objects != nil {
 		return bs.objList(ctx)
 	}
+
+	seen := map[string]bool{}
 
 	metadataDir := filepath.Join(bs.basePath, "metadata")
 	entries, err := os.ReadDir(metadataDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read metadata directory: %w", err)
 	}
-
-	var artifactIDs []string
 	for _, entry := range entries {
 		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".json" {
-			// Remove .json extension to get artifact ID
-			artifactID := entry.Name()[:len(entry.Name())-5]
-			artifactIDs = append(artifactIDs, artifactID)
+			seen[entry.Name()[:len(entry.Name())-5]] = true
 		}
 	}
 
+	// WalkLocal accepts only UUID tenant and repository directories, so shard
+	// folders under BasePath (ShardPaths) and other stray folders are skipped.
+	err = bs.WalkLocal(ctx, func(k BlobKey) error {
+		seen[k.ArtifactID] = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var artifactIDs []string
+	for id := range seen {
+		artifactIDs = append(artifactIDs, id)
+	}
+	sort.Strings(artifactIDs)
 	return artifactIDs, nil
 }
 

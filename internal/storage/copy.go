@@ -22,6 +22,10 @@ func (bs *BlobStorage) WalkLocal(ctx context.Context, fn func(BlobKey) error) er
 		return nil
 	}
 	return filepath.WalkDir(bs.basePath, func(path string, d fs.DirEntry, err error) error {
+		// An artifact deleted during the walk is not an error.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
