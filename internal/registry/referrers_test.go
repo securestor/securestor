@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +63,14 @@ func referrerDocument(t *testing.T, subject, configDigest, artifactType, note st
 		t.Fatal(err)
 	}
 	return body
+}
+
+func referrerTitles(list []descriptor) []string {
+	var out []string
+	for _, d := range list {
+		out = append(out, d.Annotations["org.opencontainers.image.title"])
+	}
+	return out
 }
 
 func pushReferrer(f *fixture, repo, tag string, body []byte) *httptest.ResponseRecorder {
@@ -238,9 +248,25 @@ func TestReferrersVirtual(t *testing.T) {
 	}
 	path := "/v2/dockerall/app/referrers/" + subject
 	got := referrerIndex(t, f.do("GET", path, "key-a:ro", nil))
-	if len(got) != 2 || got[0].Annotations["org.opencontainers.image.title"] != "first" || got[1].Annotations["org.opencontainers.image.title"] != "unique" {
-		t.Fatalf("virtual precedence %+v", got)
+	// Both members use the tag "shared", for different referrers: none is lost.
+	if titles := referrerTitles(got); !slices.Equal(titles, []string{"first", "second", "unique"}) {
+		t.Fatalf("virtual referrers %v", titles)
 	}
+	// The same referrer in two members is listed once.
+	pushReferrer(f, second.Name, "copy", referrerDocument(t, subject, "", "example/index", "first", true))
+	if titles := referrerTitles(referrerIndex(t, f.do("GET", path, "key-a:ro", nil))); !slices.Equal(titles, []string{"first", "second", "unique"}) {
+		t.Fatalf("copied referrer %v", titles)
+	}
+	// A stage view lists only what was promoted.
+	promoted, err := f.mem.FindArtifact(context.Background(), second, "app", "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.StageViews = &fakeStages{view: dall.ID, filter: &StageFilter{Artifacts: map[uuid.UUID]bool{promoted.ID: true}}}
+	if titles := referrerTitles(referrerIndex(t, f.do("GET", path, "key-a:ro", nil))); !slices.Equal(titles, []string{"second"}) {
+		t.Fatalf("stage view %v", titles)
+	}
+	f.svc.StageViews = nil
 	w := f.do("GET", path+"?artifactType=miss", "key-a:ro", nil)
 	if len(referrerIndex(t, w)) != 0 || w.Header().Get("OCI-Filters-Applied") != "artifactType" {
 		t.Fatal("filtered virtual response")
@@ -276,7 +302,7 @@ func TestReferrersActivationRunner(t *testing.T) {
 	ctx := database.WithSystemScope(context.Background())
 	t.Run("finished", func(t *testing.T) {
 		s := &Service{Backend: WithVirtual(&SQLBackend{DB: db})}
-		s.runReferrerActivation(ctx, time.Millisecond)
+		s.runReferrerActivation(ctx, time.Millisecond, s.BackfillReferrerSubjects)
 		if !s.referrersEnabled.Load() {
 			t.Fatal("not active")
 		}
@@ -295,7 +321,10 @@ func TestReferrersActivationRunner(t *testing.T) {
 		runCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		done := make(chan struct{})
-		go func() { defer close(done); s.runReferrerActivation(runCtx, 5*time.Millisecond) }()
+		go func() {
+			defer close(done)
+			s.runReferrerActivation(runCtx, 5*time.Millisecond, s.BackfillReferrerSubjects)
+		}()
 		time.Sleep(30 * time.Millisecond)
 		if s.referrersEnabled.Load() {
 			t.Fatal("enabled with lock held")
@@ -312,9 +341,90 @@ func TestReferrersActivationRunner(t *testing.T) {
 		s := &Service{Backend: newMem()}
 		runCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 		defer cancel()
-		s.runReferrerActivation(runCtx, time.Millisecond)
+		s.runReferrerActivation(runCtx, time.Millisecond, s.BackfillReferrerSubjects)
 		if s.referrersEnabled.Load() {
 			t.Fatal("non-SQL activated")
 		}
 	})
+}
+
+// Storage or a key service that does not answer at the start must not leave
+// older referrers out: the scan runs again before the API is enabled.
+func TestReferrersActivationAfterReadErrors(t *testing.T) {
+	outage := ReferrerBackfill{State: "finished_with_warnings", Unreadable: 3, ReadErrors: 3}
+	damaged := ReferrerBackfill{State: "finished_with_warnings", Unreadable: 1, DigestMismatch: 1}
+	type step struct {
+		out ReferrerBackfill
+		err error
+	}
+	for _, tc := range []struct {
+		name  string
+		steps []step // the last one repeats
+		scans int
+	}{
+		{"outage ends", []step{{outage, nil}, {outage, nil}, {ReferrerBackfill{State: "scan_finished"}, nil}}, 3},
+		{"missing or damaged manifests do not wait", []step{{damaged, nil}}, 1},
+		{"one manifest is never readable", []step{{outage, nil}}, referrerReadAttempts},
+		{"a failed scan does not count", []step{{ReferrerBackfill{State: "incomplete"}, errors.New("no database")}, {ReferrerBackfill{State: "not_run_lock_busy"}, nil}, {outage, nil}}, 2 + referrerReadAttempts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, scans := &Service{}, 0
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			s.runReferrerActivation(ctx, time.Microsecond, func(context.Context) (ReferrerBackfill, error) {
+				if s.referrersEnabled.Load() {
+					t.Error("enabled before the scan")
+				}
+				st := tc.steps[min(scans, len(tc.steps)-1)]
+				scans++
+				return st.out, st.err
+			})
+			if scans != tc.scans || !s.referrersEnabled.Load() {
+				t.Fatalf("%d scans, enabled %t; want %d", scans, s.referrersEnabled.Load(), tc.scans)
+			}
+		})
+	}
+}
+
+type failingBlobs struct {
+	*memBackend
+	err error
+}
+
+func (b failingBlobs) OpenBlob(ctx context.Context, repo *models.Repository, id string) (Blob, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	return b.memBackend.OpenBlob(ctx, repo, id)
+}
+
+func TestReferrerReadErrors(t *testing.T) {
+	ctx, mem, repo := context.Background(), newMem(), &models.Repository{ID: uuid.New(), TenantID: uuid.New()}
+	put := func(body string) string {
+		digest := sha256Digest([]byte(body))
+		if err := mem.PutBlob(ctx, repo, manifestID(digest), strings.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+	good := put(`{"schemaVersion":2}`)
+	for _, tc := range []struct {
+		name, digest           string
+		err                    error
+		unreadable, readErrors int
+	}{
+		{"storage down", good, errors.New("connection refused"), 1, 1},
+		{"missing", sha256Digest([]byte("missing")), nil, 1, 0},
+		{"not JSON", put("{"), nil, 1, 0},
+		{"old schema", put(`{"schemaVersion":1}`), nil, 1, 0},
+	} {
+		var out ReferrerBackfill
+		_, err := (&Service{Backend: failingBlobs{mem, tc.err}}).backfillManifest(ctx, repo, tc.digest)
+		if err == nil {
+			t.Fatalf("%s: read", tc.name)
+		}
+		if err := out.recordReadFailure(ctx, uuid.New(), err); err != nil || out.Unreadable != tc.unreadable || out.ReadErrors != tc.readErrors {
+			t.Errorf("%s: %+v %v", tc.name, out, err)
+		}
+	}
 }

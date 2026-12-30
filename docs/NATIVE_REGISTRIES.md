@@ -50,8 +50,10 @@ multi-platform indexes, tags list, pull by tag or digest, manifest delete, OCI r
 the artifactType filter (hosted and virtual repositories; remote repositories answer 404, so clients
 use the fallback tag).
 The API and the OCI-Subject header turn on in each server after its startup backfill pass finishes;
-until then clients keep using the fallback tag. During a rolling upgrade, servers can temporarily
-differ in whether they support the API. The descriptor list is returned in a single response.
+until then clients keep using the fallback tag. When the storage or the key service does not answer,
+the pass is repeated for up to about 30 minutes before the API turns on. During a rolling upgrade,
+servers can temporarily differ in whether they support the API. The descriptor list is returned in a
+single response.
 Not supported: cross-repository blob mounts (clients fall back to uploading), blob
 delete / garbage collection, `/v2/_catalog`, schema-1 manifests.
 
