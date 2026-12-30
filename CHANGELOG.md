@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **OCI referrers API.** Hosted and virtual Docker repositories list referrers with the artifactType
+  filter, and pushes report OCI-Subject, after each server finishes its startup backfill. Remote
+  repositories return 404 for the API, so clients use the fallback tag.
+
 - **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
   `500`. Charts that are already uploaded work after the upgrade; you do not need to upload them again.
 - **A Helm repository can be named `charts`.** Uploads worked, but `helm repo add` failed with `400`.
