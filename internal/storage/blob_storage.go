@@ -34,6 +34,7 @@ type BlobStorage struct {
 	// objects, if set, holds every blob instead of the local erasure-coded
 	// shards (object_blobs.go).
 	objects ObjectStore
+	gate    *WriteGate // nil: always open
 }
 
 // StorageConfig contains configuration for blob storage
@@ -500,8 +501,16 @@ func (bs *BlobStorage) deleteBlob(ctx context.Context, tenantID, repositoryID, a
 	if err := validBlobKey(tenantID, repositoryID, artifactID); err != nil {
 		return err
 	}
+	if err := bs.gate.enter(); err != nil {
+		return err
+	}
+	defer bs.gate.leave()
 	if bs.objects != nil {
-		return bs.objDelete(ctx, tenantID, repositoryID, artifactID)
+		if err := bs.objDelete(ctx, tenantID, repositoryID, artifactID); err != nil {
+			return err
+		}
+		// Go on: a copy from before the move to the object store may be left
+		// on local disk
 	}
 	unlock := bs.locks.acquire(blobKey(tenantID, repositoryID, artifactID), true)
 	defer unlock()

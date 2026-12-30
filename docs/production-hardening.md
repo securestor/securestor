@@ -336,18 +336,18 @@ aws s3 cp $BACKUP_DIR/db_${DATE}.sql.gz.enc \
 
 Several replicas behind a load balancer need shared state in four places.
 
-**Blob storage.** Set `BLOB_BACKEND` to `s3`, `gcs` or `azure` and `BLOB_BUCKET` (Helm: `storage.objectStore`). Every replica then reads and writes the same bucket, Docker chunked uploads are staged in it under `uploads/`, and the pod keeps only temporary files. Erasure coding is off in this mode, because the store keeps its own redundancy.
+**Blob storage.** Connect an object store in [Platform Admin → Storage](#move-the-artifacts-to-an-object-store), or set `BLOB_BACKEND` to `s3`, `gcs` or `azure` and `BLOB_BUCKET` (Helm: `storage.objectStore`). Every replica then reads and writes the same bucket, Docker chunked uploads are staged in it under `uploads/`, and the pod keeps only temporary files. Erasure coding is off in this mode, because the store keeps its own redundancy.
 
 | Setting | Meaning |
 |---|---|
-| `BLOB_BACKEND` | `s3`, `gcs` or `azure`; empty for local erasure-coded disks |
+| `BLOB_BACKEND` | `s3`, `gcs` or `azure`; empty for the store connected on the Storage page, or else local erasure-coded disks; `local` for local disks whatever the page says |
 | `BLOB_BUCKET`, `BLOB_PREFIX` | Bucket (Azure: container) and an optional key prefix |
 | `BLOB_S3_REGION`, `BLOB_S3_ENDPOINT`, `BLOB_S3_FORCE_PATH_STYLE` | Region; endpoint and path-style addressing for MinIO, Ceph RGW or R2 |
 | `BLOB_S3_SSE`, `BLOB_S3_KMS_KEY_ID` | Server-side encryption: `AES256` or `aws:kms` with a key |
 | `BLOB_AZURE_ACCOUNT_URL` | `https://<account>.blob.core.windows.net` (Workload Identity or managed identity) |
 | `BLOB_PART_SIZE_MB` | Upload part size, default 16 (minimum 5) |
 
-**Platform Admin → Storage** shows which store is in use and tests a new one before you switch: it writes, reads, lists and deletes one small object, says which step fails and why, and lists the settings to add. Nothing is saved there. Credentials typed into the test are not kept; without any, the server's own identity is used.
+**Platform Admin → Storage** shows which store is in use and tests a new one before you switch: it writes, reads, lists and deletes one small object, says which step fails and why, and lists the settings to add. If `BLOB_BACKEND` is set, as Helm's `storage.objectStore` does, the settings of the server apply and the page only shows and tests. Otherwise you can connect a store there and [move the artifacts to it](#move-the-artifacts-to-an-object-store).
 
 Credentials come from the platform: IRSA or EKS Pod Identity, GKE Workload Identity, or Azure Workload Identity. Give the role read, write, delete and list on the bucket only. On the bucket:
 - Turn on versioning, and replication to a second region for disaster recovery. Backups then cover the database only.
@@ -357,7 +357,7 @@ Credentials come from the platform: IRSA or EKS Pod Identity, GKE Workload Ident
 
 To try these settings without a cloud account, see [testing cloud storage locally](CLOUD_STORAGE_TESTING.md).
 
-To move an existing installation, copy the blobs, then start the API with the `BLOB_*` settings:
+To move an existing installation to a store set with `BLOB_*`, copy the blobs, then start the API with the `BLOB_*` settings:
 
 ```bash
 /app/blobcopy -storage /app/storage -dry-run
@@ -365,6 +365,26 @@ To move an existing installation, copy the blobs, then start the API with the `B
 ```
 
 `blobcopy` checks every copy's SHA-256 and skips blobs already copied. Run it once while the API is still serving, then again after writes are stopped.
+
+#### Move the artifacts to an object store
+
+A platform administrator does this in **Platform Admin → Storage**. The new store must be empty of SecureStor data, and all API servers must run this version and use the same local storage.
+
+1. **Test and connect.** Tests the store and saves the connection. Nothing else changes. Without typed keys, the servers use their own identity (IRSA, Workload Identity), which is the better choice. Typed keys are encrypted with the key service, so they cannot be saved with `ENCRYPTION_MODE=mock`.
+2. **Copy artifacts.** Copies everything and compares SHA-256 checksums. Uploads and downloads go on. It continues after a server restart, and you can cancel it.
+3. **Switch to this store.** Copies what is new, then pauses uploads and deletions on every server for the last files. Clients get `503` and can try again; downloads work.
+4. **Restart every API server** when the page asks for it. Each one uses the new store from its next start, and takes uploads again. The page names the servers that are still missing.
+
+If something goes wrong before step 4, uploads resume, the page says why, and you can switch again. Files that were damaged before the move cannot be copied; the page lists them and asks whether to go on without them.
+
+**After the move:**
+
+- The files on the old disk are kept. Delete them only when you have checked the new store, and delete only the folders of the tenants (named with a UUID). **Keep the rest of `STORAGE_PATH`**, such as `keys/` and `audit/`.
+- Backups hold the database only. Turn on versioning in the bucket.
+- The page cannot move artifacts back. What was uploaded after the switch is in the bucket only.
+- If the servers cannot use the store, they stop at the start with the reason instead of showing an empty disk. If the saved keys are lost, set `BLOB_*` for the same bucket and prefix with new credentials. If the store itself is lost, `BLOB_BACKEND=local` starts the servers on the old disk: artifacts uploaded after the switch are missing then, and new uploads stay on that disk.
+- The connection is in the database. **A copy of the production database**, for staging for example, points at the production bucket: start it with `BLOB_BACKEND` set, before anything can delete artifacts there.
+- After restoring a database backup from before the switch, the servers use the old disk again. Connect the bucket again with `BLOB_*`, or restore a later backup.
 
 **Background jobs.** The compliance scheduler, tenant purge, audit-chain checkpoints and replication-node health checks each run on one replica at a time. Each job's leader holds a PostgreSQL session advisory lock, and another replica takes over within about 15 seconds of the leader's database session ending. The `securestor_leader{job}` metric shows which replica leads which job. Session-level locks need a direct or session-pooled database connection, not a transaction-mode PgBouncer.
 

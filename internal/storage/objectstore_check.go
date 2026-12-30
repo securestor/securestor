@@ -69,11 +69,12 @@ type EnvSetting struct {
 	Secret bool   `json:"secret,omitempty"`
 }
 
-// connectOptions are for connection tests; the zero value is normal use.
+// connectOptions are for connection tests and for connections entered in the
+// Storage page; the zero value is for the server's own settings.
 type connectOptions struct {
 	accessKeyID, secretAccessKey, gcsCredentials string
-	// check: give up early, and with refuseInternal do not connect to
-	// addresses only the server itself should reach.
+	// check: give up early. refuseInternal: do not connect to addresses only
+	// the server itself should reach.
 	check, refuseInternal bool
 }
 
@@ -101,7 +102,7 @@ func (o connectOptions) httpClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment, DialContext: d.DialContext, ForceAttemptHTTP2: true,
-			TLSHandshakeTimeout: checkStepTimeout, IdleConnTimeout: 30 * time.Second,
+			TLSHandshakeTimeout: checkStepTimeout, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 64,
 			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -240,6 +241,18 @@ func (c ObjectStoreCheck) Run(ctx context.Context) (*CheckResult, error) {
 	})
 }
 
+// Open connects to the store for normal use, with the same limits on addresses
+// as the test.
+func (c ObjectStoreCheck) Open(ctx context.Context) (ObjectStore, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return newObjectStore(ctx, c.ObjectStoreConfig, connectOptions{
+		accessKeyID: c.AccessKeyID, secretAccessKey: c.SecretAccessKey, gcsCredentials: c.GCSCredentials,
+		refuseInternal: true,
+	})
+}
+
 // CheckObjectStoreFromEnv tests the store the server is set up with.
 func CheckObjectStoreFromEnv(ctx context.Context) (*CheckResult, error) {
 	c := ObjectStoreConfigFromEnv()
@@ -355,6 +368,16 @@ var (
 	errNotListed    = errors.New("object missing from the list")
 	errLeftBehind   = errors.New("not deleted")
 )
+
+// ExplainStoreError says in words for people why a store refused something. It
+// contains no addresses or keys; those may be in the logged error.
+func ExplainStoreError(err error) string {
+	_, message, detail := explain(err)
+	if detail != "" {
+		message += " (" + detail + ")"
+	}
+	return message
+}
 
 // explain turns a store's error into a code, a sentence and the store's own
 // error code. Other text from the store is not passed on.
