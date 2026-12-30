@@ -7,6 +7,7 @@ import RepositorySetupPanel from './RepositorySetupPanel';
 
 const mockSetActiveTab = vi.fn();
 const mockShowSuccess = vi.fn();
+const mockBase = vi.hoisted(() => ({ url: '' }));
 
 vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key) => key }),
@@ -18,11 +19,12 @@ vi.mock('../../../context/DashboardContext/useDashboard', () => ({
   useDashboard: () => ({ setActiveTab: mockSetActiveTab }),
 }));
 vi.mock('../../../constants/apiConfig', () => ({
-  getAPIBaseURL: () => 'https://registry.example.com',
+  getAPIBaseURL: () => mockBase.url,
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockBase.url = 'https://registry.example.com';
   Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue() } });
 });
 
@@ -35,6 +37,16 @@ describe('RepositorySetupPanel', () => {
 
     userEvent.click(screen.getAllByText('setup.copy')[0]);
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("docker login registry.example.com -u ci -p '<API_KEY>'");
+  });
+
+  it('says that Terraform does not accept localhost', () => {
+    const repository = { id: 'r1', name: 'infra', type: 'terraform' };
+    const { unmount } = render(<RepositorySetupPanel repository={repository} />);
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    unmount();
+    mockBase.url = 'https://localhost:8443';
+    render(<RepositorySetupPanel repository={repository} />);
+    expect(screen.getByRole('note')).toHaveTextContent('setup.warnings.terraformHost');
   });
 
   it('links to API keys and to the browser upload', () => {

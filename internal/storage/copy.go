@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -14,14 +16,38 @@ import (
 // BlobKey names one stored blob.
 type BlobKey struct{ TenantID, RepositoryID, ArtifactID string }
 
-// WalkLocal calls fn for every blob kept on local disk under BasePath
-// (<tenant>/<repository>/<artifact...>/metadata.json). It does nothing for a
+// WalkLocal calls fn once for every blob kept on local disk
+// (<tenant>/<repository>/<artifact...>/metadata.json under BasePath, or under
+// a shard volume when the copy in BasePath is lost). It does nothing for a
 // store backed by an object store.
 func (bs *BlobStorage) WalkLocal(ctx context.Context, fn func(BlobKey) error) error {
 	if bs.objects != nil {
 		return nil
 	}
-	return filepath.WalkDir(bs.basePath, func(path string, d fs.DirEntry, err error) error {
+	roots := []string{filepath.Clean(bs.basePath)}
+	for _, r := range bs.shardRoots {
+		if r = filepath.Clean(r); !slices.Contains(roots, r) {
+			roots = append(roots, r)
+		}
+	}
+	for i, root := range roots {
+		err := walkRoot(ctx, root, func(k BlobKey) error {
+			for _, earlier := range roots[:i] {
+				if _, err := os.Stat(filepath.Join(artifactDir(earlier, k.TenantID, k.RepositoryID, k.ArtifactID), "metadata.json")); err == nil {
+					return nil // reported already
+				}
+			}
+			return fn(k)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func walkRoot(ctx context.Context, root string, fn func(BlobKey) error) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		// An artifact deleted during the walk is not an error.
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -35,7 +61,7 @@ func (bs *BlobStorage) WalkLocal(ctx context.Context, fn func(BlobKey) error) er
 		if d.IsDir() || d.Name() != "metadata.json" {
 			return nil
 		}
-		rel, err := filepath.Rel(bs.basePath, filepath.Dir(path))
+		rel, err := filepath.Rel(root, filepath.Dir(path))
 		if err != nil {
 			return nil
 		}

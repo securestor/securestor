@@ -21,6 +21,7 @@ import (
 	"github.com/securestor/securestor/internal/license"
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
+	"github.com/securestor/securestor/internal/storagemove"
 )
 
 // PlatformHandler serves the platform administration screens under
@@ -43,6 +44,8 @@ type PlatformSources struct {
 	Cache func(ctx context.Context) (version string, err error)
 	// Storage describes where artifacts are stored.
 	Storage func(ctx context.Context) PlatformStorage
+	// Move connects an object store and moves the artifacts there.
+	Move *storagemove.Manager
 	// Jobs lists the background jobs that run on one server at a time.
 	Jobs func(ctx context.Context) ([]PlatformJob, error)
 	// Backups reports whether backups succeed (healthy, degraded, not_configured).
@@ -108,6 +111,12 @@ func (h *PlatformHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	g.GET("/infrastructure", h.Infrastructure)
 	g.GET("/storage", h.Storage)
 	g.POST("/storage/test", h.TestStorage)
+	g.POST("/storage/connection", h.ConnectStorage)
+	g.PUT("/storage/connection/credentials", h.StorageCredentials)
+	g.DELETE("/storage/connection", h.DisconnectStorage)
+	g.POST("/storage/connection/copy", h.CopyStorage)
+	g.POST("/storage/connection/switch", h.SwitchStorage)
+	g.POST("/storage/connection/cancel", h.CancelStorage)
 	g.GET("/security", h.Security)
 	g.GET("/audit-integrity", h.AuditIntegrity)
 	g.GET("/users", h.Users)

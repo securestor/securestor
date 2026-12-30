@@ -9,6 +9,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   filter, and pushes report OCI-Subject, after each server finishes its startup backfill. Remote
   repositories return 404 for the API, so clients use the fallback tag.
 
+- **Connect cloud storage on the Storage page.** Platform administrators can connect S3, Google Cloud
+  Storage or Azure, copy the artifacts there while the servers work, and switch. Uploads pause for the
+  last files and until every API server has been restarted; the files on the old disk are kept. With
+  `BLOB_BACKEND` set, nothing changes. See
+  [Move the artifacts to an object store](docs/production-hardening.md#move-the-artifacts-to-an-object-store).
 - **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
   `500`. Charts that are already uploaded work after the upgrade; you do not need to upload them again.
 - **A Helm repository can be named `charts`.** Uploads worked, but `helm repo add` failed with `400`.

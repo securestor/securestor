@@ -272,6 +272,9 @@ func (s *Service) checkAccess(c *gin.Context, repoName, format string, write boo
 		}
 		if s.WriteGate != nil {
 			if err := s.WriteGate(c.Request.Context(), p.TenantID); err != nil {
+				if errors.Is(err, storage.ErrWritesPaused) {
+					return p, nil, http.StatusServiceUnavailable, err.Error()
+				}
 				return p, nil, http.StatusForbidden, err.Error()
 			}
 		}
