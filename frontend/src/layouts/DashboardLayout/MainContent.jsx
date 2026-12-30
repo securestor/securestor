@@ -49,6 +49,7 @@ const PLATFORM_SCREENS = {
   'super-admin-tenants': lazy(() => import('../../features/platform/PlatformTenants')),
   'super-admin-security': lazy(() => import('../../features/platform/PlatformSecurity')),
   'super-admin-infrastructure': lazy(() => import('../../features/platform/PlatformInfrastructure')),
+  'super-admin-storage': lazy(() => import('../../features/platform/PlatformStorage')),
   'super-admin-audit': lazy(() => import('../../features/platform/PlatformAudit')),
   'license-management': lazy(() => import('../../features/platform/LicensePage')),
   'usage-dashboard': lazy(() => import('../../features/platform/UsagePage')),

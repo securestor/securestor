@@ -106,6 +106,8 @@ func (h *PlatformHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	g.GET("/tenants", h.Tenants)
 	g.GET("/tenants/export", h.ExportTenants)
 	g.GET("/infrastructure", h.Infrastructure)
+	g.GET("/storage", h.Storage)
+	g.POST("/storage/test", h.TestStorage)
 	g.GET("/security", h.Security)
 	g.GET("/audit-integrity", h.AuditIntegrity)
 	g.GET("/users", h.Users)
@@ -422,7 +424,7 @@ func (h *PlatformHandler) infrastructure(parent context.Context) *infrastructure
 
 func storageStatus(st PlatformStorage) (status, message string) {
 	if st.Error != "" {
-		return "unhealthy", "The object store does not answer."
+		return "unhealthy", "The object store does not answer, or its bucket cannot be listed."
 	}
 	if st.Kind == "object_store" {
 		return "healthy", "Artifacts are stored in " + st.ObjectStore + "."

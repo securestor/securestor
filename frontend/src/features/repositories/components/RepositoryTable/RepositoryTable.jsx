@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, HardDrive, Cloud, Network } from 'lucide-react';
+import { Plus, HardDrive, Network } from 'lucide-react';
 import { RepositoryRow } from './RepositoryRow';
 import { useDashboard } from '../../../../context/DashboardContext';
 import { Card, CardHeader, CardContent } from '../../../../components/common';
@@ -96,12 +96,6 @@ export const RepositoryTable = () => {
                     <Network className="w-3 h-3 text-blue-600" />
                   </div>
                   <span>{t('legend.remoteProxy')}</span>
-                </div>
-                <div className="flex items-center space-x-1.5 text-xs text-gray-600">
-                  <div className="p-1 rounded bg-purple-50">
-                    <Cloud className="w-3 h-3 text-purple-600" />
-                  </div>
-                  <span>{t('legend.cloudStorage')}</span>
                 </div>
               </div>
             </div>

@@ -101,8 +101,7 @@
   },
   "legend": {
     "local": "Local",
-    "remoteProxy": "Remote Proxy",
-    "cloudStorage": "Cloud Storage"
+    "remoteProxy": "Remote Proxy"
   },
   "remote": {
     "title": "Remote Repositories",

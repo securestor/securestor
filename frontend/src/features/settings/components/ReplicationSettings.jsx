@@ -898,8 +898,10 @@ const ReplicationSettings = () => {
                 <option value="local">{t('dialog.nodeType.options.local')}</option>
                 <option value="s3">{t('dialog.nodeType.options.s3')}</option>
                 <option value="minio">{t('dialog.nodeType.options.minio')}</option>
-                <option value="gcs">{t('dialog.nodeType.options.gcs')}</option>
-                <option value="azure">{t('dialog.nodeType.options.azure')}</option>
+                {/* The server cannot copy to these; only a node saved earlier has one */}
+                {['gcs', 'azure'].includes(nodeForm.nodeType) && (
+                  <option value={nodeForm.nodeType}>{t(`dialog.nodeType.options.${nodeForm.nodeType}`)}</option>
+                )}
               </select>
               {editingNode && (
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">

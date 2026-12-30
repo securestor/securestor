@@ -131,6 +131,7 @@ export const NAV_ITEMS = [
       { id: "usage-dashboard", icon: TrendingUp, label: "Usage" },
       { id: "super-admin-security", icon: Lock, label: "Administrators" },
       { id: "super-admin-infrastructure", icon: HardDrive, label: "Infrastructure" },
+      { id: "super-admin-storage", icon: Database, label: "Storage" },
       { id: "super-admin-audit", icon: FileText, label: "Activity & Audit Logs" },
     ],
   },
