@@ -27,3 +27,13 @@ func TestOpenContentDecrypts(t *testing.T) {
 		t.Errorf("an uploaded file: %t, %v", ok, err)
 	}
 }
+
+func TestUploadPathsStayInFolder(t *testing.T) {
+	d := DirUploads{Dir: "/data/uploads"}
+	if data, meta := d.paths("ab-1"); data != "/data/uploads/ab-1.data" || meta != "/data/uploads/ab-1.json" {
+		t.Error(data, meta)
+	}
+	if data, meta := d.paths("../../x"); data != "/data/uploads/x.data" || meta != "/data/uploads/x.json" {
+		t.Error(data, meta)
+	}
+}

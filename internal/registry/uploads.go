@@ -40,8 +40,10 @@ type UploadStore interface {
 // DirUploads stages uploads as files in a directory.
 type DirUploads struct{ Dir string }
 
+// paths returns the files of an upload. They are in Dir whatever the ID is.
 func (d DirUploads) paths(id string) (data, meta string) {
-	return filepath.Join(d.Dir, id+".data"), filepath.Join(d.Dir, id+".json")
+	base := filepath.Join(d.Dir, filepath.Clean("/"+id))
+	return base + ".data", base + ".json"
 }
 
 func (d DirUploads) Create(_ context.Context, id string, sess uploadSession) error {

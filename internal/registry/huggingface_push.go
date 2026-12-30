@@ -461,11 +461,12 @@ func (s *Service) hfReadCommit(ctx context.Context, repo *models.Repository, bod
 				out.readme = string(data)
 			}
 		case "lfsFile":
-			change.file.SHA256, change.file.LFS = v.OID, true
-			if !digestRe.MatchString(change.file.digest()) {
+			digest := "sha256:" + v.OID
+			if !digestRe.MatchString(digest) {
 				return nil, hfBad("the checksum of %s is not a SHA-256", v.Path)
 			}
-			size, err := s.blobSize(ctx, repo, blobID(change.file.digest()))
+			change.file.SHA256, change.file.LFS = strings.TrimPrefix(digest, "sha256:"), true
+			size, err := s.blobSize(ctx, repo, blobID(digest))
 			if errors.Is(err, ErrNotFound) || err == nil && v.Size != nil && *v.Size != size {
 				return nil, hfBad("%s was not uploaded; upload it again", v.Path)
 			}
