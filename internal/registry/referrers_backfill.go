@@ -24,6 +24,9 @@ const referrerBackfillLockKey int64 = 0x5EC0_0030
 type ReferrerBackfill struct {
 	State                                                                                                           string
 	Recorded, AlreadySet, NoRecord, NoSubject, TagMismatch, DigestMismatch, Conflict, Unreadable, SkippedConcurrent int
+	// ReadErrors counts the unreadable manifests that a later scan may be able
+	// to read: the storage or the key service did not answer.
+	ReadErrors int
 }
 
 type fallbackRecord struct {
@@ -37,7 +40,10 @@ type subjectRecord struct {
 	hasSubject         bool
 }
 
-var errReferrerDigestMismatch = errors.New("stored manifest digest does not match record")
+var (
+	errReferrerDigestMismatch = errors.New("stored manifest digest does not match record")
+	errReferrerInvalid        = errors.New("stored manifest is not valid")
+)
 
 // BackfillReferrerSubjects records the subjects of older native Docker
 // manifests listed by fallback tags. It does not enable the referrers API.
@@ -49,7 +55,7 @@ func (s *Service) BackfillReferrerSubjects(ctx context.Context) (out ReferrerBac
 			"recorded", out.Recorded, "already_set", out.AlreadySet,
 			"no_record", out.NoRecord, "no_subject", out.NoSubject,
 			"tag_mismatch", out.TagMismatch, "digest_mismatch", out.DigestMismatch,
-			"conflict", out.Conflict, "unreadable", out.Unreadable,
+			"conflict", out.Conflict, "unreadable", out.Unreadable, "read_errors", out.ReadErrors,
 			"skipped_concurrent", out.SkippedConcurrent}
 		if out.State == "finished_with_warnings" || err != nil {
 			slog.WarnContext(ctx, "referrer subject backfill finished", fields...)
@@ -164,10 +170,10 @@ func (s *Service) backfillManifest(ctx context.Context, repo *models.Repository,
 		return m, errReferrerDigestMismatch
 	}
 	if err := json.Unmarshal(body, &m); err != nil {
-		return m, err
+		return m, fmt.Errorf("%w: %w", errReferrerInvalid, err)
 	}
 	if m.SchemaVersion != 2 {
-		return m, errors.New("stored manifest is not schema version 2")
+		return m, fmt.Errorf("%w: not schema version 2", errReferrerInvalid)
 	}
 	return m, nil
 }
@@ -180,6 +186,9 @@ func (out *ReferrerBackfill) recordReadFailure(ctx context.Context, id uuid.UUID
 		out.DigestMismatch++
 	} else {
 		out.Unreadable++
+		if !errors.Is(err, ErrNotFound) && !errors.Is(err, errReferrerInvalid) && !errors.Is(err, errTooLarge) {
+			out.ReadErrors++
+		}
 	}
 	slog.WarnContext(ctx, "referrer manifest could not be verified", "component", "registry", "artifact_id", id, "error", err)
 	return nil

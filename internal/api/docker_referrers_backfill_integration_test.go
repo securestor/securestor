@@ -328,3 +328,20 @@ func TestReferrerBackfillIndexIntegrity(t *testing.T) {
 		t.Fatalf("bad index child %q, verified index child %q", f.subject(invalidID), f.subject(validID))
 	}
 }
+
+// Without its key service the scan cannot read encrypted manifests; it says
+// that another scan may, and that scan records them.
+func TestReferrerBackfillAfterKeyServiceOutage(t *testing.T) {
+	f := newReferrerFixture(t, true)
+	repo := f.dockerRepo()
+	id, d := f.manifest(repo, "app", "", backfillManifestBytes(backfillSubject))
+	f.index(repo, "app", fallbackTag(backfillSubject), d)
+	f.service.Sealer = nil
+	if out := f.runBackfill(); out.State != "finished_with_warnings" || out.ReadErrors == 0 || f.subject(id) != "/me" {
+		t.Fatalf("during the outage %+v, subject %q", out, f.subject(id))
+	}
+	f.service.Sealer = f.sealer
+	if out := f.runBackfill(); out.State != "scan_finished" || out.ReadErrors != 0 || out.Recorded != 1 || f.subject(id) != backfillSubject+"/me" {
+		t.Fatalf("after the outage %+v, subject %q", out, f.subject(id))
+	}
+}
