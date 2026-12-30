@@ -448,8 +448,8 @@ func TestDockerManifestSubject(t *testing.T) {
 		}
 	}
 	w := f.expect(f.do("GET", "/v2/containers/app/referrers/"+baseD, "key-a:ro", nil), http.StatusNotFound)
-	if !strings.Contains(w.Body.String(), "NAME_INVALID") {
-		t.Fatal("referrers lookup must remain unavailable in part 1")
+	if !strings.Contains(w.Body.String(), "UNSUPPORTED") {
+		t.Fatal("referrers lookup must remain unavailable before activation")
 	}
 }
 

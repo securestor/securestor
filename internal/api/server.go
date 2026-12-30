@@ -934,11 +934,7 @@ func (s *Server) startBackgroundLoops() {
 				slog.InfoContext(ctx, "recorded which pushed files are encrypted", "component", "registry", "files", n)
 			}
 		}()
-		go func() {
-			if _, err := s.registryService.BackfillReferrerSubjects(database.WithSystemScope(ctx)); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "could not backfill referrer subjects", "component", "registry", "error", err)
-			}
-		}()
+		go s.registryService.RunReferrerActivation(database.WithSystemScope(ctx))
 	}
 }
 

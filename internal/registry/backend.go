@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -132,6 +133,7 @@ type Service struct {
 	// release it.
 	Lock func(ctx context.Context, name string) (release func(), err error)
 
+	referrersEnabled atomic.Bool
 	signers          sync.Map // repository ID to *openpgp.Entity
 	aptIndexes       indexCache[*deb.Index]
 	rpmIndexes       indexCache[*rpm.Index]
