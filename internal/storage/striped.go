@@ -209,6 +209,10 @@ func (bs *BlobStorage) Put(ctx context.Context, tenantID, repositoryID, artifact
 	if err := validBlobKey(tenantID, repositoryID, artifactID); err != nil {
 		return PutResult{}, err
 	}
+	if err := bs.gate.enter(); err != nil {
+		return PutResult{}, err
+	}
+	defer bs.gate.leave()
 	if bs.objects != nil {
 		return bs.objPut(ctx, tenantID, repositoryID, artifactID, r)
 	}

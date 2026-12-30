@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/securestor/securestor/internal/backup"
 	"github.com/securestor/securestor/internal/config"
 	"github.com/securestor/securestor/internal/encrypt"
@@ -16,6 +18,7 @@ import (
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/storage"
+	"github.com/securestor/securestor/internal/storagemove"
 	"github.com/securestor/securestor/internal/validation"
 )
 
@@ -33,6 +36,8 @@ type platformStage struct {
 	repositoryService      *service.RepositoryService
 	complianceService      *service.ComplianceService
 	blobStorage            *storage.BlobStorage
+	storageMove            *storagemove.Manager
+	connectedStore         *storage.ObjectStoreCheck // from the Storage page; nil: BLOB_ settings or local disk
 	tmkService             *encrypt.TMKService
 	encryptionService      *encrypt.EncryptionService
 	encryptedBackupService *service.EncryptedBackupService
@@ -67,10 +72,43 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 	repositoryService := service.NewRepositoryService(repositoryRepo)
 	complianceService := service.NewComplianceService(complianceRepo, vulnerabilityRepo)
 
-	// Blob storage: an object store (BLOB_BACKEND=s3|gcs|azure), which every
-	// replica shares, or erasure-coded local disks (ERASURE_* settings).
+	ctx := context.Background()
+	kmsClient, err := NewKMSClient(ctx, cfg)
+	if err != nil {
+		slog.Error("failed to create KMS client", "error", err)
+		os.Exit(1)
+	}
+
+	// Blob storage: an object store (BLOB_BACKEND=s3|gcs|azure, or connected in
+	// the Storage page), which every replica shares, or erasure-coded local
+	// disks (ERASURE_* settings).
 	var objects storage.ObjectStore
-	if oc := storage.ObjectStoreConfigFromEnv(); oc.Enabled() {
+	storesOn := storagemove.OnDisk
+	seal := storagemove.Sealer{KeyID: cfg.AWSKMSKeyID}
+	if !strings.EqualFold(cfg.EncryptionMode, "mock") {
+		seal.KMS = kmsClient
+	}
+	connected, err := storagemove.Active(ctx, db, seal)
+	if err != nil {
+		// Never fall back to the disk: artifacts would seem lost and new ones
+		// would be stored in the wrong place
+		slog.Error("the storage connected in Platform Admin > Storage cannot be used; the BLOB_ settings of the server override it", "error", err)
+		os.Exit(1)
+	}
+	if storagemove.SetInEnvironment() {
+		storesOn = storagemove.BySettings
+	}
+	if connected != nil {
+		storesOn = storagemove.OnObjectStore
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		store, serr := connected.Open(ctx)
+		cancel()
+		if serr != nil {
+			slog.Error("failed to connect to the object store of the Storage page", "error", serr)
+			os.Exit(1)
+		}
+		objects = store
+	} else if oc := storage.ObjectStoreConfigFromEnv(); oc.Enabled() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		store, serr := storage.NewObjectStore(ctx, oc)
 		cancel()
@@ -107,16 +145,13 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 	// Set database for replication
 	blobStorage.SetDatabase(db)
 
+	// Moving the blobs to an object store pauses uploads here at the end
+	gate := &storage.WriteGate{}
+	blobStorage.SetWriteGate(gate)
+	storageMove := &storagemove.Manager{DB: db, NodeID: uuid.New(), Blobs: blobStorage, Gate: gate, Seal: seal, Dir: cfg.StoragePath, Store: storesOn}
+
 	// Initialize TMK (Tenant Master Key) Service for encryption
 	slog.Info("initializing tmk service", "component", "encryption", "mode", cfg.EncryptionMode)
-
-	// Create appropriate KMS client based on encryption mode
-	ctx := context.Background()
-	kmsClient, err := NewKMSClient(ctx, cfg)
-	if err != nil {
-		slog.Error("failed to create KMS client", "error", err)
-		os.Exit(1)
-	}
 
 	if !strings.EqualFold(cfg.EncryptionMode, "mock") {
 		replicate.SetSecretKeys(kmsClient, cfg.AWSKMSKeyID)
@@ -142,7 +177,7 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 
 	var backupScheduler *backup.Scheduler
 	// Real backups: pg_dump and the blob store, encrypted under the KMS
-	if engine, err := newBackupEngine(cfg, kmsClient); err != nil {
+	if engine, err := newBackupEngine(cfg, kmsClient, blobStorage.ObjectStore() != nil); err != nil {
 		slog.Error("backups disabled", "component", "backup", "error", err)
 		encryptedBackupService.SetOff(service.BackupsOffInvalid)
 	} else if engine != nil {
@@ -165,6 +200,8 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 		repositoryService:      repositoryService,
 		complianceService:      complianceService,
 		blobStorage:            blobStorage,
+		storageMove:            storageMove,
+		connectedStore:         connected,
 		tmkService:             tmkService,
 		encryptionService:      encryptionService,
 		encryptedBackupService: encryptedBackupService,

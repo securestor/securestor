@@ -194,10 +194,12 @@ func newS3Store(ctx context.Context, c ObjectStoreConfig, prefix string, partSiz
 			o.BaseEndpoint = aws.String(c.Endpoint)
 		}
 		o.UsePathStyle = c.ForcePathStyle
-		if co.check {
+		if co.refuseInternal {
 			// Only for requests to the store: the credentials chain has to
 			// reach the metadata service, which the guard refuses.
 			o.HTTPClient = awshttp.NewBuildableClient().WithDialerOptions(co.guard)
+		}
+		if co.check {
 			o.RetryMaxAttempts = checkAttempts
 		}
 	})
@@ -423,11 +425,11 @@ type azureStore struct {
 
 func newAzureStore(c ObjectStoreConfig, prefix string, block int64, o connectOptions) (*azureStore, error) {
 	var opts *azblob.ClientOptions
-	if o.check {
-		opts = &azblob.ClientOptions{ClientOptions: azcore.ClientOptions{
-			Transport: o.httpClient(),
-			Retry:     policy.RetryOptions{MaxRetries: checkAttempts - 1},
-		}}
+	if o.check || o.refuseInternal {
+		opts = &azblob.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: o.httpClient()}}
+		if o.check {
+			opts.Retry = policy.RetryOptions{MaxRetries: checkAttempts - 1}
+		}
 	}
 	var client *azblob.Client
 	var err error
