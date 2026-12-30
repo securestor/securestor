@@ -69,7 +69,8 @@ func (h *HelmHandler) SetDownloadGate(gate func(ctx context.Context, artifact *m
 	h.downloadGate = gate
 }
 
-// findChartArtifact returns the artifact record for a chart file, or nil.
+// findChartArtifact returns the artifact record for a chart file, or nil. It
+// comes from a list, so it lacks the key needed to open an encrypted chart.
 func (h *HelmHandler) findChartArtifact(repoID uuid.UUID, filename string) (*models.Artifact, error) {
 	const page = 200
 	for offset := 0; ; offset += page {
@@ -177,6 +178,10 @@ func (h *HelmHandler) RegisterRoutes(r *gin.RouterGroup) {
 	r.GET("/charts/:filename", h.ginHandleDownloadChart)
 	r.GET("/:repo/charts/:filename", h.ginHandleDownloadChart)
 
+	// "/charts/:filename" above would take the reads of a repository named "charts"
+	r.GET("/charts/index.yaml", h.ginHandleGetIndex)
+	r.GET("/charts/charts/:filename", h.ginHandleDownloadChart)
+
 	// Chart deletion
 	r.DELETE("/api/charts/:name/:version", h.ginHandleDeleteChart)
 }
@@ -204,6 +209,20 @@ func helmTenant(c *gin.Context) (uuid.UUID, bool) {
 		return uuid.Nil, false
 	}
 	return tenantID, true
+}
+
+// helmRepoName returns the repository a request names, or "default" for the
+// addresses without one. The routes of a repository named "charts" are spelled
+// out in RegisterRoutes, so they have no :repo parameter.
+func helmRepoName(c *gin.Context) string {
+	if name := c.Param("repo"); name != "" {
+		return name
+	}
+	route := c.FullPath()
+	if strings.HasSuffix(route, "/charts/index.yaml") || strings.HasSuffix(route, "/charts/charts/:filename") {
+		return "charts"
+	}
+	return "default"
 }
 
 // tenantHelmRepo finds a Helm repository of the caller's tenant by name; with
@@ -236,10 +255,7 @@ func (h *HelmHandler) ginHandleGetIndex(c *gin.Context) {
 	if !ok {
 		return
 	}
-	repoName := c.Param("repo")
-	if repoName == "" {
-		repoName = "default"
-	}
+	repoName := helmRepoName(c)
 	targetRepo, ok := h.tenantHelmRepo(c, tenantID, repoName)
 	if !ok {
 		return
@@ -305,10 +321,7 @@ func (h *HelmHandler) ginHandleUploadChart(c *gin.Context) {
 	if !ok {
 		return
 	}
-	repoName := c.Param("repo")
-	if repoName == "" {
-		repoName = "default"
-	}
+	repoName := helmRepoName(c)
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxHelmChartBytes+1<<20)
 	file, header, err := c.Request.FormFile("chart")
@@ -456,10 +469,7 @@ func (h *HelmHandler) ginHandleDownloadChart(c *gin.Context) {
 		return
 	}
 	filename := c.Param("filename")
-	repoName := c.Param("repo")
-	if repoName == "" {
-		repoName = "default"
-	}
+	repoName := helmRepoName(c)
 
 	// Only plain chart file names: no "..", no directories.
 	if filename != filepath.Base(filename) || filename == "." || filename == ".." || !strings.HasSuffix(filename, ".tgz") {
@@ -514,7 +524,14 @@ func (h *HelmHandler) ginHandleDownloadChart(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Chart storage is not configured"})
 		return
 	}
-	content, err := h.store.Open(c.Request.Context(), artifact)
+	// The full record has the wrapped key of an encrypted chart
+	full, err := h.artifactRepo.GetByIDAndTenant(artifact.ID, tenantID)
+	if err != nil {
+		slog.ErrorContext(c.Request.Context(), "chart record unavailable", "component", "helm", "artifact_id", artifact.ID, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read chart"})
+		return
+	}
+	content, err := h.store.Open(c.Request.Context(), full)
 	if err != nil {
 		if errors.Is(err, artifactdata.ErrNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Chart not found"})
