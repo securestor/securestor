@@ -17,6 +17,8 @@ import (
 	"github.com/securestor/securestor/internal/config"
 	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/logger"
+	"github.com/securestor/securestor/internal/storage"
+	"github.com/securestor/securestor/internal/storagemove"
 	"github.com/securestor/securestor/internal/toolenv"
 )
 
@@ -314,6 +316,26 @@ func exitOn(err error) {
 	}
 }
 
+// blobsInObjectStore reports whether artifacts are in an object store. A
+// database that cannot be read, as before a restore, counts as "not connected
+// in the Storage page".
+func blobsInObjectStore(ctx context.Context, cfg *config.Config) bool {
+	if storage.ObjectStoreConfigFromEnv().Enabled() {
+		return true
+	}
+	db, err := database.NewPostgresDB(cfg.DatabaseURL)
+	if err != nil {
+		slog.Warn("could not read whether artifacts are in an object store; using the local storage", "component", "backup", "error", err)
+		return false
+	}
+	defer db.Close()
+	connected, err := storagemove.InUse(ctx, db)
+	if err != nil {
+		slog.Warn("could not read whether artifacts are in an object store; using the local storage", "component", "backup", "error", err)
+	}
+	return connected
+}
+
 func runBackup(args []string) {
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, usage)
@@ -332,7 +354,7 @@ func runBackup(args []string) {
 	ctx := context.Background()
 	kms, err := api.NewKMSClient(ctx, cfg)
 	exitOn(err)
-	bc := api.BackupConfig(cfg, kms)
+	bc := api.BackupConfig(cfg, kms, blobsInObjectStore(ctx, cfg))
 	engine, err := backup.New(bc)
 	exitOn(err)
 

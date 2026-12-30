@@ -39,6 +39,10 @@ func (bs *BlobStorage) DeleteRepository(ctx context.Context, tenantID, repositor
 // deleteTree removes the folder dir ("<tenant>" or "<tenant>/<repository>")
 // from every place blobs are kept.
 func (bs *BlobStorage) deleteTree(ctx context.Context, dir string) error {
+	if err := bs.gate.enter(); err != nil {
+		return err
+	}
+	defer bs.gate.leave()
 	if bs.objects != nil {
 		var keys []string
 		if err := bs.objects.List(ctx, "blobs/"+dir+"/", func(key string, _ int64) error {

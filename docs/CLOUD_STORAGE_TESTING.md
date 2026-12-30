@@ -17,6 +17,12 @@ settings shown. The settings are described in
 The settings below assume that the API runs directly on your machine. If it runs
 in Docker, see [Restart the API](#3-restart-the-api).
 
+You can also connect S3 without `BLOB_*` settings, in **Platform Admin → Storage**.
+Leave `BLOB_BACKEND` unset, start the emulator, and enter its bucket, endpoint and
+keys there. Saving keys needs `ENCRYPTION_MODE=local` or a cloud key service, not
+`mock`. See [move the artifacts to an object store](production-hardening.md#move-the-artifacts-to-an-object-store).
+The emulators for GCS and Azure need the settings below.
+
 ## S3
 
 A bucket is a folder in the gateway's data directory:
