@@ -167,7 +167,12 @@ func Sign(s Signer, p Promotion, gate Gate, subjects []Subject, at time.Time) ([
 		Promotion:          p,
 	}
 	st.Predicate.Verifier.ID = verifierID(p.TenantID)
-	body, err := json.Marshal(st)
+	return Seal(s, st)
+}
+
+// Seal signs an in-toto statement as a DSSE envelope.
+func Seal(s Signer, statement any) ([]byte, error) {
+	body, err := json.Marshal(statement)
 	if err != nil {
 		return nil, err
 	}
@@ -177,6 +182,35 @@ func Sign(s Signer, p Promotion, gate Gate, subjects []Subject, at time.Time) ([
 		Signatures: []attestation.DSSESignature{{KeyID: s.KeyID(),
 			Sig: base64.StdEncoding.EncodeToString(s.Sign(attestation.PAE(payloadType, body)))}},
 	})
+}
+
+// Open checks the signature of an envelope made by Seal and returns the
+// statement and the ID of the key. what names the document in errors.
+func Open(doc []byte, keys []ed25519.PublicKey, what string) (body []byte, keyID string, err error) {
+	if len(doc) > MaxBytes {
+		return nil, "", fmt.Errorf("not a %s: too large", what)
+	}
+	var env attestation.Envelope
+	if err := json.Unmarshal(doc, &env); err != nil || env.PayloadType != payloadType {
+		return nil, "", fmt.Errorf("not a %s: no signed in-toto statement", what)
+	}
+	body, err = base64.StdEncoding.DecodeString(env.Payload)
+	if err != nil {
+		return nil, "", fmt.Errorf("not a %s: the payload is not base64", what)
+	}
+	msg := attestation.PAE(env.PayloadType, body)
+	for _, s := range env.Signatures {
+		sig, err := base64.StdEncoding.DecodeString(s.Sig)
+		if err != nil {
+			continue
+		}
+		for _, k := range keys {
+			if len(k) == ed25519.PublicKeySize && ed25519.Verify(k, msg, sig) {
+				return body, auditchain.KeyID(k), nil
+			}
+		}
+	}
+	return nil, "", errors.New("the signature does not verify with the given key")
 }
 
 // Proof is a proof whose signature was checked.
@@ -202,32 +236,9 @@ func (p *Proof) Covers(sha256hex string) bool {
 // Verify checks a proof's signature against trusted keys and reads it. The caller
 // still has to compare the tenant, the stage and the artifact's digest.
 func Verify(doc []byte, keys []ed25519.PublicKey) (*Proof, error) {
-	if len(doc) > MaxBytes {
-		return nil, errors.New("not a promotion proof: too large")
-	}
-	var env attestation.Envelope
-	if err := json.Unmarshal(doc, &env); err != nil || env.PayloadType != payloadType {
-		return nil, errors.New("not a promotion proof: no signed in-toto statement")
-	}
-	body, err := base64.StdEncoding.DecodeString(env.Payload)
+	body, signer, err := Open(doc, keys, "promotion proof")
 	if err != nil {
-		return nil, errors.New("not a promotion proof: the payload is not base64")
-	}
-	msg := attestation.PAE(env.PayloadType, body)
-	var signer string
-	for _, s := range env.Signatures {
-		sig, err := base64.StdEncoding.DecodeString(s.Sig)
-		if err != nil {
-			continue
-		}
-		for _, k := range keys {
-			if len(k) == ed25519.PublicKeySize && ed25519.Verify(k, msg, sig) {
-				signer = auditchain.KeyID(k)
-			}
-		}
-	}
-	if signer == "" {
-		return nil, errors.New("the signature does not verify with the given key")
+		return nil, err
 	}
 	var st statement
 	if err := json.Unmarshal(body, &st); err != nil {

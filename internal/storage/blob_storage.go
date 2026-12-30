@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -412,7 +413,15 @@ func (bs *BlobStorage) replicateArtifact(tenantID, repositoryID, artifactID stri
 	open := func() (io.ReadSeekCloser, error) {
 		return bs.Open(ctx, tenantID, repositoryID, artifactID)
 	}
-	result, err := rs.ReplicateStream(ctx, bucketName, artifactID, open)
+	repository, err := uuid.Parse(repositoryID)
+	if err != nil {
+		slog.ErrorContext(ctx, "artifact not replicated: invalid repository", "component", "storage", "artifact_id", artifactID, "error", err)
+		return
+	}
+	result, err := rs.ReplicateStream(ctx, repository, bucketName, artifactID, open)
+	if errors.Is(err, replicate.ErrCopiesOff) {
+		return
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "artifact replication failed", "component", "storage", "artifact_id", artifactID, "error", err)
 	} else {

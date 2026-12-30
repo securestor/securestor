@@ -28,6 +28,10 @@ type CreateRepositoryRequest struct {
 	ReplicationBuckets []string `json:"replication_buckets"`
 	SyncFrequency      string   `json:"sync_frequency"`
 
+	// CopyPolicy says whether files are copied to the tenant's replication
+	// targets: inherit (the default: the tenant's switch) or never.
+	CopyPolicy string `json:"copy_policy,omitempty"`
+
 	// Cloud storage settings
 	CloudProvider   string `json:"cloud_provider"`
 	Region          string `json:"region"`

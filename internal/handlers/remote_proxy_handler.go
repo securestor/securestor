@@ -1398,9 +1398,14 @@ func (h *RemoteProxyHandler) replicate(tenantID uuid.UUID, spec *proxySpec, entr
 	if err != nil {
 		return
 	}
+	// Below the repository's folder, so that it goes when the repository does
+	bucket := "proxy/" + spec.artifactType
+	if spec.repositoryID != uuid.Nil {
+		bucket = spec.repositoryID.String() + "/" + bucket
+	}
 	h.replicationMixin.ReplicateAsync(&replicate.ReplicationRequest{
 		TenantID:     tenantID.String(),
-		RepositoryID: "proxy-cache", // Logical repository for proxied artifacts
+		RepositoryID: spec.repositoryID,
 		ArtifactID:   fmt.Sprintf("%s-%s", spec.artifactType, spec.artifactPath),
 		ArtifactType: spec.artifactType,
 		Data:         data,
@@ -1409,7 +1414,7 @@ func (h *RemoteProxyHandler) replicate(tenantID uuid.UUID, spec *proxySpec, entr
 			"content_type": entry.ContentType,
 			"checksum":     entry.Object,
 		},
-		BucketName: fmt.Sprintf("proxy/%s", spec.artifactType),
+		BucketName: bucket,
 		FileName:   spec.artifactPath,
 	})
 }

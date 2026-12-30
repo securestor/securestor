@@ -5,10 +5,29 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Decide whether files are copied, and take copies back with a signed receipt.** The switch on the
+  Replication page works, in every edition, and a repository can be set to "Never copy" (tab
+  **Copies**). This also covers Helm charts and packages fetched from remote registries. "Recall
+  existing copies" removes the copies that were already made, older versions in buckets included, looks
+  at every storage node again, and signs a receipt that an auditor can check offline with
+  `securestor-cli verify-recall`. See [Copies on storage nodes](docs/production-hardening.md#copies-on-storage-nodes).
+  **Check before the upgrade:** the switch was saved but had no effect. Where it is off, new files are
+  no longer copied after the upgrade. `GET /api/v1/settings/replication/config` shows it as
+  `enable_replication_default`. The old setting of a single repository (`enable_replication`) still has
+  no effect.
+- **Copies of fetched packages belong to their repository.** They go to the repository's folder on a
+  storage node instead of the common folder `proxy/`, and are deleted with the repository. The packages
+  already in `proxy/` stay there until all copies are recalled.
+- **Security: unfinished uploads in a bucket are encrypted.** With an object store and encryption on, the
+  parts of a Docker or Conan upload were stored unencrypted until the upload was finished. Uploads that are
+  under way during the upgrade can be finished. Parts of abandoned uploads from before stay as they
+  are: set a lifecycle rule for `uploads/` in the bucket.
+- **"Hosted" instead of "Local"** is the name for repositories that hold what you publish. They can be
+  on a disk or in a bucket. The API still calls the type `local`.
+- **The page "Sovereign Cloud" is gone.** It was a preview without any function behind it.
 - **OCI referrers API.** Hosted and virtual Docker repositories list referrers with the artifactType
   filter, and pushes report OCI-Subject, after each server finishes its startup backfill. Remote
   repositories return 404 for the API, so clients use the fallback tag.
-
 - **Connect cloud storage on the Storage page.** Platform administrators can connect S3, Google Cloud
   Storage or Azure, copy the artifacts there while the servers work, and switch. Uploads pause for the
   last files and until every API server has been restarted; the files on the old disk are kept. With

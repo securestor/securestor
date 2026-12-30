@@ -567,6 +567,58 @@ Requirements:
 | `TENANT_RLS_SCOPE` | `true` | Tag connections with the request's tenant |
 | `TENANT_RLS_STRICT` | `false` | Deny unscoped statements on tenant tables |
 
+### Copies on storage nodes
+
+SecureStor copies every stored file to the tenant's storage nodes (**Administration →
+Replication**). Without other settings these are the folders `/app/storage/node1` to `node3` or those in
+`REPLICATION_BUCKETS`. You decide whether that happens, in every edition:
+
+- **For the organisation:** the switch on the Replication page, or
+  `PUT /api/v1/copies {"enabled": false}`. For administrators.
+- **For one repository:** the tab **Copies**, or
+  `PUT /api/v1/repositories/{id}/copies {"policy": "never"}`. For artifact administrators. You can also
+  choose it when you create the repository. `inherit` follows the organisation.
+
+If the setting cannot be read, nothing is copied. Files without copies are only in the main storage:
+have a [backup](#backups-and-restore).
+
+**Recall copies.** Turning copying off does not remove what was copied before. **Recall existing
+copies** does, for a repository or the whole organisation. SecureStor
+
+1. waits for copies that are still being made,
+2. deletes the copies on every node, also on nodes that are switched off, and in buckets the older
+   versions too,
+3. looks at each node again. If something is left or a node cannot be reached, it tries again, at
+   least once an hour. A disk that is not mounted counts as not reached,
+4. signs a receipt when every node is clean.
+
+Until then copying cannot be turned on again. If a node will never be back, cancel the recall; then
+there is no receipt. Taking the node out of the settings does not finish a recall.
+
+Check the receipt without SecureStor:
+
+```bash
+securestor-cli promotion-keys -o securestor-keys.pem    # once, from your server
+securestor-cli verify-recall copy-recall.json --key securestor-keys.pem
+```
+
+It is an in-toto statement in a DSSE envelope, signed with the key of the audit log. It lists each node,
+how many files were removed and when nothing was found any more, and names no people. What it does not
+say is part of it:
+
+- Nodes that were removed from the settings, or got another address, before the recall were not checked.
+- Backups, snapshots and copies that somebody else made of a node are not covered. Neither is what a
+  disk or provider keeps internally after a deletion.
+- A bucket may not tell whether it keeps older versions. The receipt then says so. Give the key the
+  permissions `s3:ListBucketVersions`, `s3:DeleteObjectVersion` and `s3:GetBucketVersioning`. Versions
+  under an object lock cannot be deleted, so the recall stays open until the lock ends.
+- The folder `proxy/` on a node holds packages that were fetched for no particular repository, or by
+  versions before copy policies. Only a recall for the whole organisation removes it, and only if no
+  other tenant uses the same node. Otherwise the receipt says that it was left.
+
+During a rolling upgrade, servers of the earlier version still copy everything. Recall copies after all
+servers run the new version.
+
 ### Deleting stored files
 
 Deleting an artifact, a repository or a tenant also deletes its stored files:
@@ -597,8 +649,9 @@ It does not remove:
 - **Files of artifacts and repositories deleted by earlier versions**, and
   their copies.
 - **Copies on a node you removed from the settings** or gave another path.
-- **Copies of proxied packages** (`proxy/` on a node). They come from public
-  registries and may serve several tenants.
+- **Copies of packages fetched by earlier versions, or for no particular
+  repository** (`proxy/` on a node). They may serve several tenants. A
+  [recall](#copies-on-storage-nodes) removes them.
 - **The previous image of a Docker tag** that was pushed again. Its manifest and
   layers go with the repository. The same holds for layers of a push that was
   never finished.

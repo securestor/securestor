@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+	"github.com/securestor/securestor/internal/encrypt"
 	"github.com/securestor/securestor/internal/storage"
 )
 
@@ -29,9 +31,9 @@ type UploadStore interface {
 	// Load returns the session and the bytes received so far.
 	Load(ctx context.Context, id string) (uploadSession, int64, error)
 	// Append adds a chunk that starts at offset (the current size) and returns its length.
-	Append(ctx context.Context, id string, offset int64, r io.Reader) (int64, error)
+	Append(ctx context.Context, id string, sess uploadSession, offset int64, r io.Reader) (int64, error)
 	// Open reads the whole staged upload.
-	Open(ctx context.Context, id string) (io.ReadCloser, error)
+	Open(ctx context.Context, id string, sess uploadSession) (io.ReadCloser, error)
 	Remove(ctx context.Context, id string)
 }
 
@@ -72,7 +74,7 @@ func (d DirUploads) Load(_ context.Context, id string) (uploadSession, int64, er
 	return sess, info.Size(), nil
 }
 
-func (d DirUploads) Append(_ context.Context, id string, _ int64, r io.Reader) (int64, error) {
+func (d DirUploads) Append(_ context.Context, id string, _ uploadSession, _ int64, r io.Reader) (int64, error) {
 	dataPath, _ := d.paths(id)
 	f, err := os.OpenFile(dataPath, os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -85,7 +87,7 @@ func (d DirUploads) Append(_ context.Context, id string, _ int64, r io.Reader) (
 	return n, err
 }
 
-func (d DirUploads) Open(_ context.Context, id string) (io.ReadCloser, error) {
+func (d DirUploads) Open(_ context.Context, id string, _ uploadSession) (io.ReadCloser, error) {
 	dataPath, _ := d.paths(id)
 	return os.Open(dataPath)
 }
@@ -101,7 +103,20 @@ func (d DirUploads) Remove(_ context.Context, id string) {
 // ObjectUploads stages uploads in an object store under uploads/<id>/.
 // Set a lifecycle rule on that prefix (for example, expire after one day) so
 // uploads that clients abandon are removed.
-type ObjectUploads struct{ Store storage.ObjectStore }
+//
+// With a Sealer every part is encrypted before it leaves the server, like the
+// finished file.
+type ObjectUploads struct {
+	Store  storage.ObjectStore
+	Sealer Sealer // nil: encryption is off
+}
+
+// A part's name says whether it is encrypted, so an upload that was begun
+// before encryption was turned on, or by an earlier version, can be finished.
+const (
+	plainPart  = "part-"
+	sealedPart = "sealed-"
+)
 
 func (o ObjectUploads) prefix(id string) string { return "uploads/" + id + "/" }
 
@@ -112,18 +127,33 @@ func (o ObjectUploads) Create(ctx context.Context, id string, sess uploadSession
 
 type uploadPart struct {
 	key          string
-	offset, size int64
+	offset, size int64 // of the content
+	stored       int64 // size of the object
+	sealed       bool
 }
 
 // parts lists the received chunks in order and checks they are contiguous.
 func (o ObjectUploads) parts(ctx context.Context, id string) ([]uploadPart, int64, error) {
 	var parts []uploadPart
-	err := o.Store.List(ctx, o.prefix(id)+"part-", func(key string, size int64) error {
-		off, err := strconv.ParseInt(strings.TrimPrefix(key, o.prefix(id)+"part-"), 10, 64)
-		if err != nil {
+	err := o.Store.List(ctx, o.prefix(id), func(key string, size int64) error {
+		p := uploadPart{key: key, size: size, stored: size}
+		name := strings.TrimPrefix(key, o.prefix(id))
+		offset, plain := strings.CutPrefix(name, plainPart)
+		if !plain {
+			if offset, p.sealed = strings.CutPrefix(name, sealedPart); !p.sealed {
+				return nil
+			}
+		}
+		var err error
+		if p.offset, err = strconv.ParseInt(offset, 10, 64); err != nil {
 			return nil
 		}
-		parts = append(parts, uploadPart{key: key, offset: off, size: size})
+		if p.sealed {
+			if p.size, err = encrypt.StreamPlaintextSize(size-sealHeaderSize, encrypt.StreamSegmentSize); err != nil {
+				return fmt.Errorf("staged upload: %w", err)
+			}
+		}
+		parts = append(parts, p)
 		return nil
 	})
 	if err != nil {
@@ -168,11 +198,19 @@ func (c *countReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (o ObjectUploads) Append(ctx context.Context, id string, offset int64, r io.Reader) (int64, error) {
+func (o ObjectUploads) Append(ctx context.Context, id string, sess uploadSession, offset int64, r io.Reader) (int64, error) {
 	cr := &countReader{r: r}
+	kind, content := plainPart, io.Reader(cr)
+	if o.Sealer != nil {
+		sealed, err := o.Sealer.SealStream(ctx, sess.TenantID, cr)
+		if err != nil {
+			return 0, fmt.Errorf("encrypt: %w", err)
+		}
+		kind, content = sealedPart, sealed
+	}
 	// Zero-padded offsets sort in upload order.
-	key := fmt.Sprintf("%spart-%020d", o.prefix(id), offset)
-	if err := o.Store.Put(ctx, key, cr); err != nil {
+	key := fmt.Sprintf("%s%s%020d", o.prefix(id), kind, offset)
+	if err := o.Store.Put(ctx, key, content); err != nil {
 		_ = o.Store.Delete(context.WithoutCancel(ctx), key)
 		return 0, err
 	}
@@ -182,12 +220,12 @@ func (o ObjectUploads) Append(ctx context.Context, id string, offset int64, r io
 	return cr.n, nil
 }
 
-func (o ObjectUploads) Open(ctx context.Context, id string) (io.ReadCloser, error) {
+func (o ObjectUploads) Open(ctx context.Context, id string, sess uploadSession) (io.ReadCloser, error) {
 	parts, _, err := o.parts(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return &partsReader{ctx: ctx, store: o.Store, parts: parts}, nil
+	return &partsReader{ctx: ctx, store: o.Store, sealer: o.Sealer, tenant: sess.TenantID, parts: parts}, nil
 }
 
 func (o ObjectUploads) Remove(ctx context.Context, id string) {
@@ -198,10 +236,27 @@ func (o ObjectUploads) Remove(ctx context.Context, id string) {
 
 // partsReader reads the parts one after another, opening each when needed.
 type partsReader struct {
-	ctx   context.Context
-	store storage.ObjectStore
-	parts []uploadPart
-	cur   io.ReadCloser
+	ctx    context.Context
+	store  storage.ObjectStore
+	sealer Sealer
+	tenant uuid.UUID
+	parts  []uploadPart
+	cur    io.ReadCloser
+}
+
+// open reads the content of one part.
+func (p *partsReader) open(part uploadPart) (io.ReadCloser, error) {
+	if !part.sealed {
+		return p.store.Get(p.ctx, part.key, 0, -1)
+	}
+	b, err := (&Service{Sealer: p.sealer}).unsealBlob(p.ctx, p.tenant, storage.NewObjectReader(p.ctx, p.store, part.key, part.stored))
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{b.Reader(), b}, nil
 }
 
 func (p *partsReader) Read(b []byte) (int, error) {
@@ -210,7 +265,7 @@ func (p *partsReader) Read(b []byte) (int, error) {
 			if len(p.parts) == 0 {
 				return 0, io.EOF
 			}
-			rc, err := p.store.Get(p.ctx, p.parts[0].key, 0, -1)
+			rc, err := p.open(p.parts[0])
 			if err != nil {
 				return 0, err
 			}

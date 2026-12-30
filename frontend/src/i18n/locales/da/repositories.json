@@ -21,7 +21,7 @@
     "actions": "Handlinger"
   },
   "storageTypes": {
-    "local": "Lokal Lagring",
+    "local": "Hostet",
     "remote": "Remote Proxy",
     "cloud": "Cloud Lagring",
     "public": "Offentlig"
@@ -95,13 +95,14 @@
       "artifacts": "Artefakter",
       "setup": "Kom i gang",
       "trust": "Tillidspolitik",
-      "access": "Adgang"
+      "access": "Adgang",
+      "copies": "Kopier"
     },
     "emptyTitle": "Dette repository har ingen artefakter endnu.",
     "emptyAction": "Se, hvordan du pusher til det"
   },
   "types": {
-    "local": "Lokal",
+    "local": "Hostet",
     "remote": "Fjern",
     "virtual": "Virtuel",
     "cloud": "Cloudlager"
@@ -116,7 +117,8 @@
     "descriptionPlaceholder": "Indtast beskrivelse",
     "createButton": "Opret repository",
     "repositoryTypes": {
-      "cloudDescription": "Forbind til ekstern cloudlagring"
+      "cloudDescription": "Forbind til ekstern cloudlagring",
+      "localDescription": "Gem pakker, som I selv udgiver"
     },
     "wizard": {
       "progress": "Fremskridt",
@@ -151,7 +153,9 @@
     },
     "remoteUrlHint": "Pakker hentes fra dette offentlige registry gennem SecureStor, som cacher dem, kontrollerer deres integritet og anvender jeres downloadpolitik. Private spejle og upstream-legitimationsoplysninger understøttes endnu ikke.",
     "testConnection": "Test forbindelsen",
-    "testingConnection": "Tester…"
+    "testingConnection": "Tester…",
+    "neverCopyLabel": "Kopiér aldrig filer i dette repository",
+    "neverCopyHint": "Filerne bliver i hovedlageret og sendes ikke til replikeringsnoderne."
   },
   "list": {
     "title": "Repositorier",

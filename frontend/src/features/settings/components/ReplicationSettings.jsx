@@ -17,12 +17,19 @@ import { api } from '../../../services/api';
 import logger from '../../../utils/logger';
 import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
 import { useToast } from '../../../context/ToastContext';
+import { useLicense } from '../../../context/LicenseContext';
+import { evaluateScreen } from '../../licensing/screenEntitlements';
+import CopyControl from './CopyControl';
 import { Modal, modalButtonDark, modalPrimary } from '../../../components/modals/Modal';
 
 const ReplicationSettings = () => {
   const { t } = useTranslation('replication');
+  // Without the plan the server refuses changes to these settings and the nodes;
+  // CopyControl works in every edition
+  const { entitlements } = useLicense();
+  const plan = evaluateScreen('replication', entitlements);
+  const viewOnly = plan.state === 'view-only';
   const [config, setConfig] = useState({
-    enabled: true,
     defaultQuorumSize: 2,
     syncFrequency: 'daily',
     healthCheckInterval: 60,
@@ -65,16 +72,17 @@ const ReplicationSettings = () => {
       
       if (response) {
         setConfig({
-          enabled: response.enable_replication_default ?? true,
           defaultQuorumSize: response.default_quorum_size ?? 2,
           syncFrequency: response.sync_frequency_default ?? 'daily',
           healthCheckInterval: response.node_health_check_interval ?? 60,
           failoverTimeout: response.failover_timeout ?? 20,
         });
       }
+      return true;
     } catch (err) {
       logger.error('Error loading replication settings:', err);
       setError(t('messages.loadError'));
+      return false;
     } finally {
       setLoading(false);
     }
@@ -151,14 +159,24 @@ const ReplicationSettings = () => {
         // Empty response - no nodes configured yet
         setStorageNodes([]);
       }
+      return true;
     } catch (err) {
       logger.error('Error loading storage nodes:', err);
       // Don't show error for empty list - just set to empty
-      if (err.response?.status === 404 || err.message.includes('404')) {
+      if (err.status === 404 || err.message.includes('404')) {
         setStorageNodes([]);
       } else {
-        setError(`Failed to load storage nodes: ${err.response?.data?.error || err.message}`);
+        setError(`Failed to load storage nodes: ${err.message}`);
       }
+    }
+  };
+
+  const handleRefresh = async () => {
+    setError(null);
+    const results = await Promise.all([loadSettings(), loadStorageNodes()]);
+    if (results.every(Boolean)) {
+      setSuccess(t('messages.refreshed'));
+      setTimeout(() => setSuccess(null), 3000);
     }
   };
 
@@ -184,7 +202,7 @@ const ReplicationSettings = () => {
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       logger.error('Error refreshing nodes:', err);
-      setError(`Failed to refresh nodes: ${err.response?.data?.error || err.message}`);
+      setError(`Failed to refresh nodes: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -196,7 +214,6 @@ const ReplicationSettings = () => {
       setError(null);
       
       const payload = {
-        enable_replication_default: config.enabled,
         default_quorum_size: config.defaultQuorumSize,
         sync_frequency_default: config.syncFrequency,
         node_health_check_interval: config.healthCheckInterval,
@@ -208,7 +225,7 @@ const ReplicationSettings = () => {
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       logger.error('Error saving replication settings:', err);
-      setError(err.response?.data?.error || t('messages.saveFailed'));
+      setError(err.message || t('messages.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -375,7 +392,7 @@ const ReplicationSettings = () => {
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       logger.error('Error saving storage node:', err);
-      const errorMessage = err.response?.data?.error || err.response?.data?.message || err.message || t('messages.nodeSaveFailed');
+      const errorMessage = err.message || t('messages.nodeSaveFailed');
       setError(errorMessage);
     } finally {
       setSaving(false);
@@ -394,7 +411,7 @@ const ReplicationSettings = () => {
       loadStorageNodes();
     } catch (err) {
       logger.error('Error deleting storage node:', err);
-      setError(err.response?.data?.error || t('messages.nodeDeleteFailed'));
+      setError(err.message || t('messages.nodeDeleteFailed'));
     } finally {
       setSaving(false);
     }
@@ -409,7 +426,7 @@ const ReplicationSettings = () => {
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       logger.error('Error syncing node:', err);
-      setError(err.response?.data?.error || t('messages.syncFailed'));
+      setError(err.message || t('messages.syncFailed'));
     } finally {
       setSaving(false);
     }
@@ -466,7 +483,7 @@ const ReplicationSettings = () => {
         </div>
         <div className="flex gap-2">
           <button
-            onClick={loadStorageNodes}
+            onClick={handleRefresh}
             className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800"
           >
             <RefreshCw className="w-4 h-4" />
@@ -474,7 +491,8 @@ const ReplicationSettings = () => {
           </button>
           <button
             onClick={handleSaveConfig}
-            disabled={saving}
+            disabled={saving || viewOnly}
+            aria-describedby={viewOnly ? 'replication-plan' : undefined}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Save className="w-4 h-4" />
@@ -508,6 +526,8 @@ const ReplicationSettings = () => {
         </div>
       )}
 
+      <CopyControl />
+
       {/* Erasure Coding Configuration */}
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
         <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
@@ -517,7 +537,13 @@ const ReplicationSettings = () => {
           {t('config.description', { quorumSize: config.defaultQuorumSize })}
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {viewOnly && (
+          <p id="replication-plan" className="mb-4 text-sm text-amber-800 dark:text-amber-300">
+            {t(plan.readOnlyLicense ? 'messages.licenseReadOnly' : 'messages.planNeeded')}
+          </p>
+        )}
+
+        <fieldset disabled={viewOnly} className="grid grid-cols-1 md:grid-cols-2 gap-6 disabled:opacity-60">
           {/* Default Quorum Size */}
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -591,22 +617,7 @@ const ReplicationSettings = () => {
               {t('config.failoverTimeout.help')}
             </p>
           </div>
-        </div>
-
-        {/* Toggles */}
-        <div className="grid grid-cols-1 md:grid-cols-1 gap-4 mt-6">
-          <label className="flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={config.enabled}
-              onChange={(e) => handleConfigChange('enabled', e.target.checked)}
-              className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-            />
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              {t('config.enabled')}
-            </span>
-          </label>
-        </div>
+        </fieldset>
       </div>
 
       {/* Storage Nodes */}
@@ -626,8 +637,9 @@ const ReplicationSettings = () => {
               </button>
             )}
             <button
+              disabled={viewOnly}
               onClick={() => handleOpenDialog()}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+              className="disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
             >
               <Plus className="w-4 h-4" />
               {t('buttons.addNode')}
@@ -677,8 +689,9 @@ const ReplicationSettings = () => {
                       {t('nodes.emptyDescription')}
                     </p>
                     <button
-                      onClick={() => handleOpenDialog()}
-                      className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
+                      disabled={viewOnly}
+              onClick={() => handleOpenDialog()}
+                      className="disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
                     >
                       <Plus className="w-4 h-4" />
                       {t('buttons.addFirstNode')}
@@ -778,15 +791,17 @@ const ReplicationSettings = () => {
                             <RefreshCw className="w-4 h-4" />
                           </button>
                           <button
+                            disabled={viewOnly}
                             onClick={() => handleOpenDialog(node)}
-                            className="p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400"
+                            className="disabled:opacity-50 disabled:cursor-not-allowed p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400"
                             title={t('nodes.tooltips.edit')}
                           >
                             <Edit className="w-4 h-4" />
                           </button>
                           <button
+                            disabled={viewOnly}
                             onClick={() => handleDeleteNode(node)}
-                            className="p-2 text-gray-600 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
+                            className="disabled:opacity-50 disabled:cursor-not-allowed p-2 text-gray-600 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
                             title={t('nodes.tooltips.delete')}
                           >
                             <Trash2 className="w-4 h-4" />

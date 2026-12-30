@@ -35,6 +35,7 @@ const INITIAL_FORM = {
   githubOrg: '',
   githubRepo: '',
   publicAccess: false,
+  neverCopy: false,
   enableIndexing: true,
   enableEncryption: false,
   encryptionKey: '',
@@ -462,6 +463,18 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
                   {form.publicAccess && (
                     <span className="mt-1 block text-xs font-medium text-amber-700">{t('create.wizard.publicWarning')}</span>
                   )}
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={form.neverCopy}
+                  onChange={(e) => update('neverCopy', e.target.checked)}
+                  className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span className="text-sm text-gray-700">
+                  {t('create.neverCopyLabel')}
+                  <span className="mt-1 block text-xs text-gray-500">{t('create.neverCopyHint')}</span>
                 </span>
               </label>
             </fieldset>

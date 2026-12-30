@@ -383,6 +383,7 @@ var readRules = []accessRule{
 	{path: "/users/invite-statistics", level: levelAdmin},
 	// Storage nodes: server paths and bucket addresses
 	{path: "/settings/replication*", level: levelAdmin},
+	{path: "/copies*", level: levelAdmin},
 	{path: "/alerts", level: levelAdmin},
 	// Who has a role lists people's addresses
 	{path: "/roles/:id/users", level: levelAdmin},
@@ -421,6 +422,8 @@ var writeRules = []accessRule{
 	{methods: "PUT", path: "/repositories/:id/permissions", level: levelContribute},
 	{methods: "DELETE", path: "/repositories/:id/permissions/:permission_id", level: levelContribute},
 	{methods: "PUT", path: "/repositories/:id/members", level: levelContribute},
+	// Whether its files are copied to the replication targets
+	{methods: "PUT", path: "/repositories/:id/copies", level: levelRepoAdmin},
 
 	// Scan workflows decide which scanners run. Planning one against an
 	// artifact changes nothing.

@@ -186,11 +186,6 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 		MaxBlobBytes: int64(registryMaxBlobMB()) << 20,
 		UploadDir:    filepath.Join(cfg.StoragePath, "registry-uploads"),
 	}
-	// With an object store, chunked Docker uploads are staged there too, so
-	// each request of one push may reach any replica.
-	if store := blobStorage.ObjectStore(); store != nil {
-		registryService.Uploads = registry.ObjectUploads{Store: store}
-	}
 	// Remote repositories read through the proxy (cache, integrity checks, download gate)
 	if remoteProxyHandler != nil {
 		registryService.Remote = remoteProxyHandler
@@ -200,6 +195,11 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 		registryService.Sealer = &registry.EnvelopeSealer{Encryption: encryptionService, TMK: tmkService, KMSKeyID: cfg.AWSKMSKeyID}
 	} else if cfg.EncryptionEnforced {
 		registryService.RefuseWrites = "encryption is enforced but not enabled; native registry pushes are disabled"
+	}
+	// With an object store, chunked Docker uploads are staged there too, so
+	// each request of one push may reach any replica.
+	if store := blobStorage.ObjectStore(); store != nil {
+		registryService.Uploads = registry.ObjectUploads{Store: store, Sealer: registryService.Sealer}
 	}
 	// An expired license makes the whole installation read-only, native registries
 	// included, and licensed artifact/storage limits apply to pushes too

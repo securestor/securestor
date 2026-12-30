@@ -409,7 +409,7 @@ func (s *Service) dockerUpload(c *gin.Context, repo *models.Repository, d docker
 				return
 			}
 		}
-		n, err := uploads.Append(ctx, d.ref, size, io.LimitReader(c.Request.Body, s.maxBlob()-size+1))
+		n, err := uploads.Append(ctx, d.ref, sess, size, io.LimitReader(c.Request.Body, s.maxBlob()-size+1))
 		if err != nil {
 			dockerError(c, http.StatusBadRequest, "BLOB_UPLOAD_INVALID", "failed to read upload body")
 			return
@@ -428,7 +428,7 @@ func (s *Service) dockerUpload(c *gin.Context, repo *models.Repository, d docker
 			return
 		}
 		defer cleanup()
-		s.finishBlob(c, repo, d, c.Query("digest"), func() (io.ReadCloser, error) { return uploads.Open(ctx, d.ref) })
+		s.finishBlob(c, repo, d, c.Query("digest"), func() (io.ReadCloser, error) { return uploads.Open(ctx, d.ref, sess) })
 	default:
 		dockerError(c, http.StatusMethodNotAllowed, "UNSUPPORTED", "method not allowed")
 	}

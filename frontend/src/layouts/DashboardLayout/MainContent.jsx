@@ -43,7 +43,6 @@ const CacheManagement = lazy(() => import('../../features/cache/CacheManagement'
 const SecurityToolsManagement = lazy(() => import('../../features/security-tools/SecurityToolsManagement').then((m) => ({ default: m.SecurityToolsManagement })));
 const EncryptionPolicyManagement = lazy(() => import('../../components/security/EncryptionPolicyManagement').then((m) => ({ default: m.EncryptionPolicyManagement })));
 const ArtifactSigningManagement = lazy(() => import('../../components/security/ArtifactSigningManagement').then((m) => ({ default: m.ArtifactSigningManagement })));
-const SovereignDeploymentConfiguration = lazy(() => import('../../components/governance/SovereignDeploymentConfiguration'));
 const PLATFORM_SCREENS = {
   'super-admin-overview': lazy(() => import('../../features/platform/PlatformOverview')),
   'super-admin-tenants': lazy(() => import('../../features/platform/PlatformTenants')),
@@ -473,14 +472,6 @@ const ScreenContent = () => {
   }
 
   // ===== INFRASTRUCTURE FEATURES =====
-  if (activeTab === 'sovereign-deployment' || activeTab === 'enterprise-sovereign') {
-    return (
-      <main className="flex-1 w-full min-w-0 p-6">
-        <SovereignDeploymentConfiguration />
-      </main>
-    );
-  }
-
   // Screens the Enterprise image adds (src/ee), by their current ID or an older one
   const paid = paidScreen(resolveScreen(activeTab));
   if (paid) {

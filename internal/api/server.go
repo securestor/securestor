@@ -141,6 +141,7 @@ type Server struct {
 	ginTenantMiddleware        *middleware.GinTenantMiddleware
 	complianceScheduler        *scheduler.ComplianceScheduler
 	contentRemover             *service.ContentRemover
+	recalls                    *replicate.Recalls
 	auditLogService            *service.AuditLogService
 	userSessionService         *service.UserSessionService
 	wsHub                      *Hub
@@ -268,6 +269,7 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 		ginTenantMiddleware:        middleware.NewGinTenantMiddleware(id.tenantMiddleware, db, strings.Split(cfg.CORSAllowedBaseDomains, ",")),
 		complianceScheduler:        g.complianceScheduler,
 		contentRemover:             g.contentRemover,
+		recalls:                    newRecalls(db, p.blobStorage, g.auditSigner, id.auditLogService),
 		auditLogService:            id.auditLogService,
 		userSessionService:         id.userSessionService,
 		wsHub:                      NewHub(id.sharedRedis),
@@ -575,6 +577,10 @@ func (s *Server) setupRoutes() {
 		s.replicationSettingsHandler.RegisterRoutes(replicationGroup)
 	}
 
+	// Whether files are copied, and taking copies back: in every edition, unlike
+	// the settings above, because every edition makes copies
+	handlers.NewCopiesHandler(s.db, s.recalls, s.auditLogService).RegisterRoutes(apiV1)
+
 	// Platform administration; the tenant guard admits platform administrators only
 	s.platformHandler.RegisterRoutes(apiV1)
 
@@ -791,6 +797,9 @@ func (s *Server) singletonJobs() map[string]func(context.Context) {
 	}
 	if s.notifyStore != nil {
 		jobs["notification-retention"] = func(ctx context.Context) { notify.RunRetention(ctx, s.notifyStore, 6*time.Hour) }
+	}
+	if s.recalls != nil {
+		jobs["copy-recall"] = s.recalls.Run
 	}
 	if s.nodeMonitor != nil {
 		jobs["replication-health"] = s.nodeMonitor.RunHealthChecks

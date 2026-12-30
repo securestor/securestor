@@ -65,7 +65,7 @@ type ReplicationConfigHistory struct {
 
 // CreateTenantReplicationConfigRequest is the request body for creating/updating global replication config
 type CreateTenantReplicationConfigRequest struct {
-	EnableReplicationDefault bool   `json:"enable_replication_default" validate:"required"`
+	EnableReplicationDefault *bool  `json:"enable_replication_default"` // nil: leave it as it is
 	DefaultQuorumSize        int    `json:"default_quorum_size" validate:"required,min=1,max=5"`
 	SyncFrequencyDefault     string `json:"sync_frequency_default" validate:"required,oneof=realtime hourly daily weekly"`
 	NodeHealthCheckInterval  int    `json:"node_health_check_interval" validate:"required,min=10,max=300"`

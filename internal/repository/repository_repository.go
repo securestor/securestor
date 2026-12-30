@@ -246,9 +246,9 @@ func (r *RepositoryRepository) Create(req *models.CreateRepositoryRequest) (*mod
             public_access, enable_indexing, remote_url, 
             status, settings, enable_encryption,
             enable_replication, replication_targets, sync_frequency,
-            cloud_provider, cloud_region, cloud_config
+            cloud_provider, cloud_region, cloud_config, copy_policy
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE(NULLIF($17, ''), 'inherit'))
         RETURNING repository_id, created_at, updated_at
     `
 
@@ -273,6 +273,7 @@ func (r *RepositoryRepository) Create(req *models.CreateRepositoryRequest) (*mod
 		cloudProvider,
 		cloudRegion,
 		cloudConfigJSON,
+		req.CopyPolicy,
 	).Scan(&id, &createdAt, &updatedAt)
 
 	if err != nil {
@@ -906,9 +907,9 @@ func (r *RepositoryRepository) CreateWithTenant(tenantID uuid.UUID, req *models.
             public_access, enable_indexing, remote_url, 
             status, settings, enable_encryption,
             enable_replication, replication_targets, sync_frequency,
-            cloud_provider, cloud_region, cloud_config
+            cloud_provider, cloud_region, cloud_config, copy_policy
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE(NULLIF($17, ''), 'inherit'))
         RETURNING repository_id, created_at, updated_at
     `
 
@@ -933,6 +934,7 @@ func (r *RepositoryRepository) CreateWithTenant(tenantID uuid.UUID, req *models.
 		cloudProvider,
 		cloudRegion,
 		cloudConfigJSON,
+		req.CopyPolicy,
 	).Scan(&id, &createdAt, &updatedAt)
 
 	if err != nil {
