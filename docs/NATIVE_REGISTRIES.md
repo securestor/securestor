@@ -542,11 +542,11 @@ A `helm` repository is a chart repository for `helm repo add` and `helm install`
 upload API that ChartMuseum and the `helm cm-push` plugin can use. Create a local
 repository of type `helm` in the UI first.
 
+Add the repository with an API key:
+
 ```bash
 helm repo add charts https://securestor.example.com/helm/charts \
   --username ci --password '<key_id>:<secret>'
-helm repo update
-helm install my-release charts/my-chart
 ```
 
 Package a chart and upload the `.tgz` with `curl`:
@@ -557,12 +557,24 @@ curl -f -u 'ci:<key_id>:<secret>' -F chart=@my-chart-0.1.0.tgz \
   https://securestor.example.com/helm/charts/api/charts
 ```
 
-Or use the [helm-push plugin](https://github.com/chartmuseum/helm-push), which posts to the
-same `/api/charts` endpoint and uses the credentials saved by `helm repo add`:
+With Helm 3 you can upload with the [helm-push plugin](https://github.com/chartmuseum/helm-push)
+instead. It posts to the same `/api/charts` endpoint and uses the credentials saved by
+`helm repo add`. Give it `--context-path=/helm/<repository>`, so that it posts to
+`/helm/<repository>/api/charts` and not to `/api/helm/<repository>/charts`:
 
 ```bash
 helm plugin install https://github.com/chartmuseum/helm-push
-helm cm-push my-chart-0.1.0.tgz charts
+helm cm-push --context-path=/helm/charts my-chart-0.1.0.tgz charts
+```
+
+The plugin works with Helm 3 only. Helm 4 refuses to install it (unless `--verify=false`)
+and does not provide `helm cm-push`; on Helm 4, upload with `curl` as above.
+
+Then refresh the index and install:
+
+```bash
+helm repo update
+helm install my-release charts/my-chart
 ```
 
 - **Published chart versions are immutable.** Uploading a chart name and version that already
