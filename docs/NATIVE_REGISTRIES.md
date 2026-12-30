@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM, Conan and Hugging Face
+# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM, Conan, Hugging Face and Helm
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -18,6 +18,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | RPM packages | `https://<host>/rpm/<repository>/<channel>/`, see [RPM packages](#rpm-packages) | `rpm` |
 | C/C++ packages (Conan 2) | `https://<host>/conan/<repository>`, see [Conan packages](#conan-packages) | `conan` |
 | Hugging Face models and datasets | `https://<host>/hf/<repository>`, see [Hugging Face](#hugging-face-models-and-datasets) | `model`, `dataset` |
+| Helm charts | `https://<host>/helm/<repository>/`, see [Helm](#helm) | `helm` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
 Create it in the UI first. A **local (hosted)** repository stores what you push; a
@@ -30,7 +31,7 @@ Create an API key in the UI (Settings → API Keys). It is shown once as
 `<key_id>:<secret>`. Give it `artifacts:read` to pull, or `artifacts:write` to push.
 The key's tenant decides which repositories the client sees.
 
-Username/password logins also work for Docker, pip, NuGet, Maven and Go. They count against the same
+Username/password logins also work for Docker, pip, NuGet, Maven, Go and Helm. They count against the same
 account lockout as the web login and require Redis (lockout storage).
 **Use API keys for CI.**
 
@@ -595,6 +596,63 @@ the artifact is that of its list of files, not of the `.tar`.
 Not supported: remote repositories that cache the Hugging Face Hub, `git clone`, pull requests,
 discussions, Spaces, renaming, and `hf repo delete`.
 
+## Helm
+
+A `helm` repository is a chart repository for `helm repo add` and `helm install`, with an
+upload API that ChartMuseum and the `helm cm-push` plugin can use. Create a local
+repository of type `helm` in the UI first.
+
+Add the repository with an API key:
+
+```bash
+helm repo add charts https://securestor.example.com/helm/charts \
+  --username ci --password '<key_id>:<secret>'
+```
+
+Package a chart and upload the `.tgz` with `curl`:
+
+```bash
+helm package my-chart
+curl -f -u 'ci:<key_id>:<secret>' -F chart=@my-chart-0.1.0.tgz \
+  https://securestor.example.com/helm/charts/api/charts
+```
+
+With Helm 3 you can upload with the [helm-push plugin](https://github.com/chartmuseum/helm-push)
+instead. It posts to the same `/api/charts` endpoint and uses the credentials saved by
+`helm repo add`. Give it `--context-path=/helm/<repository>`, so that it posts to
+`/helm/<repository>/api/charts` and not to `/api/helm/<repository>/charts`:
+
+```bash
+helm plugin install https://github.com/chartmuseum/helm-push
+helm cm-push --context-path=/helm/charts my-chart-0.1.0.tgz charts
+```
+
+The plugin works with Helm 3 only. Helm 4 refuses to install it (unless `--verify=false`)
+and does not provide `helm cm-push`; on Helm 4, upload with `curl` as above.
+
+Then refresh the index and install:
+
+```bash
+helm repo update
+helm install my-release charts/my-chart
+```
+
+- **Published chart versions are immutable.** Uploading a chart name and version that already
+  exists returns `409`.
+- The upload is a multipart form with the file in the `chart` field: a `.tgz` or `.tar.gz`
+  archive of at most 64 MiB. The chart name and version come from `Chart.yaml`; they may
+  contain only letters, digits, `.`, `_`, `+` and `-`, at most 128 characters each.
+  SecureStor stores the file as `<name>-<version>.tgz`.
+- `index.yaml` is generated when requested, so `helm repo update` sees a chart as soon as the
+  upload finishes. The index and chart files are served under `/helm/<repository>/`, on the
+  same host and port as the API.
+- Reads need `artifacts:read`; uploads need a publishing role and, for API keys,
+  `artifacts:write`. The Helm CLI signs in with HTTP Basic auth: the password can be an API
+  key with any user name, as in the `helm repo add` command above. A user name and account
+  password also work (with the web login lockout); accounts with MFA need an API key.
+- A chart that the download policy blocks answers `403`. To remove a chart version, delete it
+  in the UI or API, where retention rules and legal holds apply.
+
 ## Remote repositories
 
 A remote repository serves packages from a public registry through SecureStor's
@@ -617,7 +675,9 @@ Limits:
   other URL (a private mirror, GHCR, a Helm chart repository) is refused. The
   allowlist is also what keeps the proxy from being pointed at internal hosts.
 - Upstream credentials are not used, so private upstream packages cannot be read.
-- Helm is not offered: the proxy's Helm upstream (`charts.helm.sh/stable`) is archived.
+- Remote Helm repositories are not offered: the proxy's Helm upstream
+  (`charts.helm.sh/stable`) is archived. Local `helm` repositories are described under
+  [Helm](#helm).
 - A remote PyPI repository has no project list: `/simple/` returns `404`, and
   `pip install <name>` works.
 - A remote NuGet repository serves nuget.org's flat container and SemVer 2.0

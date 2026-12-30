@@ -155,6 +155,7 @@ var publicPaths = map[string]bool{
 }
 
 var publicPrefixes = []string{
+	"/csaf/",
 	"/api/v1/auth/sso/",
 	"/api/v1/tenants/validate/",
 	"/api/v1/tenants/resolve/",
@@ -253,6 +254,8 @@ func tagFor(tmpl string) string {
 		rest = tmpl[len("/api/"):]
 	case strings.HasPrefix(tmpl, "/scim/"):
 		return "scim"
+	case strings.HasPrefix(tmpl, "/csaf/"):
+		return "public-advisories"
 	default:
 		rest = strings.TrimPrefix(tmpl, "/")
 	}

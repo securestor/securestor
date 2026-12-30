@@ -11,9 +11,37 @@ SecureStor stores your packages, container images and firmware, scans everything
 
 ![Demo: uploaded packages are scanned, the findings name the version that fixes them, a package with a critical vulnerability cannot be downloaded, and builds pass checks on the way to production](docs/images/demo.png)
 
-> **Status: beta.** Evaluate it before you rely on it. The `docker-compose.yml` in this folder is for evaluation and development only; see [Production](#production) for the rest.
+> **Status: public beta.** Ready for evaluation and pilot projects. Before 1.0, a minor version may change behaviour; the [changelog](CHANGELOG.md) says so. The `docker-compose.yml` in this folder is for evaluation and development only; see [Production](#production) for the rest.
 
-[Features](#features) · [Editions](#editions) · [Quick start](#quick-start) · [Production](#production) · [Documentation](docs/README.md) · [License](#license)
+[How it works](#how-it-works) · [Features](#features) · [Editions](#editions) · [Quick start](#quick-start) · [Production](#production) · [Documentation](docs/README.md) · [License](#license)
+
+## How it works
+
+```mermaid
+flowchart LR
+    C[Package clients and CI<br/>docker, npm, pip, mvn, ...] --> P
+    B[Browser] --> P
+    P[HTTPS proxy<br/>or ingress] --> UI[Web interface]
+    P --> API
+    subgraph API[SecureStor API]
+        direction TB
+        R[Registries and REST API] --> G[Access rules and<br/>download gate]
+        Q[Scanners, scan queue,<br/>policies, builds, audit log]
+    end
+    API <--> PUB[Public registries<br/>for remote repositories]
+    API --> DB[(PostgreSQL<br/>records and results)]
+    API --> RD[(Redis<br/>limits, lockouts)]
+    API --> ST[(Artifact storage<br/>disks, S3, GCS or Azure)]
+    API --> K[Key service<br/>local key or AWS KMS]
+    API <-->|scans, if<br/>turned on| W[Sandboxed<br/>scan workers]
+```
+
+1. **Upload**: a client or pipeline pushes with its usual tool. SecureStor checks the access rights, stores the file and queues a scan.
+2. **Scan**: scanners look for vulnerabilities, malware, secrets and licenses, in the API container or in separate scan workers. The results go to the database.
+3. **Download**: the gate compares the results with your limits and refuses what exceeds them. Remote repositories fetch from the public registry and cache the package.
+4. **Release**: builds move from stage to stage when their checks pass, and the audit log records who did what.
+
+Only the proxy needs to be reachable from outside. The API can run as several replicas that share the database, Redis and storage; see [Production](#production).
 
 ## Highlight: sandboxed scan workers
 

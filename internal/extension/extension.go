@@ -54,7 +54,7 @@ type Route struct {
 }
 
 // Protocol is an API that a standard defines, for clients that do not sign in
-// with a session: SCIM, or the pages of a sign-in protocol. The server's sign-in, access and plan checks
+// with a session: SCIM, the pages of a sign-in protocol, or public security advisories. The server's sign-in, access and plan checks
 // do not cover it: the module does all three itself.
 type Protocol struct {
 	Prefix string // the whole path, for example "/scim/v2"
@@ -109,6 +109,10 @@ type Module struct {
 	// and ends ctx when it stops: the module makes sure that two replicas do not do
 	// the same thing. Nil for most modules.
 	Run func(ctx context.Context)
+	// AdvisoryMetadata returns the https addresses of the CSAF provider metadata that
+	// security.txt names: of one tenant, or of all of them if tenantSlug is empty. Only
+	// tenants that chose to publish their security advisories. Nil for most modules.
+	AdvisoryMetadata func(ctx context.Context, tenantSlug string) []string
 }
 
 // Factory builds a module from what the core offers. An error stops the
@@ -124,6 +128,8 @@ type Core struct {
 	Artifacts   Artifacts
 	// Content reads and writes artifact files, encrypted like every upload.
 	Content *artifactdata.Store
+	// Secrets encrypts small secrets, such as a private key, for a tenant.
+	Secrets Secrets
 	// ScanImported starts the usual security scan of an artifact that did not
 	// arrive through an upload.
 	ScanImported func(tenantID uuid.UUID, artifact *models.Artifact)
@@ -157,6 +163,12 @@ type Core struct {
 	RevokeSessions func(ctx context.Context, userID uuid.UUID) error
 	// SignIn completes single sign-on logins.
 	SignIn SignIn
+}
+
+// Secrets encrypts small secrets at rest with the keys of a tenant.
+type Secrets interface {
+	Seal(ctx context.Context, tenantID uuid.UUID, plain []byte) ([]byte, error)
+	Open(ctx context.Context, tenantID uuid.UUID, stored []byte) ([]byte, error)
 }
 
 // AuditEvent is one change, or an attempt if Error is set.
@@ -225,6 +237,8 @@ func PaidAreas() []Area {
 		{Feature: license.FeatureComplianceReports, Prefix: "/cra"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/compliance/export"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/advisories"},
+		{Feature: license.FeatureComplianceReports, Prefix: "/advisories/publication"},
+		{Feature: license.FeatureComplianceReports, Prefix: "/csaf", Protocol: true},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-file", Exact: true},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-files"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/documents"},

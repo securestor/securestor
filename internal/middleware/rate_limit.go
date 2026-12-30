@@ -26,6 +26,9 @@ type RateLimits struct {
 	// /pypi, /maven, /helm). CI behind one NAT address pulls a lot, so this is
 	// higher than IP.
 	Registry ratelimit.Limit
+	// Public limits each client IP on the public security advisories (/csaf),
+	// which anyone can read without signing in.
+	Public ratelimit.Limit
 	// User limits each signed-in user (or API key owner) on /api.
 	User ratelimit.Limit
 }
@@ -37,6 +40,7 @@ func DefaultRateLimits() RateLimits {
 		Auth:     ratelimit.PerMinute(20, 10),
 		IP:       ratelimit.PerMinute(3000, 600),
 		Registry: ratelimit.PerMinute(12000, 2000),
+		Public:   ratelimit.PerMinute(600, 150),
 		User:     ratelimit.PerMinute(1200, 300),
 	}
 }
@@ -66,6 +70,8 @@ func (l RateLimits) classify(method, path string) (bucket string, limit ratelimi
 		return "", ratelimit.Limit{}, false
 	case authPaths[path], strings.HasPrefix(path, "/api/v1/auth/sso/"):
 		return "auth", l.Auth, l.Auth.Valid()
+	case path == "/csaf", strings.HasPrefix(path, "/csaf/"):
+		return "public", l.Public, l.Public.Valid()
 	}
 	for _, p := range registryPrefixes {
 		if path == p || strings.HasPrefix(path, p) {

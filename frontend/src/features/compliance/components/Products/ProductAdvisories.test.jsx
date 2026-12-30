@@ -10,7 +10,7 @@ import { confirmAction } from '../../../../components/common/ConfirmDialog/confi
 
 // The core side of the paid tab: the address, and the question before text is lost
 vi.mock('../../../../extension', () => ({
-  paidPanel: (place) => (place === 'product-advisories' ? function Panel({ productId, vulnerabilityId, onOpen, onUnsaved }) {
+  paidPanel: (place) => (place === 'public-advisories' ? () => <div>public address</div> : place === 'product-advisories' ? function Panel({ productId, vulnerabilityId, onOpen, onUnsaved }) {
     useEffect(() => { onUnsaved(vulnerabilityId === 'CVE-1'); }, [vulnerabilityId, onUnsaved]);
     return <div data-testid="panel">{productId} {vulnerabilityId || 'list'}<button type="button" onClick={() => onOpen(null)}>close</button></div>;
   } : null),
@@ -59,4 +59,10 @@ test('opens an advisory from the vulnerabilities, and asks before unsaved text i
 test('an address opens its advisory', async () => {
   render(<MemoryRouter initialEntries={['/products?product=p-1&advisory=CVE-2']}><ProductsPage /></MemoryRouter>);
   expect(await screen.findByTestId('panel')).toHaveTextContent('p-1 CVE-2');
+});
+
+test('the list of products has the public address below it', async () => {
+  productsService.list.mockResolvedValue({ products: [] });
+  render(<MemoryRouter initialEntries={['/products']}><ProductsPage /></MemoryRouter>);
+  expect(await screen.findByText('public address')).toBeInTheDocument();
 });

@@ -638,6 +638,11 @@ func (s *Server) setupRoutes() {
 		CanonicalURL:  s.config.SecurityCanonicalURL,
 		Languages:     s.config.SecurityLanguages,
 	})
+	for _, m := range s.modules {
+		if m.AdvisoryMetadata != nil {
+			securityTxt.CSAF = m.AdvisoryMetadata
+		}
+	}
 	if err := securityTxt.Validate(); err != nil {
 		slog.Warn("security.txt is not published", "path", "/.well-known/security.txt", "error", err)
 	}
@@ -1098,6 +1103,7 @@ func (s *Server) rateLimits() middleware.RateLimits {
 		Auth:     ratelimit.PerMinute(s.config.RateLimitAuthPerMinute, max(1, s.config.RateLimitAuthPerMinute/2)),
 		IP:       perMinute(s.config.RateLimitIPPerMinute),
 		Registry: perMinute(s.config.RateLimitRegistryPerMinute),
+		Public:   perMinute(s.config.RateLimitPublicPerMinute),
 		User:     perMinute(s.config.RateLimitUserPerMinute),
 	}
 }

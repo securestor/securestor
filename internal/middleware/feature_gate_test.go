@@ -42,6 +42,8 @@ func TestLicenseLifecycleExceptions(t *testing.T) {
 		{"/api/v1/license/export", true},
 		{"/api/v1/license/preview", true},
 		{"/api/v1/license", true}, // removing a license that ran out
+		{"/api/v1/advisories/publication", true}, // taking public pages offline
+		{"/api/v1/advisories/publication/key", false},
 		{"/api/v1/platform/administrators/123", false},
 		{"/api/v1/license/features/sso/check", true},
 		{"/api/v1/license/notifications/123/dismiss", false},

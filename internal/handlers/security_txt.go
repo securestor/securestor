@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -55,7 +56,8 @@ func validContact(raw string) bool {
 
 // BuildSecurityTxt renders the file. At least one valid Contact is required, and every URL field must be
 // valid, so a misconfiguration never publishes a contact that reaches nobody.
-func BuildSecurityTxt(cfg SecurityTxtConfig, now time.Time) (string, error) {
+// csaf are the addresses of CSAF provider metadata (CSAF 2.0, 7.1.8); one that is not https is left out.
+func BuildSecurityTxt(cfg SecurityTxtConfig, now time.Time, csaf ...string) (string, error) {
 	contacts := splitList(cfg.Contact)
 	if len(contacts) == 0 {
 		return "", fmt.Errorf("SECURITY_CONTACT is not set")
@@ -85,6 +87,11 @@ func BuildSecurityTxt(cfg SecurityTxtConfig, now time.Time) (string, error) {
 	if langs := splitList(cfg.Languages); len(langs) > 0 {
 		fmt.Fprintf(&b, "Preferred-Languages: %s\n", strings.Join(langs, ", "))
 	}
+	for _, u := range csaf {
+		if validHTTPS(u) && !strings.ContainsAny(u, " \r\n") {
+			fmt.Fprintf(&b, "CSAF: %s\n", u)
+		}
+	}
 	return b.String(), nil
 }
 
@@ -92,6 +99,9 @@ func BuildSecurityTxt(cfg SecurityTxtConfig, now time.Time) (string, error) {
 type SecurityTxtHandler struct {
 	cfg SecurityTxtConfig
 	now func() time.Time
+	// CSAF returns where a tenant's security advisories are, or everybody's on an
+	// address that names no tenant. Nil: this build does not publish any.
+	CSAF func(ctx context.Context, tenantSlug string) []string
 }
 
 func NewSecurityTxtHandler(cfg SecurityTxtConfig) *SecurityTxtHandler {
@@ -109,11 +119,16 @@ func (h *SecurityTxtHandler) RegisterRoutes(r gin.IRoutes) {
 }
 
 func (h *SecurityTxtHandler) Serve(c *gin.Context) {
-	body, err := BuildSecurityTxt(h.cfg, h.now())
+	var csaf []string
+	if h.CSAF != nil && h.cfg.Contact != "" {
+		csaf = h.CSAF(c.Request.Context(), c.GetString("requested_tenant_slug"))
+	}
+	body, err := BuildSecurityTxt(h.cfg, h.now(), csaf...)
 	if err != nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
 	c.Header("Cache-Control", "public, max-age=3600")
+	c.Header("Vary", "X-Tenant-Slug") // it can name the tenant instead of the host
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(body))
 }

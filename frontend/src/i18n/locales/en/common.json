@@ -180,6 +180,7 @@
     "replace": "Replace",
     "restore": "Restore",
     "flush": "Flush cache",
-    "publish": "Publish"
+    "publish": "Publish",
+    "switchOff": "Switch off"
   }
 }
