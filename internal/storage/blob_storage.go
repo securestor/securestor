@@ -554,27 +554,10 @@ func (bs *BlobStorage) ListArtifacts(ctx context.Context) ([]string, error) {
 		}
 	}
 
-	err = filepath.WalkDir(bs.basePath, func(path string, d fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if d.IsDir() || d.Name() != "metadata.json" {
-			return nil
-		}
-		rel, err := filepath.Rel(bs.basePath, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		// {tenant}/{repository}/{artifact}: the artifact ID is what follows the first two levels
-		if parts := strings.Split(filepath.ToSlash(rel), "/"); len(parts) > 2 {
-			seen[strings.Join(parts[2:], "/")] = true
-		}
+	// WalkLocal accepts only UUID tenant and repository directories, so shard
+	// folders under BasePath (ShardPaths) and other stray folders are skipped.
+	err = bs.WalkLocal(ctx, func(k BlobKey) error {
+		seen[k.ArtifactID] = true
 		return nil
 	})
 	if err != nil {
