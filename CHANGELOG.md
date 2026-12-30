@@ -5,6 +5,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **The number of database connections can be set** with `DB_MAX_OPEN_CONNS` and `DB_MAX_IDLE_CONNS`.
+  The Docker Compose deployment now uses 50 instead of 25, which keeps the web interface faster while
+  many files are uploaded. Everywhere else the default stays 25. **With several API replicas**, check
+  that PostgreSQL accepts enough connections: see
+  [Database connections](docs/production-hardening.md#database-connections).
 - **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
   `500`. Charts that are already uploaded work after the upgrade; you do not need to upload them again.
 - **A Helm repository can be named `charts`.** Uploads worked, but `helm repo add` failed with `400`.

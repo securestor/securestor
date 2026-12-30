@@ -74,6 +74,9 @@ services:
       # securestor_runtime, a least-privilege user created at start-up.
       DATABASE_MIGRATION_URL: postgres://securestor:${POSTGRES_PASSWORD:?run ./init.sh}@postgres:5432/securestor?sslmode=verify-full&sslrootcert=/run/securestor/postgres-ca.crt
       DATABASE_URL: postgres://securestor_runtime:${APP_DB_PASSWORD:?run ./init.sh}@postgres:5432/securestor?sslmode=verify-full&sslrootcert=/run/securestor/postgres-ca.crt
+      # One API server, and PostgreSQL below accepts 200 connections
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-50}
+      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-50}
       REDIS_URL: redis://:${REDIS_PASSWORD:?run ./init.sh}@redis:6379/0
       # In package links, SSO callbacks and e-mails. The server drops ":443".
       PUBLIC_URL: ${PUBLIC_URL:-https://${SECURESTOR_DOMAIN}:${HTTPS_PORT:-443}}

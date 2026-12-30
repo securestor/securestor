@@ -380,6 +380,34 @@ Watch `securestor_scan_queue_depth`, `securestor_scan_workers_busy` and `secures
 
 Web-UI resumable uploads (`/api/v1/artifacts/upload/*`) still keep their session in the replica's memory, so enable session affinity on the ingress for that path.
 
+### Database connections
+
+Each API server keeps its own pool of connections to PostgreSQL. When all are in use, requests wait
+for a free one. More connections help only until PostgreSQL is busy itself.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DB_MAX_OPEN_CONNS` | `25` (`50` in `deploy/compose`) | Connections one API server opens at most, 20 or more |
+| `DB_MAX_IDLE_CONNS` | `5` (`50` in `deploy/compose`) | How many of them stay open while unused |
+
+**Number of API servers × `DB_MAX_OPEN_CONNS` must stay below `max_connections` of PostgreSQL**,
+with some room for migrations, backups and your own access. PostgreSQL accepts 100 unless you change
+it. With the default of 25, that is enough for three API servers, not for four. Count the highest
+number that autoscaling can start (`maxReplicas`), and the extra servers that run during a rolling
+update. Beyond the limit, PostgreSQL refuses connections and requests fail.
+
+About a dozen connections are always in use, one for each background job. With several servers they are
+spread over all of them. The server refuses to start with a limit below 20, because too few would be
+left for requests.
+
+For more servers, raise `max_connections`. In the Helm chart, change the limit in `api.extraEnv`:
+
+```yaml
+api:
+  extraEnv:
+    - { name: DB_MAX_OPEN_CONNS, value: "50" }
+```
+
 ### Schema migrations
 
 The API server applies pending schema versions at start. In production, run them as a separate step with the schema-owner credentials and let the server only check:
