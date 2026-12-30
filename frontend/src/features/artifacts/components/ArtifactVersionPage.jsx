@@ -303,7 +303,7 @@ export const ArtifactVersionPage = ({ artifactId }) => {
               <span className="font-normal text-gray-500" title={artifact.version}>:{shortVersion(artifact.version)}</span>
             </h1>
             <p className="mt-1 text-sm text-gray-600">
-              {[artifact.type, artifact.size_formatted, formatDateTime(artifact.uploaded_at)].filter(Boolean).join(' · ')}
+              {[artifact.type, artifact.metadata?.oci_model && t('aiModel'), artifact.size_formatted, formatDateTime(artifact.uploaded_at)].filter(Boolean).join(' · ')}
             </p>
           </div>
           <div className="flex gap-2">

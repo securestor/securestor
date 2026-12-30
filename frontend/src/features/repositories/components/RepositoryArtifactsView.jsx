@@ -656,6 +656,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                           </button>
                           <div className="text-sm text-gray-500">
                             <Badge className="mr-2">{artifact.type}</Badge>
+                            {artifact.metadata?.oci_model && <Badge className="mr-2">{t('artifactsView.aiModel')}</Badge>}
                             {artifact.downloads > 0 && (
                               <span>{artifact.downloads} downloads</span>
                             )}

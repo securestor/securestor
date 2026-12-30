@@ -59,6 +59,8 @@ type Backend interface {
 	// CreateArtifact creates the artifact, or returns ErrExists if the repo has that name and
 	// version. Of several concurrent calls exactly one succeeds.
 	CreateArtifact(ctx context.Context, a *models.Artifact) error
+	// SetModelFormat records that the artifact is an AI model, unless its content changed meanwhile.
+	SetModelFormat(ctx context.Context, a *models.Artifact, format string) error
 	// DeleteBlob removes a stored blob.
 	DeleteBlob(ctx context.Context, repo *models.Repository, id string) error
 	// DeleteArtifact deletes the record; content no other one uses is removed later.
@@ -580,6 +582,13 @@ func (b *SQLBackend) DeleteBlob(ctx context.Context, repo *models.Repository, id
 // DeleteArtifact implements Backend.
 func (b *SQLBackend) DeleteArtifact(ctx context.Context, a *models.Artifact) error {
 	return b.Artifacts.DeleteByTenant(a.ID, a.TenantID)
+}
+
+// SetModelFormat implements Backend.
+func (b *SQLBackend) SetModelFormat(ctx context.Context, a *models.Artifact, format string) error {
+	_, err := b.DB.ExecContext(ctx, `UPDATE artifacts SET metadata = COALESCE(metadata, '{}') || jsonb_build_object($4::text, $5::text)
+		WHERE artifact_id = $1 AND tenant_id = $2 AND checksum = $3`, a.ID, a.TenantID, a.Checksum, models.MetaOCIModel, format)
+	return err
 }
 
 // HoldBlobs implements Backend.

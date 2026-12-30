@@ -53,6 +53,39 @@ delete / garbage collection, `/v2/_catalog`, schema-1 manifests.
 Pushed images are scanned as an OCI image archive (for a multi-platform index, the
 linux/amd64 image). A pull of a manifest that fails policy returns `403 DENIED`.
 
+#### AI models in a Docker repository
+
+Docker Model Runner, KitOps, ModelPack tools such as `modctl`, and ORAS store AI models in Docker
+repositories. SecureStor recognises them and scans them [as models](AI_MODEL_TESTING.md#what-the-model-scan-checks),
+not as container images. The UI marks them "AI model".
+
+```bash
+docker model package --gguf "$PWD/model.gguf" --push securestor.example.com/containers/my-model:1.0
+kit pack . -t securestor.example.com/containers/my-kit:1.0 && kit push securestor.example.com/containers/my-kit:1.0
+oras push securestor.example.com/containers/my-model:onnx model.onnx
+```
+
+- The model's files are scanned with their real names, also those in compressed layers. Licenses in the
+  ModelPack or KitOps configuration are checked like a LICENSE file.
+- [Scan workflows](SCAN_WORKFLOWS.md) for the type `model` apply to them, not those for `docker`.
+- ORAS has no type for models. An ORAS artifact counts as a model if a file has a name such as
+  `model.gguf`, `.safetensors`, `.onnx`, `.pt` or `.pkl`.
+- An artifact that a container runtime can start is always scanned as an image. A manifest that has both
+  container layers and Ollama or other model layers is refused with `400 MANIFEST_INVALID`.
+- Models pushed before this was added get the model scan and the mark when they are scanned again.
+- Of an index with several models, the model for linux/amd64 or the first one is scanned under
+  the tag. Each model in it is also scanned as an artifact of its own.
+
+**Ollama** cannot use SecureStor as its registry: it signs in with its own SSH key, not with an API key.
+Keep the model file in a [`model` repository](#hugging-face-models-and-datasets) and create the model
+from it:
+
+```bash
+hf download acme/llm model.gguf --local-dir .
+echo 'FROM ./model.gguf' > Modelfile
+ollama create acme-llm -f Modelfile
+```
+
 ### npm
 
 ```bash

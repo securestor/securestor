@@ -128,7 +128,7 @@ func (s *AIModelScanner) ScanWithMetadata(ctx context.Context, artifactPath, art
 		s.scanZip(m, f, info.Size(), name)
 	case formatTar:
 		s.scanTar(m, f, name)
-	case formatGzip, formatZlib, formatBzip2, formatXZ, formatLZMA, formatLZ4:
+	case formatGzip, formatZlib, formatBzip2, formatXZ, formatLZMA, formatLZ4, formatZstd:
 		s.scanCompressed(m, f, format, name)
 	default:
 		s.scanFile(m, f, info.Size(), name, format)
@@ -210,7 +210,7 @@ func (s *AIModelScanner) scanCompressed(m *modelScan, r io.Reader, format, name 
 		s.scanTar(m, br, name)
 		return
 	}
-	for _, ext := range []string{".gz", ".bz2", ".xz", ".lzma", ".lz4"} {
+	for _, ext := range []string{".gz", ".bz2", ".xz", ".lzma", ".lz4", ".zst"} {
 		name = strings.TrimSuffix(name, ext)
 	}
 	s.scanStream(m, br, -1, name)
@@ -281,7 +281,7 @@ func (s *AIModelScanner) scanStream(m *modelScan, r io.Reader, size int64, name 
 			s.scanTar(m, br, name)
 			m.depth--
 		}
-	case formatGzip, formatZlib, formatBzip2, formatXZ, formatLZMA, formatLZ4:
+	case formatGzip, formatZlib, formatBzip2, formatXZ, formatLZMA, formatLZ4, formatZstd:
 		m.entries--
 		s.scanCompressed(m, br, format, name)
 	default:
@@ -297,9 +297,28 @@ func (s *AIModelScanner) checkByName(m *modelScan, r io.Reader, name string) {
 	case isLicenseFile(base) || base == "readme.md" || base == "model_card.md" || base == "modelcard.md":
 		data, _ := io.ReadAll(io.LimitReader(r, modelMaxEntryRead))
 		s.checkLicenseText(m, string(data), name, base)
+	case base == "oci-config.json":
+		data, _ := io.ReadAll(io.LimitReader(r, modelMaxEntryRead))
+		s.checkDeclaredLicenses(m, data, name)
 	case base == "config.json" || strings.HasSuffix(base, "_config.json") || base == "model.json":
 		data, _ := io.ReadAll(io.LimitReader(r, modelMaxEntryRead))
 		s.checkKerasConfig(m, data, name)
+	}
+}
+
+// checkDeclaredLicenses reads the licenses in the config of an OCI model (ModelPack or KitOps).
+func (s *AIModelScanner) checkDeclaredLicenses(m *modelScan, config []byte, name string) {
+	var c struct {
+		Descriptor struct{ Licenses []string }
+		Package    struct{ License string }
+	}
+	if json.Unmarshal(config, &c) != nil {
+		return
+	}
+	for _, l := range append(c.Descriptor.Licenses, c.Package.License) {
+		if strings.TrimSpace(l) != "" {
+			s.checkLicenseText(m, l, name, "license")
+		}
 	}
 }
 

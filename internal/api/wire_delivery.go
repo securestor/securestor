@@ -166,6 +166,7 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	registryService.Virtual = virtualRepos
 	registryService.Backend = registry.WithVirtual(registryService.Backend)
 	scanService.SetScanSourceProvider(registryService.ScanSource)
+	scanService.SetScanTypeProvider(registryService.ScanType)
 	uploadDownloadHandler.SetRegistryContent(func(ctx context.Context, a *models.Artifact) (artifactdata.Reader, bool, bool, error) {
 		return registryService.OpenContent(ctx, a)
 	})

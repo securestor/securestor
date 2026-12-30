@@ -60,6 +60,8 @@ type ScanService struct {
 
 	// scanSource, if set, may supply the bytes to scan (see ScanSourceProvider).
 	scanSource ScanSourceProvider
+	// scanType, if set, says whose workflow applies (see SetScanTypeProvider).
+	scanType func(ctx context.Context, artifact *models.Artifact) string
 
 	// workflows, if set, picks the tenant's scan workflow for each scan;
 	// without it every scan runs the built-in workflow for its type.
@@ -111,6 +113,12 @@ type ArtifactFileHook func(ctx context.Context, artifact *models.Artifact, path 
 // manifest) by streaming it into w. ok=false means "not handled", in which
 // case nothing may have been written: the stored artifact data is scanned.
 type ScanSourceProvider func(ctx context.Context, artifact *models.Artifact, w io.Writer) (ok bool, err error)
+
+// SetScanTypeProvider lets p choose the type whose scan workflow applies to an artifact, for
+// repositories that hold more than one kind: an AI model in a Docker repository.
+func (s *ScanService) SetScanTypeProvider(p func(ctx context.Context, artifact *models.Artifact) string) {
+	s.scanType = p
+}
 
 // SetScanSourceProvider registers a ScanSourceProvider.
 func (s *ScanService) SetScanSourceProvider(p ScanSourceProvider) {
@@ -193,6 +201,16 @@ func (s *ScanService) ScanArtifact(ctx context.Context, artifact *models.Artifac
 	return err
 }
 
+// asScanned is the artifact with the type whose scan workflow applies to it.
+func (s *ScanService) asScanned(ctx context.Context, artifact *models.Artifact) *models.Artifact {
+	if s.scanType == nil {
+		return artifact
+	}
+	scanned := *artifact
+	scanned.Type = s.scanType(ctx, artifact)
+	return &scanned
+}
+
 func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifact, scan *models.SecurityScan) error {
 	slog.DebugContext(ctx, "artifact scan started", "component", "scan", "artifact_id", artifact.ID, "artifact_type", artifact.Type)
 	// Create temp directory for scan
@@ -223,6 +241,8 @@ func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifac
 			return fmt.Errorf("archive rejected before scanning: %w", err)
 		}
 	}
+
+	scanned := s.asScanned(ctx, artifact)
 
 	var hookMetadata map[string]interface{}
 	if s.artifactFileHook != nil {
@@ -283,7 +303,7 @@ func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifac
 	// Generate and store the artifact's SBOM alongside the scanners. It reads the same
 	// plaintext file, so the deferred wait (registered after wipeAndRemove, hence run before
 	// it) keeps the file until generation has finished. SBOM problems never fail the scan.
-	sbomJob := s.startSBOMGeneration(ctx, artifact, tempFile, sbomFile)
+	sbomJob := s.startSBOMGeneration(ctx, scanned, tempFile, sbomFile)
 	defer sbomJob.wait()
 
 	// ClamAV reads the same plaintext file, alongside the vulnerability engines.
@@ -339,7 +359,7 @@ func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifac
 	if scan.Metadata == nil {
 		scan.Metadata = make(map[string]interface{})
 	}
-	scanResults, err := s.runWorkflow(ctx, artifact, scan, scanFile, written, scanMetadata)
+	scanResults, err := s.runWorkflow(ctx, scanned, scan, scanFile, written, scanMetadata)
 	scan.Metadata[sbom.MetaGeneration] = sbomJob.wait()
 	if err != nil {
 		// No scanner produced a result. Record the scan as failed, never as a

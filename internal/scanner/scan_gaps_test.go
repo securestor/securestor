@@ -15,6 +15,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/pierrec/lz4/v4"
 	"github.com/ulikunitz/xz"
 	"github.com/ulikunitz/xz/lzma"
@@ -39,6 +40,8 @@ func compressed(t *testing.T, format string, data []byte) []byte {
 		w, err = lzma.NewWriter(&buf)
 	case formatLZ4:
 		w = lz4.NewWriter(&buf)
+	case formatZstd:
+		w, err = zstd.NewWriter(&buf)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +66,18 @@ func unexpectedFindings(res *ScanResult) []Vulnerability {
 	return out
 }
 
+func TestLicensesDeclaredByOCIModels(t *testing.T) {
+	for config, want := range map[string]string{
+		`{"descriptor":{"licenses":["MIT","cc-by-nc-4.0"]}}`: "LICENSE-NC-001",  // ModelPack
+		`{"package":{"license":"AGPL-3.0"}}`:                 "LICENSE-GPL-001", // KitOps
+	} {
+		got := findingIDs(scanModel(t, zipBytes(t, map[string][]byte{"oci-config.json": []byte(config)}), "m.zip").Vulnerabilities)
+		if got[want].ID == "" || got["LICENSE-UNKNOWN-001"].ID != "" {
+			t.Errorf("%s: %v", config, keys(got))
+		}
+	}
+}
+
 func TestCompressedModelsAreAnalysed(t *testing.T) {
 	evil, safe := pickleBytes(t, "evil_p4"), pickleBytes(t, "safe_p4")
 	bz, err := hex.DecodeString(evilBzip2)
@@ -70,7 +85,7 @@ func TestCompressedModelsAreAnalysed(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string][]byte{"bzip2": bz}
-	for _, f := range []string{formatGzip, formatZlib, formatXZ, formatLZMA, formatLZ4} {
+	for _, f := range []string{formatGzip, formatZlib, formatXZ, formatLZMA, formatLZ4, formatZstd} {
 		cases[f] = compressed(t, f, evil)
 		if got := unexpectedFindings(scanModel(t, compressed(t, f, safe), "m.joblib")); len(got) != 0 {
 			t.Errorf("%s: a safe model has findings: %+v", f, got)

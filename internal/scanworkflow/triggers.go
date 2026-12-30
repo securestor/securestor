@@ -58,6 +58,9 @@ type Candidate struct {
 	Subject
 }
 
+// scanTypeSQL is models.Artifact.ScanType of the row a.
+const scanTypeSQL = `(CASE WHEN a.metadata->>'oci_model' <> '' THEN 'model' ELSE a.type END)`
+
 // Candidates lists the tenant's artifacts in scope that have no scan waiting
 // or running, those scanned longest ago first, so runs capped by limit work
 // through all of them over time.
@@ -69,7 +72,7 @@ func (s *Store) Candidates(ctx context.Context, tenantID uuid.UUID, scope Scope,
 	out := []Candidate{}
 	err := database.WithTenant(ctx, s.db, tenantID, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT a.artifact_id, a.repository_id, a.name, a.type, a.size,
+			SELECT a.artifact_id, a.repository_id, a.name, `+scanTypeSQL+`, a.size,
 			       COALESCE(a.metadata->>'original_filename', ''),
 			       COALESCE((SELECT array_agg(t.tag) FROM artifact_tags t WHERE t.artifact_id = a.artifact_id), '{}')
 			FROM artifacts a
@@ -80,7 +83,7 @@ func (s *Store) Candidates(ctx context.Context, tenantID uuid.UUID, scope Scope,
 			) ls ON true
 			WHERE a.tenant_id = $1
 			  AND (cardinality($2::uuid[]) = 0 OR a.repository_id = ANY($2::uuid[]))
-			  AND (cardinality($3::text[]) = 0 OR lower(a.type) = ANY($3::text[]))
+			  AND (cardinality($3::text[]) = 0 OR lower(`+scanTypeSQL+`) = ANY($3::text[]))
 			  AND (cardinality($4::text[]) = 0 OR EXISTS (
 			       SELECT 1 FROM artifact_tags t WHERE t.artifact_id = a.artifact_id AND lower(t.tag) = ANY($4::text[])))
 			  AND NOT EXISTS (SELECT 1 FROM security_scans r

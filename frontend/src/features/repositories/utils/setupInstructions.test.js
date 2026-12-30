@@ -7,9 +7,10 @@ describe('buildSetupInstructions', () => {
   it('gives Docker login, push and pull against the repository path', () => {
     const result = buildSetupInstructions({ name: 'containers', type: 'docker' }, origin);
     expect(result.kind).toBe('native');
-    expect(result.steps.map(s => s.titleKey)).toEqual(['login', 'push', 'pull']);
+    expect(result.steps.map(s => s.titleKey)).toEqual(['login', 'push', 'pull', 'pushModel']);
     expect(codeOf(result)).toContain('docker login registry.example.com');
     expect(codeOf(result)).toContain('docker push registry.example.com/containers/my-app:1.0.0');
+    expect(codeOf(result)).toContain('--push registry.example.com/containers/my-model:1.0.0');
   });
 
   it('points npm at /npm/<repo>/ with an auth token for that path', () => {

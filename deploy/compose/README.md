@@ -8,7 +8,7 @@ servers, high availability or a managed database, use the Helm chart in
              :443                    ┌──────────┐
   users ─────────► proxy (Caddy) ───►│ frontend │  UI
   docker/npm/pip/     │  TLS         └──────────┘
-  dotnet/go/cargo/…   │ /api /v2 /npm /pypi /maven /nuget /go /cargo /apt /rpm /conan /hf /helm
+  dotnet/go/cargo/…   │ /api /v2 /npm /pypi /maven /nuget /go /cargo /apt /rpm /conan /hf /terraform /helm
                       ▼
                  ┌─────────┐   backend network (no internet)
                  │   api   │──► postgres (TLS)  redis  opa

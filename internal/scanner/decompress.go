@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/pierrec/lz4/v4"
 	xz "github.com/therootcompany/xz"
 	"github.com/ulikunitz/xz/lzma"
@@ -24,6 +25,7 @@ const (
 	formatXZ    = "xz"
 	formatLZMA  = "lzma"
 	formatLZ4   = "lz4"
+	formatZstd  = "zstd"
 )
 
 // decompressMaxDict caps the dictionary a compressed file may ask for: it is allocated up
@@ -32,7 +34,7 @@ const decompressMaxDict = 128 << 20
 
 func isCompressed(format string) bool {
 	switch format {
-	case formatGzip, formatZlib, formatBzip2, formatXZ, formatLZMA, formatLZ4:
+	case formatGzip, formatZlib, formatBzip2, formatXZ, formatLZMA, formatLZ4, formatZstd:
 		return true
 	}
 	return false
@@ -46,6 +48,8 @@ func compressedFormat(head []byte) string {
 		return formatBzip2
 	case bytes.HasPrefix(head, []byte("\xfd7zXZ\x00")):
 		return formatXZ
+	case bytes.HasPrefix(head, []byte("\x28\xb5\x2f\xfd")):
+		return formatZstd
 	case bytes.HasPrefix(head, []byte("\x04\x22\x4d\x18")):
 		return formatLZ4
 	case len(head) >= 13 && head[0] == 0x5d && head[1] == 0 && lzmaSizePlausible(head):
@@ -89,6 +93,12 @@ func decompressor(format string, r io.Reader) (io.Reader, error) {
 		return xz.NewReader(br, decompressMaxDict)
 	case formatLZ4:
 		return lz4.NewReader(br), nil
+	case formatZstd:
+		zr, err := zstd.NewReader(br, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(decompressMaxDict))
+		if err != nil {
+			return nil, err
+		}
+		return zr, nil
 	case formatLZMA:
 		head, err := br.Peek(5)
 		if err != nil {

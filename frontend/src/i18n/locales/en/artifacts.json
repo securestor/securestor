@@ -1,4 +1,5 @@
 {
+  "aiModel": "AI model",
   "title": "Artifacts",
   "subtitle": "Manage your artifacts and packages",
   "workspace": {

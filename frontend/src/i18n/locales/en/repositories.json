@@ -33,6 +33,7 @@
     "delete": "Delete"
   },
   "artifactsView": {
+    "aiModel": "AI model",
     "backToRepositories": "Back to Repositories",
     "title": "Repository Artifacts",
     "search": "Search artifacts...",
@@ -350,6 +351,7 @@
       "login": "Sign in",
       "push": "Push an image",
       "pull": "Pull an image",
+      "pushModel": "Push an AI model (Docker Model Runner)",
       "configure": "Point the client at this repository",
       "publish": "Publish",
       "install": "Install",
