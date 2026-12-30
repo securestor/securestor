@@ -673,6 +673,11 @@ curl -f -u 'ci:<key_id>:<secret>' -T module.tar.gz \
 through `https://<host>/.well-known/terraform.json`, so your proxy must send that path and
 `/terraform/` to the API. SecureStor must be at the top of the host, not in a folder.
 
+**The host name must contain a dot.** Terraform and OpenTofu refuse `localhost:8443` with "must contain
+at least one dot", before they contact the server. For a local test, give the server a name such as
+`securestor.local.test` in the hosts file, and use the same name in the certificate (in the Compose bundle:
+`SECURESTOR_DOMAIN`).
+
 **Downloads.** The clients do not send the API key when they fetch the file. They get an address for
 it that is valid for five minutes. The download policy is checked again when it is used. A blocked
 version fails in `init` with the reason. An address that was given out stays valid until it expires,
