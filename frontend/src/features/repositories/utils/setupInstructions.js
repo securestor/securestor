@@ -355,6 +355,11 @@ export const buildSetupInstructions = (repo, origin) => {
   }
   if (isRemoteRepository(repo)) return { kind: 'remote', steps: [] };
   const native = NATIVE[String(repo.type || '').toLowerCase()];
-  if (native) return { kind: 'native', steps: native(origin, repo.name) };
+  if (native) {
+    const result = { kind: 'native', steps: native(origin, repo.name) };
+    // Terraform and OpenTofu refuse a registry such as localhost:8443 before they contact it
+    if (native === terraformSteps && !hostOf(origin).includes('.')) result.warning = 'terraformHost';
+    return result;
+  }
   return { kind: 'rest', steps: restSteps(origin, repo) };
 };

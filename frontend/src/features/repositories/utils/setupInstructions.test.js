@@ -87,6 +87,14 @@ describe('buildSetupInstructions', () => {
     expect(code).toContain('conan upload "my-package/1.0.0" -r cpp -c');
   });
 
+  it('warns when Terraform would refuse the host name', () => {
+    const warning = (type, at) => buildSetupInstructions({ name: 'infra', type }, at).warning;
+    expect(warning('terraform', 'https://localhost:8443')).toBe('terraformHost');
+    expect(warning('terraform', 'https://registry.example.com')).toBeUndefined();
+    expect(warning('terraform', 'https://127.0.0.1:8443')).toBeUndefined();
+    expect(warning('docker', 'https://localhost:8443')).toBeUndefined();
+  });
+
   it('shows the module address, the credentials and the upload for Terraform', () => {
     const result = buildSetupInstructions({ name: 'infra', type: 'terraform' }, 'https://registry.example.com:8443');
     expect(result.kind).toBe('native');

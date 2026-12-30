@@ -345,6 +345,9 @@
     "copyStep": "Copy the {{step}} command",
     "copied": "Command copied",
     "copyFailed": "Couldn't copy to the clipboard",
+    "warnings": {
+      "terraformHost": "Terraform and OpenTofu do not accept the address {{host}}: the host name of a module registry must contain a dot. Open SecureStor under a name such as securestor.example.com and use the commands shown there."
+    },
     "uploadHint": "Uploading one file by hand?",
     "uploadInBrowser": "Upload in the browser",
     "steps": {
