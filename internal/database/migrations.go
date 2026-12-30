@@ -8617,21 +8617,7 @@ func baselineStatements() []string {
 				ELSE NOT COALESCE((SELECT strict FROM %I.tenant_rls_config WHERE id = 1), false)
 			END
 		$$ LANGUAGE sql STABLE $sql$, current_schema()); END $do$`,
-		`DO $$
-		DECLARE r record;
-		BEGIN
-			FOR r IN
-				SELECT c.table_name FROM information_schema.columns c
-				JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-				WHERE c.table_schema = current_schema() AND c.column_name = 'tenant_id' AND c.data_type = 'uuid'
-				  AND t.table_type = 'BASE TABLE' AND c.table_name NOT IN ('tenants', 'tenant_rls_config')
-			LOOP
-				EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', r.table_name);
-				EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', r.table_name);
-				EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', r.table_name);
-				EXECUTE format('CREATE POLICY tenant_isolation ON %I USING (app_rls_allows(tenant_id)) WITH CHECK (app_rls_allows(tenant_id))', r.table_name);
-			END LOOP;
-		END $$`,
+		// The policies that use it: protectTenantTables (tenant_policies.go)
 
 		// RLS never applies to superusers, so provide a non-superuser role for production connections
 		// (and for the isolation tests): connect as it, or SET ROLE securestor_app, to be bound by the policies.
