@@ -83,6 +83,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - Retention rules keep untagged OCI referrers while their subject manifest exists in the same
   repository and image. After the last subject record is deleted, a later retention evaluation
   applies the usual rules to those referrers.
+- At startup, the registry records missing subjects of OCI referrers listed by older fallback tags,
+  after checking their stored manifests. Unreadable manifests are logged and left unchanged.
 - Warnings about exploited vulnerabilities also use the EU list, published by ENISA. **Servers
   without internet access** need a copy of it (`KEV_EU_FEED_URL`), or set it to `off`. See
   [The two lists](docs/POST_RELEASE_MONITORING.md#the-two-lists).
