@@ -17,9 +17,9 @@ const contentEncrypted = "content_encrypted"
 // existed, from the first bytes of their stored content, and returns how many
 // it set. Content that cannot be read is left as it is.
 func (s *Service) RecordEncryption(ctx context.Context) (int, error) {
-	b, ok := s.Backend.(*SQLBackend)
+	b, ok := s.sqlBackend()
 	if !ok {
-		return 0, nil
+		return 0, errNoSQLBackend
 	}
 	const batch = 200
 	recorded, after := 0, uuid.Nil
