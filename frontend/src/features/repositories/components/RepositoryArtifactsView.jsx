@@ -549,6 +549,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                 <option value="apt">APT</option>
                 <option value="rpm">RPM</option>
                 <option value="conan">Conan</option>
+                <option value="terraform">Terraform</option>
                 <option value="helm">Helm</option>
                 <option value="generic">Generic</option>
               </select>

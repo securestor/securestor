@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -22,7 +25,19 @@ import (
 	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/tenantpolicy"
+	"golang.org/x/crypto/hkdf"
 )
+
+// registryDownloadKey derives the key for download addresses, so that it is no use for sessions.
+func registryDownloadKey(secret string) []byte {
+	key := make([]byte, 32)
+	if secret == "" {
+		_, _ = rand.Read(key) // development only: valid until the restart
+		return key
+	}
+	_, _ = io.ReadFull(hkdf.New(sha256.New, []byte(secret), nil, []byte("securestor/registry/download-address/v1")), key)
+	return key
+}
 
 // newRegistryService builds the native package-manager endpoints: Docker
 // Registry v2, npm and PyPI. Every credential is checked against the live
@@ -76,6 +91,7 @@ func newRegistryService(cfg *config.Config, db *sql.DB, p *platformStage, sc *sc
 		StageViews:   stageViewSource{g.promotionEngine.Store},
 		TenantStatus: id.tenantManagementService.GetTenantStatus,
 		SigningKeys:  registry.SQLSigningKeys{DB: db},
+		DownloadKey:  registryDownloadKey(cfg.JWTSecret),
 		RPMEntries:   registry.SQLRPMIndexEntries{DB: db},
 		Backend:      backend,
 		Lock:         backend.Lock,

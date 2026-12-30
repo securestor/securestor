@@ -206,6 +206,16 @@ func (r *ScannerRegistry) initializeDefaultWorkflows() {
 		Priority:      []string{"Syft/Grype"},
 	}
 
+	// Terraform modules: insecure settings, secrets, and known vulnerabilities of programs they bring
+	r.workflows["terraform"] = &WorkflowConfig{
+		Name:          "terraform",
+		ArtifactTypes: []string{"terraform", "opentofu"},
+		Scanners:      []string{terraformScannerName, "Syft/Grype", "TruffleHog Secret Scanner"},
+		Parallel:      true,
+		Timeout:       "5m",
+		Priority:      []string{terraformScannerName},
+	}
+
 	r.workflows["firmware"] = &WorkflowConfig{
 		Name:          "firmware",
 		ArtifactTypes: []string{"firmware"},

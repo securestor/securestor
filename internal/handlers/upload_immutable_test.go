@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -262,6 +264,32 @@ func TestUploadedGoModuleIsChecked(t *testing.T) {
 		t.Errorf("the stored zip still has the vendored file: %v", err)
 	}
 	if w := e.upload(repo, "example.com/m", "v1.0.0", buf.String()); w.Code != http.StatusConflict {
+		t.Errorf("replacing a version: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestUploadedTerraformModuleIsChecked(t *testing.T) {
+	e := newUploadEnv(t)
+	repo := e.repo(t, "terraform", "local")
+	pack := func(name string) string {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644})
+		tw.Close()
+		gz.Close()
+		return buf.String()
+	}
+	module := pack("main.tf")
+	for _, c := range [][3]string{{"vpc", "1.0.0", module}, {"vpc/aws", "latest", module}, {"vpc/aws", "1.0.0", pack("vpc/main.tf")}, {"vpc/aws", "1.0.0", "x"}} {
+		if w := e.upload(repo, c[0], c[1], c[2]); w.Code != http.StatusBadRequest {
+			t.Errorf("%s %s: %d %s", c[0], c[1], w.Code, w.Body)
+		}
+	}
+	if got := e.download(uploadedID(t, e.upload(repo, "vpc/aws", "1.0.0", module))); got != module {
+		t.Error("the stored module differs")
+	}
+	if w := e.upload(repo, "vpc/aws", "1.0.0", module); w.Code != http.StatusConflict {
 		t.Errorf("replacing a version: %d %s", w.Code, w.Body)
 	}
 }

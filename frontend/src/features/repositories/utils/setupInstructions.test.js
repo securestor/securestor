@@ -86,6 +86,16 @@ describe('buildSetupInstructions', () => {
     expect(code).toContain('conan upload "my-package/1.0.0" -r cpp -c');
   });
 
+  it('shows the module address, the credentials and the upload for Terraform', () => {
+    const result = buildSetupInstructions({ name: 'infra', type: 'terraform' }, 'https://registry.example.com:8443');
+    expect(result.kind).toBe('native');
+    expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'publish', 'install']);
+    const code = codeOf(result);
+    expect(code).toContain('credentials "registry.example.com:8443" {\n  token = "<API_KEY>"\n}');
+    expect(code).toContain("curl -f -u 'ci:<API_KEY>' -T module.tar.gz \\\n  https://registry.example.com:8443/terraform/infra/my-module/aws/1.0.0.tar.gz");
+    expect(code).toContain('source  = "registry.example.com:8443/infra/my-module/aws"');
+  });
+
   it('points the Hugging Face client at model and dataset repositories', () => {
     const models = buildSetupInstructions({ name: 'ml', type: 'model' }, origin);
     expect(models.kind).toBe('native');

@@ -14,6 +14,7 @@ export const FALLBACK_FORMATS = [
   { value: 'apt', label: 'APT', description: 'Debian and Ubuntu packages', category: 'packages' },
   { value: 'rpm', label: 'RPM', description: 'Red Hat and Fedora packages', category: 'packages' },
   { value: 'conan', label: 'Conan', description: 'C and C++ packages', category: 'packages' },
+  { value: 'terraform', label: 'Terraform', description: 'Terraform and OpenTofu modules', category: 'packages' },
   { value: 'model', label: 'AI Model', description: 'Machine learning models', category: 'ai' },
   { value: 'dataset', label: 'Dataset', description: 'Training and evaluation datasets', category: 'ai' },
   { value: 'firmware', label: 'Firmware', description: 'Device firmware images', category: 'embedded' },
