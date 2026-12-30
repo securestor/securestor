@@ -23,9 +23,9 @@ import (
 // version is recorded in schema_migrations with a checksum, so each runs
 // once, an edited migration is detected, and a version can be rolled back.
 //
-// After any run, the repeatable step re-applies row-level security to every
-// tenant table and the application role's grants, so tables added by later
-// versions are covered too.
+// After any run, the repeatable step puts row-level security on every tenant
+// table that lacks it and re-applies the application role's grants, so tables
+// added by later versions are covered too.
 
 //go:embed schema
 var schemaFiles embed.FS
@@ -100,8 +100,7 @@ func checksum(parts ...string) string {
 }
 
 // splitBaseline separates the one-time baseline from the statements that are
-// re-applied after every run: the RLS helper, the per-table policies and the
-// application role's grants.
+// re-applied after every run: the RLS helper and the application role's grants.
 func splitBaseline() (baseline, repeatable []string) {
 	all := baselineStatements()
 	at := len(all)
@@ -338,12 +337,7 @@ func (m *Migrator) Up(ctx context.Context) ([]int64, error) {
 			done = append(done, mig.Version)
 		}
 
-		for i, stmt := range repeatable {
-			if _, err := conn.ExecContext(ctx, stmt); err != nil {
-				return fmt.Errorf("repeatable step %d failed: %w\nSQL: %s", i, err, stmt)
-			}
-		}
-		return nil
+		return applyRepeatable(ctx, conn, repeatable)
 	})
 	if err == nil {
 		if len(done) > 0 {
@@ -368,18 +362,22 @@ func (m *Migrator) run(ctx context.Context, conn *sql.Conn, noTx bool, script st
 		}
 		return book(conn)
 	}
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, script); err != nil {
-		return err
-	}
-	if err := book(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	// A deadlock with a running server undoes the transaction as a whole, so
+	// it can run again
+	return retryLocks(ctx, func() error {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, script); err != nil {
+			return err
+		}
+		if err := book(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 func known(migs []Migration, v int64) bool {
@@ -447,12 +445,7 @@ func (m *Migrator) Down(ctx context.Context, steps int) ([]int64, error) {
 			}
 			done = append(done, v)
 		}
-		for i, stmt := range repeatable {
-			if _, err := conn.ExecContext(ctx, stmt); err != nil {
-				return fmt.Errorf("repeatable step %d failed: %w", i, err)
-			}
-		}
-		return nil
+		return applyRepeatable(ctx, conn, repeatable)
 	})
 	return done, err
 }
