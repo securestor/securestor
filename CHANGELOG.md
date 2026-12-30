@@ -5,6 +5,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
+  `500`. Charts that are already uploaded work after the upgrade; you do not need to upload them again.
+- **A Helm repository can be named `charts`.** Uploads worked, but `helm repo add` failed with `400`.
 - **Security: "Enforce SSO" works.** The setting was saved but had no effect: passwords kept
   working. It turns them off for the tenant now, on the web, in the registries and for resets.
   API keys and platform administrators' passwords keep working. **If you had it on, check before
