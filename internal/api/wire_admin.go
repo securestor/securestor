@@ -67,8 +67,9 @@ func (s *Server) storageState(ctx context.Context) handlers.PlatformStorage {
 	layout := s.blobStorage.Layout()
 	if layout.ObjectStore != "" {
 		st := handlers.PlatformStorage{Kind: "object_store", ObjectStore: layout.ObjectStore}
-		// Any answer about a key that does not exist shows the store is reachable
-		if _, err := s.blobStorage.ObjectStore().Size(ctx, "securestor-health-check"); err != nil && !errors.Is(err, storage.ErrObjectNotFound) {
+		// Listing fails when the bucket is missing; asking for one object does
+		// not, because S3 and GCS answer "not found" to both.
+		if err := s.blobStorage.ObjectStore().List(ctx, "securestor-health-check", func(string, int64) error { return nil }); err != nil {
 			slog.ErrorContext(ctx, "object store check failed", "component", "platform", "error", err)
 			st.Error = "not reachable"
 		}

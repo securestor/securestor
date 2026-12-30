@@ -347,6 +347,8 @@ Several replicas behind a load balancer need shared state in four places.
 | `BLOB_AZURE_ACCOUNT_URL` | `https://<account>.blob.core.windows.net` (Workload Identity or managed identity) |
 | `BLOB_PART_SIZE_MB` | Upload part size, default 16 (minimum 5) |
 
+**Platform Admin → Storage** shows which store is in use and tests a new one before you switch: it writes, reads, lists and deletes one small object, says which step fails and why, and lists the settings to add. Nothing is saved there. Credentials typed into the test are not kept; without any, the server's own identity is used.
+
 Credentials come from the platform: IRSA or EKS Pod Identity, GKE Workload Identity, or Azure Workload Identity. Give the role read, write, delete and list on the bucket only. On the bucket:
 - Turn on versioning, and replication to a second region for disaster recovery. Backups then cover the database only.
 - Add a lifecycle rule that deletes noncurrent versions after your retention period.

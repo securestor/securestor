@@ -32,6 +32,8 @@ export async function download(path, { method = 'GET', fallback = 'download' } =
 export const platformApi = {
   overview: () => get('/platform/overview'),
   infrastructure: () => get('/platform/infrastructure'),
+  storage: () => get('/platform/storage'),
+  testStorage: (settings) => send('POST', '/platform/storage/test', settings),
   security: () => get('/platform/security'),
   auditIntegrity: () => get('/platform/audit-integrity'),
   users: (search) => get(`/platform/users${query({ search })}`),

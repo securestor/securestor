@@ -14,13 +14,11 @@
     "noRepositories": "Ingen repositorier endnu"
   },
   "storageDistribution": {
-    "title": "Lagerfordeling",
-    "localStorage": "Lokalt Lager",
-    "localStorageDesc": "On-premises repositorier",
+    "title": "Repositorier efter type",
+    "localStorage": "Hostede",
+    "localStorageDesc": "Pakker, som jeres team uploader",
     "remoteProxy": "Remote Proxy",
-    "remoteProxyDesc": "Upstream registry mirrors",
-    "cloudStorage": "Cloud Lager",
-    "cloudStorageDesc": "S3, GCS, Azure Blob"
+    "remoteProxyDesc": "Upstream registry mirrors"
   },
   "repositoryHealth": {
     "title": "Repository Sundhed",
@@ -33,11 +31,8 @@
     "remoteProxies": "Remote Proxies",
     "remoteProxiesDesc": "{{count}} registry konfigureret",
     "remoteProxiesDesc_plural": "{{count}} registries konfigureret",
-    "cloudIntegration": "Cloud Integration",
-    "cloudIntegrationDesc": "{{count}} cloud storage bucket",
-    "cloudIntegrationDesc_plural": "{{count}} cloud storage buckets",
-    "localStorage": "Lokalt Lager",
-    "localStorageDesc": "{{count}} on-premises repository",
-    "localStorageDesc_plural": "{{count}} on-premises repositorier"
+    "localStorage": "Hostede repositorier",
+    "localStorageDesc": "{{count}} repository til jeres egne pakker",
+    "localStorageDesc_plural": "{{count}} repositorier til jeres egne pakker"
   }
 }

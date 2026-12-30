@@ -7,7 +7,6 @@ import {
   Download, 
   Users,
   HardDrive,
-  Cloud,
   Network,
   Shield,
   AlertTriangle,
@@ -62,17 +61,16 @@ export const DashboardOverview = () => {
 
   // Memoize expensive metrics calculation
   const metrics = useMemo(() => {
-    let local = 0, remote = 0, cloud = 0;
+    let local = 0, remote = 0;
     let totalArtifacts = 0;
     let activeCount = 0;
     let healthyCount = 0;
     let totalSizeBytes = 0;
 
     repositories.forEach(repo => {
-      // Categorize by storage type
-      if (repo.cloud_provider) {
-        cloud++;
-      } else if (repo.remote_url) {
+      // Where artifacts are stored is a setting of the server, not of a
+      // repository; platform administrators see it on the Storage page.
+      if (repo.remote_url) {
         remote++;
       } else {
         local++;
@@ -98,7 +96,6 @@ export const DashboardOverview = () => {
       total: repositories.length,
       local,
       remote,
-      cloud,
       totalArtifacts,
       totalSize: formatBytes(totalSizeBytes),
       activeRepositories: activeCount,
@@ -137,11 +134,6 @@ export const DashboardOverview = () => {
   const remotePercentage = useMemo(() => 
     metrics.total > 0 ? ((metrics.remote / metrics.total) * 100).toFixed(0) : 0,
     [metrics.remote, metrics.total]
-  );
-
-  const cloudPercentage = useMemo(() => 
-    metrics.total > 0 ? ((metrics.cloud / metrics.total) * 100).toFixed(0) : 0,
-    [metrics.cloud, metrics.total]
   );
 
   const healthPercentage = useMemo(() => 
@@ -201,23 +193,6 @@ export const DashboardOverview = () => {
             </div>
           </div>
 
-          {/* Cloud Storage */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="p-2 rounded-lg bg-purple-100">
-                <Cloud className="w-4 h-4 text-purple-600" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-gray-900">{t('storageDistribution.cloudStorage')}</p>
-                <p className="text-xs text-gray-500">{t('storageDistribution.cloudStorageDesc')}</p>
-              </div>
-            </div>
-            <div className="text-right">
-              <p className="text-2xl font-bold text-gray-900">{metrics.cloud}</p>
-              <p className="text-xs text-gray-500">{cloudPercentage}%</p>
-            </div>
-          </div>
-
           {/* Visual Bar */}
           <div className="pt-4 border-t border-gray-200">
             <div className="flex h-3 rounded-full overflow-hidden">
@@ -233,13 +208,6 @@ export const DashboardOverview = () => {
                   className="bg-blue-500" 
                   style={{ width: `${(metrics.remote / metrics.total) * 100}%` }}
                   title={`Remote: ${metrics.remote}`}
-                />
-              )}
-              {metrics.cloud > 0 && (
-                <div 
-                  className="bg-purple-500" 
-                  style={{ width: `${(metrics.cloud / metrics.total) * 100}%` }}
-                  title={`Cloud: ${metrics.cloud}`}
                 />
               )}
             </div>
@@ -372,22 +340,13 @@ export const DashboardOverview = () => {
           </div>
         </CardHeader>
         <CardContent className="p-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex items-center space-x-3 p-4 bg-blue-50 rounded-lg">
               <Network className="w-8 h-8 text-blue-600" />
               <div>
                 <p className="text-sm font-medium text-blue-900">{t('quickInsights.remoteProxies')}</p>
                 <p className="text-xs text-blue-700">
                   {t('quickInsights.remoteProxiesDesc', { count: metrics.remote })}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-3 p-4 bg-purple-50 rounded-lg">
-              <Cloud className="w-8 h-8 text-purple-600" />
-              <div>
-                <p className="text-sm font-medium text-purple-900">{t('quickInsights.cloudIntegration')}</p>
-                <p className="text-xs text-purple-700">
-                  {t('quickInsights.cloudIntegrationDesc', { count: metrics.cloud })}
                 </p>
               </div>
             </div>

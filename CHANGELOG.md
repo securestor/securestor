@@ -156,6 +156,15 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   [Maven](docs/NATIVE_REGISTRIES.md#maven).
 - The quick start uses the ready-made images, so nothing has to be built. To build from source as
   before, run `docker compose --env-file .env.compose up -d`.
+- **Platform administrators can test cloud storage.** Platform Admin has a Storage page that shows where
+  artifacts are stored and tests an S3, Google Cloud Storage or Azure Blob Storage bucket before you
+  switch to it. It says which permission is missing and lists the settings to add to the server. The
+  storage is still set with the `BLOB_*` settings. See [Blob storage](docs/production-hardening.md#running-more-than-one-api-replica).
+- **A missing bucket is reported.** The Infrastructure page called S3 and Google Cloud Storage healthy when
+  the bucket did not exist. The check lists objects now, so the server's identity needs the list
+  permission, which the documentation already asked for.
+- Replication nodes are no longer offered for Google Cloud Storage and Azure: the server never copied to
+  them. The dashboard no longer counts "cloud storage" repositories, which was always 0.
 
 ## 0.2.0
 

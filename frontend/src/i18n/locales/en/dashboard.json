@@ -14,13 +14,11 @@
     "noRepositories": "No repositories yet"
   },
   "storageDistribution": {
-    "title": "Storage Distribution",
-    "localStorage": "Local Storage",
-    "localStorageDesc": "On-premises repositories",
+    "title": "Repositories by Type",
+    "localStorage": "Hosted",
+    "localStorageDesc": "Packages your team uploads",
     "remoteProxy": "Remote Proxy",
-    "remoteProxyDesc": "Upstream registry mirrors",
-    "cloudStorage": "Cloud Storage",
-    "cloudStorageDesc": "S3, GCS, Azure Blob"
+    "remoteProxyDesc": "Upstream registry mirrors"
   },
   "repositoryHealth": {
     "title": "Repository Health",
@@ -33,11 +31,8 @@
     "remoteProxies": "Remote Proxies",
     "remoteProxiesDesc": "{{count}} registry configured",
     "remoteProxiesDesc_plural": "{{count}} registries configured",
-    "cloudIntegration": "Cloud Integration",
-    "cloudIntegrationDesc": "{{count}} cloud storage bucket",
-    "cloudIntegrationDesc_plural": "{{count}} cloud storage buckets",
-    "localStorage": "Local Storage",
-    "localStorageDesc": "{{count}} on-premises repository",
-    "localStorageDesc_plural": "{{count}} on-premises repositories"
+    "localStorage": "Hosted Repositories",
+    "localStorageDesc": "{{count}} repository for your own packages",
+    "localStorageDesc_plural": "{{count}} repositories for your own packages"
   }
 }
