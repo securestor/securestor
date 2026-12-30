@@ -120,6 +120,8 @@ type Service struct {
 	SigningKeys SigningKeyStore
 	// RPMEntries, if set, keeps what the indexes say about RPM packages.
 	RPMEntries RPMIndexEntries
+	// DownloadKey signs the short-lived addresses of Terraform modules. All replicas have the same.
+	DownloadKey []byte
 	// StageViews, if set, limits virtual repositories that are stage views
 	// to the artifacts of builds that reached their stage (promotion).
 	StageViews StageViews

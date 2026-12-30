@@ -73,6 +73,12 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `yum`, with an index that SecureStor signs. Publish with `curl`. Caching a mirror is not supported
   yet. **If you run your own reverse proxy**, send `/rpm/` to the API as well. See
   [RPM packages](docs/NATIVE_REGISTRIES.md#rpm-packages).
+- **Terraform and OpenTofu modules.** The new repository type `terraform` is a private module
+  registry with version ranges, for `terraform init` and `tofu init`. Every module is checked for
+  insecure settings, secrets and programs it runs, and the download policy applies. Caching the public
+  registry is not supported yet. **If you run your own reverse proxy**, send `/terraform/` and
+  `/.well-known/terraform.json` to the API as well. See
+  [Terraform and OpenTofu modules](docs/NATIVE_REGISTRIES.md#terraform-and-opentofu-modules).
 - **Hugging Face models and datasets.** `hf upload`, `hf download` and `huggingface_hub` now work with
   repositories of the types `model` and `dataset`, with branches, tags and history. Every commit is
   scanned, and the download policy applies. Caching public models is not supported yet. **If you run

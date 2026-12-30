@@ -585,7 +585,8 @@ func (s *Server) setupRoutes() {
 		s.registryService.RegisterRPM(s.ginRouter)
 		s.registryService.RegisterConan(s.ginRouter)
 		s.registryService.RegisterHuggingFace(s.ginRouter)
-		slog.Info("native registries mounted", "component", "registry", "docker", "/v2/", "npm", "/npm/<repo>/", "pypi", "/pypi/<repo>/", "maven", "/maven/<repo>/", "nuget", "/nuget/<repo>/v3/index.json", "go", "/go/<repo>/", "cargo", "/cargo/<repo>/index/", "apt", "/apt/<repo>/", "rpm", "/rpm/<repo>/", "conan", "/conan/<repo>/", "hugging face", "/hf/<repo>/")
+		s.registryService.RegisterTerraform(s.ginRouter)
+		slog.Info("native registries mounted", "component", "registry", "docker", "/v2/", "npm", "/npm/<repo>/", "pypi", "/pypi/<repo>/", "maven", "/maven/<repo>/", "nuget", "/nuget/<repo>/v3/index.json", "go", "/go/<repo>/", "cargo", "/cargo/<repo>/index/", "apt", "/apt/<repo>/", "rpm", "/rpm/<repo>/", "conan", "/conan/<repo>/", "hugging face", "/hf/<repo>/", "terraform", "/terraform/<repo>/")
 	}
 
 	// Register SSO routes (Enterprise SSO)

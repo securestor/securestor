@@ -546,6 +546,8 @@ export const DeployArtifactModal = ({ isOpen, onClose, onSubmit, defaultReposito
                         ? 'Not available for RPM packages. Use curl, as the Set me up tab shows'
                         : selectedRepository?.type === 'conan'
                         ? 'Not available for Conan packages. Use conan upload'
+                        : selectedRepository?.type === 'terraform'
+                        ? 'Module as .tar.gz. The name is <name>/<system>, for example vpc/aws'
                         : selectedRepository?.type === 'helm'
                         ? 'Helm chart (.tgz)'
                         : 'JAR, WAR, ZIP, TAR.GZ, or any file type'

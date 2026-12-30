@@ -11,6 +11,7 @@ SecureStor {{ .Chart.AppVersion }} is deploying as release "{{ .Release.Name }}"
   RPM:          {{ .Values.publicUrl }}/rpm/<repository>/<channel>/
   Conan:        {{ .Values.publicUrl }}/conan/<repository>
   Hugging Face: {{ .Values.publicUrl }}/hf/<repository>
+  Terraform:    source = "{{ .Values.publicUrl | trimPrefix "https://" }}/<repository>/<name>/<system>"
 
 Watch the rollout:
   kubectl rollout status deployment/{{ include "securestor.fullname" . }}-api -n {{ .Release.Namespace }}

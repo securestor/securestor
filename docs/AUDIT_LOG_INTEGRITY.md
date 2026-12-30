@@ -10,7 +10,7 @@ SecureStor's audit trail (`audit_logs`) is append-only and tamper-evident.
   and the IDs in the path, the client address, the user agent, the request ID
   and the HTTP status. Refusals (401/403) are marked `denied`. Request bodies
   are never recorded, because they can hold passwords, keys or personal data.
-- **Native registry activity**: Docker, npm, PyPI, NuGet, Go, Cargo, APT, RPM, Conan and Hugging Face pushes and deletes (NuGet unlist and relist, Cargo yank and unyank too), and
+- **Native registry activity**: Docker, npm, PyPI, NuGet, Go, Cargo, APT, RPM, Conan, Hugging Face and Terraform pushes and deletes (NuGet unlist and relist, Cargo yank and unyank too), and
   refused pushes (`registry.push`, `registry.delete`, `registry.unlist`,
   `registry.relist`, `registry.denied`),
   with format, repository, name, version and digest.

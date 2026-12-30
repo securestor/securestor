@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM, Conan, Hugging Face and Helm
+# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM, Conan, Hugging Face, Terraform and Helm
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -18,6 +18,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | RPM packages | `https://<host>/rpm/<repository>/<channel>/`, see [RPM packages](#rpm-packages) | `rpm` |
 | C/C++ packages (Conan 2) | `https://<host>/conan/<repository>`, see [Conan packages](#conan-packages) | `conan` |
 | Hugging Face models and datasets | `https://<host>/hf/<repository>`, see [Hugging Face](#hugging-face-models-and-datasets) | `model`, `dataset` |
+| Terraform and OpenTofu modules | `<host>/<repository>/<name>/<system>`, see [Terraform](#terraform-and-opentofu-modules) | `terraform` |
 | Helm charts | `https://<host>/helm/<repository>/`, see [Helm](#helm) | `helm` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
@@ -595,6 +596,64 @@ the artifact is that of its list of files, not of the `.tar`.
 
 Not supported: remote repositories that cache the Hugging Face Hub, `git clone`, pull requests,
 discussions, Spaces, renaming, and `hf repo delete`.
+
+## Terraform and OpenTofu modules
+
+A repository of the type `terraform` is a private module registry. The address of a module is
+`<host>/<repository>/<name>/<system>`; the system is usually the main provider, such as `aws`.
+
+```hcl
+module "vpc" {
+  source  = "securestor.example.com/infra/vpc/aws"
+  version = "~> 1.0"
+}
+```
+
+Folders inside a module work too: `securestor.example.com/infra/vpc/aws//modules/subnet`.
+
+**Sign in.** Put an API key in `~/.terraformrc` (OpenTofu: `~/.tofurc`):
+
+```hcl
+credentials "securestor.example.com" {
+  token = "<key_id>:<secret>"
+}
+```
+
+In CI, set `TF_TOKEN_securestor_example_com` to the same value instead. A port is part of the host.
+
+**Publish.** Terraform and OpenTofu have no command for this, so send a `.tar.gz` file, or upload it
+in the web interface with the name `vpc/aws`:
+
+```bash
+git archive --format=tar.gz -o module.tar.gz v1.0.0
+curl -f -u 'ci:<key_id>:<secret>' -T module.tar.gz \
+  https://securestor.example.com/terraform/infra/vpc/aws/1.0.0.tar.gz
+```
+
+- The `.tf` files must be at the top of the archive, not in a folder. For a module in a folder of the
+  Git repository, use `v1.0.0:path/to/module` in `git archive`.
+- Links, state files and the folder `.terraform` are refused.
+- Versions look like `1.2.0` or `1.2.0-beta.1` and cannot be replaced.
+- The name of the repository can only have letters, digits, `-` and `_`, up to 64 characters.
+
+**HTTPS is required**, with a certificate that the computer trusts. Terraform finds the registry
+through `https://<host>/.well-known/terraform.json`, so your proxy must send that path and
+`/terraform/` to the API. SecureStor must be at the top of the host, not in a folder.
+
+**Downloads.** The clients do not send the API key when they fetch the file. They get an address for
+it that is valid for five minutes. The download policy is checked again when it is used. A blocked
+version fails in `init` with the reason. An address that was given out stays valid until it expires,
+also when the key is revoked.
+
+**Scanning.** Trivy checks the configuration for insecure settings, such as public storage or open
+ports, and reports the file and line. Its severities count for the download policy like those of
+vulnerabilities. Secrets are searched as in every upload. What runs a program on the computer that
+uses the module (`local-exec`, the data source `external`) is reported as medium. The folders
+`examples` and `tests` are not checked. **Modules that a module calls from other addresses are not
+downloaded or checked**; publish and scan them on their own.
+
+Virtual repositories work. Not supported: remote repositories that cache the public registry,
+providers, and state storage.
 
 ## Helm
 

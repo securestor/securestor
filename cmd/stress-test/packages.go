@@ -64,6 +64,7 @@ var packageTypes = []packageType{
 	{"apt", debPackage},
 	{"rpm", rpmPackage},
 	{"conan", conanRecipe},
+	{"terraform", terraformModule},
 }
 
 func findType(name string) (packageType, bool) {
@@ -221,6 +222,17 @@ func cargoCrate(repo repository, n int, payload string) upload {
 	return upload{
 		requests: []request{{http.MethodPut, base + "new", body, nil}},
 		download: base + name + "/" + version + "/download", content: data,
+	}
+}
+
+func terraformModule(repo repository, n int, payload string) upload {
+	name, version := names(n)
+	data := tgz(file{"main.tf", "variable \"name\" {}\n"}, file{"payload.bin", payload})
+	base := "/terraform/" + repo.Name + "/" + name + "/aws/" + version
+	return upload{
+		requests: []request{{http.MethodPut, base + ".tar.gz", data, nil}},
+		// Clients get the address of the file from here
+		download: base + "/download",
 	}
 }
 

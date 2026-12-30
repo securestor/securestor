@@ -21,6 +21,7 @@ func TestTenantStatus(t *testing.T) {
 		func() { f.svc.RegisterMaven(f.router) }, func() { f.svc.RegisterNuGet(f.router) }, func() { f.svc.RegisterGo(f.router) },
 		func() { f.svc.RegisterCargo(f.router) }, func() { f.svc.RegisterAPT(f.router) }, func() { f.svc.RegisterRPM(f.router) },
 		func() { f.svc.RegisterConan(f.router) }, func() { f.svc.RegisterHuggingFace(f.router) },
+		func() { f.svc.RegisterTerraform(f.router) },
 	} {
 		register()
 	}
@@ -70,11 +71,15 @@ func TestTenantStatus(t *testing.T) {
 			reads:  []request{{"GET", "/hf/t-hf/api/whoami-v2"}, {"GET", "/hf/t-hf/api/models"}, {"GET", "/hf/t-hf/api/models/a/b/revision/main"}, {"GET", "/hf/t-hf/a/b/resolve/main/x"}},
 			writes: []request{{"POST", "/hf/t-hf/api/repos/create"}, {"POST", "/hf/t-hf/api/models/a/b/commit/main"}, {"POST", "/hf/t-hf/a/b.git/info/lfs/objects/batch"}, {"DELETE", "/hf/t-hf/api/models/a/b/tag/v1"}},
 		},
+		"terraform": {
+			reads:  []request{{"GET", "/terraform/t-terraform/a/aws/versions"}, {"GET", "/terraform/t-terraform/a/aws/1.0.0/download"}},
+			writes: []request{{"PUT", "/terraform/t-terraform/a/aws/1.0.0.tar.gz"}},
+		},
 	}
 	// A new format needs a line above
 	for _, r := range f.router.Routes() {
 		prefix := strings.Split(r.Path, "/")[1]
-		if _, ok := formats[prefix]; !ok && prefix != "v2" {
+		if _, ok := formats[prefix]; !ok && prefix != "v2" && r.Path != "/.well-known/terraform.json" { // the same for everybody
 			t.Errorf("no requests for %s", r.Path)
 		}
 	}
