@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **OCI referrers API.** Hosted and virtual Docker repositories list referrers with the artifactType
+  filter, and pushes report OCI-Subject, after each server finishes its startup backfill. Remote
+  repositories return 404 for the API, so clients use the fallback tag.
+
 - **Connect cloud storage on the Storage page.** Platform administrators can connect S3, Google Cloud
   Storage or Azure, copy the artifacts there while the servers work, and switch. Uploads pause for the
   last files and until every API server has been restarted; the files on the old disk are kept. With

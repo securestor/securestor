@@ -76,6 +76,9 @@ func parseDockerPath(p string) (dockerPath, bool) {
 	case strings.Contains(p, "/blobs/"):
 		i := strings.LastIndex(p, "/blobs/")
 		name, d.kind, d.ref = p[:i], "blob", p[i+len("/blobs/"):]
+	case strings.Contains(p, "/referrers/"):
+		i := strings.LastIndex(p, "/referrers/")
+		name, d.kind, d.ref = p[:i], "referrers", p[i+len("/referrers/"):]
 	default:
 		return d, false
 	}
@@ -106,6 +109,9 @@ func (s *Service) dockerRemote(c *gin.Context, p *Principal, repo *models.Reposi
 		path = "v2/" + d.image + "/manifests/" + d.ref
 	case "blob":
 		path = "v2/" + d.image + "/blobs/" + d.ref
+	case "referrers":
+		dockerError(c, http.StatusNotFound, "UNSUPPORTED", "the referrers API is not available for remote repositories; use the fallback tag")
+		return
 	default:
 		dockerError(c, http.StatusMethodNotAllowed, "UNSUPPORTED", "a remote repository cannot be pushed to")
 		return
@@ -193,6 +199,12 @@ func (s *Service) dockerLocal(c *gin.Context, p *Principal, repo *models.Reposit
 			return
 		}
 		s.dockerGetBlob(c, repo, d)
+	case "referrers":
+		if c.Request.Method != http.MethodGet {
+			dockerError(c, http.StatusMethodNotAllowed, "UNSUPPORTED", "method not allowed")
+			return
+		}
+		s.dockerReferrers(c, repo, d)
 	case "upload":
 		s.dockerUpload(c, repo, d)
 	}
@@ -484,17 +496,19 @@ type descriptor struct {
 	URLs      []string          `json:"urls,omitempty"`
 	Platform  map[string]string `json:"platform,omitempty"`
 
-	Annotations map[string]string `json:"annotations,omitempty"`
+	Annotations  map[string]string `json:"annotations,omitempty"`
+	ArtifactType string            `json:"artifactType,omitempty"`
 }
 
 type manifestDoc struct {
-	SchemaVersion int          `json:"schemaVersion"`
-	MediaType     string       `json:"mediaType"`
-	ArtifactType  string       `json:"artifactType"`
-	Config        *descriptor  `json:"config"`
-	Layers        []descriptor `json:"layers"`
-	Manifests     []descriptor `json:"manifests"`
-	Subject       *descriptor  `json:"subject,omitempty"`
+	SchemaVersion int               `json:"schemaVersion"`
+	MediaType     string            `json:"mediaType"`
+	ArtifactType  string            `json:"artifactType"`
+	Config        *descriptor       `json:"config"`
+	Layers        []descriptor      `json:"layers"`
+	Manifests     []descriptor      `json:"manifests"`
+	Subject       *descriptor       `json:"subject,omitempty"`
+	Annotations   map[string]string `json:"annotations,omitempty"`
 }
 
 func isIndex(mt string) bool { return mt == mtDockerList || mt == mtOCIIndex }
@@ -654,6 +668,9 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 
 	c.Header("Location", fmt.Sprintf("/v2/%s/%s/manifests/%s", d.repo, d.image, digest))
 	c.Header("Docker-Content-Digest", digest)
+	if m.Subject != nil && s.referrersEnabled.Load() {
+		c.Header("OCI-Subject", m.Subject.Digest)
+	}
 	c.Status(http.StatusCreated)
 }
 

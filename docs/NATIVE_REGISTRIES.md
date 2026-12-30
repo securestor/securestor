@@ -46,7 +46,12 @@ docker pull securestor.example.com/containers/team/myapp:1.0
 ```
 
 Supported: chunked and monolithic blob uploads, image manifests (Docker v2 and OCI),
-multi-platform indexes, tags list, pull by tag or digest, manifest delete.
+multi-platform indexes, tags list, pull by tag or digest, manifest delete, OCI referrers API with
+the artifactType filter (hosted and virtual repositories; remote repositories answer 404, so clients
+use the fallback tag).
+The API and the OCI-Subject header turn on in each server after its startup backfill pass finishes;
+until then clients keep using the fallback tag. During a rolling upgrade, servers can temporarily
+differ in whether they support the API. The descriptor list is returned in a single response.
 Not supported: cross-repository blob mounts (clients fall back to uploading), blob
 delete / garbage collection, `/v2/_catalog`, schema-1 manifests.
 
