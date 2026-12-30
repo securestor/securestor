@@ -74,6 +74,7 @@ type Config struct {
 	RateLimitAuthPerMinute     int
 	RateLimitIPPerMinute       int
 	RateLimitRegistryPerMinute int
+	RateLimitPublicPerMinute   int
 	RateLimitUserPerMinute     int
 
 	// Two-step verification. MFASecretKey (MFA_SECRET_KEY, base64, 32+ bytes)
@@ -190,6 +191,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	publicPM, err := envInt("RATE_LIMIT_PUBLIC_PER_MINUTE", 600)
+	if err != nil {
+		return nil, err
+	}
 	userPM, err := envInt("RATE_LIMIT_USER_PER_MINUTE", 1200)
 	if err != nil {
 		return nil, err
@@ -283,6 +288,7 @@ func Load() (*Config, error) {
 		RateLimitAuthPerMinute:     authPM,
 		RateLimitIPPerMinute:       ipPM,
 		RateLimitRegistryPerMinute: registryPM,
+		RateLimitPublicPerMinute:   publicPM,
 		RateLimitUserPerMinute:     userPM,
 
 		MFASecretKey:     GetEnvWithFallback("MFA_SECRET_KEY", ""),

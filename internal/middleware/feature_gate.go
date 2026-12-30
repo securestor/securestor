@@ -60,6 +60,7 @@ func refuseReadOnly(c *gin.Context, unverified bool) {
 
 func isLicenseLifecycleException(path string) bool {
 	return path == "/api/v1/license" || // DELETE: remove a license that expired or was revoked
+		path == "/api/v1/advisories/publication" || // DELETE: take public pages offline; PUT needs the plan
 		path == "/api/v1/license/activate" ||
 		path == "/api/v1/license/preview" ||
 		path == "/api/v1/license/export" ||

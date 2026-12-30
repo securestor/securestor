@@ -136,3 +136,15 @@ func TestUserRateLimitIsPerUser(t *testing.T) {
 		t.Fatalf("bob limited by alice's budget: %d", code)
 	}
 }
+
+func TestPublicAdvisoriesHaveTheirOwnLimit(t *testing.T) {
+	limits := DefaultRateLimits()
+	for path, want := range map[string]string{"/csaf/alpha/": "public", "/csaf": "public", "/csafx": "ip", "/api/v1/advisories/publication": "ip"} {
+		if bucket, _, ok := limits.classify("GET", path); bucket != want || !ok {
+			t.Errorf("%s: %q %v", path, bucket, ok)
+		}
+	}
+	if _, _, ok := (RateLimits{}).classify("GET", "/csaf/alpha/"); ok {
+		t.Error("limited although the limits are off")
+	}
+}

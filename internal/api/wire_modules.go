@@ -16,6 +16,7 @@ import (
 	"github.com/securestor/securestor/internal/extension"
 	"github.com/securestor/securestor/internal/handlers"
 	"github.com/securestor/securestor/internal/middleware"
+	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/service"
 )
 
@@ -23,6 +24,10 @@ import (
 // states who may use it, and tells the license which paid features this build
 // does not contain. A mistake stops the server.
 func (s *Server) wireModules(p *platformStage, sc *scanningStage, g *governanceStage, factories []extension.Factory) {
+	var secrets registry.Secrets
+	if s.config.EncryptionEnabled && p.encryptionService != nil {
+		secrets.Sealer = &registry.EnvelopeSealer{Encryption: p.encryptionService, TMK: p.tmkService, KMSKeyID: s.config.AWSKMSKeyID}
+	}
 	modules, err := extension.Build(extension.Core{
 		DB:          s.db,
 		StoragePath: s.config.StoragePath,
@@ -34,6 +39,7 @@ func (s *Server) wireModules(p *platformStage, sc *scanningStage, g *governanceS
 			TMK:        p.tmkService,
 			KMSKeyID:   s.config.AWSKMSKeyID,
 		},
+		Secrets:        secrets,
 		ScanImported:   s.uploadDownloadHandler.ScanImported,
 		Posture:        g.posture,
 		AuditSigner:    g.auditSigner,

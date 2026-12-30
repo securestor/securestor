@@ -29,6 +29,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   CVSS score with its vector, and the package URL, file name and SHA-256 of each release's artifacts.
   You can enter your own CVSS vector instead. For the scores, the vulnerability database is downloaded once in full after the upgrade (about
   320 MB).
+- **Security advisories can be published on a public address.** Each tenant can have a page that everyone
+  can read, with signed CSAF files, a feed and checksums for programs (a CSAF trusted provider). It is
+  off until an administrator switches it on, and shows only what is published from then on. It is in
+  the paid plan with compliance reports. **If you run your own reverse proxy, forward `/csaf/` to the
+  API.** See [Publish advisories on a public address](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#publish-advisories-on-a-public-address).
 - **Package URLs in OpenVEX documents changed** for scoped npm packages (`pkg:npm/%40scope/name`),
   Python packages (`my-lib` instead of `My_Lib`) and container images (`pkg:oci/name@sha256:…?tag=1.0`).
   Other tools did not recognise the old ones. The artifacts of a release also have a `filename` in the API.
