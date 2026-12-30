@@ -411,6 +411,10 @@ Records EU Cyber Resilience Act (Art. 14) reports for actively exploited vulnera
 | PUT | `/api/v1/cra/reports/{id}/form` | Change the text: `values` (only the given fields change, an empty text clears one) and `release_ids` (the affected product releases) |
 | PUT | `/api/v1/cra/reports/{id}/corrective-measure` | Record when a fix became available (vulnerabilities) |
 | PUT | `/api/v1/cra/reports/{id}/vulnerability-id` | Add or correct the number of a vulnerability (`cve_id`), also in a closed report |
+| POST | `/api/v1/cra/reports/{id}/notices` | Start a message to customers, written from the report. The answer to this and the next three is the report with its `notices` |
+| PUT | `/api/v1/cra/reports/{id}/notices/{noticeId}` | Replace the text (`title`, `body`, and `not_yet_reason` if customers have to wait) |
+| DELETE | `/api/v1/cra/reports/{id}/notices/{noticeId}` | Delete a message that customers did not get |
+| PUT | `/api/v1/cra/reports/{id}/notices/{noticeId}/informed` | Record that customers were informed, or correct that (`informed_at`, `channel`, `audience`), see [Tell your customers](CRA_PRODUCTS_AND_TECHNICAL_FILE.md#tell-your-customers) |
 | POST | `/api/v1/cra/reports/{id}/close` | Close after the final report |
 | POST | `/api/v1/cra/reports/{id}/withdraw` | Withdraw with a `reason`, only before any submission |
 

@@ -165,7 +165,8 @@ it empty and add it later.
   and therefore whether Art. 14 applies, is a human decision. That is why an
   exposure is not filed as a report automatically.
 - SecureStor records what you submitted to the ENISA Single Reporting Platform;
-  it does not submit anything itself.
+  it does not submit anything itself. Nor does it inform your customers: it writes a first text and
+  records that you did, see [Tell your customers](CRA_PRODUCTS_AND_TECHNICAL_FILE.md#tell-your-customers).
 - Only artifacts that were scanned at least once are re-scanned. Unscanned
   artifacts are covered by `DOWNLOAD_GATE_BLOCK_UNSCANNED`.
 - Air-gapped installations must mirror both lists (`KEV_FEED_URL=file:///…` and
