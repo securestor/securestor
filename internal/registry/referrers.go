@@ -10,26 +10,46 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/virtualrepo"
 )
 
-// RunReferrerActivation retries the startup scan until this server can enable
-// referrers. A replica that finds the lock busy continues using fallback tags.
+// referrerReadAttempts is how many scans may end with read errors
+// before the API is enabled anyway, so that one manifest that can never be
+// read does not keep it off. With the delays below that is about 30 minutes.
+const referrerReadAttempts = 10
+
+// RunReferrerActivation repeats the startup scan until this server can enable
+// referrers. Until then clients keep using the fallback tags.
 func (s *Service) RunReferrerActivation(ctx context.Context) {
-	s.runReferrerActivation(ctx, 30*time.Second)
+	s.runReferrerActivation(ctx, 30*time.Second, s.BackfillReferrerSubjects)
 }
 
-func (s *Service) runReferrerActivation(ctx context.Context, delay time.Duration) {
+func (s *Service) runReferrerActivation(ctx context.Context, delay time.Duration, scan func(context.Context) (ReferrerBackfill, error)) {
+	incomplete := 0
 	for ctx.Err() == nil {
-		result, err := s.BackfillReferrerSubjects(ctx)
-		if err == nil && (result.State == "scan_finished" || result.State == "finished_with_warnings") {
-			s.referrersEnabled.Store(true)
-			slog.InfoContext(ctx, "referrers API enabled", "component", "registry", "state", result.State)
-			return
-		}
+		result, err := scan(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		slog.InfoContext(ctx, "retrying referrer subject backfill", "component", "registry", "state", result.State, "next_interval", delay, "error", err)
+		if err == nil && (result.State == "scan_finished" || result.State == "finished_with_warnings") {
+			if result.ReadErrors > 0 {
+				incomplete++
+			}
+			if result.ReadErrors == 0 || incomplete == referrerReadAttempts {
+				s.referrersEnabled.Store(true)
+				if result.ReadErrors > 0 {
+					slog.WarnContext(ctx, "referrers API enabled, but some older referrers could not be read and may not be listed", "component", "registry", "read_errors", result.ReadErrors)
+				} else {
+					slog.InfoContext(ctx, "referrers API enabled", "component", "registry", "state", result.State)
+				}
+				return
+			}
+		}
+		level, fields := slog.LevelInfo, []any{"component", "registry", "state", result.State, "read_errors", result.ReadErrors, "next_interval", delay}
+		if err != nil {
+			level, fields = slog.LevelWarn, append(fields, "error", err)
+		}
+		slog.Log(ctx, level, "the referrer subject backfill will run again", fields...)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -39,6 +59,36 @@ func (s *Service) runReferrerActivation(ctx context.Context, delay time.Duration
 		}
 		delay = min(2*delay, 5*time.Minute)
 	}
+}
+
+// referrerRecord is a manifest with a subject, and the repository it is in.
+type referrerRecord struct {
+	repo     *models.Repository
+	artifact *models.Artifact
+}
+
+// referrerRecords returns the manifests of image that are recorded with
+// subject. In a virtual repository it asks each hosted member: the backend's
+// merged list has a tag once, but two members can use it for different referrers.
+func (s *Service) referrerRecords(ctx context.Context, repo *models.Repository, image, subject string) ([]referrerRecord, error) {
+	members, rv := []*models.Repository{repo}, &resolvedVirtual{}
+	if virtualrepo.IsVirtual(repo) {
+		rv = virtualFrom(ctx, repo)
+		members = rv.hosted
+	}
+	var out []referrerRecord
+	for _, m := range members {
+		list, err := s.Backend.ListRecords(ctx, m, image)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range list {
+			if a.Metadata["registry"] == "native" && a.Metadata["artifact_type"] == "manifest" && a.Metadata["subject_digest"] == subject && rv.allows(a) {
+				out = append(out, referrerRecord{m, a})
+			}
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) dockerReferrers(c *gin.Context, repo *models.Repository, d dockerPath) {
@@ -51,22 +101,22 @@ func (s *Service) dockerReferrers(c *gin.Context, repo *models.Repository, d doc
 		dockerError(c, http.StatusNotFound, "UNSUPPORTED", "the referrers API is not enabled yet; use the fallback tag")
 		return
 	}
-	artifacts, err := s.Backend.ListArtifacts(ctx, repo, d.image)
+	records, err := s.referrerRecords(ctx, repo, d.image, d.ref)
 	if err != nil {
 		dockerError(c, http.StatusInternalServerError, "UNKNOWN", "failed to list referrers")
 		return
 	}
 	manifests := make([]descriptor, 0)
 	seen := map[string]bool{}
-	for _, a := range artifacts {
-		if a.Metadata["registry"] != "native" || a.Metadata["artifact_type"] != "manifest" || a.Metadata["subject_digest"] != d.ref || seen[a.Checksum] {
+	for _, r := range records {
+		a := r.artifact
+		if seen[a.Checksum] {
 			continue
 		}
-		seen[a.Checksum] = true
 		warn := func(reason string) {
 			slog.WarnContext(ctx, reason, "component", "registry", "artifact_id", a.ID, "digest", a.Checksum)
 		}
-		body, err := s.getBlob(ctx, repo, manifestID(a.Checksum))
+		body, err := s.getBlob(ctx, r.repo, manifestID(a.Checksum))
 		if errors.Is(err, ErrNotFound) {
 			warn("referrer manifest not found")
 			continue
@@ -88,6 +138,7 @@ func (s *Service) dockerReferrers(c *gin.Context, repo *models.Repository, d doc
 			warn("referrer manifest subject mismatch")
 			continue
 		}
+		seen[a.Checksum] = true
 		mediaType := doc.MediaType
 		if mediaType == "" {
 			mediaType, _ = a.Metadata["media_type"].(string)
