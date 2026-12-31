@@ -71,7 +71,7 @@ func TestMissing(t *testing.T) {
 func TestValidateChecksProtocols(t *testing.T) {
 	mount := func(gin.IRouter, ...gin.HandlerFunc) {}
 	module := func(feature, prefix string, mount func(gin.IRouter, ...gin.HandlerFunc)) Module {
-		return Module{Name: "m" + prefix, Feature: feature, Protocol: &Protocol{Prefix: prefix, Mount: mount},
+		return Module{Name: "m" + prefix, Feature: feature, Protocols: []Protocol{{Prefix: prefix, Mount: mount}},
 			Routes: []Route{{Method: "GET", Path: "/admin/scim/tokens", Access: AccessAdmin, Handler: handler}}}
 	}
 	if err := Validate([]Module{module(license.FeatureSCIM, "/scim/v2", mount)}); err != nil {

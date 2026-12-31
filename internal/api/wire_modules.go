@@ -50,6 +50,7 @@ func (s *Server) wireModules(p *platformStage, sc *scanningStage, g *governanceS
 		CallerIsAdmin:  middleware.CallerIsAdmin,
 		Audit:          s.auditModule,
 		Remind:         sc.notifications.Remind,
+		Mail:           s.emailService,
 		RevokeSessions: revokeSessions,
 		SignIn:         s.ssoHandler,
 	}, factories)

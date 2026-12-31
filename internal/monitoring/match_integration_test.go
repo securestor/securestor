@@ -2,7 +2,6 @@ package monitoring
 
 import (
 	"context"
-	"database/sql"
 	"os"
 	"testing"
 	"time"
@@ -18,7 +17,7 @@ func TestOnlyAFullScanResolves(t *testing.T) {
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
-	db, err := sql.Open("postgres", url)
+	db, err := database.Open(url) // as the server does: times are in UTC
 	if err != nil {
 		t.Fatal(err)
 	}

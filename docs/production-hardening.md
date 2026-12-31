@@ -175,7 +175,7 @@ across replicas, in memory when Redis is unavailable; never fails open):
 | `RATE_LIMIT_AUTH_PER_MINUTE` | `20` per IP | Sign-in, password reset, invitations, MFA, SSO |
 | `RATE_LIMIT_IP_PER_MINUTE` | `3000` per IP | Every other request |
 | `RATE_LIMIT_REGISTRY_PER_MINUTE` | `12000` per IP | `/v2`, `/npm`, `/pypi`, `/maven`, `/nuget`, `/go`, `/cargo`, `/apt`, `/rpm`, `/conan`, `/hf`, `/terraform`, `/helm` |
-| `RATE_LIMIT_PUBLIC_PER_MINUTE` | `600` per IP | Public security advisories, `/csaf` |
+| `RATE_LIMIT_PUBLIC_PER_MINUTE` | `600` per IP | Public security advisories, `/csaf`, and the link to unsubscribe, `/api/notices` |
 | `RATE_LIMIT_USER_PER_MINUTE` | `1200` per user | Signed-in API calls |
 | `TRUSTED_PROXIES` | loopback and private networks | Peers whose `X-Forwarded-For` is believed. List your load balancers' CIDRs, or `none`. |
 
@@ -403,6 +403,34 @@ Watch `securestor_scan_queue_depth`, `securestor_scan_workers_busy` and `secures
 **Real-time updates.** With Redis configured, WebSocket events are published on the `securestor:realtime:v1` channel and delivered by every replica to its own clients. Delivery is at most once, and the UI reloads its data when it reconnects. Without Redis, each replica's clients see only that replica's events.
 
 Web-UI resumable uploads (`/api/v1/artifacts/upload/*`) still keep their session in the replica's memory, so enable session affinity on the ingress for that path.
+
+### Database connections
+
+Each API server keeps its own pool of connections to PostgreSQL. When all are in use, requests wait
+for a free one. More connections help only until PostgreSQL is busy itself.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DB_MAX_OPEN_CONNS` | `25` (`50` in `deploy/compose`) | Connections one API server opens at most, 20 or more |
+| `DB_MAX_IDLE_CONNS` | `5` (`50` in `deploy/compose`) | How many of them stay open while unused |
+
+**Number of API servers × `DB_MAX_OPEN_CONNS` must stay below `max_connections` of PostgreSQL**,
+with some room for migrations, backups and your own access. PostgreSQL accepts 100 unless you change
+it. With the default of 25, that is enough for three API servers, not for four. Count the highest
+number that autoscaling can start (`maxReplicas`), and the extra servers that run during a rolling
+update. Beyond the limit, PostgreSQL refuses connections and requests fail.
+
+About a dozen connections are always in use, one for each background job. With several servers they are
+spread over all of them. The server refuses to start with a limit below 20, because too few would be
+left for requests.
+
+For more servers, raise `max_connections`. In the Helm chart, change the limit in `api.extraEnv`:
+
+```yaml
+api:
+  extraEnv:
+    - { name: DB_MAX_OPEN_CONNS, value: "50" }
+```
 
 ### Schema migrations
 

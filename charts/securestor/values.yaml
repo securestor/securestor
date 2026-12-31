@@ -50,7 +50,9 @@ api:
     minReplicas: 2
     maxReplicas: 10
     targetCPUUtilizationPercentage: 70
-  # Extra environment variables, e.g. DOWNLOAD_GATE_*, ALERT_*, AWS_REGION
+  # Extra environment variables, e.g. DOWNLOAD_GATE_*, ALERT_*, AWS_REGION.
+  # Each replica opens up to DB_MAX_OPEN_CONNS (25) database connections: all
+  # replicas together must stay below max_connections of PostgreSQL.
   extraEnv: []
   podAnnotations: {}
   nodeSelector: {}

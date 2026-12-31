@@ -2,7 +2,6 @@ package monitoring
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"os"
 	"slices"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	_ "github.com/lib/pq"
 
 	"github.com/securestor/securestor/internal/database"
 )
@@ -21,7 +19,7 @@ func TestTwoListsWarnOnce(t *testing.T) {
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
-	db, err := sql.Open("postgres", url)
+	db, err := database.Open(url) // as the server does: times are in UTC
 	if err != nil {
 		t.Fatal(err)
 	}

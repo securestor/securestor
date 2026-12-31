@@ -162,6 +162,7 @@ var publicPaths = map[string]bool{
 
 var publicPrefixes = []string{
 	"/csaf/",
+	"/api/notices/",
 	"/api/v1/auth/sso/",
 	"/api/v1/tenants/validate/",
 	"/api/v1/tenants/resolve/",

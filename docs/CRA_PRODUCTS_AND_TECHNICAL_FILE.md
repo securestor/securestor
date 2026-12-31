@@ -178,14 +178,14 @@ To publish exactly what you were shown, send `{"public": true}` or `{"public": f
 
 ## Tell your customers
 
-Art. 14(8) asks you to inform the affected users about an exploited vulnerability or a severe incident, and what they can do. You can do that without telling everybody: before there is a fix, public details can help attackers. SecureStor helps you write the message and keeps a record that you sent it. **It does not send anything, and it does not store your customers' addresses.**
+Art. 14(8) asks you to inform the affected users about an exploited vulnerability or a severe incident, and what they can do. You can do that without telling everybody: before there is a fix, public details can help attackers. SecureStor helps you write the message, can send it to the contacts of the product, and keeps a record. **Nothing is sent until a person selects who gets it and presses Send.** You can also send it your own way; then SecureStor needs no addresses.
 
 1. Open a CRA report or a stored advisory and select **Write a message**. SecureStor writes a first text in English from what is saved there: the affected versions, what it is about, how severe it is and what customers should do. What is missing is marked, for example `[Add: what customers should do now]`.
 2. Read and complete the text. It can contain details that you wrote for the authorities. SecureStor leaves out the fields about the attacker, the way of the attack, the root cause and what is sensitive.
-3. Copy or download it, and send it your own way.
-4. Select **Note that customers were informed**: when, how, and how many or which customers, for example "42 customers with version 2.0". E-mail addresses are refused here. If customers have to wait, write down why.
+3. Select **Send by email** (see [Send it from SecureStor](#send-it-from-securestor)). The record is made for you.
+4. Or copy or download it, send it your own way, and select **Note that customers were informed**: when, how, and how many or which customers, for example "42 customers with version 2.0". E-mail addresses are refused here. If customers have to wait, write down why.
 
-- After that note, the text cannot be changed or deleted. The note can be corrected, and the audit log keeps what it said before. For news, such as a fix, write another message.
+- After that note, or once an email is on its way, the text cannot be changed or deleted. The note can be corrected, and the audit log keeps what it said before. For news, such as a fix, write another message.
 - A message of an advisory also appears in the reports about the same vulnerability and product.
 - The record is in the CRA report, in the evidence export and in the technical file. Its checklist says for how many reports customers were informed.
 - Closing a report warns you if nothing says that customers were informed, or why not yet. So does publishing an advisory about a vulnerability that attackers use and that has no fix. Neither is refused. The API does not warn, but an advisory has `exploited_without_fix`.
@@ -199,6 +199,40 @@ PUT    /api/v1/cra/reports/:id/notices/:noticeId/informed          {"informed_at
 ```
 
 The same four exist under `/api/v1/products/:id/advisories/:vulnId/notices`. `channel` is `email`, `portal`, `letter`, `phone`, `in_product`, `partner` or `other`. Without `informed_at`, it is now, or stays as it was in a correction.
+
+### Send it from SecureStor
+
+You need three things:
+
+- **Your own mail server** under **Settings > Email**. SecureStor does not send to your customers through the server of the installation.
+- **A public https address** of SecureStor (`PUBLIC_URL`), because each email has a link to unsubscribe.
+- **Contacts.** Add them on the **Advisories** tab of the product, one for each line: `security@customer.example, Customer Ltd`. At most 500 for a product; it is not made for mass mail.
+
+**Send by email** then shows the sender, the contacts and the whole email. Take out who should not get it, and send. A message from a CRA report goes to the contacts of all products whose releases the report names, and each address gets it once.
+
+| Result | Meaning |
+|---|---|
+| Waiting | Not sent yet. If your mail server cannot be reached or asks to try later, SecureStor tries again after 1, 5, 20 and 60 minutes |
+| Accepted | Your mail server took the email. **SecureStor does not see if it comes back later**: read the inbox of the sender address |
+| Failed | The server refused it, or all tries failed. The reason is shown, and you can send it again |
+
+- When the first email is accepted, SecureStor notes that customers were informed. If none is accepted, it does not.
+- If the connection breaks in the middle, the email may or may not have been sent. SecureStor says so and does not send a second one by itself.
+- Each email goes to one contact, as plain text. The end says why the customer gets it and how to stop it. That part is in English, like the first text.
+- **Unsubscribing** takes a click on a button on the page behind the link, or the unsubscribe function of the mail program. It is for all your products, and adding the address again does not undo it. You see how many unsubscribed: the duty to inform them stays, so tell them another way.
+- **Addresses are personal data.** Only security administrators see them (for a report, administrators). They are not in the audit log, the evidence export or the technical file, which only say how many got the message. Deleting a contact deletes the address, and also that the contact unsubscribed.
+
+```
+GET    /api/v1/products/:id/contacts                               the contacts
+POST   /api/v1/products/:id/contacts                               {"contacts": [{"email": "security@customer.example", "name": "Customer Ltd"}]}
+DELETE /api/v1/products/:id/contacts/:contactId                    delete one
+GET    /api/v1/cra/reports/:id/notices/:noticeId/sending           who can get the message, and the result for each address
+POST   /api/v1/cra/reports/:id/notices/:noticeId/sending           {"title": "…", "body": "…", "contacts": ["<contact_id>"]}: send it
+```
+
+`title` and `body` have to be the stored text, so that nobody sends something they did not see (`409`). The last two exist for advisories too.
+
+**Behind your own reverse proxy,** customers must reach `/api/notices/`. It needs no sign-in and has the same limit as the public advisories.
 
 ## The technical file
 
@@ -275,9 +309,9 @@ Backups must include the stored files, not only the database.
 
 ## Licensing
 
-Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, CSAF advisories and messages to customers are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories stay readable when the plan ends, and the public address stays online.
+Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, CSAF advisories and messages to customers are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories stay readable when the plan ends, and the public address stays online. Contacts can still be seen and deleted, and the links to unsubscribe work.
 
 ## What is not covered
 
-- SecureStor does not send advisories or messages to your customers. They read them on the public address, or you send them.
+- SecureStor sends nothing to your customers by itself, and customers cannot sign up for messages. A person sends each message, and advisories are on the public address.
 - The conformity assessment itself, CE marking and notified body procedures happen outside SecureStor.

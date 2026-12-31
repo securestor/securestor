@@ -214,7 +214,9 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 // local cache (PROXY_SHARED_CACHE: auto, on or off). With auto it is on when
 // blob storage uses an object store, which every replica shares already;
 // PROXY_SHARED_CACHE_BUCKET puts it in a bucket of its own on the same backend.
-// "on" without an object store, or a store that cannot be reached, stops startup.
+// Startup stops when the store refuses the settings, and with "on" also without
+// an object store or when it does not answer. With auto the server then starts
+// without the tier and enables it once the store answers.
 func enableProxySharedCache(proxy *handlers.RemoteProxyHandler, blobObjects storage.ObjectStore, connected *storage.ObjectStoreCheck) {
 	cfg := handlers.ProxySharedCacheConfigFromEnv()
 	if cfg.Mode == "off" {
@@ -260,6 +262,9 @@ func enableProxySharedCache(proxy *handlers.RemoteProxyHandler, blobObjects stor
 	if err != nil {
 		slog.Error("failed to enable the proxy shared cache", "component", "proxy", "store", store.String(), "error", err)
 		os.Exit(1)
+	}
+	if !proxy.SharedCacheReady() {
+		return
 	}
 	slog.Info("proxy shared cache enabled: replicas share proxied artifacts through the object store", "component", "proxy",
 		"store", store.String(), "prefix", cfg.Prefix, "max_bytes", cfg.MaxBytes, "sync_interval", cfg.SyncInterval,

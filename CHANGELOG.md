@@ -20,6 +20,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   they were lost when the path had more than about 100 characters.
 - **Every package type is scanned in remote repositories.** `.aar`, `.ear`, `.egg`, `.tar.bz2` and
   `.tar.xz` files were served without a scan.
+- **The number of database connections can be set** with `DB_MAX_OPEN_CONNS` and `DB_MAX_IDLE_CONNS`.
+  The Docker Compose deployment now uses 50 instead of 25, which keeps the web interface faster while
+  many files are uploaded. Everywhere else the default stays 25. **With several API replicas**, check
+  that PostgreSQL accepts enough connections: see
+  [Database connections](docs/production-hardening.md#database-connections).
 - **Decide whether files are copied, and take copies back with a signed receipt.** The switch on the
   Replication page works, in every edition, and a repository can be set to "Never copy" (tab
   **Copies**). This also covers Helm charts and packages fetched from remote registries. "Recall
@@ -48,6 +53,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   last files and until every API server has been restarted; the files on the old disk are kept. With
   `BLOB_BACKEND` set, nothing changes. See
   [Move the artifacts to an object store](docs/production-hardening.md#move-the-artifacts-to-an-object-store).
+- **The server starts while the object store does not answer.** It stopped at startup, because it could not
+  read the shared proxy cache. Now it starts without that cache and enables it once the store answers.
+  With `PROXY_SHARED_CACHE=on`, and when the store refuses the credentials or the bucket is missing, it
+  still stops.
 - **The first uploads of a new tenant can arrive together.** With encryption on, only one of them worked
   and the others failed with `500`. When the key service cannot be reached, the server's log now says so.
 - **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
@@ -90,6 +99,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   wait. The note goes into the report and the technical file. Closing a report without one, or
   publishing an advisory about an exploited vulnerability that has no fix, shows a warning. It is in the
   paid plan with compliance reports. See [Tell your customers](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#tell-your-customers).
+- **Send messages to customers by email.** Each product can have contacts. A person chooses who gets the
+  message and presses Send; it goes out through the tenant's own mail server only, and SecureStor shows
+  the result for each address and notes that customers were informed. Customers can unsubscribe. Behind
+  your own reverse proxy, forward `/api/notices/`. It is in the paid plan with compliance reports. See
+  [Send it from SecureStor](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#send-it-from-securestor).
 - **A technical file also contains the CRA reports that name its release.** Before, it had only those
   about one of its artifacts. A frozen version with such a report can be downloaded by administrators only.
 - **Package URLs in OpenVEX documents changed** for scoped npm packages (`pkg:npm/%40scope/name`),

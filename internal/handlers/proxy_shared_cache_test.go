@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -379,5 +380,132 @@ func TestProxySharedCacheConfigFromEnv(t *testing.T) {
 	t.Setenv("PROXY_SHARED_CACHE", "off")
 	if ProxySharedCacheConfigFromEnv().Mode != "off" {
 		t.Fatal("off not honoured")
+	}
+}
+
+// lateStore is a store that does not answer until up is set.
+type lateStore struct {
+	storage.ObjectStore
+	up  atomic.Bool
+	err error
+}
+
+func (s *lateStore) down() error {
+	if s.up.Load() {
+		return nil
+	}
+	return s.err
+}
+func (s *lateStore) Put(ctx context.Context, key string, r io.Reader) error {
+	if err := s.down(); err != nil {
+		return err
+	}
+	return s.ObjectStore.Put(ctx, key, r)
+}
+func (s *lateStore) Get(ctx context.Context, key string, off, n int64) (io.ReadCloser, error) {
+	if err := s.down(); err != nil {
+		return nil, err
+	}
+	return s.ObjectStore.Get(ctx, key, off, n)
+}
+
+var errNoSuchHost = &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "s3", IsNotFound: true}}
+
+func TestSharedCacheStartsWhileStoreIsDown(t *testing.T) {
+	up := newSharedUpstream(t)
+	mem := storage.NewMemoryStore()
+	cfg := sharedTestConfig()
+	cfg.Mode = "auto"
+
+	// Another replica has published both files.
+	a, ra := newSharedReplica(t, mem, up, cfg)
+	for _, f := range []string{"lib.jar", "other.jar"} {
+		fetchVia(t, ra, "/api/v1/proxy/maven/"+f, nil)
+		waitPublished(t, a, "maven:"+f)
+	}
+
+	late := &lateStore{ObjectStore: mem, err: errNoSuchHost}
+	b, rb := newTestProxy(t, func(c *proxyConfig) { c.upstreams.maven = up.srv.URL })
+	if err := b.EnableSharedCache(context.Background(), late, cfg); err != nil {
+		t.Fatalf("a store that does not answer must not stop the start: %v", err)
+	}
+	t.Cleanup(b.shared.stop)
+	if !b.SharedCacheEnabled() || b.SharedCacheReady() {
+		t.Fatalf("enabled %t, ready %t", b.SharedCacheEnabled(), b.SharedCacheReady())
+	}
+
+	// Downloads work from upstream, a flush says that it failed, and a removal waits.
+	before := up.hits.Load()
+	fetchVia(t, rb, "/api/v1/proxy/maven/lib.jar", nil)
+	if up.hits.Load() != before+1 {
+		t.Fatalf("%d upstream requests, want 1", up.hits.Load()-before)
+	}
+	if err := b.PurgeCache(); err == nil {
+		t.Fatal("a flush that cannot reach the shared tier must fail")
+	}
+	b.InvalidateCacheKey("maven:lib.jar")
+
+	// The janitor waits; it must not clean a tier it has not read.
+	jctx, stopJanitor := context.WithCancel(context.Background())
+	janitor := make(chan struct{})
+	go func() { b.RunSharedCacheJanitor(jctx); close(janitor) }()
+
+	if err := b.shared.connect(context.Background()); err == nil || b.SharedCacheReady() {
+		t.Fatalf("ready while the store is down: %v", err)
+	}
+	stopJanitor()
+	<-janitor
+
+	late.up.Store(true)
+	if err := b.shared.connect(context.Background()); err != nil || !b.SharedCacheReady() {
+		t.Fatalf("not ready when the store answers: %v", err)
+	}
+	if b.InCache(context.Background(), "maven:lib.jar") {
+		t.Fatal("the entry removed during the outage came back from the shared tier")
+	}
+	if !b.InCache(context.Background(), "maven:other.jar") {
+		t.Fatal("the shared tier is not used after the store answered")
+	}
+	if err := a.shared.applyEvents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.store.lookup("maven:lib.jar"); ok {
+		t.Fatal("the other replica still has the entry removed during the outage")
+	}
+}
+
+func TestSharedCacheReconnects(t *testing.T) {
+	late := &lateStore{ObjectStore: storage.NewMemoryStore(), err: errNoSuchHost}
+	h, _ := newTestProxy(t, nil)
+	tier := newProxySharedTier(late, sharedTestConfig(), h.store, 0)
+	t.Cleanup(tier.stop)
+	tier.retry = time.Millisecond
+	tier.run()
+	time.Sleep(20 * time.Millisecond)
+	if tier.isReady() {
+		t.Fatal("ready while the store is down")
+	}
+	late.up.Store(true)
+	select {
+	case <-tier.ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tier was not enabled after the store answered")
+	}
+}
+
+func TestSharedCacheStopsStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		err        error
+	}{
+		{"required", "on", errNoSuchHost},
+		{"refused by the store", "auto", errors.New("access denied")},
+	} {
+		h, _ := newTestProxy(t, nil)
+		cfg := sharedTestConfig()
+		cfg.Mode = tc.mode
+		if err := h.EnableSharedCache(context.Background(), &lateStore{ObjectStore: storage.NewMemoryStore(), err: tc.err}, cfg); err == nil || h.SharedCacheEnabled() {
+			t.Errorf("%s: started, %v", tc.name, err)
+		}
 	}
 }
