@@ -176,6 +176,7 @@
     "flush": "Tøm cachen",
     "publish": "Offentliggør",
     "switchOff": "Slå fra",
-    "recall": "Tilbagekald kopier"
+    "recall": "Tilbagekald kopier",
+    "approve": "Godkend"
   }
 }

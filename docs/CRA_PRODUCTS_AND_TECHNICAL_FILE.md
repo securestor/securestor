@@ -234,6 +234,37 @@ POST   /api/v1/cra/reports/:id/notices/:noticeId/sending           {"title": "�
 
 **Behind your own reverse proxy,** customers must reach `/api/notices/`. It needs no sign-in and has the same limit as the public advisories.
 
+## Risk assessment
+
+The CRA asks for a cybersecurity risk assessment of every product, documented and kept up to date (Art. 13(2) to (4)). The tab **Risk assessment** of a product asks the questions in four steps, and the approved answer goes into the technical file of every release.
+
+| Step | What you answer |
+|---|---|
+| 1. Product | Intended purpose, foreseeable use and misuse, environment, users, data and functions to protect, connections, what it relies on, expected time in use |
+| 2. Risks | What could happen, how likely it is and how bad, what you do about it, what remains and why that is enough |
+| 3. Requirements | For each of the 13 requirements of Annex I, Part I (2): does it apply, why not, or how is it met. Then the 8 requirements on handling vulnerabilities (Part II), which always apply |
+| 4. Approval | What is still open, and the approval |
+
+- **You can stop at any time.** A draft can be saved with open questions. If two people work on it at once, the second one is told and nothing is overwritten.
+- **Approval needs every answer.** A requirement can only be "not applicable" with a reason, and not while a risk relies on it. If you limit the intended purpose to reduce a risk, you also write down what users are told.
+- **There is no button to accept a risk.** Under the [Commission's guidance](https://eur-lex.europa.eu/eli/C/2026/6013) (section 7.1), cost or your own tolerance for risk is no reason to leave a risk open, and it cannot be passed on to the users.
+- **An approved version never changes.** To update it, start the next version: it begins with the text of the last one, which stays in the technical file until the new one is approved. Files that are already frozen keep the version they had, and the page says that you can freeze them again.
+- **One assessment for a product.** Write in it where releases or variants differ.
+- **Who reads it.** On this tab, auditors and security administrators. The technical file with the approved version can be downloaded by everyone who can read the release.
+
+SecureStor asks the questions and does not check the answers. An approved assessment does not mean that the product complies. The requirements are shown in short; the text of the Regulation decides. You can also [upload your own document](#your-own-documents), instead or in addition.
+
+```
+GET    /api/v1/products/:id/risk-assessment                                       the versions, the newest content and what is open in it
+POST   /api/v1/products/:id/risk-assessment                                       start the first or the next version
+PUT    /api/v1/products/:id/risk-assessment                                       {"revision": 3, "changes": "…", "content": {…}}: save the draft
+DELETE /api/v1/products/:id/risk-assessment?revision=3                            discard the draft
+POST   /api/v1/products/:id/risk-assessment/approve                               {"revision": 3}
+GET    /api/v1/products/:id/risk-assessment/versions/:version?format=markdown     download; without format as JSON
+```
+
+`revision` is that of the draft you read. If somebody else changed it since, the answer is `409`.
+
 ## The technical file
 
 ```
@@ -255,14 +286,15 @@ The archive contains:
 | `artifacts/<name-version>/provenance-verification.json` | For each attestation: status, method (for example `cosign-key+ml-dsa-65`), signer, when it was checked, the error if any, and `post_quantum` |
 | `vulnerabilities/openvex.json` | OpenVEX for the release |
 | `vulnerabilities/csaf/<id>.json` | The published CSAF advisories about the release's vulnerabilities, and drafts for the others that affect or may affect it |
-| `vulnerabilities/accepted-risks.json` | Active waivers that apply to the release's artifacts |
+| `vulnerabilities/waivers.json` | Active waivers that apply to the release's artifacts (`accepted-risks.json` in older files) |
+| `risk-assessment/risk-assessment.md`, `.json` | The approved [risk assessment](#risk-assessment), to read and as data |
 | `incidents/cra-reports.json` | Art. 14 reports that name the release or are about its artifacts, with the [messages to customers](#tell-your-customers) |
 | `vulnerabilities/customer-notices.json` | What customers were told about the advisories, if they were. Drafts are not included |
 | `declaration-of-conformity-DRAFT.md` | A draft EU declaration of conformity (Annex V) with the product, manufacturer, artifact digests, category and support period filled in |
 | `documents/<kind>/<file>` | Your own documents, see below |
 | `manifest.json`, `manifest.sig` | SHA-256 of every other file, and the signature of this list |
 
-Some Annex VII items can only come from the manufacturer: the user information, the design and architecture description, the cybersecurity risk assessment, the coordinated vulnerability disclosure policy, how updates are distributed securely, the harmonised standards applied and other test reports. The checklist marks them so until you add the document. The declaration is a draft: it says so at the top and is not valid until completed, signed and dated.
+Some Annex VII items can only come from the manufacturer: the user information, the design and architecture description, the coordinated vulnerability disclosure policy, how updates are distributed securely, the harmonised standards applied and other test reports. The checklist marks them so until you add the document. The risk assessment comes from the [form](#risk-assessment) or from your document. The declaration is a draft: it says so at the top and is not valid until completed, signed and dated.
 
 ### Your own documents
 
@@ -282,7 +314,7 @@ Security administrators add them on the page of a release, at most 100 MB each. 
 | `disclosure_policy` | Annex VII (2)(b): coordinated vulnerability disclosure policy |
 | `update_distribution` | Annex VII (2)(b): how updates are distributed securely |
 | `production` | Annex VII (2)(c) |
-| `risk_assessment` | Annex VII (3) |
+| `risk_assessment` | Annex VII (3), if you do not use the [form](#risk-assessment) |
 | `standards` | Annex VII (5) |
 | `test_report` | Annex VII (6): the item is included once every artifact is also scanned |
 | `declaration` | Annex VII (7): the signed declaration, which takes the place of the draft |
@@ -299,7 +331,7 @@ GET  /api/v1/products/:id/releases/:releaseId/technical-files/:version    downlo
 ```
 
 - **The first version comes on its own.** A released release with artifacts is frozen about 15 to 20 minutes after its last change, once its artifacts are scanned, or after a day in any case. This applies to existing releases too: their first version shows the data of the day it is frozen, not of the release. Releases whose protection was lifted are left out.
-- **After a change, freeze again.** The page says when documents or artifacts were added or removed since the last version. New scan results alone do not count as a change.
+- **After a change, freeze again.** The page says when documents or artifacts were added or removed since the last version, or a risk assessment was approved. New scan results alone do not count as a change.
 - **Signed.** `manifest.sig` is an Ed25519 signature over `manifest.json`, made with the key of the audit log. The README in the archive says how to check it. Keep a copy of the public key outside SecureStor.
 - **Checked.** SecureStor compares the stored file with its SHA-256 before each download, and refuses one that is damaged.
 - **Kept.** The database refuses to change a version, and to delete it while the release is protected (see [Released files stay available](#released-files-stay-available)). It stays readable when the plan ends.
@@ -309,7 +341,7 @@ Backups must include the stored files, not only the database.
 
 ## Licensing
 
-Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, CSAF advisories and messages to customers are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories stay readable when the plan ends, and the public address stays online. Contacts can still be seen and deleted, and the links to unsubscribe work.
+Products, releases, the vulnerability view and OpenVEX are in every plan. The technical file, its documents and frozen versions, CSAF advisories, messages to customers and the risk assessment are compliance documents and need the `compliance_reports` feature, like the CRA reports and evidence export. Stored advisories and risk assessments stay readable when the plan ends, and the public address stays online. Contacts can still be seen and deleted, and the links to unsubscribe work.
 
 ## What is not covered
 

@@ -83,7 +83,7 @@ func TestEveryAccessHasALevel(t *testing.T) {
 func TestPaidAreasWithoutTheirModule(t *testing.T) {
 	for _, path := range []string{"/api/v1/cra/reports", "/api/v1/compliance/export/evidence",
 		"/api/v1/products/p/releases/r/technical-file", "/api/v1/products/p/releases/r/technical-files",
-		"/api/v1/products/p/releases/r/technical-files/1", "/api/v1/products/p/documents", "/api/v1/products/p/documents/d", "/api/v1/products/p/advisories/CVE-2026-1/csaf", "/api/v1/products/p/advisories", "/api/v1/products/p/contacts",
+		"/api/v1/products/p/releases/r/technical-files/1", "/api/v1/products/p/documents", "/api/v1/products/p/documents/d", "/api/v1/products/p/advisories/CVE-2026-1/csaf", "/api/v1/products/p/advisories", "/api/v1/products/p/contacts", "/api/v1/products/p/risk-assessment",
 		"/api/v1/enterprise/air-gapped/bundles", "/api/v1/enterprise/air-gapped/bundles/1/download"} {
 		code, body := callModule(moduleServer("admin", &fakeEntitlements{tier: license.TierCommunity}), "GET", path)
 		if code != 403 || !strings.Contains(body, "feature_not_licensed") || !strings.Contains(body, `"required_plan":"Enterprise"`) {
