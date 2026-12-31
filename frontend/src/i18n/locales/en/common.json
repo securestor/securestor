@@ -182,6 +182,7 @@
     "flush": "Flush cache",
     "publish": "Publish",
     "switchOff": "Switch off",
-    "recall": "Recall copies"
+    "recall": "Recall copies",
+    "approve": "Approve"
   }
 }

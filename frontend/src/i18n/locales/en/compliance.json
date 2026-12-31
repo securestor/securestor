@@ -315,6 +315,7 @@
     "backTo": "Back to {{name}}",
     "loading": "Loading…",
     "loadFailed": "This could not be loaded. Try again.",
+    "unsavedRisks": "The risk assessment has changes that are not saved.",
     "empty": "No products yet. Add one to track its releases and support period.",
     "releaseCount_one": "{{count}} of {{total}} supported",
     "releaseCount_other": "{{count}} of {{total}} supported",
@@ -365,7 +366,8 @@
     "tabs": {
       "releases": "Releases",
       "vulnerabilities": "Vulnerabilities",
-      "advisories": "Advisories"
+      "advisories": "Advisories",
+      "risks": "Risk assessment"
     },
     "dialog": {
       "createTitle": "New product",
@@ -448,7 +450,8 @@
         "manufacturer": "Add yourself"
       },
       "add": "Add document",
-      "addFor": "Add document: {{item}}"
+      "addFor": "Add document: {{item}}",
+      "risks": "Open the guided form"
     },
     "errors": {
       "forbidden": "Only security administrators can change products and releases.",
@@ -527,7 +530,7 @@
       "title": "Frozen technical files",
       "help": "A frozen file is signed and never changes. SecureStor freezes the first one on its own after the release, once its artifacts are scanned. Freeze a new version after a change.",
       "empty": "Not frozen yet.",
-      "outdated": "Documents or artifacts have changed since the last frozen file.",
+      "outdated": "Documents, artifacts or the risk assessment have changed since the last frozen file.",
       "freeze": "Freeze now",
       "freezing": "Freezing…",
       "note": "Note (optional)",

@@ -18,7 +18,7 @@ vi.mock('../../services/productsService', async () => {
   return { ...actual, productsService: { get: vi.fn(), getRelease: vi.fn(), checklist: vi.fn() } };
 });
 vi.mock('../../../../extension', () => ({
-  paidPanel: (place) => (place === 'release-technical-files' ? ({ adding }) => <p>panel: {adding || 'nothing'}</p> : null),
+  paidPanel: (place) => (place === 'release-technical-files' ? ({ adding }) => <p>panel: {adding || 'nothing'}</p> : place === 'product-risk-assessment' ? ({ productId }) => <p>risks of {productId}</p> : null),
 }));
 
 it('tells the panel which document the checklist asks for', async () => {
@@ -37,4 +37,21 @@ it('tells the panel which document the checklist asks for', async () => {
   expect(add).toHaveLength(1);
   userEvent.click(add[0]);
   expect(await screen.findByText('panel: risk_assessment')).toBeInTheDocument();
+});
+
+it('leads from the checklist to the form of the risk assessment, unless there is one', async () => {
+  const item = { ref: 'Annex VII (3)', title: 'Risk assessment', status: 'included', document: 'risk_assessment' };
+  productsService.get.mockResolvedValue({ product: { id: 'p-1', name: 'Gateway' }, releases: [] });
+  productsService.getRelease.mockResolvedValue({ release: { id: 'r-1', version: '2.0', status: 'released' }, artifacts: [] });
+  productsService.checklist.mockResolvedValue({ items: [item] });
+  const address = ['/products?product=p-1&release=r-1'];
+  const { unmount } = render(<MemoryRouter initialEntries={address}><ProductsPage /></MemoryRouter>);
+  expect(await screen.findByText('Risk assessment')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'products.checklist.risks' })).not.toBeInTheDocument();
+  unmount();
+
+  productsService.checklist.mockResolvedValue({ items: [{ ...item, status: 'manufacturer' }] });
+  render(<MemoryRouter initialEntries={address}><ProductsPage /></MemoryRouter>);
+  userEvent.click(await screen.findByRole('button', { name: 'products.checklist.risks' }));
+  expect(await screen.findByText('risks of p-1')).toBeInTheDocument();
 });

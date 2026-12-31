@@ -89,6 +89,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   the result for each address and notes that customers were informed. Customers can unsubscribe. Behind
   your own reverse proxy, forward `/api/notices/`. It is in the paid plan with compliance reports. See
   [Send it from SecureStor](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#send-it-from-securestor).
+- **A guided cybersecurity risk assessment for each product**, as the CRA asks for (Art. 13). A form asks
+  the questions in four steps and says what is open. An approved version never changes and goes into the
+  technical file. It is in the paid plan with compliance reports. See
+  [Risk assessment](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#risk-assessment). In the technical file,
+  `vulnerabilities/accepted-risks.json` is now called `vulnerabilities/waivers.json`.
 - **A technical file also contains the CRA reports that name its release.** Before, it had only those
   about one of its artifacts. A frozen version with such a report can be downloaded by administrators only.
 - **Package URLs in OpenVEX documents changed** for scoped npm packages (`pkg:npm/%40scope/name`),
