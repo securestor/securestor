@@ -118,6 +118,12 @@ var nativeProtocols = []nativeProtocol{
 		docs:        "https://huggingface.co/docs/huggingface_hub/",
 	},
 	{
+		prefix: "/terraform/", tag: "native-terraform", name: "Terraform module registry",
+		layout:      "/terraform/<repository>/<name>/<system>/versions, /terraform/<repository>/<name>/<system>/<version>/download, /terraform/<repository>/<name>/<system>/<version>.tar.gz (upload)",
+		description: "Native module registry for Terraform and OpenTofu. Use a module with `source = \"<host>/<repo>/<name>/<system>\"` and the API key `<key_id>:<secret>` as the token for the host. Publish with `PUT /terraform/<repo>/<name>/<system>/<version>.tar.gz`. Clients find the registry through `/.well-known/terraform.json`.",
+		docs:        "https://developer.hashicorp.com/terraform/internals/module-registry-protocol",
+	},
+	{
 		prefix: "/helm/", tag: "native-helm", name: "Helm chart repository",
 		layout:      "/helm/<repository>/index.yaml, /helm/<repository>/charts/<file>, /helm/<repository>/api/charts (upload)",
 		description: "Native Helm chart repository (index.yaml and chart downloads) with a ChartMuseum-compatible upload API for helm-push. `helm repo add my https://<host>/helm/<repo> --username <user> --password <key_id>:<secret>`.",
@@ -156,6 +162,7 @@ var publicPaths = map[string]bool{
 
 var publicPrefixes = []string{
 	"/csaf/",
+	"/api/notices/",
 	"/api/v1/auth/sso/",
 	"/api/v1/tenants/validate/",
 	"/api/v1/tenants/resolve/",
@@ -436,7 +443,7 @@ named with the ` + "`X-Tenant-Slug`" + ` header or the host's subdomain; a misma
 authenticates with ` + "`Authorization: Bearer`" + `, the WebSocket subprotocol ` + "`bearer.<token>`" + `, or the session cookie
 (same-origin only). It is not modelled here because OpenAPI cannot describe WebSocket messages.
 
-**Native protocols.** Docker/OCI (/v2/), npm (/npm/), PyPI (/pypi/), Maven (/maven/), NuGet (/nuget/), Go (/go/), Cargo (/cargo/), APT (/apt/), RPM (/rpm/), Conan (/conan/), Hugging Face (/hf/) and Helm (/helm/) are
+**Native protocols.** Docker/OCI (/v2/), npm (/npm/), PyPI (/pypi/), Maven (/maven/), NuGet (/nuget/), Go (/go/), Cargo (/cargo/), APT (/apt/), RPM (/rpm/), Conan (/conan/), Hugging Face (/hf/), Terraform (/terraform/) and Helm (/helm/) are
 standard wire protocols; each appears once below with a link to its specification.
 
 Operations marked ` + "`x-securestor-undocumented: true`" + ` are known from the route table; their bodies are

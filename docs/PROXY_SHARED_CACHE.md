@@ -59,7 +59,7 @@ proxyCache:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `PROXY_SHARED_CACHE` | `auto` | `auto`: on with an object store. `on`: startup fails without one. `off`: each replica caches on its own. |
+| `PROXY_SHARED_CACHE` | `auto` | `auto`: on with an object store. `on`: startup fails without one, or when it does not answer. `off`: each replica caches on its own. |
 | `PROXY_SHARED_CACHE_BUCKET` | (blob bucket) | Put the tier in its own bucket on the same backend, e.g. to give it a lifecycle rule or cheaper storage class. |
 | `PROXY_SHARED_CACHE_PREFIX` | `proxy-cache` | Key prefix inside the bucket (after `BLOB_PREFIX`). |
 | `PROXY_SHARED_CACHE_MAX_GB` | `0` | Cap on the tier's content; the janitor removes the oldest fetched entries above it. `0`: no cap (use a lifecycle rule). |
@@ -71,8 +71,11 @@ proxyCache:
 The per-replica local cache keeps its own settings (`PROXY_CACHE_MAX_GB`,
 `PROXY_ARTIFACT_TTL`, `PROXY_METADATA_TTL`, `PROXY_STALE_GRACE`).
 
-If the object store cannot be reached at startup, the API exits with an error,
-so a misconfiguration is visible immediately. Errors **after** startup never
+If the object store refuses the request at startup (wrong credentials, missing
+bucket, untrusted certificate), the API exits with an error, so a misconfiguration
+is visible immediately. If the store does not answer, the API starts without the
+tier, logs a warning, and enables the tier once the store answers. With
+`PROXY_SHARED_CACHE=on` it exits in this case too. Errors **after** startup never
 fail a download (see *Failure behaviour*).
 
 ## Layout in the bucket
@@ -196,13 +199,14 @@ Two mechanisms bound the tier. Use either or both:
 | Situation | Effect |
 |---|---|
 | Bucket slow or unreachable | Lookups time out after 10 s and the request goes upstream. After 5 consecutive errors the tier is bypassed for 30 s (`breaker/open`), so requests do not each wait. Downloads keep working from local disk and upstream. |
+| Bucket unreachable at startup (`auto`) | The tier is bypassed, and tried again after 5 s, then less often, up to once a minute. Entries removed on this replica in the meantime are removed from the tier before it is used; if the replica restarts first, remove them again. A flush fails until the bucket answers. |
 | Upload fails | Logged and counted (`publish/error`). The artifact stays in this replica's cache; another replica uploads it when it fetches it. |
 | Upload queue full | Skipped and counted (`publish/dropped`). |
 | Content corrupt or tampered | Rejected by the digest check (`pull/error`), refetched upstream. |
 | Ref unsigned or wrongly signed (with HMAC) | Rejected (`lookup/rejected`), refetched upstream, and the janitor deletes the ref. |
 | Upstream down, metadata in shared tier but expired | Served stale within `PROXY_STALE_GRACE`, with a `Warning` header. |
 | Upstream down, artifact not cached anywhere | 502, as without the tier. |
-| Replica down during a flush | Empties its disk when it starts (generation mismatch). |
+| Replica down during a flush | Empties its disk when it starts (generation mismatch), or once the bucket answers. |
 | Janitor replica dies | Another replica takes the job over (advisory lock released with its DB session). |
 
 ## Monitoring

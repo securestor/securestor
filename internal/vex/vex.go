@@ -52,7 +52,7 @@ var pypiSeparators = regexp.MustCompile(`[-_.]+`)
 // PURL is a package URL for the artifact, spelled as other tools do.
 func (a Artifact) PURL() string {
 	typ := map[string]string{
-		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang", "cargo": "cargo", "apt": "deb", "rpm": "rpm", "conan": "conan",
+		"npm": "npm", "pypi": "pypi", "maven": "maven", "docker": "oci", "helm": "helm", "nuget": "nuget", "go": "golang", "cargo": "cargo", "apt": "deb", "rpm": "rpm", "conan": "conan", "terraform": "terraform",
 	}[a.Type]
 	if typ == "" {
 		typ = "generic"

@@ -34,6 +34,7 @@ import (
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/storage"
+	"github.com/securestor/securestor/internal/tfmodule"
 	"github.com/securestor/securestor/internal/validation"
 	"github.com/securestor/securestor/internal/virtualrepo"
 )
@@ -181,7 +182,7 @@ var serverMetadata = map[string]bool{
 	"npm_dist_tags": true, "nuget_id": true, "nuget_version": true, "nuget_manifest": true, "nuget_listed": true,
 	gomodule.MetaGoMod: true, gomodule.MetaSum: true, gomodule.MetaGoModSum: true, gomodule.MetaTime: true,
 	"cargo_index": true, "cargo_yanked": true, "deb_control": true, "deb_suites": true, "rpm_channels": true,
-	"conan_files": true, "conan_time": true, "conan_info": true, "hf_commit": true,
+	"conan_files": true, "conan_time": true, "conan_info": true, "hf_commit": true, "oci_model": true,
 	"storage_id": true, "storage_type": true, "file_path": true,
 }
 
@@ -396,6 +397,21 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 	if repo.Type == "conan" { // a package is several files, and the upload does not say which revision
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "Publish Conan packages with conan upload. The repository's Set me up tab shows how"})
 		return
+	}
+
+	if repo.Type == "terraform" { // the same checks as for one sent to /terraform/
+		err := tfmodule.CheckID(name, version)
+		if err == nil {
+			err = tfmodule.Check(file)
+		}
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Terraform module: " + err.Error()})
+			return
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			respondInternal(c, err, "Failed to store artifact")
+			return
+		}
 	}
 
 	// A Go module is stored as the go command would write it, like one sent to /go/

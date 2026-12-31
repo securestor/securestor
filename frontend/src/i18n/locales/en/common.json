@@ -181,6 +181,7 @@
     "restore": "Restore",
     "flush": "Flush cache",
     "publish": "Publish",
-    "switchOff": "Switch off"
+    "switchOff": "Switch off",
+    "recall": "Recall copies"
   }
 }

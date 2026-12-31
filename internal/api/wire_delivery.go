@@ -81,7 +81,7 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		if sc.vulnDB.Enabled() {
 			remoteProxyHandler.SetVulnerabilityDatabase(sc.vulnDB)
 		}
-		enableProxySharedCache(remoteProxyHandler, blobStorage.ObjectStore())
+		enableProxySharedCache(remoteProxyHandler, blobStorage.ObjectStore(), p.connectedStore)
 		cacheHandler = handlers.NewCacheHandler(remoteProxyHandler, scannerManager, repository.NewCacheRepository(db))
 		cacheHandler.SetDownloadGate(downloadGate)
 		slog.Debug("remote proxy handler initialized with replication support", "component", "proxy")
@@ -166,6 +166,7 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	registryService.Virtual = virtualRepos
 	registryService.Backend = registry.WithVirtual(registryService.Backend)
 	scanService.SetScanSourceProvider(registryService.ScanSource)
+	scanService.SetScanTypeProvider(registryService.ScanType)
 	uploadDownloadHandler.SetRegistryContent(func(ctx context.Context, a *models.Artifact) (artifactdata.Reader, bool, bool, error) {
 		return registryService.OpenContent(ctx, a)
 	})
@@ -213,8 +214,10 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 // local cache (PROXY_SHARED_CACHE: auto, on or off). With auto it is on when
 // blob storage uses an object store, which every replica shares already;
 // PROXY_SHARED_CACHE_BUCKET puts it in a bucket of its own on the same backend.
-// "on" without an object store, or a store that cannot be reached, stops startup.
-func enableProxySharedCache(proxy *handlers.RemoteProxyHandler, blobObjects storage.ObjectStore) {
+// Startup stops when the store refuses the settings, and with "on" also without
+// an object store or when it does not answer. With auto the server then starts
+// without the tier and enables it once the store answers.
+func enableProxySharedCache(proxy *handlers.RemoteProxyHandler, blobObjects storage.ObjectStore, connected *storage.ObjectStoreCheck) {
 	cfg := handlers.ProxySharedCacheConfigFromEnv()
 	if cfg.Mode == "off" {
 		slog.Info("proxy shared cache disabled (PROXY_SHARED_CACHE=off); each replica caches on its own", "component", "proxy")
@@ -223,13 +226,21 @@ func enableProxySharedCache(proxy *handlers.RemoteProxyHandler, blobObjects stor
 	store := blobObjects
 	if cfg.Bucket != "" {
 		oc := storage.ObjectStoreConfigFromEnv()
-		if !oc.Enabled() {
-			slog.Error("PROXY_SHARED_CACHE_BUCKET needs BLOB_BACKEND set to s3, gcs or azure", "component", "proxy")
+		if !oc.Enabled() && connected == nil {
+			slog.Error("PROXY_SHARED_CACHE_BUCKET needs an object store: set BLOB_BACKEND to s3, gcs or azure", "component", "proxy")
 			os.Exit(1)
 		}
-		oc.Bucket = cfg.Bucket
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		s, err := storage.NewObjectStore(ctx, oc)
+		var s storage.ObjectStore
+		var err error
+		if connected != nil {
+			own := *connected
+			own.Bucket = cfg.Bucket
+			s, err = own.Open(ctx)
+		} else {
+			oc.Bucket = cfg.Bucket
+			s, err = storage.NewObjectStore(ctx, oc)
+		}
 		cancel()
 		if err != nil {
 			slog.Error("failed to connect to the proxy shared cache bucket", "component", "proxy", "error", err)
@@ -251,6 +262,9 @@ func enableProxySharedCache(proxy *handlers.RemoteProxyHandler, blobObjects stor
 	if err != nil {
 		slog.Error("failed to enable the proxy shared cache", "component", "proxy", "store", store.String(), "error", err)
 		os.Exit(1)
+	}
+	if !proxy.SharedCacheReady() {
+		return
 	}
 	slog.Info("proxy shared cache enabled: replicas share proxied artifacts through the object store", "component", "proxy",
 		"store", store.String(), "prefix", cfg.Prefix, "max_bytes", cfg.MaxBytes, "sync_interval", cfg.SyncInterval,

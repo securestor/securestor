@@ -175,6 +175,7 @@
     "restore": "Gendan",
     "flush": "Tøm cachen",
     "publish": "Offentliggør",
-    "switchOff": "Slå fra"
+    "switchOff": "Slå fra",
+    "recall": "Tilbagekald kopier"
   }
 }

@@ -174,8 +174,8 @@ across replicas, in memory when Redis is unavailable; never fails open):
 | `RATE_LIMIT_ENABLED` | `true` | All limits below |
 | `RATE_LIMIT_AUTH_PER_MINUTE` | `20` per IP | Sign-in, password reset, invitations, MFA, SSO |
 | `RATE_LIMIT_IP_PER_MINUTE` | `3000` per IP | Every other request |
-| `RATE_LIMIT_REGISTRY_PER_MINUTE` | `12000` per IP | `/v2`, `/npm`, `/pypi`, `/maven`, `/nuget`, `/go`, `/cargo`, `/apt`, `/rpm`, `/conan`, `/hf`, `/helm` |
-| `RATE_LIMIT_PUBLIC_PER_MINUTE` | `600` per IP | Public security advisories, `/csaf` |
+| `RATE_LIMIT_REGISTRY_PER_MINUTE` | `12000` per IP | `/v2`, `/npm`, `/pypi`, `/maven`, `/nuget`, `/go`, `/cargo`, `/apt`, `/rpm`, `/conan`, `/hf`, `/terraform`, `/helm` |
+| `RATE_LIMIT_PUBLIC_PER_MINUTE` | `600` per IP | Public security advisories, `/csaf`, and the link to unsubscribe, `/api/notices` |
 | `RATE_LIMIT_USER_PER_MINUTE` | `1200` per user | Signed-in API calls |
 | `TRUSTED_PROXIES` | loopback and private networks | Peers whose `X-Forwarded-For` is believed. List your load balancers' CIDRs, or `none`. |
 
@@ -336,16 +336,18 @@ aws s3 cp $BACKUP_DIR/db_${DATE}.sql.gz.enc \
 
 Several replicas behind a load balancer need shared state in four places.
 
-**Blob storage.** Set `BLOB_BACKEND` to `s3`, `gcs` or `azure` and `BLOB_BUCKET` (Helm: `storage.objectStore`). Every replica then reads and writes the same bucket, Docker chunked uploads are staged in it under `uploads/`, and the pod keeps only temporary files. Erasure coding is off in this mode, because the store keeps its own redundancy.
+**Blob storage.** Connect an object store in [Platform Admin → Storage](#move-the-artifacts-to-an-object-store), or set `BLOB_BACKEND` to `s3`, `gcs` or `azure` and `BLOB_BUCKET` (Helm: `storage.objectStore`). Every replica then reads and writes the same bucket, Docker chunked uploads are staged in it under `uploads/`, and the pod keeps only temporary files. Erasure coding is off in this mode, because the store keeps its own redundancy.
 
 | Setting | Meaning |
 |---|---|
-| `BLOB_BACKEND` | `s3`, `gcs` or `azure`; empty for local erasure-coded disks |
+| `BLOB_BACKEND` | `s3`, `gcs` or `azure`; empty for the store connected on the Storage page, or else local erasure-coded disks; `local` for local disks whatever the page says |
 | `BLOB_BUCKET`, `BLOB_PREFIX` | Bucket (Azure: container) and an optional key prefix |
 | `BLOB_S3_REGION`, `BLOB_S3_ENDPOINT`, `BLOB_S3_FORCE_PATH_STYLE` | Region; endpoint and path-style addressing for MinIO, Ceph RGW or R2 |
 | `BLOB_S3_SSE`, `BLOB_S3_KMS_KEY_ID` | Server-side encryption: `AES256` or `aws:kms` with a key |
 | `BLOB_AZURE_ACCOUNT_URL` | `https://<account>.blob.core.windows.net` (Workload Identity or managed identity) |
 | `BLOB_PART_SIZE_MB` | Upload part size, default 16 (minimum 5) |
+
+**Platform Admin → Storage** shows which store is in use and tests a new one before you switch: it writes, reads, lists and deletes one small object, says which step fails and why, and lists the settings to add. If `BLOB_BACKEND` is set, as Helm's `storage.objectStore` does, the settings of the server apply and the page only shows and tests. Otherwise you can connect a store there and [move the artifacts to it](#move-the-artifacts-to-an-object-store).
 
 Credentials come from the platform: IRSA or EKS Pod Identity, GKE Workload Identity, or Azure Workload Identity. Give the role read, write, delete and list on the bucket only. On the bucket:
 - Turn on versioning, and replication to a second region for disaster recovery. Backups then cover the database only.
@@ -353,7 +355,9 @@ Credentials come from the platform: IRSA or EKS Pod Identity, GKE Workload Ident
 - Add a rule that deletes objects under `uploads/` after one day, which clears pushes that clients abandoned.
 - Block public access.
 
-To move an existing installation, copy the blobs, then start the API with the `BLOB_*` settings:
+To try these settings without a cloud account, see [testing cloud storage locally](CLOUD_STORAGE_TESTING.md).
+
+To move an existing installation to a store set with `BLOB_*`, copy the blobs, then start the API with the `BLOB_*` settings:
 
 ```bash
 /app/blobcopy -storage /app/storage -dry-run
@@ -361,6 +365,26 @@ To move an existing installation, copy the blobs, then start the API with the `B
 ```
 
 `blobcopy` checks every copy's SHA-256 and skips blobs already copied. Run it once while the API is still serving, then again after writes are stopped.
+
+#### Move the artifacts to an object store
+
+A platform administrator does this in **Platform Admin → Storage**. The new store must be empty of SecureStor data, and all API servers must run this version and use the same local storage.
+
+1. **Test and connect.** Tests the store and saves the connection. Nothing else changes. Without typed keys, the servers use their own identity (IRSA, Workload Identity), which is the better choice. Typed keys are encrypted with the key service, so they cannot be saved with `ENCRYPTION_MODE=mock`.
+2. **Copy artifacts.** Copies everything and compares SHA-256 checksums. Uploads and downloads go on. It continues after a server restart, and you can cancel it.
+3. **Switch to this store.** Copies what is new, then pauses uploads and deletions on every server for the last files. Clients get `503` and can try again; downloads work.
+4. **Restart every API server** when the page asks for it. Each one uses the new store from its next start, and takes uploads again. The page names the servers that are still missing.
+
+If something goes wrong before step 4, uploads resume, the page says why, and you can switch again. Files that were damaged before the move cannot be copied; the page lists them and asks whether to go on without them.
+
+**After the move:**
+
+- The files on the old disk are kept. Delete them only when you have checked the new store, and delete only the folders of the tenants (named with a UUID). **Keep the rest of `STORAGE_PATH`**, such as `keys/` and `audit/`.
+- Backups hold the database only. Turn on versioning in the bucket.
+- The page cannot move artifacts back. What was uploaded after the switch is in the bucket only.
+- If the servers cannot use the store, they stop at the start with the reason instead of showing an empty disk. If the saved keys are lost, set `BLOB_*` for the same bucket and prefix with new credentials. If the store itself is lost, `BLOB_BACKEND=local` starts the servers on the old disk: artifacts uploaded after the switch are missing then, and new uploads stay on that disk.
+- The connection is in the database. **A copy of the production database**, for staging for example, points at the production bucket: start it with `BLOB_BACKEND` set, before anything can delete artifacts there.
+- After restoring a database backup from before the switch, the servers use the old disk again. Connect the bucket again with `BLOB_*`, or restore a later backup.
 
 **Background jobs.** The compliance scheduler, tenant purge, audit-chain checkpoints and replication-node health checks each run on one replica at a time. Each job's leader holds a PostgreSQL session advisory lock, and another replica takes over within about 15 seconds of the leader's database session ending. The `securestor_leader{job}` metric shows which replica leads which job. Session-level locks need a direct or session-pooled database connection, not a transaction-mode PgBouncer.
 
@@ -571,6 +595,58 @@ Requirements:
 | `TENANT_RLS_SCOPE` | `true` | Tag connections with the request's tenant |
 | `TENANT_RLS_STRICT` | `false` | Deny unscoped statements on tenant tables |
 
+### Copies on storage nodes
+
+SecureStor copies every stored file to the tenant's storage nodes (**Administration →
+Replication**). Without other settings these are the folders `/app/storage/node1` to `node3` or those in
+`REPLICATION_BUCKETS`. You decide whether that happens, in every edition:
+
+- **For the organisation:** the switch on the Replication page, or
+  `PUT /api/v1/copies {"enabled": false}`. For administrators.
+- **For one repository:** the tab **Copies**, or
+  `PUT /api/v1/repositories/{id}/copies {"policy": "never"}`. For artifact administrators. You can also
+  choose it when you create the repository. `inherit` follows the organisation.
+
+If the setting cannot be read, nothing is copied. Files without copies are only in the main storage:
+have a [backup](#backups-and-restore).
+
+**Recall copies.** Turning copying off does not remove what was copied before. **Recall existing
+copies** does, for a repository or the whole organisation. SecureStor
+
+1. waits for copies that are still being made,
+2. deletes the copies on every node, also on nodes that are switched off, and in buckets the older
+   versions too,
+3. looks at each node again. If something is left or a node cannot be reached, it tries again, at
+   least once an hour. A disk that is not mounted counts as not reached,
+4. signs a receipt when every node is clean.
+
+Until then copying cannot be turned on again. If a node will never be back, cancel the recall; then
+there is no receipt. Taking the node out of the settings does not finish a recall.
+
+Check the receipt without SecureStor:
+
+```bash
+securestor-cli promotion-keys -o securestor-keys.pem    # once, from your server
+securestor-cli verify-recall copy-recall.json --key securestor-keys.pem
+```
+
+It is an in-toto statement in a DSSE envelope, signed with the key of the audit log. It lists each node,
+how many files were removed and when nothing was found any more, and names no people. What it does not
+say is part of it:
+
+- Nodes that were removed from the settings, or got another address, before the recall were not checked.
+- Backups, snapshots and copies that somebody else made of a node are not covered. Neither is what a
+  disk or provider keeps internally after a deletion.
+- A bucket may not tell whether it keeps older versions. The receipt then says so. Give the key the
+  permissions `s3:ListBucketVersions`, `s3:DeleteObjectVersion` and `s3:GetBucketVersioning`. Versions
+  under an object lock cannot be deleted, so the recall stays open until the lock ends.
+- The folder `proxy/` on a node holds packages that were fetched for no particular repository, or by
+  versions before copy policies. Only a recall for the whole organisation removes it, and only if no
+  other tenant uses the same node. Otherwise the receipt says that it was left.
+
+During a rolling upgrade, servers of the earlier version still copy everything. Recall copies after all
+servers run the new version.
+
 ### Deleting stored files
 
 Deleting an artifact, a repository or a tenant also deletes its stored files:
@@ -601,8 +677,9 @@ It does not remove:
 - **Files of artifacts and repositories deleted by earlier versions**, and
   their copies.
 - **Copies on a node you removed from the settings** or gave another path.
-- **Copies of proxied packages** (`proxy/` on a node). They come from public
-  registries and may serve several tenants.
+- **Copies of packages fetched by earlier versions, or for no particular
+  repository** (`proxy/` on a node). They may serve several tenants. A
+  [recall](#copies-on-storage-nodes) removes them.
 - **The previous image of a Docker tag** that was pushed again. Its manifest and
   layers go with the repository. The same holds for layers of a push that was
   never finished.

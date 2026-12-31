@@ -10,9 +10,46 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   many files are uploaded. Everywhere else the default stays 25. **With several API replicas**, check
   that PostgreSQL accepts enough connections: see
   [Database connections](docs/production-hardening.md#database-connections).
+- **Decide whether files are copied, and take copies back with a signed receipt.** The switch on the
+  Replication page works, in every edition, and a repository can be set to "Never copy" (tab
+  **Copies**). This also covers Helm charts and packages fetched from remote registries. "Recall
+  existing copies" removes the copies that were already made, older versions in buckets included, looks
+  at every storage node again, and signs a receipt that an auditor can check offline with
+  `securestor-cli verify-recall`. See [Copies on storage nodes](docs/production-hardening.md#copies-on-storage-nodes).
+  **Check before the upgrade:** the switch was saved but had no effect. Where it is off, new files are
+  no longer copied after the upgrade. `GET /api/v1/settings/replication/config` shows it as
+  `enable_replication_default`. The old setting of a single repository (`enable_replication`) still has
+  no effect.
+- **Copies of fetched packages belong to their repository.** They go to the repository's folder on a
+  storage node instead of the common folder `proxy/`, and are deleted with the repository. The packages
+  already in `proxy/` stay there until all copies are recalled.
+- **Security: unfinished uploads in a bucket are encrypted.** With an object store and encryption on, the
+  parts of a Docker or Conan upload were stored unencrypted until the upload was finished. Uploads that are
+  under way during the upgrade can be finished. Parts of abandoned uploads from before stay as they
+  are: set a lifecycle rule for `uploads/` in the bucket.
+- **"Hosted" instead of "Local"** is the name for repositories that hold what you publish. They can be
+  on a disk or in a bucket. The API still calls the type `local`.
+- **The page "Sovereign Cloud" is gone.** It was a preview without any function behind it.
+- **OCI referrers API.** Hosted and virtual Docker repositories list referrers with the artifactType
+  filter, and pushes report OCI-Subject, after each server finishes its startup backfill. Remote
+  repositories return 404 for the API, so clients use the fallback tag.
+- **Connect cloud storage on the Storage page.** Platform administrators can connect S3, Google Cloud
+  Storage or Azure, copy the artifacts there while the servers work, and switch. Uploads pause for the
+  last files and until every API server has been restarted; the files on the old disk are kept. With
+  `BLOB_BACKEND` set, nothing changes. See
+  [Move the artifacts to an object store](docs/production-hardening.md#move-the-artifacts-to-an-object-store).
+- **The server starts while the object store does not answer.** It stopped at startup, because it could not
+  read the shared proxy cache. Now it starts without that cache and enables it once the store answers.
+  With `PROXY_SHARED_CACHE=on`, and when the store refuses the credentials or the bucket is missing, it
+  still stops.
+- **The first uploads of a new tenant can arrive together.** With encryption on, only one of them worked
+  and the others failed with `500`. When the key service cannot be reached, the server's log now says so.
 - **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
   `500`. Charts that are already uploaded work after the upgrade; you do not need to upload them again.
 - **A Helm repository can be named `charts`.** Uploads worked, but `helm repo add` failed with `400`.
+- **Servers can start while others take uploads.** Each start locked all tables for a moment. That could
+  end in a database deadlock: the new server stopped with `failed to run migrations`, or uploads
+  failed with `500`. A start now changes only tables that need it, and tries again when the database is busy.
 - **Security: "Enforce SSO" works.** The setting was saved but had no effect: passwords kept
   working. It turns them off for the tenant now, on the web, in the registries and for resets.
   API keys and platform administrators' passwords keep working. **If you had it on, check before
@@ -47,6 +84,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   wait. The note goes into the report and the technical file. Closing a report without one, or
   publishing an advisory about an exploited vulnerability that has no fix, shows a warning. It is in the
   paid plan with compliance reports. See [Tell your customers](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#tell-your-customers).
+- **Send messages to customers by email.** Each product can have contacts. A person chooses who gets the
+  message and presses Send; it goes out through the tenant's own mail server only, and SecureStor shows
+  the result for each address and notes that customers were informed. Customers can unsubscribe. Behind
+  your own reverse proxy, forward `/api/notices/`. It is in the paid plan with compliance reports. See
+  [Send it from SecureStor](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#send-it-from-securestor).
 - **A technical file also contains the CRA reports that name its release.** Before, it had only those
   about one of its artifacts. A frozen version with such a report can be downloaded by administrators only.
 - **Package URLs in OpenVEX documents changed** for scoped npm packages (`pkg:npm/%40scope/name`),
@@ -78,6 +120,19 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `yum`, with an index that SecureStor signs. Publish with `curl`. Caching a mirror is not supported
   yet. **If you run your own reverse proxy**, send `/rpm/` to the API as well. See
   [RPM packages](docs/NATIVE_REGISTRIES.md#rpm-packages).
+- **AI models in Docker repositories are scanned as models.** Models pushed with Docker Model Runner,
+  KitOps, ModelPack tools or ORAS were scanned as container images, which found nothing in them.
+  Now they get the checks for unsafe pickle files, damaged weights and licenses, and the UI marks
+  them. **Scan models that you already have again.** If your own scan workflows are limited to
+  the type `docker`, they no longer apply to these models. See
+  [AI models in a Docker repository](docs/NATIVE_REGISTRIES.md#ai-models-in-a-docker-repository).
+- **Model files compressed with zstd are examined.** They passed as unknown files before.
+- **Terraform and OpenTofu modules.** The new repository type `terraform` is a private module
+  registry with version ranges, for `terraform init` and `tofu init`. Every module is checked for
+  insecure settings, secrets and programs it runs, and the download policy applies. Caching the public
+  registry is not supported yet. **If you run your own reverse proxy**, send `/terraform/` and
+  `/.well-known/terraform.json` to the API as well. See
+  [Terraform and OpenTofu modules](docs/NATIVE_REGISTRIES.md#terraform-and-opentofu-modules).
 - **Hugging Face models and datasets.** `hf upload`, `hf download` and `huggingface_hub` now work with
   repositories of the types `model` and `dataset`, with branches, tags and history. Every commit is
   scanned, and the download policy applies. Caching public models is not supported yet. **If you run
@@ -110,6 +165,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - Retention rules keep untagged OCI referrers while their subject manifest exists in the same
   repository and image. After the last subject record is deleted, a later retention evaluation
   applies the usual rules to those referrers.
+- At startup, the registry records missing subjects of OCI referrers listed by older fallback tags,
+  after checking their stored manifests. Unreadable manifests are logged and left unchanged.
+- **Fixed: files pushed before v0.1.0 are now marked as encrypted or not.** The startup job that records this did not run on a real server until now; the referrer backfill in this release uses the same corrected path.
 - Warnings about exploited vulnerabilities also use the EU list, published by ENISA. **Servers
   without internet access** need a copy of it (`KEV_EU_FEED_URL`), or set it to `off`. See
   [The two lists](docs/POST_RELEASE_MONITORING.md#the-two-lists).
@@ -155,6 +213,15 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   [Maven](docs/NATIVE_REGISTRIES.md#maven).
 - The quick start uses the ready-made images, so nothing has to be built. To build from source as
   before, run `docker compose --env-file .env.compose up -d`.
+- **Platform administrators can test cloud storage.** Platform Admin has a Storage page that shows where
+  artifacts are stored and tests an S3, Google Cloud Storage or Azure Blob Storage bucket before you
+  switch to it. It says which permission is missing and lists the settings to add to the server. The
+  storage is still set with the `BLOB_*` settings. See [Blob storage](docs/production-hardening.md#running-more-than-one-api-replica).
+- **A missing bucket is reported.** The Infrastructure page called S3 and Google Cloud Storage healthy when
+  the bucket did not exist. The check lists objects now, so the server's identity needs the list
+  permission, which the documentation already asked for.
+- Replication nodes are no longer offered for Google Cloud Storage and Azure: the server never copied to
+  them. The dashboard no longer counts "cloud storage" repositories, which was always 0.
 
 ## 0.2.0
 

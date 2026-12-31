@@ -36,6 +36,7 @@ type identityStage struct {
 	userManagementHandler    *handlers.UserManagementHandler
 	smtpConfigurationHandler *handlers.SMTPConfigurationHandler
 	emailOutbox              *service.EmailOutbox
+	emailService             *service.EmailService
 	emailDeliveryHandler     *handlers.EmailDeliveryHandler
 	roleManagementHandler    *handlers.RoleManagementHandler
 	apiKeyService            *service.APIKeyManagementService
@@ -251,6 +252,7 @@ func wireIdentity(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		userManagementHandler:    userManagementHandler,
 		smtpConfigurationHandler: smtpConfigurationHandler,
 		emailOutbox:              emailOutbox,
+		emailService:             emailService,
 		emailDeliveryHandler:     emailDeliveryHandler,
 		roleManagementHandler:    roleManagementHandler,
 		apiKeyService:            apiKeyService,

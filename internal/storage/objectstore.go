@@ -28,17 +28,22 @@ import (
 	"time"
 
 	gcs "cloud.google.com/go/storage"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
 )
 
 // ErrObjectNotFound is returned by an ObjectStore for a key that does not exist.
@@ -112,6 +117,10 @@ func (c ObjectStoreConfig) Enabled() bool {
 
 // NewObjectStore connects to the configured object store.
 func NewObjectStore(ctx context.Context, c ObjectStoreConfig) (ObjectStore, error) {
+	return newObjectStore(ctx, c, connectOptions{})
+}
+
+func newObjectStore(ctx context.Context, c ObjectStoreConfig, o connectOptions) (ObjectStore, error) {
 	if c.Bucket == "" {
 		return nil, fmt.Errorf("BLOB_BUCKET is required with BLOB_BACKEND=%s", c.Backend)
 	}
@@ -128,15 +137,22 @@ func NewObjectStore(ctx context.Context, c ObjectStoreConfig) (ObjectStore, erro
 	}
 	switch c.Backend {
 	case "s3":
-		return newS3Store(ctx, c, prefix, partSize)
+		return newS3Store(ctx, c, prefix, partSize, o)
 	case "gcs":
-		client, err := gcs.NewClient(ctx)
+		var opts []option.ClientOption
+		if o.gcsCredentials != "" {
+			opts = append(opts, option.WithAuthCredentialsJSON(option.ServiceAccount, []byte(o.gcsCredentials)))
+		}
+		client, err := gcs.NewClient(ctx, opts...)
 		if err != nil {
 			return nil, fmt.Errorf("google cloud storage: %w", err)
 		}
+		if o.check {
+			client.SetRetry(gcs.WithMaxAttempts(checkAttempts))
+		}
 		return &gcsStore{client: client, bucket: c.Bucket, prefix: prefix, chunk: int(partSize)}, nil
 	case "azure":
-		return newAzureStore(c, prefix, partSize)
+		return newAzureStore(c, prefix, partSize, o)
 	default:
 		return nil, fmt.Errorf("unknown BLOB_BACKEND %q (want local, s3, gcs or azure)", c.Backend)
 	}
@@ -161,10 +177,13 @@ func s3Compatible(o *s3.Options) {
 	o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 }
 
-func newS3Store(ctx context.Context, c ObjectStoreConfig, prefix string, partSize int64) (*s3Store, error) {
+func newS3Store(ctx context.Context, c ObjectStoreConfig, prefix string, partSize int64, co connectOptions) (*s3Store, error) {
 	var opts []func(*awsconfig.LoadOptions) error
 	if c.Region != "" {
 		opts = append(opts, awsconfig.WithRegion(c.Region))
+	}
+	if co.accessKeyID != "" {
+		opts = append(opts, awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(co.accessKeyID, co.secretAccessKey, "")))
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
@@ -175,6 +194,14 @@ func newS3Store(ctx context.Context, c ObjectStoreConfig, prefix string, partSiz
 			o.BaseEndpoint = aws.String(c.Endpoint)
 		}
 		o.UsePathStyle = c.ForcePathStyle
+		if co.refuseInternal {
+			// Only for requests to the store: the credentials chain has to
+			// reach the metadata service, which the guard refuses.
+			o.HTTPClient = awshttp.NewBuildableClient().WithDialerOptions(co.guard)
+		}
+		if co.check {
+			o.RetryMaxAttempts = checkAttempts
+		}
 	})
 	st := &s3Store{client: client, bucket: c.Bucket, prefix: prefix, partSize: partSize}
 	switch c.SSE {
@@ -396,20 +423,27 @@ type azureStore struct {
 	where     string
 }
 
-func newAzureStore(c ObjectStoreConfig, prefix string, block int64) (*azureStore, error) {
+func newAzureStore(c ObjectStoreConfig, prefix string, block int64, o connectOptions) (*azureStore, error) {
+	var opts *azblob.ClientOptions
+	if o.check || o.refuseInternal {
+		opts = &azblob.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: o.httpClient()}}
+		if o.check {
+			opts.Retry = policy.RetryOptions{MaxRetries: checkAttempts - 1}
+		}
+	}
 	var client *azblob.Client
 	var err error
 	where := c.AccountURL
 	switch {
 	case c.ConnectionString != "":
-		client, err = azblob.NewClientFromConnectionString(c.ConnectionString, nil)
+		client, err = azblob.NewClientFromConnectionString(c.ConnectionString, opts)
 		where = "connection-string"
 	case c.AccountURL != "":
 		cred, cerr := azidentity.NewDefaultAzureCredential(nil)
 		if cerr != nil {
 			return nil, fmt.Errorf("azure credentials: %w", cerr)
 		}
-		client, err = azblob.NewClient(c.AccountURL, cred, nil)
+		client, err = azblob.NewClient(c.AccountURL, cred, opts)
 	default:
 		return nil, fmt.Errorf("BLOB_AZURE_ACCOUNT_URL is required with BLOB_BACKEND=azure")
 	}

@@ -50,15 +50,16 @@ type ToolCheck struct {
 // scannerPrograms names the programs each scanner runs. Scanners that are not
 // listed are Go code in this server.
 var scannerPrograms = map[string][]string{
-	"Syft/Grype":                   {"syft", "grype"},
-	"OSV-Scanner (SBOM-based CVE)": {"osv-scanner"},
-	"OWASP Dep-Scan":               {"depscan"},
-	"Trivy OS/Container Scanner":   {"trivy"},
-	"TruffleHog Secret Scanner":    {"trufflehog"},
-	"Bandit":                       {"bandit"},
-	blintScannerName:               {"blint"},
-	nugetScannerName:               {"grype"},
-	firmwareSBOMScannerName:        {"grype"},
+	"Syft/Grype":                                     {"syft", "grype"},
+	"OSV-Scanner (SBOM-based CVE)":                   {"osv-scanner"},
+	"OWASP Dep-Scan":                                 {"depscan"},
+	"Trivy OS/Container Scanner":                     {"trivy"},
+	terraformScannerName:                             {"trivy"},
+	"TruffleHog Secret Scanner":                      {"trufflehog"},
+	"Bandit":                                         {"bandit"},
+	blintScannerName:                                 {"blint"},
+	nugetScannerName:                                 {"grype"},
+	firmwareSBOMScannerName:                          {"grype"},
 	"NPM Package Scanner (OWASP dep-scan + Blint)":   {"depscan"},
 	"Docker/OCI Manifest Scanner (Syft+Grype+Trivy)": {"syft", "grype", "trivy"},
 }

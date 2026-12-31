@@ -34,6 +34,10 @@ package handlers
 // the request falls back to the upstream registry. After repeated errors the
 // tier is bypassed for a short while (a circuit breaker), so a slow or
 // unreachable bucket does not add latency to every request.
+//
+// With PROXY_SHARED_CACHE=auto a replica also starts while the store does not
+// answer. The tier is then bypassed until it does (see run); entries removed in
+// the meantime are removed from the tier before it is used.
 
 import (
 	"bytes"
@@ -131,6 +135,9 @@ const (
 	sharedBreakerErrors  = 5
 	sharedBreakerOpenFor = 30 * time.Second
 	sharedGCWorkers      = 16
+	// Waits between attempts to reach a store that did not answer at startup
+	sharedRetryFirst = 5 * time.Second
+	sharedRetryMax   = time.Minute
 	// sharedGenerationFile records, in the local cache directory, which shared
 	// generation the local cache belongs to.
 	sharedGenerationFile = "shared-generation"
@@ -177,10 +184,16 @@ type proxySharedTier struct {
 	uploads    chan *proxyCacheEntry
 	// life bounds the tier's background work (upload workers, sync loop);
 	// stop ends it. It is independent of the context start is called with.
-	life context.Context
-	stop context.CancelFunc
+	life  context.Context
+	stop  context.CancelFunc
+	retry time.Duration // the first wait of reconnect
+
+	// ready is closed once the tier has been read for the first time. Until
+	// then it is bypassed.
+	ready chan struct{}
 
 	mu      sync.Mutex
+	pending map[string]bool // cache keys to remove before the tier is ready
 	gen     string
 	applied map[string]bool // event keys already applied
 	usage   *SharedCacheUsage
@@ -209,6 +222,7 @@ func newProxySharedTier(store storage.ObjectStore, cfg ProxySharedCacheConfig, l
 	return &proxySharedTier{
 		life:       life,
 		stop:       stop,
+		retry:      sharedRetryFirst,
 		store:      store,
 		prefix:     strings.Trim(cfg.Prefix, "/") + "/",
 		cfg:        cfg,
@@ -217,6 +231,8 @@ func newProxySharedTier(store storage.ObjectStore, cfg ProxySharedCacheConfig, l
 		node:       host + "-" + randomHex(4),
 		uploads:    make(chan *proxyCacheEntry, sharedUploadQueue),
 		applied:    map[string]bool{},
+		ready:      make(chan struct{}),
+		pending:    map[string]bool{},
 	}
 }
 
@@ -253,7 +269,20 @@ func (t *proxySharedTier) generation() string {
 
 // --- circuit breaker ----------------------------------------------------------
 
+// isReady reports whether the tier has been read since this replica started.
+func (t *proxySharedTier) isReady() bool {
+	select {
+	case <-t.ready:
+		return true
+	default:
+		return false
+	}
+}
+
 func (t *proxySharedTier) available() bool {
+	if !t.isReady() {
+		return false
+	}
 	t.breakerMu.Lock()
 	defer t.breakerMu.Unlock()
 	return time.Now().After(t.bypassUntil)
@@ -323,10 +352,9 @@ func (t *proxySharedTier) verify(r *sharedRef) bool {
 
 // --- startup and sync ---------------------------------------------------------
 
-// start loads the current generation, drops the local cache when it belongs
-// to another generation, and runs the sync loop and upload workers until
-// stop. ctx bounds only the initial reads.
-func (t *proxySharedTier) start(ctx context.Context) error {
+// connect loads the current generation, drops the local cache when it belongs
+// to another generation, removes the pending entries and makes the tier ready.
+func (t *proxySharedTier) connect(ctx context.Context) error {
 	gctx, cancel := context.WithTimeout(ctx, sharedAdminTimeout)
 	defer cancel()
 	gen, err := t.readGeneration(gctx)
@@ -337,11 +365,65 @@ func (t *proxySharedTier) start(ctx context.Context) error {
 	_ = t.applyEvents(gctx) // mark existing events seen; a failure is retried by the loop
 	t.refreshUsage(gctx)
 
+	for {
+		t.mu.Lock()
+		keys := t.pending
+		if len(keys) == 0 {
+			close(t.ready)
+			t.mu.Unlock()
+			return nil
+		}
+		t.pending = map[string]bool{}
+		t.mu.Unlock()
+		for key := range keys {
+			if err == nil {
+				err = t.remove(gctx, key)
+			}
+			if err != nil {
+				t.mu.Lock()
+				t.pending[key] = true
+				t.mu.Unlock()
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("remove entries from the shared cache %s: %w", t.store.String(), err)
+		}
+	}
+}
+
+// run starts the upload workers and the sync loop, until stop. When the tier
+// is not ready yet, it first tries again until the store answers.
+func (t *proxySharedTier) run() {
 	for i := 0; i < t.cfg.UploadWorkers; i++ {
 		go t.uploadWorker(t.life)
 	}
-	go t.syncLoop(t.life)
-	return nil
+	go func() {
+		if t.reconnect(t.life) {
+			t.syncLoop(t.life)
+		}
+	}()
+}
+
+// reconnect returns true once the tier is ready, or false when ctx ends first.
+func (t *proxySharedTier) reconnect(ctx context.Context) bool {
+	if t.isReady() {
+		return true
+	}
+	for delay := t.retry; ; delay = min(2*delay, sharedRetryMax) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(delay):
+		}
+		err := t.connect(ctx)
+		if err == nil {
+			slog.Info("proxy shared cache enabled: the object store answers again", "component", "proxy", "store", t.store.String())
+			return true
+		}
+		if ctx.Err() == nil {
+			slog.Warn("proxy shared cache still off", "component", "proxy", "error", err)
+		}
+	}
 }
 
 func (t *proxySharedTier) readGeneration(ctx context.Context) (string, error) {
@@ -626,8 +708,20 @@ func (t *proxySharedTier) upload(ctx context.Context, e *proxyCacheEntry) error 
 }
 
 // invalidate removes one entry from the tier and tells every replica to drop
-// its local copy.
+// its local copy. Before the tier is ready, connect does it.
 func (t *proxySharedTier) invalidate(ctx context.Context, cacheKey string) error {
+	t.mu.Lock()
+	if !t.isReady() {
+		t.pending[cacheKey] = true
+		t.mu.Unlock()
+		slog.Warn("the entry is removed from the proxy shared cache when the object store answers", "component", "proxy", "cache_key", cacheKey)
+		return nil
+	}
+	t.mu.Unlock()
+	return t.remove(ctx, cacheKey)
+}
+
+func (t *proxySharedTier) remove(ctx context.Context, cacheKey string) error {
 	ctx, cancel := context.WithTimeout(ctx, sharedAdminTimeout)
 	defer cancel()
 	gen := t.generation()
@@ -651,6 +745,9 @@ func (t *proxySharedTier) invalidate(ctx context.Context, cacheKey string) error
 // purge switches the tier to a new generation, which hides every entry at once
 // on every replica. The janitor deletes the old generation's refs and content.
 func (t *proxySharedTier) purge(ctx context.Context) error {
+	if !t.isReady() {
+		return errors.New("the object store has not answered since this server started")
+	}
 	ctx, cancel := context.WithTimeout(ctx, sharedAdminTimeout)
 	defer cancel()
 	g := sharedGeneration{Generation: "g-" + randomHex(8), SetAt: time.Now().UTC()}
@@ -669,8 +766,14 @@ func (t *proxySharedTier) purge(ctx context.Context) error {
 
 // --- janitor (one replica at a time, under leader election) -----------------
 
-// runJanitor cleans the tier every GCInterval until ctx ends.
+// runJanitor cleans the tier every GCInterval until ctx ends, starting when
+// the tier is ready.
 func (t *proxySharedTier) runJanitor(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-t.ready:
+	}
 	t.gcCandidates = map[string]bool{}
 	for {
 		if err := t.gc(ctx); err != nil && ctx.Err() == nil {

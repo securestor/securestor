@@ -385,23 +385,33 @@ func (h *RemoteProxyHandler) InCache(ctx context.Context, cacheKey string) bool 
 }
 
 // EnableSharedCache puts a shared object-storage tier behind this replica's
-// local cache and starts syncing with it. It fails when the store cannot be
-// reached, so a misconfigured tier is noticed at startup.
+// local cache and starts syncing with it. It fails when the store refuses the
+// request, so a misconfigured tier is noticed at startup. When the store does
+// not answer, it fails with mode "on"; with "auto" the tier is bypassed until
+// the store answers (see SharedCacheReady).
 func (h *RemoteProxyHandler) EnableSharedCache(ctx context.Context, store storage.ObjectStore, cfg ProxySharedCacheConfig) error {
 	if h.store == nil {
 		return fmt.Errorf("the local proxy cache is not available")
 	}
 	t := newProxySharedTier(store, cfg, h.store, h.cfg.staleGrace)
-	if err := t.start(ctx); err != nil {
-		t.stop()
-		return err
+	if err := t.connect(ctx); err != nil {
+		if cfg.Mode != "auto" || !storage.StoreUnavailable(err) {
+			t.stop()
+			return err
+		}
+		slog.Warn("the object store does not answer; starting without the proxy shared cache, which is enabled once it does", "component", "proxy", "error", err)
 	}
+	t.run()
 	h.shared = t
 	return nil
 }
 
 // SharedCacheEnabled reports whether a shared tier is configured.
 func (h *RemoteProxyHandler) SharedCacheEnabled() bool { return h.shared != nil }
+
+// SharedCacheReady reports whether the shared tier is in use: it is configured,
+// and its store has answered since this server started.
+func (h *RemoteProxyHandler) SharedCacheReady() bool { return h.shared != nil && h.shared.isReady() }
 
 // RunSharedCacheJanitor cleans the shared tier until ctx ends. Run it on one
 // replica at a time (leader election).
@@ -1398,9 +1408,14 @@ func (h *RemoteProxyHandler) replicate(tenantID uuid.UUID, spec *proxySpec, entr
 	if err != nil {
 		return
 	}
+	// Below the repository's folder, so that it goes when the repository does
+	bucket := "proxy/" + spec.artifactType
+	if spec.repositoryID != uuid.Nil {
+		bucket = spec.repositoryID.String() + "/" + bucket
+	}
 	h.replicationMixin.ReplicateAsync(&replicate.ReplicationRequest{
 		TenantID:     tenantID.String(),
-		RepositoryID: "proxy-cache", // Logical repository for proxied artifacts
+		RepositoryID: spec.repositoryID,
 		ArtifactID:   fmt.Sprintf("%s-%s", spec.artifactType, spec.artifactPath),
 		ArtifactType: spec.artifactType,
 		Data:         data,
@@ -1409,7 +1424,7 @@ func (h *RemoteProxyHandler) replicate(tenantID uuid.UUID, spec *proxySpec, entr
 			"content_type": entry.ContentType,
 			"checksum":     entry.Object,
 		},
-		BucketName: fmt.Sprintf("proxy/%s", spec.artifactType),
+		BucketName: bucket,
 		FileName:   spec.artifactPath,
 	})
 }

@@ -661,9 +661,13 @@ func (h *HelmHandler) replicateHelmChart(tenantID, repositoryID, chartID string,
 		return
 	}
 
+	repository, err := uuid.Parse(repositoryID)
+	if err != nil {
+		return
+	}
 	h.replicationMixin.ReplicateAsync(&replicate.ReplicationRequest{
 		TenantID:     tenantID,
-		RepositoryID: repositoryID,
+		RepositoryID: repository,
 		ArtifactID:   chartID,
 		ArtifactType: "helm",
 		Data:         data,

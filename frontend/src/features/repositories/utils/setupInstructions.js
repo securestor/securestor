@@ -1,7 +1,7 @@
 // Client setup instructions for a repository, as shown on its "Set me up"
 // tab. The commands follow docs/NATIVE_REGISTRIES.md: Docker, npm, PyPI,
-// NuGet, Maven, Go, Cargo, APT, RPM, Conan and Hugging Face (models and
-// datasets) are served natively for local repositories, Helm charts through
+// NuGet, Maven, Go, Cargo, APT, RPM, Conan, Hugging Face (models and
+// datasets) and Terraform are served natively for local repositories, Helm charts through
 // /helm, and every other format through the REST upload API.
 //
 // Each step has a translation key for its title and a command. <API_KEY>
@@ -40,6 +40,7 @@ const dockerSteps = (origin, name) => {
     { titleKey: 'login', code: `docker login ${host} -u ci -p '${API_KEY_PLACEHOLDER}'` },
     { titleKey: 'push', code: `docker tag my-app:1.0.0 ${image}\ndocker push ${image}` },
     { titleKey: 'pull', code: `docker pull ${image}` },
+    { titleKey: 'pushModel', code: `docker model package --gguf "$PWD/model.gguf" --push ${host}/${name}/my-model:1.0.0` },
   ];
 };
 
@@ -265,7 +266,23 @@ const hfSteps = (option) => (origin, name) => [
   { titleKey: 'install', code: `hf download my-team/my-${option || 'model'}${option && ` --repo-type ${option}`}` },
 ];
 
-const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps, rpm: rpmSteps, conan: conanSteps, model: hfSteps(''), dataset: hfSteps('dataset') };
+// Terraform looks the token up by host and port. Neither terraform nor tofu can publish.
+const terraformSteps = (origin, name) => [
+  {
+    titleKey: 'configure',
+    code: `# ~/.terraformrc or ~/.tofurc\ncredentials "${hostOf(origin)}" {\n  token = "${API_KEY_PLACEHOLDER}"\n}`,
+  },
+  {
+    titleKey: 'publish',
+    code: `git archive --format=tar.gz -o module.tar.gz v1.0.0\ncurl -f -u 'ci:${API_KEY_PLACEHOLDER}' -T module.tar.gz \\\n  ${origin}/terraform/${name}/my-module/aws/1.0.0.tar.gz`,
+  },
+  {
+    titleKey: 'install',
+    code: `module "my_module" {\n  source  = "${hostOf(origin)}/${name}/my-module/aws"\n  version = "~> 1.0"\n}`,
+  },
+];
+
+const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps, rpm: rpmSteps, conan: conanSteps, model: hfSteps(''), dataset: hfSteps('dataset'), terraform: terraformSteps };
 
 // Pull-only commands for remote (proxy) repositories. Packages come from the
 // public registry through SecureStor, which caches, checks and gates them.
@@ -338,6 +355,11 @@ export const buildSetupInstructions = (repo, origin) => {
   }
   if (isRemoteRepository(repo)) return { kind: 'remote', steps: [] };
   const native = NATIVE[String(repo.type || '').toLowerCase()];
-  if (native) return { kind: 'native', steps: native(origin, repo.name) };
+  if (native) {
+    const result = { kind: 'native', steps: native(origin, repo.name) };
+    // Terraform and OpenTofu refuse a registry such as localhost:8443 before they contact it
+    if (native === terraformSteps && !hostOf(origin).includes('.')) result.warning = 'terraformHost';
+    return result;
+  }
   return { kind: 'rest', steps: restSteps(origin, repo) };
 };

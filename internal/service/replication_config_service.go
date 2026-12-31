@@ -71,6 +71,15 @@ func (s *ReplicationConfigService) UpdateGlobalConfig(tenantID uuid.UUID, req *m
 		return nil, err
 	}
 
+	// The switch goes first and on its own: it may be refused, see SetTenant
+	enabled := oldConfig.EnableReplicationDefault
+	if req.EnableReplicationDefault != nil {
+		enabled = *req.EnableReplicationDefault
+		if _, err := replicate.SetTenant(context.Background(), s.db, tenantID, enabled); err != nil {
+			return nil, err
+		}
+	}
+
 	now := time.Now()
 
 	// Update or insert configuration
@@ -80,13 +89,12 @@ func (s *ReplicationConfigService) UpdateGlobalConfig(tenantID uuid.UUID, req *m
 		 sync_frequency_default, node_health_check_interval, failover_timeout, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (tenant_id) DO UPDATE SET
-			enable_replication_default = $2,
 			default_quorum_size = $3,
 			sync_frequency_default = $4,
 			node_health_check_interval = $5,
 			failover_timeout = $6,
 			updated_at = $8
-	`, tenantID, req.EnableReplicationDefault, req.DefaultQuorumSize,
+	`, tenantID, enabled, req.DefaultQuorumSize,
 		req.SyncFrequencyDefault, req.NodeHealthCheckInterval,
 		req.FailoverTimeout, now, now,
 	)

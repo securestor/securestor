@@ -2,7 +2,10 @@ package registry
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -70,4 +73,47 @@ func TestObjectUploadsRejectOutOfOrderAndOversizeChunks(t *testing.T) {
 	f.expect(f.do("PATCH", loc, "key-a:rw", bytes.NewReader([]byte("abc")), "Content-Range", "5-7"), http.StatusRequestedRangeNotSatisfiable)
 	f.expect(f.do("PATCH", loc, "key-a:rw", bytes.NewReader(make([]byte, 2<<20))), http.StatusRequestEntityTooLarge)
 	f.expect(f.do("GET", loc, "key-a:rw", nil), http.StatusNotFound)
+}
+
+// With encryption on, nothing readable of an unfinished upload is in the store.
+func TestObjectUploadsAreEncrypted(t *testing.T) {
+	f := newFixture(t)
+	store := storage.NewMemoryStore()
+	f.svc.Sealer = testSealer()
+	f.svc.Uploads = ObjectUploads{Store: store} // begun before encryption was on
+	layer := bytes.Repeat([]byte("confidential "), 20000)
+	loc := f.expect(f.do("POST", "/v2/containers/team/app/blobs/uploads/", "key-a:rw", nil), http.StatusAccepted).Header().Get("Location")
+	f.expect(f.do("PATCH", loc, "key-a:rw", bytes.NewReader(layer[:1000])), http.StatusAccepted)
+
+	f.svc.Uploads = ObjectUploads{Store: store, Sealer: f.svc.Sealer}
+	f.expect(f.do("PATCH", loc, "key-a:rw", bytes.NewReader(layer[1000:200000]), "Content-Range", "1000-199999"), http.StatusAccepted)
+	f.expect(f.do("PATCH", loc, "key-a:rw", bytes.NewReader(nil)), http.StatusAccepted) // adds nothing
+	f.expect(f.do("PATCH", loc, "key-a:rw", bytes.NewReader(layer[200000:])), http.StatusAccepted)
+	if got := f.do("GET", loc, "key-a:rw", nil).Header().Get("Range"); got != fmt.Sprintf("0-%d", len(layer)-1) {
+		t.Errorf("Range = %q", got)
+	}
+	sealed := 0
+	_ = store.List(t.Context(), "uploads/", func(key string, _ int64) error {
+		if !strings.Contains(key, "/sealed-") {
+			return nil
+		}
+		sealed++
+		rc, err := store.Get(t.Context(), key, 0, -1)
+		if err != nil {
+			return err
+		}
+		defer rc.Close()
+		if b, err := io.ReadAll(rc); err != nil || bytes.Contains(b, []byte("confidential")) {
+			t.Errorf("%s is readable (%v)", key, err)
+		}
+		return nil
+	})
+	if sealed != 2 {
+		t.Errorf("%d encrypted parts, want 2", sealed)
+	}
+	digest := sha256Digest(layer)
+	f.expect(f.do("PUT", loc+"?digest="+digest, "key-a:rw", nil), http.StatusCreated)
+	if got := f.expect(f.do("GET", "/v2/containers/team/app/blobs/"+digest, "key-a:ro", nil), http.StatusOK); !bytes.Equal(got.Body.Bytes(), layer) {
+		t.Error("the stored layer differs from what was pushed")
+	}
 }

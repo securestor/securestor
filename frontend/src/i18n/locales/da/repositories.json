@@ -21,7 +21,7 @@
     "actions": "Handlinger"
   },
   "storageTypes": {
-    "local": "Lokal Lagring",
+    "local": "Hostet",
     "remote": "Remote Proxy",
     "cloud": "Cloud Lagring",
     "public": "Offentlig"
@@ -33,6 +33,7 @@
     "delete": "Slet"
   },
   "artifactsView": {
+    "aiModel": "AI-model",
     "backToRepositories": "Tilbage til Repositorier",
     "title": "Repository Artefakter",
     "search": "Søg artefakter...",
@@ -94,13 +95,14 @@
       "artifacts": "Artefakter",
       "setup": "Kom i gang",
       "trust": "Tillidspolitik",
-      "access": "Adgang"
+      "access": "Adgang",
+      "copies": "Kopier"
     },
     "emptyTitle": "Dette repository har ingen artefakter endnu.",
     "emptyAction": "Se, hvordan du pusher til det"
   },
   "types": {
-    "local": "Lokal",
+    "local": "Hostet",
     "remote": "Fjern",
     "virtual": "Virtuel",
     "cloud": "Cloudlager"
@@ -115,7 +117,8 @@
     "descriptionPlaceholder": "Indtast beskrivelse",
     "createButton": "Opret repository",
     "repositoryTypes": {
-      "cloudDescription": "Forbind til ekstern cloudlagring"
+      "cloudDescription": "Forbind til ekstern cloudlagring",
+      "localDescription": "Gem pakker, som I selv udgiver"
     },
     "wizard": {
       "progress": "Fremskridt",
@@ -150,7 +153,9 @@
     },
     "remoteUrlHint": "Pakker hentes fra dette offentlige registry gennem SecureStor, som cacher dem, kontrollerer deres integritet og anvender jeres downloadpolitik. Private spejle og upstream-legitimationsoplysninger understøttes endnu ikke.",
     "testConnection": "Test forbindelsen",
-    "testingConnection": "Tester…"
+    "testingConnection": "Tester…",
+    "neverCopyLabel": "Kopiér aldrig filer i dette repository",
+    "neverCopyHint": "Filerne bliver i hovedlageret og sendes ikke til replikeringsnoderne."
   },
   "list": {
     "title": "Repositorier",
@@ -232,12 +237,16 @@
     "copyStep": "Kopiér kommandoen {{step}}",
     "copied": "Kommando kopieret",
     "copyFailed": "Kunne ikke kopiere til udklipsholderen",
+    "warnings": {
+      "terraformHost": "Terraform og OpenTofu accepterer ikke adressen {{host}}: værtsnavnet for et modulregister skal indeholde et punktum. Åbn SecureStor under et navn som securestor.example.com, og brug kommandoerne, der vises der."
+    },
     "uploadHint": "Uploader du en enkelt fil manuelt?",
     "uploadInBrowser": "Upload i browseren",
     "steps": {
       "login": "Log ind",
       "push": "Push et image",
       "pull": "Hent et image",
+      "pushModel": "Push en AI-model (Docker Model Runner)",
       "configure": "Peg klienten på dette repository",
       "publish": "Udgiv",
       "install": "Installér",

@@ -67,8 +67,6 @@ export const SCREEN_ACCESS = Object.freeze({
   cache: ACCESS.CONTRIBUTE,
   'air-gapped-mode': ACCESS.TENANT_ADMIN,
   'enterprise-air-gapped': ACCESS.TENANT_ADMIN,
-  'sovereign-deployment': ACCESS.TENANT_ADMIN,
-  'enterprise-sovereign': ACCESS.TENANT_ADMIN,
   // The license covers the whole installation
   'license-management': ACCESS.PLATFORM_ADMIN,
   'usage-dashboard': ACCESS.PLATFORM_ADMIN,

@@ -10,6 +10,7 @@
     {"name": "builds", "description": "CI builds: what one pipeline run produced and whether it passed. Builds reported with a CI token (POST /api/v1/ci/token) are verified: commit, branch and run link come from the CI system's signed identity token, and `require=ci` on the policy check accepts only them."},
     {"name": "ci", "description": "CI sign-in without long-lived keys (trusted publishing): tenant admins add CI trust policies naming the OIDC issuer, audience and claims (repository, branch) allowed; CI jobs exchange their identity token for a short-lived SecureStor token."},
     {"name": "promotion", "description": "Lifecycles and build promotion: a lifecycle is a graph of stages (nightly, QA, release). A build enters a stage when the stage's gate passes: earlier stages, the policy check of every artifact (with the stage's requirements), soak time and approvals with separation of duties. Promotions, overrides and rollbacks are append-only records. A virtual repository can be a stage view, serving only artifacts of builds that reached the stage."},
+    {"name": "copies", "description": "Copies of stored files on the tenant's storage nodes: whether they are made, for the tenant and per repository, and recalling them with a signed receipt."},
     {"name": "openapi", "description": "This document."}
   ],
   "paths": {
@@ -915,6 +916,123 @@
         }
       }
     },
+    "/api/v1/copies": {
+      "get": {
+        "tags": ["copies"],
+        "summary": "Get the copy settings",
+        "description": "Whether new files are copied to the storage nodes, and the repositories that are never copied. Administrators.",
+        "operationId": "getCopies",
+        "responses": {
+          "200": {"description": "The settings.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CopySettings"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      },
+      "put": {
+        "tags": ["copies"],
+        "summary": "Turn copying on or off",
+        "description": "Off: new files of every repository stay in the main storage. Copies that exist stay until they are recalled. 409 while copies are being recalled.",
+        "operationId": "setCopies",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}}}}},
+        "responses": {
+          "200": {"description": "The settings.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CopySettings"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/copies/recalls": {
+      "get": {
+        "tags": ["copies"],
+        "summary": "List recalls of copies",
+        "description": "The latest 20, newest first.",
+        "operationId": "listCopyRecalls",
+        "parameters": [{"name": "repository_id", "in": "query", "description": "Only the recalls of this repository.", "schema": {"type": "string", "format": "uuid"}}],
+        "responses": {
+          "200": {"description": "The recalls.", "content": {"application/json": {"schema": {"type": "object", "required": ["recalls"], "properties": {"recalls": {"type": "array", "items": {"$ref": "#/components/schemas/CopyRecall"}}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      },
+      "post": {
+        "tags": ["copies"],
+        "summary": "Recall copies",
+        "description": "Removes all copies of a repository or of the whole tenant from every storage node, looks at each node again, and signs a receipt. It runs in the background and goes on until every node is clean. Copying must be off (409). A recall that is open already is returned.",
+        "operationId": "recallCopies",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "description": "Exactly one of the two.", "properties": {"repository_id": {"type": "string", "format": "uuid"}, "all": {"type": "boolean", "description": "true: every repository of the tenant."}}}}}},
+        "responses": {
+          "202": {"description": "The recall.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CopyRecall"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/copies/recalls/{recall_id}/cancel": {
+      "parameters": [{"name": "recall_id", "in": "path", "required": true, "description": "Recall identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "post": {
+        "tags": ["copies"],
+        "summary": "Cancel a recall",
+        "description": "For example when a node will never be back. Copies that were removed stay removed, and there is no receipt.",
+        "operationId": "cancelCopyRecall",
+        "responses": {
+          "204": {"description": "Cancelled."},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/copies/recalls/{recall_id}/receipt": {
+      "parameters": [{"name": "recall_id", "in": "path", "required": true, "description": "Recall identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["copies"],
+        "summary": "Get the signed receipt of a recall",
+        "description": "A DSSE envelope with an in-toto statement, signed with Ed25519. Check it offline with securestor-cli verify-recall. It names no people.",
+        "operationId": "getCopyRecallReceipt",
+        "responses": {
+          "200": {"description": "The receipt.", "content": {"application/json": {"schema": {"type": "object", "required": ["payloadType", "payload", "signatures"], "properties": {"payloadType": {"type": "string"}, "payload": {"type": "string", "format": "byte"}, "signatures": {"type": "array", "items": {"type": "object"}}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/copies": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "description": "Repository identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["copies"],
+        "summary": "Get the copy policy of a repository",
+        "description": "`copied` is what applies: whether new files are copied.",
+        "operationId": "getRepositoryCopies",
+        "responses": {
+          "200": {"description": "The policy.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryCopies"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "put": {
+        "tags": ["copies"],
+        "summary": "Set the copy policy of a repository",
+        "description": "Artifact admins. 409 when it would turn copying on while copies are being recalled.",
+        "operationId": "setRepositoryCopies",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["policy"], "properties": {"policy": {"$ref": "#/components/schemas/CopyPolicy"}}}}}},
+        "responses": {
+          "200": {"description": "The policy.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryCopies"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
     "/api/v1/repositories/{id}/stage-view": {
       "parameters": [{"name": "id", "in": "path", "required": true, "description": "Repository identifier.", "schema": {"type": "string", "format": "uuid"}}],
       "get": {
@@ -1767,7 +1885,8 @@
           "password": {"type": "string", "format": "password", "writeOnly": true, "description": "Upstream password (remote repositories)."},
           "enable_encryption": {"type": "boolean", "description": "Envelope-encrypt content at rest with a per-artifact data key."},
           "encryption_key": {"type": "string", "writeOnly": true},
-          "enable_replication": {"type": "boolean"},
+          "copy_policy": {"$ref": "#/components/schemas/CopyPolicy"},
+          "enable_replication": {"type": "boolean", "description": "Has no effect. Use copy_policy."},
           "replication_buckets": {"type": "array", "items": {"type": "string"}},
           "sync_frequency": {"type": "string"},
           "cloud_provider": {"type": "string", "description": "Cloud repositories: e.g. aws, gcp, azure, minio, github."},
@@ -2124,6 +2243,58 @@
           "build": {"type": "string", "description": "The project (build name) to roll back. Needed when several projects have a build in the stage (400 without it)."},
           "build_id": {"type": "string", "format": "uuid", "nullable": true, "description": "Build to go back to; default: the project's previous build."},
           "reason": {"type": "string", "maxLength": 1000}
+        }
+      },
+      "CopyPolicy": {
+        "type": "string",
+        "enum": ["inherit", "never"],
+        "default": "inherit",
+        "description": "Whether the files of a repository are copied to the storage nodes: inherit follows the tenant's switch, never keeps them in the main storage."
+      },
+      "CopySettings": {
+        "type": "object",
+        "required": ["enabled", "never"],
+        "properties": {
+          "enabled": {"type": "boolean"},
+          "never": {"type": "array", "items": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}}
+        }
+      },
+      "RepositoryCopies": {
+        "type": "object",
+        "required": ["policy", "tenant_enabled", "copied"],
+        "properties": {
+          "policy": {"$ref": "#/components/schemas/CopyPolicy"},
+          "tenant_enabled": {"type": "boolean"},
+          "copied": {"type": "boolean"}
+        }
+      },
+      "CopyRecall": {
+        "type": "object",
+        "required": ["id", "state", "attempts", "next_attempt_at", "targets", "created_at", "has_receipt"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "repository_id": {"type": "string", "format": "uuid", "description": "Missing for the whole tenant."},
+          "repository_name": {"type": "string"},
+          "state": {"type": "string", "enum": ["open", "done", "cancelled"]},
+          "attempts": {"type": "integer"},
+          "next_attempt_at": {"type": "string", "format": "date-time"},
+          "waiting_for": {"type": "string", "description": "Why it is not finished: the nodes that are not clean yet, or copies still being made."},
+          "created_at": {"type": "string", "format": "date-time"},
+          "finished_at": {"type": "string", "format": "date-time"},
+          "has_receipt": {"type": "boolean"},
+          "targets": {"type": "array", "items": {"type": "object", "properties": {
+            "node_id": {"type": "string"},
+            "name": {"type": "string"},
+            "kind": {"type": "string", "enum": ["folder", "bucket"]},
+            "location": {"type": "string"},
+            "files_removed": {"type": "integer"},
+            "older_versions_removed": {"type": "integer"},
+            "older_versions": {"type": "string", "enum": ["none", "not_checked"], "description": "not_checked: the bucket does not say whether it keeps older versions."},
+            "note": {"type": "string"},
+            "checked_at": {"type": "string", "format": "date-time"},
+            "done": {"type": "boolean", "description": "Nothing was left at checked_at."},
+            "error": {"type": "string"}
+          }}}
         }
       },
       "StageView": {

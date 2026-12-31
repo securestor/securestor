@@ -14,13 +14,11 @@
     "noRepositories": "இன்னும் களஞ்சியங்கள் இல்லை"
   },
   "storageDistribution": {
-    "title": "சேமிப்பக விநியோகம்",
-    "localStorage": "உள்ளூர் சேமிப்பகம்",
-    "localStorageDesc": "வளாக களஞ்சியங்கள்",
+    "title": "வகை வாரியாக களஞ்சியங்கள்",
+    "localStorage": "உள்ளூர்",
+    "localStorageDesc": "உங்கள் குழு பதிவேற்றும் தொகுப்புகள்",
     "remoteProxy": "தொலைநிலை ப்ராக்ஸி",
-    "remoteProxyDesc": "அப்ஸ்ட்ரீம் பதிவு கண்ணாடிகள்",
-    "cloudStorage": "கிளவுட் சேமிப்பகம்",
-    "cloudStorageDesc": "S3, GCS, Azure Blob"
+    "remoteProxyDesc": "அப்ஸ்ட்ரீம் பதிவு கண்ணாடிகள்"
   },
   "repositoryHealth": {
     "title": "களஞ்சிய நலம்",
@@ -33,11 +31,8 @@
     "remoteProxies": "தொலைநிலை ப்ராக்ஸிகள்",
     "remoteProxiesDesc": "{{count}} பதிவு கட்டமைக்கப்பட்டது",
     "remoteProxiesDesc_plural": "{{count}} பதிவுகள் கட்டமைக்கப்பட்டன",
-    "cloudIntegration": "கிளவுட் ஒருங்கிணைப்பு",
-    "cloudIntegrationDesc": "{{count}} கிளவுட் சேமிப்பக பக்கெட்",
-    "cloudIntegrationDesc_plural": "{{count}} கிளவுட் சேமிப்பக பக்கெட்டுகள்",
-    "localStorage": "உள்ளூர் சேமிப்பகம்",
-    "localStorageDesc": "{{count}} வளாக களஞ்சியம்",
-    "localStorageDesc_plural": "{{count}} வளாக களஞ்சியங்கள்"
+    "localStorage": "உள்ளூர் களஞ்சியங்கள்",
+    "localStorageDesc": "உங்கள் தொகுப்புகளுக்கான {{count}} களஞ்சியம்",
+    "localStorageDesc_plural": "உங்கள் தொகுப்புகளுக்கான {{count}} களஞ்சியங்கள்"
   }
 }

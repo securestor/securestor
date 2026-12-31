@@ -64,6 +64,7 @@ func (sm *ScannerManager) registerAllScanners() {
 
 	// Helm chart scanner
 	sm.RegisterScanner(NewHelmChartScanner()) // Helm: Chart security and best practices
+	sm.RegisterScanner(NewTerraformScanner()) // Terraform: insecure settings in modules
 
 	// AI/ML Model Security Scanners
 	sm.RegisterScanner(NewAIModelScanner())         // AI Model: Malware, serialization exploits, integrity, licenses, secrets

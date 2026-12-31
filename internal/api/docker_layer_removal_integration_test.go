@@ -346,7 +346,7 @@ func TestRecordEncryptionOfPushedFiles(t *testing.T) {
 	upload := put("upload", false, `{"storage_id":"upload"}`)
 	gone := put("gone", false, `{"registry":"native","storage_id":"lost"}`)
 
-	svc := &registry.Service{Backend: &registry.SQLBackend{DB: f.db, Blobs: f.blobs}}
+	svc := &registry.Service{Backend: registry.WithVirtual(&registry.SQLBackend{DB: f.db, Blobs: f.blobs})}
 	if n, err := svc.RecordEncryption(database.WithSystemScope(context.Background())); err != nil || n < 2 {
 		t.Fatalf("%d %v", n, err)
 	}

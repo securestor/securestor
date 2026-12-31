@@ -3,9 +3,12 @@ package replicate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
+
+	"github.com/google/uuid"
 )
 
 // ArtifactReplicator defines the interface for artifact replication across all repository types
@@ -21,7 +24,7 @@ type ArtifactReplicator interface {
 // ReplicationRequest encapsulates all information needed to replicate an artifact
 type ReplicationRequest struct {
 	TenantID     string            // Tenant identifier
-	RepositoryID string            // Repository identifier
+	RepositoryID uuid.UUID         // Repository, whose copy policy applies; uuid.Nil for a file without one
 	ArtifactID   string            // Artifact identifier (name-version-timestamp)
 	ArtifactType string            // Type: maven, npm, pypi, docker, helm
 	Data         []byte            // Artifact data to replicate
@@ -73,7 +76,10 @@ func (ur *UnifiedReplicator) ReplicateArtifact(ctx context.Context, req *Replica
 	rs := ur.getReplicationService(req.TenantID)
 
 	// Perform replication
-	result, err := rs.ReplicateFile(ctx, req.BucketName, req.FileName, req.Data)
+	result, err := rs.ReplicateFile(ctx, req.RepositoryID, req.BucketName, req.FileName, req.Data)
+	if errors.Is(err, ErrCopiesOff) {
+		return nil, err
+	}
 	if err != nil {
 		slog.ErrorContext(ctx, "replication failed", "component", "replication", "artifact_type", req.ArtifactType, "artifact_id", req.ArtifactID, "error", err)
 		return &ReplicationResult{

@@ -45,7 +45,7 @@ echo "✅ Admin token obtained"
 # Create realm
 echo ""
 echo "🏢 Creating test realm: ${REALM_NAME}"
-curl -s -X POST "${KEYCLOAK_URL}/admin/realms" \
+if curl -s -X POST "${KEYCLOAK_URL}/admin/realms" \
   -H "Authorization: Bearer ${ADMIN_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
@@ -61,9 +61,7 @@ curl -s -X POST "${KEYCLOAK_URL}/admin/realms" \
     "bruteForceProtected": true,
     "accessTokenLifespan": 300,
     "ssoSessionMaxLifespan": 36000
-  }' > /dev/null 2>&1
-
-if [ $? -eq 0 ]; then
+  }' > /dev/null 2>&1; then
     echo "✅ Realm created: ${REALM_NAME}"
 else
     echo "⚠️  Realm may already exist (ignoring error)"
@@ -72,7 +70,7 @@ fi
 # Create OIDC client
 echo ""
 echo "🔧 Creating OIDC client: ${CLIENT_ID}"
-curl -s -X POST "${KEYCLOAK_URL}/admin/realms/${REALM_NAME}/clients" \
+if curl -s -X POST "${KEYCLOAK_URL}/admin/realms/${REALM_NAME}/clients" \
   -H "Authorization: Bearer ${ADMIN_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
@@ -100,9 +98,7 @@ curl -s -X POST "${KEYCLOAK_URL}/admin/realms/${REALM_NAME}/clients" \
     },
     "defaultClientScopes": ["email", "profile", "roles"],
     "optionalClientScopes": ["address", "phone"]
-  }' > /dev/null 2>&1
-
-if [ $? -eq 0 ]; then
+  }' > /dev/null 2>&1; then
     echo "✅ Client created: ${CLIENT_ID}"
 else
     echo "⚠️  Client may already exist (ignoring error)"
@@ -267,28 +263,30 @@ echo "  1. admin.user / admin123 (Group: securestor-admins)"
 echo "  2. dev.user / dev123 (Group: securestor-devs)"
 echo "  3. disabled.user / disabled123 (DISABLED)"
 echo ""
-echo "Next Steps:"
-echo "  1. Configure SSO provider in SecureStor:"
-echo "     curl -X POST http://localhost/api/v1/tenants/{tenant-id}/sso/providers \\"
-echo "       -H \"Authorization: Bearer \$TOKEN\" \\"
-echo "       -H \"Content-Type: application/json\" \\"
-echo "       -d '{
-echo "         \"provider_name\": \"Keycloak Test\","
-echo "         \"provider_type\": \"oidc\","
-echo "         \"oidc_issuer_url\": \"${KEYCLOAK_URL}/realms/${REALM_NAME}\","
-echo "         \"oidc_client_id\": \"${CLIENT_ID}\","
-echo "         \"oidc_client_secret\": \"${CLIENT_SECRET}\","
-echo "         \"oidc_scopes\": [\"openid\", \"profile\", \"email\", \"groups\"],"
-echo "         \"is_enabled\": true,"
-echo "         \"auto_provision_users\": true,"
-echo "         \"role_mapping\": {"
-echo "           \"securestor-admins\": \"TENANT_ADMIN\","
-echo "           \"securestor-devs\": \"DEVELOPER\""
-echo "         },"
-echo "         \"default_role\": \"USER\""
-echo "       }'"
-echo ""
-echo "  2. Run functional tests:"
-echo "     ./test/sso/test_sso_flow.sh"
-echo ""
+cat <<EOF
+Next Steps:
+  1. Configure SSO provider in SecureStor:
+     curl -X POST http://localhost/api/v1/tenants/{tenant-id}/sso/providers \\
+       -H "Authorization: Bearer \$TOKEN" \\
+       -H "Content-Type: application/json" \\
+       -d '{
+         "provider_name": "Keycloak Test",
+         "provider_type": "oidc",
+         "oidc_issuer_url": "${KEYCLOAK_URL}/realms/${REALM_NAME}",
+         "oidc_client_id": "${CLIENT_ID}",
+         "oidc_client_secret": "${CLIENT_SECRET}",
+         "oidc_scopes": ["openid", "profile", "email", "groups"],
+         "is_enabled": true,
+         "auto_provision_users": true,
+         "role_mapping": {
+           "securestor-admins": "TENANT_ADMIN",
+           "securestor-devs": "DEVELOPER"
+         },
+         "default_role": "USER"
+       }'
+
+  2. Run functional tests:
+     ./test/sso/test_sso_flow.sh
+
+EOF
 echo "========================================="

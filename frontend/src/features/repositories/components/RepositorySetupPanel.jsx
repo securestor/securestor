@@ -13,7 +13,7 @@ export const RepositorySetupPanel = ({ repository, onUpload }) => {
   const { setActiveTab } = useDashboard();
   const { showSuccess, showError } = useToast();
   const origin = registryOrigin(getAPIBaseURL(), window.location.href);
-  const { kind, steps } = useMemo(() => buildSetupInstructions(repository, origin), [repository, origin]);
+  const { kind, steps, warning } = useMemo(() => buildSetupInstructions(repository, origin), [repository, origin]);
 
   const copy = async (code) => {
     try {
@@ -84,6 +84,12 @@ export const RepositorySetupPanel = ({ repository, onUpload }) => {
             ? t('setup.nativeIntro', { type: repository.type })
             : t('setup.restIntro')}
       </p>
+
+      {warning && (
+        <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          {t(`setup.warnings.${warning}`, { host: new URL(origin).hostname })}
+        </p>
+      )}
 
       <ol className="space-y-4">
         {steps.map((step, index) => (

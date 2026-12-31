@@ -1,4 +1,4 @@
-# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM, Conan, Hugging Face and Helm
+# Native registries: Docker, npm, PyPI, NuGet, Maven, Go, Cargo, APT, RPM, Conan, Hugging Face, Terraform and Helm
 
 SecureStor serves the standard package-manager protocols directly, so `docker push`,
 `npm publish`, `twine upload`, `dotnet nuget push` and `mvn deploy` work against it with no plugins. Everything stored
@@ -18,6 +18,7 @@ this way is erasure-coded, scanned automatically, and subject to the download po
 | RPM packages | `https://<host>/rpm/<repository>/<channel>/`, see [RPM packages](#rpm-packages) | `rpm` |
 | C/C++ packages (Conan 2) | `https://<host>/conan/<repository>`, see [Conan packages](#conan-packages) | `conan` |
 | Hugging Face models and datasets | `https://<host>/hf/<repository>`, see [Hugging Face](#hugging-face-models-and-datasets) | `model`, `dataset` |
+| Terraform and OpenTofu modules | `<host>/<repository>/<name>/<system>`, see [Terraform](#terraform-and-opentofu-modules) | `terraform` |
 | Helm charts | `https://<host>/helm/<repository>/`, see [Helm](#helm) | `helm` |
 
 `<repository>` is the name of a SecureStor repository of that type in your tenant.
@@ -45,12 +46,52 @@ docker pull securestor.example.com/containers/team/myapp:1.0
 ```
 
 Supported: chunked and monolithic blob uploads, image manifests (Docker v2 and OCI),
-multi-platform indexes, tags list, pull by tag or digest, manifest delete.
+multi-platform indexes, tags list, pull by tag or digest, manifest delete, OCI referrers API with
+the artifactType filter (hosted and virtual repositories; remote repositories answer 404, so clients
+use the fallback tag).
+The API and the OCI-Subject header turn on in each server after its startup backfill pass finishes;
+until then clients keep using the fallback tag. When the storage or the key service does not answer,
+the pass is repeated for up to about 30 minutes before the API turns on. During a rolling upgrade,
+servers can temporarily differ in whether they support the API. The descriptor list is returned in a
+single response.
 Not supported: cross-repository blob mounts (clients fall back to uploading), blob
 delete / garbage collection, `/v2/_catalog`, schema-1 manifests.
 
 Pushed images are scanned as an OCI image archive (for a multi-platform index, the
 linux/amd64 image). A pull of a manifest that fails policy returns `403 DENIED`.
+
+#### AI models in a Docker repository
+
+Docker Model Runner, KitOps, ModelPack tools such as `modctl`, and ORAS store AI models in Docker
+repositories. SecureStor recognises them and scans them [as models](AI_MODEL_TESTING.md#what-the-model-scan-checks),
+not as container images. The UI marks them "AI model".
+
+```bash
+docker model package --gguf "$PWD/model.gguf" --push securestor.example.com/containers/my-model:1.0
+kit pack . -t securestor.example.com/containers/my-kit:1.0 && kit push securestor.example.com/containers/my-kit:1.0
+oras push securestor.example.com/containers/my-model:onnx model.onnx
+```
+
+- The model's files are scanned with their real names, also those in compressed layers. Licenses in the
+  ModelPack or KitOps configuration are checked like a LICENSE file.
+- [Scan workflows](SCAN_WORKFLOWS.md) for the type `model` apply to them, not those for `docker`.
+- ORAS has no type for models. An ORAS artifact counts as a model if a file has a name such as
+  `model.gguf`, `.safetensors`, `.onnx`, `.pt` or `.pkl`.
+- An artifact that a container runtime can start is always scanned as an image. A manifest that has both
+  container layers and Ollama or other model layers is refused with `400 MANIFEST_INVALID`.
+- Models pushed before this was added get the model scan and the mark when they are scanned again.
+- Of an index with several models, the model for linux/amd64 or the first one is scanned under
+  the tag. Each model in it is also scanned as an artifact of its own.
+
+**Ollama** cannot use SecureStor as its registry: it signs in with its own SSH key, not with an API key.
+Keep the model file in a [`model` repository](#hugging-face-models-and-datasets) and create the model
+from it:
+
+```bash
+hf download acme/llm model.gguf --local-dir .
+echo 'FROM ./model.gguf' > Modelfile
+ollama create acme-llm -f Modelfile
+```
 
 ### npm
 
@@ -595,6 +636,69 @@ the artifact is that of its list of files, not of the `.tar`.
 
 Not supported: remote repositories that cache the Hugging Face Hub, `git clone`, pull requests,
 discussions, Spaces, renaming, and `hf repo delete`.
+
+## Terraform and OpenTofu modules
+
+A repository of the type `terraform` is a private module registry. The address of a module is
+`<host>/<repository>/<name>/<system>`; the system is usually the main provider, such as `aws`.
+
+```hcl
+module "vpc" {
+  source  = "securestor.example.com/infra/vpc/aws"
+  version = "~> 1.0"
+}
+```
+
+Folders inside a module work too: `securestor.example.com/infra/vpc/aws//modules/subnet`.
+
+**Sign in.** Put an API key in `~/.terraformrc` (OpenTofu: `~/.tofurc`):
+
+```hcl
+credentials "securestor.example.com" {
+  token = "<key_id>:<secret>"
+}
+```
+
+In CI, set `TF_TOKEN_securestor_example_com` to the same value instead. A port is part of the host.
+
+**Publish.** Terraform and OpenTofu have no command for this, so send a `.tar.gz` file, or upload it
+in the web interface with the name `vpc/aws`:
+
+```bash
+git archive --format=tar.gz -o module.tar.gz v1.0.0
+curl -f -u 'ci:<key_id>:<secret>' -T module.tar.gz \
+  https://securestor.example.com/terraform/infra/vpc/aws/1.0.0.tar.gz
+```
+
+- The `.tf` files must be at the top of the archive, not in a folder. For a module in a folder of the
+  Git repository, use `v1.0.0:path/to/module` in `git archive`.
+- Links, state files and the folder `.terraform` are refused.
+- Versions look like `1.2.0` or `1.2.0-beta.1` and cannot be replaced.
+- The name of the repository can only have letters, digits, `-` and `_`, up to 64 characters.
+
+**HTTPS is required**, with a certificate that the computer trusts. Terraform finds the registry
+through `https://<host>/.well-known/terraform.json`, so your proxy must send that path and
+`/terraform/` to the API. SecureStor must be at the top of the host, not in a folder.
+
+**The host name must contain a dot.** Terraform and OpenTofu refuse `localhost:8443` with "must contain
+at least one dot", before they contact the server. For a local test, give the server a name such as
+`securestor.local.test` in the hosts file, and use the same name in the certificate (in the Compose bundle:
+`SECURESTOR_DOMAIN`).
+
+**Downloads.** The clients do not send the API key when they fetch the file. They get an address for
+it that is valid for five minutes. The download policy is checked again when it is used. A blocked
+version fails in `init` with the reason. An address that was given out stays valid until it expires,
+also when the key is revoked.
+
+**Scanning.** Trivy checks the configuration for insecure settings, such as public storage or open
+ports, and reports the file and line. Its severities count for the download policy like those of
+vulnerabilities. Secrets are searched as in every upload. What runs a program on the computer that
+uses the module (`local-exec`, the data source `external`) is reported as medium. The folders
+`examples` and `tests` are not checked. **Modules that a module calls from other addresses are not
+downloaded or checked**; publish and scan them on their own.
+
+Virtual repositories work. Not supported: remote repositories that cache the public registry,
+providers, and state storage.
 
 ## Helm
 

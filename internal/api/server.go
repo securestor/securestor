@@ -54,6 +54,7 @@ import (
 	"github.com/securestor/securestor/internal/scheduler"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/storage"
+	"github.com/securestor/securestor/internal/storagemove"
 	"github.com/securestor/securestor/internal/tenant"
 	"github.com/securestor/securestor/internal/vulndb"
 )
@@ -122,6 +123,7 @@ type Server struct {
 	workflowsHandler           *handlers.WorkflowsHandler
 	platformHandler            *handlers.PlatformHandler
 	nodeID                     uuid.UUID // this process, in cluster_nodes
+	storageMove                *storagemove.Manager
 	ssoHandler                 *handlers.SSOHandler
 	modules                    []extension.Module
 	licenseHandler             *handlers.LicenseHandler
@@ -129,6 +131,7 @@ type Server struct {
 	smtpConfigurationHandler   *handlers.SMTPConfigurationHandler
 	emailDeliveryHandler       *handlers.EmailDeliveryHandler
 	emailOutbox                *service.EmailOutbox
+	emailService               *service.EmailService
 	emailOutboxCancel          context.CancelFunc
 	passwordReset              *service.PasswordResetService
 	helmHandler                *HelmHandler
@@ -139,6 +142,7 @@ type Server struct {
 	ginTenantMiddleware        *middleware.GinTenantMiddleware
 	complianceScheduler        *scheduler.ComplianceScheduler
 	contentRemover             *service.ContentRemover
+	recalls                    *replicate.Recalls
 	auditLogService            *service.AuditLogService
 	userSessionService         *service.UserSessionService
 	wsHub                      *Hub
@@ -207,6 +211,7 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 		scanService:                sc.scanService,
 		cacheService:               sc.cacheService,
 		blobStorage:                p.blobStorage,
+		storageMove:                p.storageMove,
 		artifactRepo:               p.artifactRepo,
 		policyService:              g.policyService,
 		propertyHandler:            id.propertyHandler,
@@ -256,6 +261,7 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 		smtpConfigurationHandler:   id.smtpConfigurationHandler,
 		emailDeliveryHandler:       id.emailDeliveryHandler,
 		emailOutbox:                id.emailOutbox,
+		emailService:               id.emailService,
 		passwordReset:              id.passwordReset,
 		helmHandler:                d.helmHandler,
 		replicationSettingsHandler: d.replicationSettingsHandler,
@@ -265,6 +271,7 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 		ginTenantMiddleware:        middleware.NewGinTenantMiddleware(id.tenantMiddleware, db, strings.Split(cfg.CORSAllowedBaseDomains, ",")),
 		complianceScheduler:        g.complianceScheduler,
 		contentRemover:             g.contentRemover,
+		recalls:                    newRecalls(db, p.blobStorage, g.auditSigner, id.auditLogService),
 		auditLogService:            id.auditLogService,
 		userSessionService:         id.userSessionService,
 		wsHub:                      NewHub(id.sharedRedis),
@@ -416,6 +423,9 @@ func (s *Server) setupRoutes() {
 
 	// Plan quotas (users, repositories) on creating routes
 	apiV1.Use(middleware.NewQuotaGuard(s.db).Handler())
+
+	// No uploads while the storage is being moved
+	apiV1.Use(middleware.StorageMoveGuard(s.storageMove.Paused))
 
 	// License entitlements: paid features need a plan that includes them, and
 	// creating tenants, repositories or content respects the signed limits
@@ -569,6 +579,10 @@ func (s *Server) setupRoutes() {
 		s.replicationSettingsHandler.RegisterRoutes(replicationGroup)
 	}
 
+	// Whether files are copied, and taking copies back: in every edition, unlike
+	// the settings above, because every edition makes copies
+	handlers.NewCopiesHandler(s.db, s.recalls, s.auditLogService).RegisterRoutes(apiV1)
+
 	// Platform administration; the tenant guard admits platform administrators only
 	s.platformHandler.RegisterRoutes(apiV1)
 
@@ -585,7 +599,8 @@ func (s *Server) setupRoutes() {
 		s.registryService.RegisterRPM(s.ginRouter)
 		s.registryService.RegisterConan(s.ginRouter)
 		s.registryService.RegisterHuggingFace(s.ginRouter)
-		slog.Info("native registries mounted", "component", "registry", "docker", "/v2/", "npm", "/npm/<repo>/", "pypi", "/pypi/<repo>/", "maven", "/maven/<repo>/", "nuget", "/nuget/<repo>/v3/index.json", "go", "/go/<repo>/", "cargo", "/cargo/<repo>/index/", "apt", "/apt/<repo>/", "rpm", "/rpm/<repo>/", "conan", "/conan/<repo>/", "hugging face", "/hf/<repo>/")
+		s.registryService.RegisterTerraform(s.ginRouter)
+		slog.Info("native registries mounted", "component", "registry", "docker", "/v2/", "npm", "/npm/<repo>/", "pypi", "/pypi/<repo>/", "maven", "/maven/<repo>/", "nuget", "/nuget/<repo>/v3/index.json", "go", "/go/<repo>/", "cargo", "/cargo/<repo>/index/", "apt", "/apt/<repo>/", "rpm", "/rpm/<repo>/", "conan", "/conan/<repo>/", "hugging face", "/hf/<repo>/", "terraform", "/terraform/<repo>/")
 	}
 
 	// Register SSO routes (Enterprise SSO)
@@ -657,6 +672,13 @@ func (s *Server) countLicensedResource(ctx context.Context, resource string) (in
 }
 
 func (s *Server) Start() error {
+	// First: nothing may be stored before it is known whether a move of the
+	// storage has paused uploads
+	moveCtx, stopMove := context.WithCancel(context.Background())
+	defer func() { stopMove(); s.storageMove.Wait() }()
+	if err := s.storageMove.Start(moveCtx); err != nil {
+		return fmt.Errorf("read the state of the storage: %w", err)
+	}
 	if s.scanWorkers != nil {
 		if err := s.scanWorkers.Start(); err != nil {
 			return err
@@ -764,6 +786,7 @@ func (s *Server) singletonJobs() map[string]func(context.Context) {
 	jobs := map[string]func(context.Context){
 		"tenant-purge":     s.tenantPurgeLoop,
 		"audit-checkpoint": s.auditCheckpointLoop(),
+		"storage-move":     s.storageMove.Run,
 	}
 	if s.complianceScheduler != nil {
 		jobs["compliance"] = s.complianceScheduler.Run
@@ -776,6 +799,9 @@ func (s *Server) singletonJobs() map[string]func(context.Context) {
 	}
 	if s.notifyStore != nil {
 		jobs["notification-retention"] = func(ctx context.Context) { notify.RunRetention(ctx, s.notifyStore, 6*time.Hour) }
+	}
+	if s.recalls != nil {
+		jobs["copy-recall"] = s.recalls.Run
 	}
 	if s.nodeMonitor != nil {
 		jobs["replication-health"] = s.nodeMonitor.RunHealthChecks
@@ -910,6 +936,7 @@ func (s *Server) startBackgroundLoops() {
 				slog.InfoContext(ctx, "recorded which pushed files are encrypted", "component", "registry", "files", n)
 			}
 		}()
+		go s.registryService.RunReferrerActivation(database.WithSystemScope(ctx))
 	}
 }
 
@@ -1110,7 +1137,7 @@ func (s *Server) rateLimits() middleware.RateLimits {
 
 // newBackupEngine builds the backup engine from configuration. It returns
 // nil, nil when backups are turned off.
-func newBackupEngine(cfg *config.Config, kms encrypt.KMSClient) (*backup.Engine, error) {
+func newBackupEngine(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) (*backup.Engine, error) {
 	if !cfg.BackupEnabled {
 		if strings.EqualFold(cfg.EncryptionMode, "mock") {
 			slog.Info("backups off; the key of ENCRYPTION_MODE=mock is public, so backups would not be protected (set BACKUP_ENABLED=true to override)", "component", "backup")
@@ -1119,12 +1146,13 @@ func newBackupEngine(cfg *config.Config, kms encrypt.KMSClient) (*backup.Engine,
 		}
 		return nil, nil
 	}
-	return backup.New(BackupConfig(cfg, kms))
+	return backup.New(BackupConfig(cfg, kms, objectStore))
 }
 
 // BackupConfig maps configuration to the backup engine's settings. The CLI
-// uses it too, so scheduled and manual backups are the same.
-func BackupConfig(cfg *config.Config, kms encrypt.KMSClient) backup.Config {
+// uses it too, so scheduled and manual backups are the same. objectStore: the
+// blobs are in an object store, not under STORAGE_PATH.
+func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) backup.Config {
 	dbURL := cfg.BackupDatabaseURL
 	if dbURL == "" {
 		dbURL = cfg.DatabaseURL
@@ -1141,10 +1169,10 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient) backup.Config {
 	if cfg.LocalKMSKeyFile != "" {
 		bc.Exclude = append(bc.Exclude, cfg.LocalKMSKeyFile)
 	}
-	if cfg.BackupIncludeBlobs && storage.ObjectStoreConfigFromEnv().Enabled() {
+	if cfg.BackupIncludeBlobs && objectStore {
 		// Blobs are in the object store, not under STORAGE_PATH. Protect them
 		// there: bucket versioning, cross-region replication and object lock.
-		slog.Info("backups hold the database only; blobs live in the object store (BLOB_BACKEND), so use bucket versioning and replication for them", "component", "backup")
+		slog.Info("backups hold the database only; blobs live in the object store, so use bucket versioning and replication for them", "component", "backup")
 	} else if cfg.BackupIncludeBlobs {
 		bc.Roots = append(bc.Roots, backup.Root{Name: "storage", Path: cfg.StoragePath})
 		base, _ := filepath.Abs(cfg.StoragePath)

@@ -54,7 +54,7 @@ The repository trust policy (`PUT /api/v1/embedded/repositories/:id/policy`) now
 - `require_sbom` works for every type. A download is refused until an SBOM is uploaded (`PUT /api/v1/embedded/artifacts/:id/sbom`) or extracted from the artifact.
 - `require_signature` works for every type that is signed as a file: generic, Maven, npm, PyPI, Helm and the embedded types. Upload a cosign bundle with `PUT /api/v1/embedded/artifacts/:id/signature`. Docker repositories reject `require_signature`: sign images in the registry and verify them with cosign.
 
-The same policy is enforced on REST downloads and on the native registry endpoints (Docker, npm, PyPI, NuGet, Go, Cargo, APT, RPM, Conan, Hugging Face and Helm).
+The same policy is enforced on REST downloads and on the native registry endpoints (Docker, npm, PyPI, NuGet, Go, Cargo, APT, RPM, Conan, Hugging Face, Terraform and Helm).
 
 ## Provenance attestations
 

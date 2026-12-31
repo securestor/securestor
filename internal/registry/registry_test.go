@@ -165,6 +165,10 @@ func (m *memBackend) DeleteBlob(_ context.Context, repo *models.Repository, id s
 	delete(m.blobs, m.key(repo, id))
 	return nil
 }
+func (m *memBackend) SetModelFormat(_ context.Context, a *models.Artifact, format string) error {
+	a.Metadata[models.MetaOCIModel] = format
+	return nil
+}
 func (m *memBackend) DeleteArtifact(_ context.Context, a *models.Artifact) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -444,8 +448,8 @@ func TestDockerManifestSubject(t *testing.T) {
 		}
 	}
 	w := f.expect(f.do("GET", "/v2/containers/app/referrers/"+baseD, "key-a:ro", nil), http.StatusNotFound)
-	if !strings.Contains(w.Body.String(), "NAME_INVALID") {
-		t.Fatal("referrers lookup must remain unavailable in part 1")
+	if !strings.Contains(w.Body.String(), "UNSUPPORTED") {
+		t.Fatal("referrers lookup must remain unavailable before activation")
 	}
 }
 

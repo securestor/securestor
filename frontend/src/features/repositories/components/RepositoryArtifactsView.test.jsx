@@ -72,6 +72,11 @@ test('offers no delete to a role that only reads', async () => {
   expect(screen.queryByRole('button', { name: DELETE })).not.toBeInTheDocument();
 });
 
+test('marks an AI model in a Docker repository', async () => {
+  await show([{ ...nightly, type: 'docker', metadata: { oci_model: 'ollama' } }, { ...nightly, id: 'a2', name: 'web', type: 'docker', metadata: {} }]);
+  expect(screen.getAllByText('artifactsView.aiModel')).toHaveLength(1);
+});
+
 test('the details panel deletes too', async () => {
   await show();
   userEvent.click(screen.getByText('nightly'));

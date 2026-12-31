@@ -96,7 +96,7 @@ const ComplianceAuditLogs = () => {
   const filtered = Object.values(filters).some(Boolean);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-6">
+    <div className="max-w-6xl space-y-5 p-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-semibold text-gray-900 dark:text-white">

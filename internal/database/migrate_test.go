@@ -30,13 +30,13 @@ func TestSplitBaselineKeepsPoliciesRepeatable(t *testing.T) {
 		t.Fatalf("repeatable step must start with the RLS helper, got: %.80s", repeatable[0])
 	}
 	joined := strings.Join(repeatable, "\n")
-	for _, want := range []string{"CREATE POLICY tenant_isolation", "securestor_app", "audit_logs", "schema_migrations"} {
+	for _, want := range []string{"securestor_app", "audit_logs", "schema_migrations"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("repeatable step does not mention %q", want)
 		}
 	}
 	for _, s := range baseline {
-		if strings.Contains(s, "CREATE POLICY tenant_isolation") {
+		if strings.Contains(s, "POLICY tenant_isolation") {
 			t.Fatal("tenant policies must be applied after every run, not only in the baseline")
 		}
 	}

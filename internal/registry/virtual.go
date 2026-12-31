@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -140,6 +141,18 @@ func WithVirtual(b Backend) Backend {
 	}
 	return virtualBackend{b}
 }
+
+// sqlBackend returns the database backend, also when WithVirtual wraps it.
+func (s *Service) sqlBackend() (*SQLBackend, bool) {
+	b := s.Backend
+	if v, ok := b.(virtualBackend); ok {
+		b = v.Backend
+	}
+	sb, ok := b.(*SQLBackend)
+	return sb, ok
+}
+
+var errNoSQLBackend = errors.New("the SQL backend is required")
 
 type virtualBackend struct{ Backend }
 

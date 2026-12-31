@@ -39,8 +39,7 @@
     "failoverTimeout": {
       "label": "Failover Timeout (seconds)",
       "help": "Timeout for node failover (5-300 seconds)"
-    },
-    "enabled": "Enable Replication"
+    }
   },
   "nodes": {
     "title": "Storage Nodes",
@@ -149,10 +148,58 @@
     "nodeDeleteSuccess": "Storage node \"{{name}}\" deleted",
     "nodeDeleteFailed": "Failed to delete storage node",
     "syncSuccess": "Node synchronized successfully!",
-    "syncFailed": "Failed to synchronize node"
+    "syncFailed": "Failed to synchronize node",
+    "refreshed": "Settings reloaded",
+    "planNeeded": "These settings and the storage nodes can only be changed with the Enterprise plan. The copy switch above works in every edition.",
+    "licenseReadOnly": "Your license is read-only at the moment, so these settings cannot be changed."
   },
   "healthStatus": {
     "pathNotFound": "Storage path does not exist",
     "pathInaccessible": "Storage path is not accessible"
+  },
+  "copies": {
+    "title": "Copies of your files",
+    "intro": "SecureStor copies every stored file to the storage nodes below. Turn this off to keep files in the main storage only. Available in every edition.",
+    "on": "Copy new files to the storage nodes",
+    "onState": "New files are copied.",
+    "offState": "New files are not copied. Copies made before stay until you recall them.",
+    "offTitle": "Stop copying files?",
+    "offMessage": "New files are kept in the main storage only. If that storage is lost, they are lost too, unless you have a backup.",
+    "saved": "Setting saved",
+    "saveFailed": "The setting could not be saved",
+    "loadFailed": "The copy settings could not be loaded",
+    "retry": "Try again",
+    "loading": "Loading...",
+    "never": "Repositories that are never copied",
+    "repoTitle": "Copies of this repository",
+    "repoIntro": "Decide whether the files of this repository are copied to your storage nodes.",
+    "inherit": "Follow the organisation's setting",
+    "inheritOn": "Copying is on: new files are copied.",
+    "inheritOff": "Copying is off: new files are not copied.",
+    "neverPolicy": "Never copy",
+    "neverHint": "New files stay in the main storage, whatever the organisation chooses.",
+    "recallTitle": "Recall copies",
+    "recallIntro": "Removes the copies that were already made, looks at every storage node again, and gives you a signed receipt. Your original files stay.",
+    "recallNeedsOff": "Turn copying off first.",
+    "recallButton": "Recall existing copies",
+    "recallConfirmTitle": "Remove all copies?",
+    "recallConfirm": "All copies on the storage nodes are deleted for good, older versions in buckets included. Your original files stay. Until this has finished, copying cannot be turned on again.",
+    "recallFailed": "The recall could not be started",
+    "cancel": "Cancel recall",
+    "cancelFailed": "The recall could not be cancelled",
+    "receipt": "Signed receipt",
+    "receiptFailed": "The receipt could not be downloaded",
+    "wholeTenant": "All repositories",
+    "state": {
+      "open": "In progress",
+      "done": "Finished",
+      "cancelled": "Cancelled"
+    },
+    "waiting": "Waiting for: {{what}}. SecureStor tries again on its own.",
+    "targetDone": "{{files}} files and {{versions}} older versions removed, nothing left",
+    "versionsUnknown": "This bucket does not say whether it keeps older versions.",
+    "noTargets": "There were no storage nodes.",
+    "adminRecall": "An administrator of the organisation can recall copies.",
+    "forbidden": "You are not allowed to see the copy settings of this repository."
   }
 }

@@ -125,6 +125,10 @@ func ValidateCreateRepository(req *models.CreateRepositoryRequest) error {
 		}
 	}
 
+	if req.CopyPolicy != "" && req.CopyPolicy != "inherit" && req.CopyPolicy != "never" {
+		return errors.New("copy_policy must be inherit or never")
+	}
+
 	// Validate replication settings
 	if req.EnableReplication && req.RepositoryType == "local" {
 		if len(req.ReplicationBuckets) == 0 {

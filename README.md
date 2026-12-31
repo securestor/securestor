@@ -76,7 +76,7 @@ With Helm, set `scanWorkers.enabled=true`. See the [scan worker guide](docs/SCAN
 
 | | |
 |---|---|
-| **Formats** | Docker/OCI, npm, PyPI, NuGet, Maven, Go modules, Rust crates, Debian and RPM packages (APT, YUM/DNF), C/C++ packages (Conan), Helm and generic files; AI models and datasets (Hugging Face clients); firmware, SDK, FPGA and OTA files |
+| **Formats** | Docker/OCI, npm, PyPI, NuGet, Maven, Go modules, Rust crates, Debian and RPM packages (APT, YUM/DNF), C/C++ packages (Conan), Terraform and OpenTofu modules, Helm and generic files; AI models and datasets (Hugging Face clients, Docker Model Runner, KitOps); firmware, SDK, FPGA and OTA files |
 | **Native clients** | `docker`, `npm`, `pip`, `twine` and `dotnet` work directly ([guide](docs/NATIVE_REGISTRIES.md)) |
 | **Repositories** | Local, remote (caches a public registry) and virtual (several behind one address) |
 | **Scanning** | Vulnerabilities, malware, secrets and licenses, with Trivy, Grype, OSV-Scanner, dep-scan, Blint, TruffleHog and ClamAV |
@@ -103,7 +103,7 @@ This is an open-core project. The Community edition is complete and not limited 
 | SCIM provisioning | | | ✓ |
 | CRA reports, technical file, CSAF advisories, evidence export | | | ✓ |
 | Signed transfer bundles for sites without a network | | | ✓ |
-| Replication settings: copies on more storage nodes | | | ✓ |
+| Replication settings: copies on more storage nodes (turning copies off and recalling them is free) | | | ✓ |
 | License | Apache-2.0 | Apache-2.0, paid features commercial | Apache-2.0, paid features commercial |
 
 - Compliance policies can stop a build at a promotion, and are kept as evidence for your audits. They do not block downloads: the download gate does, and that is free.

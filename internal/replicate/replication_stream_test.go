@@ -3,6 +3,7 @@ package replicate
 import (
 	"bytes"
 	"context"
+	"github.com/google/uuid"
 	"io"
 	"math/rand"
 	"os"
@@ -41,7 +42,7 @@ func TestReplicateStreamToNodes(t *testing.T) {
 		atomic.AddInt32(&opens, 1)
 		return countingReader{bytes.NewReader(data), &opens}, nil
 	}
-	res, err := rs.ReplicateStream(context.Background(), "repo/art", "art", open)
+	res, err := rs.ReplicateStream(context.Background(), uuid.New(), "repo/art", "art", open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestReplicateStreamToNodes(t *testing.T) {
 	}
 	// Fewer than two good replicas is an error
 	rs = testService(t, []StorageNode{{ID: "a", Path: dirs[0]}, {ID: "bad", Path: blocked}})
-	if _, err := rs.ReplicateStream(context.Background(), "x", "y", open); err == nil || !strings.Contains(err.Error(), "insufficient replicas") {
+	if _, err := rs.ReplicateStream(context.Background(), uuid.New(), "x", "y", open); err == nil || !strings.Contains(err.Error(), "insufficient replicas") {
 		t.Fatalf("got %v", err)
 	}
 }

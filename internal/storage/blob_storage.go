@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -34,6 +35,7 @@ type BlobStorage struct {
 	// objects, if set, holds every blob instead of the local erasure-coded
 	// shards (object_blobs.go).
 	objects ObjectStore
+	gate    *WriteGate // nil: always open
 }
 
 // StorageConfig contains configuration for blob storage
@@ -411,7 +413,15 @@ func (bs *BlobStorage) replicateArtifact(tenantID, repositoryID, artifactID stri
 	open := func() (io.ReadSeekCloser, error) {
 		return bs.Open(ctx, tenantID, repositoryID, artifactID)
 	}
-	result, err := rs.ReplicateStream(ctx, bucketName, artifactID, open)
+	repository, err := uuid.Parse(repositoryID)
+	if err != nil {
+		slog.ErrorContext(ctx, "artifact not replicated: invalid repository", "component", "storage", "artifact_id", artifactID, "error", err)
+		return
+	}
+	result, err := rs.ReplicateStream(ctx, repository, bucketName, artifactID, open)
+	if errors.Is(err, replicate.ErrCopiesOff) {
+		return
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "artifact replication failed", "component", "storage", "artifact_id", artifactID, "error", err)
 	} else {
@@ -500,8 +510,16 @@ func (bs *BlobStorage) deleteBlob(ctx context.Context, tenantID, repositoryID, a
 	if err := validBlobKey(tenantID, repositoryID, artifactID); err != nil {
 		return err
 	}
+	if err := bs.gate.enter(); err != nil {
+		return err
+	}
+	defer bs.gate.leave()
 	if bs.objects != nil {
-		return bs.objDelete(ctx, tenantID, repositoryID, artifactID)
+		if err := bs.objDelete(ctx, tenantID, repositoryID, artifactID); err != nil {
+			return err
+		}
+		// Go on: a copy from before the move to the object store may be left
+		// on local disk
 	}
 	unlock := bs.locks.acquire(blobKey(tenantID, repositoryID, artifactID), true)
 	defer unlock()

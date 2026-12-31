@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -59,6 +60,8 @@ type Backend interface {
 	// CreateArtifact creates the artifact, or returns ErrExists if the repo has that name and
 	// version. Of several concurrent calls exactly one succeeds.
 	CreateArtifact(ctx context.Context, a *models.Artifact) error
+	// SetModelFormat records that the artifact is an AI model, unless its content changed meanwhile.
+	SetModelFormat(ctx context.Context, a *models.Artifact, format string) error
 	// DeleteBlob removes a stored blob.
 	DeleteBlob(ctx context.Context, repo *models.Repository, id string) error
 	// DeleteArtifact deletes the record; content no other one uses is removed later.
@@ -120,6 +123,8 @@ type Service struct {
 	SigningKeys SigningKeyStore
 	// RPMEntries, if set, keeps what the indexes say about RPM packages.
 	RPMEntries RPMIndexEntries
+	// DownloadKey signs the short-lived addresses of Terraform modules. All replicas have the same.
+	DownloadKey []byte
 	// StageViews, if set, limits virtual repositories that are stage views
 	// to the artifacts of builds that reached their stage (promotion).
 	StageViews StageViews
@@ -128,6 +133,7 @@ type Service struct {
 	// release it.
 	Lock func(ctx context.Context, name string) (release func(), err error)
 
+	referrersEnabled atomic.Bool
 	signers          sync.Map // repository ID to *openpgp.Entity
 	aptIndexes       indexCache[*deb.Index]
 	rpmIndexes       indexCache[*rpm.Index]
@@ -266,6 +272,9 @@ func (s *Service) checkAccess(c *gin.Context, repoName, format string, write boo
 		}
 		if s.WriteGate != nil {
 			if err := s.WriteGate(c.Request.Context(), p.TenantID); err != nil {
+				if errors.Is(err, storage.ErrWritesPaused) {
+					return p, nil, http.StatusServiceUnavailable, err.Error()
+				}
 				return p, nil, http.StatusForbidden, err.Error()
 			}
 		}
@@ -578,6 +587,13 @@ func (b *SQLBackend) DeleteBlob(ctx context.Context, repo *models.Repository, id
 // DeleteArtifact implements Backend.
 func (b *SQLBackend) DeleteArtifact(ctx context.Context, a *models.Artifact) error {
 	return b.Artifacts.DeleteByTenant(a.ID, a.TenantID)
+}
+
+// SetModelFormat implements Backend.
+func (b *SQLBackend) SetModelFormat(ctx context.Context, a *models.Artifact, format string) error {
+	_, err := b.DB.ExecContext(ctx, `UPDATE artifacts SET metadata = COALESCE(metadata, '{}') || jsonb_build_object($4::text, $5::text)
+		WHERE artifact_id = $1 AND tenant_id = $2 AND checksum = $3`, a.ID, a.TenantID, a.Checksum, models.MetaOCIModel, format)
+	return err
 }
 
 // HoldBlobs implements Backend.

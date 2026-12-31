@@ -27,8 +27,9 @@ ENV REACT_APP_BACKEND_PORT=${REACT_APP_BACKEND_PORT}
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN for try in 1 2 3 4 5; do npm ci && exit 0; echo "interrupted, attempt $try of 5"; sleep 5; done; exit 1
+# Install dependencies. npm skips a native package whose download fails and still
+# reports success, so check that the build tools load
+RUN for try in 1 2 3 4 5; do npm ci && node -e "require('lightningcss'); import('rolldown')" && exit 0; echo "interrupted, attempt $try of 5"; sleep 5; done; exit 1
 
 # Copy source code
 COPY . .

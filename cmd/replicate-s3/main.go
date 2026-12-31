@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/api"
 	"github.com/securestor/securestor/internal/config"
 	"github.com/securestor/securestor/internal/database"
@@ -70,9 +72,17 @@ func main() {
 	// Replicate each artifact
 	successCount := 0
 	failCount := 0
+	skipCount := 0
 
 	for i, artifact := range artifacts {
 		slog.Info("replicating artifact", "index", i+1, "total", len(artifacts), "artifact_id", artifact.ArtifactID, "artifact_name", artifact.Name, "artifact_version", artifact.Version)
+
+		repositoryID, err := uuid.Parse(artifact.RepositoryID)
+		if err != nil {
+			slog.Error("invalid repository", "artifact_id", artifact.ArtifactID, "error", err)
+			failCount++
+			continue
+		}
 
 		// Download artifact from blob storage
 		data, err := blobStorage.DownloadArtifact(context.Background(), tenantID, artifact.RepositoryID, artifact.ArtifactID)
@@ -87,10 +97,13 @@ func main() {
 		filename := fmt.Sprintf("%s-%s", artifact.Name, artifact.Version)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		result, err := rs.ReplicateFile(ctx, bucketName, filename, data)
+		result, err := rs.ReplicateFile(ctx, repositoryID, bucketName, filename, data)
 		cancel()
 
-		if err != nil {
+		if errors.Is(err, replicate.ErrCopiesOff) {
+			slog.Info("not copied: copies are turned off for this tenant or repository", "artifact_id", artifact.ArtifactID, "repository_id", artifact.RepositoryID)
+			skipCount++
+		} else if err != nil {
 			slog.Error("replication failed", "artifact_id", artifact.ArtifactID, "error", err)
 			failCount++
 		} else {
@@ -99,7 +112,7 @@ func main() {
 		}
 	}
 
-	slog.Info("replication finished", "succeeded", successCount, "failed", failCount, "total", len(artifacts))
+	slog.Info("replication finished", "succeeded", successCount, "failed", failCount, "copies_off", skipCount, "total", len(artifacts))
 }
 
 // fatal logs err and exits.

@@ -43,12 +43,12 @@ const CacheManagement = lazy(() => import('../../features/cache/CacheManagement'
 const SecurityToolsManagement = lazy(() => import('../../features/security-tools/SecurityToolsManagement').then((m) => ({ default: m.SecurityToolsManagement })));
 const EncryptionPolicyManagement = lazy(() => import('../../components/security/EncryptionPolicyManagement').then((m) => ({ default: m.EncryptionPolicyManagement })));
 const ArtifactSigningManagement = lazy(() => import('../../components/security/ArtifactSigningManagement').then((m) => ({ default: m.ArtifactSigningManagement })));
-const SovereignDeploymentConfiguration = lazy(() => import('../../components/governance/SovereignDeploymentConfiguration'));
 const PLATFORM_SCREENS = {
   'super-admin-overview': lazy(() => import('../../features/platform/PlatformOverview')),
   'super-admin-tenants': lazy(() => import('../../features/platform/PlatformTenants')),
   'super-admin-security': lazy(() => import('../../features/platform/PlatformSecurity')),
   'super-admin-infrastructure': lazy(() => import('../../features/platform/PlatformInfrastructure')),
+  'super-admin-storage': lazy(() => import('../../features/platform/PlatformStorage')),
   'super-admin-audit': lazy(() => import('../../features/platform/PlatformAudit')),
   'license-management': lazy(() => import('../../features/platform/LicensePage')),
   'usage-dashboard': lazy(() => import('../../features/platform/UsagePage')),
@@ -472,14 +472,6 @@ const ScreenContent = () => {
   }
 
   // ===== INFRASTRUCTURE FEATURES =====
-  if (activeTab === 'sovereign-deployment' || activeTab === 'enterprise-sovereign') {
-    return (
-      <main className="flex-1 w-full min-w-0 p-6">
-        <SovereignDeploymentConfiguration />
-      </main>
-    );
-  }
-
   // Screens the Enterprise image adds (src/ee), by their current ID or an older one
   const paid = paidScreen(resolveScreen(activeTab));
   if (paid) {

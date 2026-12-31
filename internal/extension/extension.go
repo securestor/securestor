@@ -26,6 +26,7 @@ import (
 	"github.com/securestor/securestor/internal/notify"
 	"github.com/securestor/securestor/internal/posture"
 	"github.com/securestor/securestor/internal/promotion"
+	"github.com/securestor/securestor/internal/service"
 )
 
 // Access says who may call a route. The zero value is not valid: every route
@@ -54,7 +55,7 @@ type Route struct {
 }
 
 // Protocol is an API that a standard defines, for clients that do not sign in
-// with a session: SCIM, the pages of a sign-in protocol, or public security advisories. The server's sign-in, access and plan checks
+// with a session: SCIM, the pages of a sign-in protocol, or public security advisories and the link to unsubscribe. The server's sign-in, access and plan checks
 // do not cover it: the module does all three itself.
 type Protocol struct {
 	Prefix string // the whole path, for example "/scim/v2"
@@ -91,8 +92,8 @@ type Module struct {
 	// Empty: the module is free.
 	Feature string
 	Routes  []Route
-	// Protocol is nil for most modules.
-	Protocol *Protocol
+	// Protocols is empty for most modules.
+	Protocols []Protocol
 	// SignIn is nil unless the module adds a sign-in protocol.
 	SignIn *SignInProtocol
 	// PurgeTenant removes what the module keeps of a tenant that is being
@@ -159,6 +160,8 @@ type Core struct {
 	// app and by email, whatever their notification settings say. email may be
 	// empty. It returns an error if the user was told neither way.
 	Remind func(ctx context.Context, event notify.Event, email, text string) error
+	// Mail sends messages to a tenant's own customers.
+	Mail TenantMail
 	// RevokeSessions ends a user's sessions.
 	RevokeSessions func(ctx context.Context, userID uuid.UUID) error
 	// SignIn completes single sign-on logins.
@@ -169,6 +172,14 @@ type Core struct {
 type Secrets interface {
 	Seal(ctx context.Context, tenantID uuid.UUID, plain []byte) ([]byte, error)
 	Open(ctx context.Context, tenantID uuid.UUID, stored []byte) ([]byte, error)
+}
+
+// TenantMail sends through the mail server that a tenant set up for itself, never
+// through the installation's. *service.EmailService implements it.
+type TenantMail interface {
+	// TenantSender returns the address it sends from; empty without such a server.
+	TenantSender(ctx context.Context, tenantID uuid.UUID) (string, error)
+	SendAsTenant(ctx context.Context, tenantID uuid.UUID, m service.TenantMessage) error
 }
 
 // AuditEvent is one change, or an attempt if Error is set.
@@ -239,6 +250,8 @@ func PaidAreas() []Area {
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/advisories"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/advisories/publication"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/csaf", Protocol: true},
+		{Feature: license.FeatureComplianceReports, Prefix: "/api/notices", Protocol: true},
+		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/contacts"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-file", Exact: true},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-files"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/documents"},
@@ -289,7 +302,7 @@ func Validate(modules []Module) error {
 			bad("module %q needs a name of its own", m.Name)
 		}
 		names[m.Name] = true
-		if len(m.Routes) == 0 && m.Protocol == nil {
+		if len(m.Routes) == 0 && len(m.Protocols) == 0 {
 			bad("module %s has no routes", m.Name)
 		}
 		if m.Feature != "" {
@@ -333,7 +346,7 @@ func Validate(modules []Module) error {
 			}
 			signIns[s.ProviderType] = m.Name
 		}
-		if p := m.Protocol; p != nil {
+		for _, p := range m.Protocols {
 			if other, taken := routes[p.Prefix]; taken {
 				bad("%s belongs to both %s and %s", p.Prefix, other, m.Name)
 			}
