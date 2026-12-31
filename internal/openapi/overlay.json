@@ -10,6 +10,7 @@
     {"name": "builds", "description": "CI builds: what one pipeline run produced and whether it passed. Builds reported with a CI token (POST /api/v1/ci/token) are verified: commit, branch and run link come from the CI system's signed identity token, and `require=ci` on the policy check accepts only them."},
     {"name": "ci", "description": "CI sign-in without long-lived keys (trusted publishing): tenant admins add CI trust policies naming the OIDC issuer, audience and claims (repository, branch) allowed; CI jobs exchange their identity token for a short-lived SecureStor token."},
     {"name": "promotion", "description": "Lifecycles and build promotion: a lifecycle is a graph of stages (nightly, QA, release). A build enters a stage when the stage's gate passes: earlier stages, the policy check of every artifact (with the stage's requirements), soak time and approvals with separation of duties. Promotions, overrides and rollbacks are append-only records. A virtual repository can be a stage view, serving only artifacts of builds that reached the stage."},
+    {"name": "storage zones", "description": "Where the files of a repository are kept: on the servers' own disks or in an object store."},
     {"name": "copies", "description": "Copies of stored files on the tenant's storage nodes: whether they are made, for the tenant and per repository, and recalling them with a signed receipt."},
     {"name": "openapi", "description": "This document."}
   ],
@@ -1003,6 +1004,65 @@
         }
       }
     },
+    "/api/v1/storage/zones": {
+      "get": {
+        "tags": ["storage zones"],
+        "summary": "List the storage zones",
+        "description": "The zones that the tenant may use, and those its repositories are in.",
+        "operationId": "listStorageZones",
+        "responses": {
+          "200": {"$ref": "#/components/responses/StorageZones"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/api/v1/storage/default-zone": {
+      "put": {
+        "tags": ["storage zones"],
+        "summary": "Set the storage zone for new repositories",
+        "description": "Admins. Repositories that exist stay where they are.",
+        "operationId": "setDefaultStorageZone",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["zone_id"], "properties": {"zone_id": {"type": "string", "format": "uuid"}}}}}},
+        "responses": {
+          "200": {"$ref": "#/components/responses/StorageZones"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/zone": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "description": "Repository identifier.", "schema": {"type": "string", "format": "uuid"}}],
+      "get": {
+        "tags": ["storage zones"],
+        "summary": "Get the storage zone of a repository",
+        "description": "With the latest move, if there was one.",
+        "operationId": "getRepositoryZone",
+        "responses": {
+          "200": {"description": "The zone.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryZone"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      },
+      "post": {
+        "tags": ["storage zones"],
+        "summary": "Move a repository to another storage zone",
+        "description": "Artifact admins. New files go to the zone at once, and the others are moved in the background while the repository is in use. Only a platform administrator can move a repository out of a confined zone, with a reason.",
+        "operationId": "moveRepositoryToZone",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["zone_id"], "properties": {"zone_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "maxLength": 1000}}}}}},
+        "responses": {
+          "200": {"description": "The new zone and the move.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RepositoryZone"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
     "/api/v1/repositories/{id}/copies": {
       "parameters": [{"name": "id", "in": "path", "required": true, "description": "Repository identifier.", "schema": {"type": "string", "format": "uuid"}}],
       "get": {
@@ -1691,6 +1751,7 @@
 
     "responses": {
       "BadRequest": {"description": "The request is malformed or fails validation.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "StorageZones": {"description": "The storage zones.", "content": {"application/json": {"schema": {"type": "object", "required": ["zones"], "properties": {"zones": {"type": "array", "items": {"$ref": "#/components/schemas/StorageZone"}}}}}}},
       "Unauthorized": {"description": "Authentication is missing, invalid, expired or revoked.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "Authentication required"}}}},
       "Forbidden": {"description": "Authenticated, but the role, repository permissions, tenant status, plan quota, licence entitlement or CSRF check does not allow this request.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "NotFound": {"description": "The resource does not exist in the caller's tenant.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
@@ -1867,7 +1928,8 @@
           "last_activity": {"type": ["string", "null"], "format": "date-time"},
           "created_at": {"type": "string", "format": "date-time"},
           "updated_at": {"type": "string", "format": "date-time"},
-          "settings": {"type": "object", "additionalProperties": true}
+          "settings": {"type": "object", "additionalProperties": true},
+          "zone_id": {"type": "string", "format": "uuid", "description": "Storage zone of the files. In lists only."}
         }
       },
       "CreateRepositoryRequest": {
@@ -1886,6 +1948,7 @@
           "enable_encryption": {"type": "boolean", "description": "Envelope-encrypt content at rest with a per-artifact data key."},
           "encryption_key": {"type": "string", "writeOnly": true},
           "copy_policy": {"$ref": "#/components/schemas/CopyPolicy"},
+          "zone_id": {"type": "string", "format": "uuid", "description": "Storage zone for the files; without it, the tenant's default."},
           "enable_replication": {"type": "boolean", "description": "Has no effect. Use copy_policy."},
           "replication_buckets": {"type": "array", "items": {"type": "string"}},
           "sync_frequency": {"type": "string"},
@@ -2245,6 +2308,54 @@
           "reason": {"type": "string", "maxLength": 1000}
         }
       },
+      "StorageZone": {
+        "type": "object",
+        "required": ["id", "name", "kind", "remote", "confined", "encrypted", "allowed", "default"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "description": {"type": "string"},
+          "kind": {"type": "string", "enum": ["default", "disk", "object_store"]},
+          "provider": {"type": "string"},
+          "region": {"type": "string"},
+          "remote": {"type": "boolean", "description": "In an object store, not on the servers' disks."},
+          "confined": {"type": "boolean", "description": "Files may not leave the zone: they are not copied, and only a platform administrator can move a repository out."},
+          "encrypted": {"type": "boolean", "description": "SecureStor encrypts the files before it sends them."},
+          "allowed": {"type": "boolean", "description": "The tenant may use it for new repositories."},
+          "default": {"type": "boolean", "description": "New repositories of the tenant get it."}
+        }
+      },
+      "StorageZoneMove": {
+        "type": "object",
+        "required": ["id", "tenant_id", "repository_id", "repository_name", "from_zone", "to_zone", "from_name", "to_name", "state", "files_moved", "bytes_moved", "created_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "tenant_id": {"type": "string", "format": "uuid"},
+          "repository_id": {"type": "string", "format": "uuid"},
+          "repository_name": {"type": "string"},
+          "from_zone": {"type": "string", "format": "uuid"},
+          "to_zone": {"type": "string", "format": "uuid"},
+          "from_name": {"type": "string"},
+          "to_name": {"type": "string"},
+          "state": {"type": "string", "enum": ["open", "done", "replaced"]},
+          "reason": {"type": "string"},
+          "files_moved": {"type": "integer", "format": "int64"},
+          "bytes_moved": {"type": "integer", "format": "int64"},
+          "files_left": {"type": "integer", "format": "int64"},
+          "waiting_for": {"type": "string", "enum": ["servers", "unreachable", "damaged", "uploads", "old_files", "copies", "error"]},
+          "created_by": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "finished_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "RepositoryZone": {
+        "type": "object",
+        "required": ["zone"],
+        "properties": {
+          "zone": {"$ref": "#/components/schemas/StorageZone"},
+          "move": {"$ref": "#/components/schemas/StorageZoneMove"}
+        }
+      },
       "CopyPolicy": {
         "type": "string",
         "enum": ["inherit", "never"],
@@ -2265,7 +2376,8 @@
         "properties": {
           "policy": {"$ref": "#/components/schemas/CopyPolicy"},
           "tenant_enabled": {"type": "boolean"},
-          "copied": {"type": "boolean"}
+          "copied": {"type": "boolean"},
+          "zoned": {"type": "boolean", "description": "The storage zone of the repository does not allow copies."}
         }
       },
       "CopyRecall": {

@@ -44,12 +44,13 @@ type proxiedManifest struct {
 
 	tenantID     uuid.UUID // who asked for it
 	repositoryID uuid.UUID // through which remote repository, if any
+	thisServer   bool      // keep the layers out of the shared tier: the repository is confined
 }
 
 func dockerManifestPath(repo, ref string) string { return "v2/" + repo + "/manifests/" + ref }
 
 func readProxiedManifest(tenantID uuid.UUID, spec *proxySpec, entry *proxyCacheEntry, file io.ReaderAt) *proxiedManifest {
-	m := &proxiedManifest{repo: spec.dockerRepo, digest: entryDockerDigest(entry), tenantID: tenantID, repositoryID: spec.repositoryID}
+	m := &proxiedManifest{repo: spec.dockerRepo, digest: entryDockerDigest(entry), tenantID: tenantID, repositoryID: spec.repositoryID, thisServer: spec.thisServer}
 	m.key = "docker:" + dockerManifestPath(m.repo, m.digest)
 	body, err := io.ReadAll(io.NewSectionReader(file, 0, min(entry.Size, proxyMaxDockerManifest)))
 	if err == nil {
@@ -269,7 +270,7 @@ func (h *RemoteProxyHandler) fetchBlobs(ctx context.Context, m *proxiedManifest)
 		go func() {
 			defer func() { <-slots; wg.Done() }()
 			spec := h.dockerBlobSpec(m.repo, digest)
-			spec.repositoryID = m.repositoryID
+			spec.repositoryID, spec.thisServer = m.repositoryID, m.thisServer
 			key := spec.cacheKey()
 			if _, ok := h.store.lookup(key); ok { // expired or not: its digest is its name
 				h.store.touch(key)

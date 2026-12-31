@@ -16,6 +16,7 @@ import (
 	"github.com/securestor/securestor/internal/logger"
 	"github.com/securestor/securestor/internal/replicate"
 	"github.com/securestor/securestor/internal/storage"
+	"github.com/securestor/securestor/internal/zones"
 )
 
 func main() {
@@ -69,6 +70,16 @@ func main() {
 		fatal("failed to initialize blob storage", err)
 	}
 
+	// Files may be in other places than the local disk, and those are not copied
+	blobStorage.SetRouter(&zones.Manager{DB: db, Default: blobStorage, DiskDir: cfg.StoragePath})
+	confined, err := zones.ConfinedRepositories(context.Background(), db)
+	if err != nil {
+		fatal("failed to read the storage zones", err)
+	}
+	for id, name := range confined {
+		slog.Info("not copied: files may not leave the storage zone of this repository", "repository_id", id, "repository_name", name)
+	}
+
 	// Replicate each artifact
 	successCount := 0
 	failCount := 0
@@ -82,6 +93,13 @@ func main() {
 			slog.Error("invalid repository", "artifact_id", artifact.ArtifactID, "error", err)
 			failCount++
 			continue
+		}
+
+		if tenant, terr := uuid.Parse(tenantID); terr == nil {
+			if state, serr := replicate.ReadState(database.WithTenantScope(context.Background(), tenant), db, tenant, repositoryID); serr == nil && state.Zoned {
+				skipCount++
+				continue
+			}
 		}
 
 		// Download artifact from blob storage

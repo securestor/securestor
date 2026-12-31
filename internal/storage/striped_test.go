@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -314,4 +315,53 @@ func TestBlobKeysCannotEscapeStorage(t *testing.T) {
 	if _, err := bs.Put(ctx, "t", "r", "upload-1/chunk-0", bytes.NewReader([]byte("x"))); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Another server that shares the disks may replace a blob while it is opened.
+func TestOpenWhileAnotherServerReplaces(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *BlobStorage {
+		bs, err := NewBlobStorage(StorageConfig{BasePath: dir, DataShards: 2, ParityShards: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bs
+	}
+	a, b := open(), open()
+	ctx := context.Background()
+	put := func() {
+		if _, err := a.Put(ctx, "t", "r", "f", strings.NewReader("content")); err != nil {
+			t.Error(err)
+		}
+	}
+	put()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 300 {
+			put()
+		}
+	}()
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				obj, err := b.Open(ctx, "t", "r", "f")
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if got, err := io.ReadAll(obj); err != nil || string(got) != "content" {
+					t.Errorf("%q %v", got, err)
+				}
+				obj.Close()
+			}
+		})
+	}
+	wg.Wait()
 }

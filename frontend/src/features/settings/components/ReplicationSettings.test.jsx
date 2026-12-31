@@ -11,6 +11,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key) => key }) })
 vi.mock('../../../context/LicenseContext', () => ({ useLicense: () => ({ entitlements: mockEntitlements }) }));
 vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn() }) }));
 vi.mock('./CopyControl', () => ({ default: () => <div>copy control</div> }));
+vi.mock('./DefaultZone', () => ({ default: () => null }));
 vi.mock('../../../services/api', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const plan = (available) => ({ features: { geo_replication: { available, licensed: available, required_plan: 'Enterprise' } } });

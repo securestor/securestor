@@ -20,7 +20,7 @@ in Docker, see [Restart the API](#3-restart-the-api).
 You can also connect S3 without `BLOB_*` settings, in **Platform Admin → Storage**.
 Leave `BLOB_BACKEND` unset, start the emulator, and enter its bucket, endpoint and
 keys there. Saving keys needs `ENCRYPTION_MODE=local` or a cloud key service, not
-`mock`. See [move the artifacts to an object store](production-hardening.md#move-the-artifacts-to-an-object-store).
+`mock`. See [storage zones](production-hardening.md#storage-zones).
 The emulators for GCS and Azure need the settings below.
 
 ## S3
@@ -115,6 +115,20 @@ BLOB_AZURE_CONNECTION_STRING=DefaultEndpointsProtocol=http;AccountName=devstorea
 The account name and key are Azurite's published defaults, not a secret.
 `BLOB_AZURE_CONNECTION_STRING` is for development only; in production use
 `BLOB_AZURE_ACCOUNT_URL` with a managed identity.
+
+## Try a storage zone
+
+This needs no settings on the server and leaves the main storage alone. The
+server needs `ENCRYPTION_MODE=local` or `aws`; with `mock` the page refuses.
+
+1. Start the S3 emulator as described above.
+2. Sign in as a platform administrator and open **Platform Admin → Storage → Add a zone**.
+3. Choose **Other S3-compatible storage**, and enter the endpoint, bucket and keys
+   from the S3 section above. With Docker Compose, use the emulator's container name
+   as the host.
+4. Create a repository, choose the zone under "Where are the files kept?", and
+   upload a file. In the emulator's folder it has a random name and is not readable.
+5. Open the repository's tab **Storage** and move it to **Default**.
 
 ## Use the settings in the application
 

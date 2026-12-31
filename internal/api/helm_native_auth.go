@@ -11,7 +11,6 @@ import (
 	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/repoaccess"
-	"github.com/securestor/securestor/internal/storage"
 )
 
 // helmNativeAuth authenticates the Helm CLI and chart tooling on /helm/...
@@ -65,11 +64,7 @@ func helmNativeAuth(auth registry.Authenticator, tenantStatus func(context.Conte
 		}
 		if write && writeGate != nil {
 			if err := writeGate(c.Request.Context(), p.TenantID); err != nil {
-				status := http.StatusForbidden
-				if errors.Is(err, storage.ErrWritesPaused) {
-					status = http.StatusServiceUnavailable
-				}
-				c.AbortWithStatusJSON(status, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": err.Error()})
 				return
 			}
 		}

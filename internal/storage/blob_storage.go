@@ -35,7 +35,7 @@ type BlobStorage struct {
 	// objects, if set, holds every blob instead of the local erasure-coded
 	// shards (object_blobs.go).
 	objects ObjectStore
-	gate    *WriteGate // nil: always open
+	router  Router // nil: everything is in this store
 }
 
 // StorageConfig contains configuration for blob storage
@@ -510,10 +510,13 @@ func (bs *BlobStorage) deleteBlob(ctx context.Context, tenantID, repositoryID, a
 	if err := validBlobKey(tenantID, repositoryID, artifactID); err != nil {
 		return err
 	}
-	if err := bs.gate.enter(); err != nil {
-		return err
+	if bs.router != nil {
+		return bs.router.Delete(ctx, BlobKey{tenantID, repositoryID, artifactID})
 	}
-	defer bs.gate.leave()
+	return bs.deleteOwn(ctx, tenantID, repositoryID, artifactID)
+}
+
+func (bs *BlobStorage) deleteOwn(ctx context.Context, tenantID, repositoryID, artifactID string) error {
 	if bs.objects != nil {
 		if err := bs.objDelete(ctx, tenantID, repositoryID, artifactID); err != nil {
 			return err
@@ -539,6 +542,13 @@ func (bs *BlobStorage) GetMetadata(ctx context.Context, tenantID, repositoryID, 
 	if err := validBlobKey(tenantID, repositoryID, artifactID); err != nil {
 		return nil, err
 	}
+	if bs.router != nil {
+		return bs.router.Stat(ctx, BlobKey{tenantID, repositoryID, artifactID})
+	}
+	return bs.getMetadata(ctx, tenantID, repositoryID, artifactID)
+}
+
+func (bs *BlobStorage) getMetadata(ctx context.Context, tenantID, repositoryID, artifactID string) (*BlobMetadata, error) {
 	if bs.objects != nil {
 		m, err := bs.objReadMeta(ctx, objectPrefix(tenantID, repositoryID, artifactID))
 		if err != nil {
@@ -596,6 +606,13 @@ func (bs *BlobStorage) VerifyIntegrity(ctx context.Context, tenantID, repository
 	if err := validBlobKey(tenantID, repositoryID, artifactID); err != nil {
 		return false, nil, err
 	}
+	if bs.router != nil {
+		return bs.router.Verify(ctx, BlobKey{tenantID, repositoryID, artifactID})
+	}
+	return bs.verifyOwn(ctx, tenantID, repositoryID, artifactID)
+}
+
+func (bs *BlobStorage) verifyOwn(ctx context.Context, tenantID, repositoryID, artifactID string) (bool, []int, error) {
 	if bs.objects != nil {
 		// The store keeps its own redundancy; check that the bytes still
 		// match the SHA-256 recorded at upload.

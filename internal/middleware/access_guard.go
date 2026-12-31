@@ -424,6 +424,9 @@ var writeRules = []accessRule{
 	{methods: "PUT", path: "/repositories/:id/members", level: levelContribute},
 	// Whether its files are copied to the replication targets
 	{methods: "PUT", path: "/repositories/:id/copies", level: levelRepoAdmin},
+	// Where its files are kept, and the choice for new repositories
+	{methods: "POST", path: "/repositories/:id/zone", level: levelRepoAdmin},
+	{methods: "PUT", path: "/storage/default-zone", level: levelAdmin},
 
 	// Scan workflows decide which scanners run. Planning one against an
 	// artifact changes nothing.

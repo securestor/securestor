@@ -81,6 +81,7 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		if sc.vulnDB.Enabled() {
 			remoteProxyHandler.SetVulnerabilityDatabase(sc.vulnDB)
 		}
+		remoteProxyHandler.SetConfined(p.zones.Confined)
 		enableProxySharedCache(remoteProxyHandler, blobStorage.ObjectStore(), p.connectedStore)
 		cacheHandler = handlers.NewCacheHandler(remoteProxyHandler, scannerManager, repository.NewCacheRepository(db))
 		cacheHandler.SetDownloadGate(downloadGate)
@@ -158,6 +159,7 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 	repoPermissions := repoaccess.NewStore(db)
 	virtualRepos := virtualrepo.NewStore(db)
 	repositoryAccessHandler := handlers.NewRepositoryAccessHandler(repositoryService, repoPermissions, virtualRepos)
+	repositoryHandler.SetZones(p.zones)
 	repositoryHandler.SetVirtualMembers(repositoryAccessHandler.SetVirtualMembers)
 	uploadDownloadHandler.SetVirtualRepositories(virtualRepos)
 

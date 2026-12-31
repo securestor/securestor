@@ -100,7 +100,6 @@ func (bs *BlobStorage) objPut(ctx context.Context, tenantID, repositoryID, artif
 	if prev != nil && prev.Generation != gen {
 		bs.objDeleteQuietly(prefix + "data-" + prev.Generation)
 	}
-	bs.triggerReplication(tenantID, repositoryID, artifactID)
 	return PutResult{Size: meta.Size, SHA256: meta.SHA256}, nil
 }
 

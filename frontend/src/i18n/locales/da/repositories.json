@@ -96,6 +96,7 @@
       "setup": "Kom i gang",
       "trust": "Tillidspolitik",
       "access": "Adgang",
+      "storage": "Lager",
       "copies": "Kopier"
     },
     "emptyTitle": "Dette repository har ingen artefakter endnu.",
@@ -350,5 +351,49 @@
   "empty": {
     "noneVisibleTitle": "Ingen repositories endnu",
     "noneVisibleBody": "Repositories, du har adgang til, vises her. Bed en artefaktadministrator om at oprette et eller give dig adgang."
+  },
+  "zones": {
+    "title": "Lagerzoner",
+    "defaultIntro": "Vælg, hvor filerne i nye repositories opbevares. Eksisterende repositories bliver, hvor de er.",
+    "defaultLegend": "Nye repositories",
+    "defaultSaved": "Indstillingen er gemt",
+    "createLegend": "Hvor opbevares filerne?",
+    "createFailed": "Lagerzonerne kunne ikke hentes. Repositoryet får organisationens standardzone.",
+    "badgeHint": "Lagerzone",
+    "confined": "Filer må ikke forlade zonen",
+    "remote": "Objektlager",
+    "disks": "Servernes egne diske",
+    "encrypted": "Krypteret før upload",
+    "remoteHint": "Downloads, som dette repository gemmer i cachen, bliver på servernes diske. Hvis filer ikke må forlade zonen, deles cachen ikke via et objektlager.",
+    "repoTitle": "Hvor filerne opbevares",
+    "loading": "Henter...",
+    "loadFailed": "Lagerzonen kunne ikke hentes.",
+    "listFailed": "Lagerzonerne kunne ikke hentes.",
+    "retry": "Prøv igen",
+    "locked": "Filer må ikke forlade denne zone. Kun en platformadministrator kan flytte dette repository.",
+    "moveTo": "Flyt filerne til",
+    "move": "Flyt til {{zone}}",
+    "moveStarted": "Filerne flyttes",
+    "moveFailed": "Det lykkedes ikke",
+    "moveNote": "Nye filer lægges straks i den nye zone. De øvrige flyttes en ad gangen, og hver fil kontrolleres, før den gamle slettes. Du kan fortsat bruge repositoryet.",
+    "toCloud": "Dine filer forlader servernes egne diske.",
+    "toConfined": "Derefter kan kun en platformadministrator flytte repositoryet ud igen. Kopier på lagernoderne slettes.",
+    "versions": "Hvis bucketen gemmer gamle versioner, har udbyderen stadig filerne, indtil de slettes dér.",
+    "reason": "Årsag til, at filerne må forlade zonen",
+    "moving": "Flytter fra {{from}} til {{to}}",
+    "moved": "Flyttet fra {{from}} til {{to}} den {{when}}",
+    "progress": "Flyttede filer",
+    "movedFiles": "Flyttede filer: {{files}} ({{size}}).",
+    "filesLeft": "Tilbage: {{left}}.",
+    "usable": "Repositoryet kan bruges imens.",
+    "waiting": {
+      "servers": "Venter, til alle servere kører samme version.",
+      "unreachable": "Et af de to lagre svarer ikke. SecureStor prøver selv igen.",
+      "damaged": "Nogle filer er beskadigede og kan ikke læses. Bed din administrator om at gendanne dem fra en sikkerhedskopi.",
+      "uploads": "Venter på uploads, der stadig er i gang.",
+      "old_files": "Alle filer er flyttet. De gamle gemmes i op til en time af hensyn til igangværende downloads.",
+      "copies": "Kopier på lagernoderne tilbagekaldes.",
+      "error": "Noget gik galt. SecureStor prøver selv igen."
+    }
   }
 }

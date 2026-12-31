@@ -18,6 +18,7 @@ import (
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/validation"
+	"github.com/securestor/securestor/internal/zones"
 )
 
 // RepositoryHandler handles repository management endpoints using Gin framework
@@ -28,6 +29,8 @@ type RepositoryHandler struct {
 	// SetVirtualMembers); without it virtual repositories cannot be created.
 	virtualMembers func(c *gin.Context, repo *models.Repository, members []uuid.UUID, deploy *uuid.UUID) bool
 	reach          func(ctx context.Context, rawURL string) error
+	// zoneFor returns the storage zone of a new repository (set by SetZones)
+	zoneFor func(ctx context.Context, tenantID uuid.UUID, asked *uuid.UUID) (uuid.UUID, error)
 }
 
 // SetVirtualMembers enables creating virtual repositories with members.
@@ -177,6 +180,20 @@ func (h *RepositoryHandler) CreateRepository(c *gin.Context) {
 	if req.RepositoryType == "virtual" && h.virtualMembers == nil {
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "Virtual repositories are not available on this server"})
 		return
+	}
+
+	if h.zoneFor != nil {
+		zone, err := h.zoneFor(c.Request.Context(), tenantID, req.ZoneID)
+		var refused *zones.Refused
+		if errors.As(err, &refused) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": refused.Message})
+			return
+		}
+		if err != nil {
+			respondInternal(c, err, "")
+			return
+		}
+		req.ZoneID = &zone
 	}
 
 	// Create repository with tenant context

@@ -18,8 +18,8 @@ import (
 	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/logger"
 	"github.com/securestor/securestor/internal/storage"
-	"github.com/securestor/securestor/internal/storagemove"
 	"github.com/securestor/securestor/internal/toolenv"
+	"github.com/securestor/securestor/internal/zones"
 )
 
 const usage = `Usage:
@@ -329,7 +329,7 @@ func blobsInObjectStore(ctx context.Context, cfg *config.Config) bool {
 		return false
 	}
 	defer db.Close()
-	connected, err := storagemove.InUse(ctx, db)
+	connected, err := zones.InUse(ctx, db)
 	if err != nil {
 		slog.Warn("could not read whether artifacts are in an object store; using the local storage", "component", "backup", "error", err)
 	}

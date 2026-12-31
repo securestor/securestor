@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/securestor/securestor/internal/zones"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,7 +55,6 @@ import (
 	"github.com/securestor/securestor/internal/scheduler"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/storage"
-	"github.com/securestor/securestor/internal/storagemove"
 	"github.com/securestor/securestor/internal/tenant"
 	"github.com/securestor/securestor/internal/vulndb"
 )
@@ -123,7 +123,7 @@ type Server struct {
 	workflowsHandler           *handlers.WorkflowsHandler
 	platformHandler            *handlers.PlatformHandler
 	nodeID                     uuid.UUID // this process, in cluster_nodes
-	storageMove                *storagemove.Manager
+	zones                      *zones.Manager
 	ssoHandler                 *handlers.SSOHandler
 	modules                    []extension.Module
 	licenseHandler             *handlers.LicenseHandler
@@ -211,7 +211,7 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 		scanService:                sc.scanService,
 		cacheService:               sc.cacheService,
 		blobStorage:                p.blobStorage,
-		storageMove:                p.storageMove,
+		zones:                      p.zones,
 		artifactRepo:               p.artifactRepo,
 		policyService:              g.policyService,
 		propertyHandler:            id.propertyHandler,
@@ -291,6 +291,8 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 		chunkSessions:   newChunkSessions(),
 	}
 
+	server.zones.RecallCopies = recallForZone(server.recalls)
+	server.zones.OnMoved = recordZoneMove(server.auditLogService)
 	server.wirePlatformAdmin()
 	server.wireModules(p, sc, g, factories)
 	server.tenantService.SetContentPurge(server.tenantContentPurge(p.blobStorage))
@@ -336,6 +338,7 @@ func (s *Server) setupRoutes() {
 	s.ginRouter.Use(middleware.SafeContent())
 	s.ginRouter.Use(middleware.AccessLog())
 	s.ginRouter.Use(gin.CustomRecoveryWithWriter(io.Discard, middleware.LogPanic))
+	s.ginRouter.Use(middleware.StorageOutage())
 	s.ginRouter.Use(middleware.ScrubServerErrors())
 
 	// Client IPs come from X-Forwarded-For only when the request arrives
@@ -423,9 +426,6 @@ func (s *Server) setupRoutes() {
 
 	// Plan quotas (users, repositories) on creating routes
 	apiV1.Use(middleware.NewQuotaGuard(s.db).Handler())
-
-	// No uploads while the storage is being moved
-	apiV1.Use(middleware.StorageMoveGuard(s.storageMove.Paused))
 
 	// License entitlements: paid features need a plan that includes them, and
 	// creating tenants, repositories or content respects the signed limits
@@ -582,6 +582,7 @@ func (s *Server) setupRoutes() {
 	// Whether files are copied, and taking copies back: in every edition, unlike
 	// the settings above, because every edition makes copies
 	handlers.NewCopiesHandler(s.db, s.recalls, s.auditLogService).RegisterRoutes(apiV1)
+	handlers.NewZonesHandler(s.zones, s.auditLogService).RegisterRoutes(apiV1)
 
 	// Platform administration; the tenant guard admits platform administrators only
 	s.platformHandler.RegisterRoutes(apiV1)
@@ -672,13 +673,13 @@ func (s *Server) countLicensedResource(ctx context.Context, resource string) (in
 }
 
 func (s *Server) Start() error {
-	// First: nothing may be stored before it is known whether a move of the
-	// storage has paused uploads
-	moveCtx, stopMove := context.WithCancel(context.Background())
-	defer func() { stopMove(); s.storageMove.Wait() }()
-	if err := s.storageMove.Start(moveCtx); err != nil {
-		return fmt.Errorf("read the state of the storage: %w", err)
+	// First: the other servers must know that this one stores by zone
+	if err := s.zones.Start(context.Background()); err != nil {
+		return fmt.Errorf("register with the storage zones: %w", err)
 	}
+	zonesCtx, stopZones := context.WithCancel(context.Background())
+	defer stopZones()
+	go s.zones.Run(zonesCtx)
 	if s.scanWorkers != nil {
 		if err := s.scanWorkers.Start(); err != nil {
 			return err
@@ -786,7 +787,7 @@ func (s *Server) singletonJobs() map[string]func(context.Context) {
 	jobs := map[string]func(context.Context){
 		"tenant-purge":     s.tenantPurgeLoop,
 		"audit-checkpoint": s.auditCheckpointLoop(),
-		"storage-move":     s.storageMove.Run,
+		"storage-zones":    s.zones.RunMaintenance,
 	}
 	if s.complianceScheduler != nil {
 		jobs["compliance"] = s.complianceScheduler.Run
@@ -1172,6 +1173,10 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) b
 	if cfg.BackupIncludeBlobs && objectStore {
 		// Blobs are in the object store, not under STORAGE_PATH. Protect them
 		// there: bucket versioning, cross-region replication and object lock.
+		// Only a storage zone on the disks is backed up
+		for i, dir := range zones.DiskRoots(append([]string{cfg.StoragePath}, cfg.ErasureShardPaths...)...) {
+			bc.Roots = append(bc.Roots, backup.Root{Name: fmt.Sprintf("diskzone%d", i), Path: dir, Optional: true})
+		}
 		slog.Info("backups hold the database only; blobs live in the object store, so use bucket versioning and replication for them", "component", "backup")
 	} else if cfg.BackupIncludeBlobs {
 		bc.Roots = append(bc.Roots, backup.Root{Name: "storage", Path: cfg.StoragePath})

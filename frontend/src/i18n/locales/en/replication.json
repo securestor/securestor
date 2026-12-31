@@ -200,6 +200,7 @@
     "versionsUnknown": "This bucket does not say whether it keeps older versions.",
     "noTargets": "There were no storage nodes.",
     "adminRecall": "An administrator of the organisation can recall copies.",
-    "forbidden": "You are not allowed to see the copy settings of this repository."
+    "forbidden": "You are not allowed to see the copy settings of this repository.",
+    "zoned": "The storage zone of this repository does not allow copies, so new files are not copied whatever is chosen here."
   }
 }

@@ -246,9 +246,10 @@ func (r *RepositoryRepository) Create(req *models.CreateRepositoryRequest) (*mod
             public_access, enable_indexing, remote_url, 
             status, settings, enable_encryption,
             enable_replication, replication_targets, sync_frequency,
-            cloud_provider, cloud_region, cloud_config, copy_policy
+            cloud_provider, cloud_region, cloud_config, copy_policy, zone_id
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE(NULLIF($17, ''), 'inherit'))
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE(NULLIF($17, ''), 'inherit'),
+                COALESCE($18, (SELECT default_zone_id FROM tenants WHERE tenant_id = $1)))
         RETURNING repository_id, created_at, updated_at
     `
 
@@ -274,6 +275,7 @@ func (r *RepositoryRepository) Create(req *models.CreateRepositoryRequest) (*mod
 		cloudRegion,
 		cloudConfigJSON,
 		req.CopyPolicy,
+		req.ZoneID,
 	).Scan(&id, &createdAt, &updatedAt)
 
 	if err != nil {
@@ -907,9 +909,10 @@ func (r *RepositoryRepository) CreateWithTenant(tenantID uuid.UUID, req *models.
             public_access, enable_indexing, remote_url, 
             status, settings, enable_encryption,
             enable_replication, replication_targets, sync_frequency,
-            cloud_provider, cloud_region, cloud_config, copy_policy
+            cloud_provider, cloud_region, cloud_config, copy_policy, zone_id
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE(NULLIF($17, ''), 'inherit'))
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE(NULLIF($17, ''), 'inherit'),
+                COALESCE($18, (SELECT default_zone_id FROM tenants WHERE tenant_id = $1)))
         RETURNING repository_id, created_at, updated_at
     `
 
@@ -935,6 +938,7 @@ func (r *RepositoryRepository) CreateWithTenant(tenantID uuid.UUID, req *models.
 		cloudRegion,
 		cloudConfigJSON,
 		req.CopyPolicy,
+		req.ZoneID,
 	).Scan(&id, &createdAt, &updatedAt)
 
 	if err != nil {
@@ -1024,7 +1028,8 @@ func (r *RepositoryRepository) ListWithStatsByTenant(tenantID uuid.UUID) ([]mode
             MAX(a.uploaded_at) as last_activity,
             COALESCE(MAX(cs.cached_count), 0) as cached_count,
             COALESCE(MAX(cs.cached_size), 0) as cached_size,
-            MAX(cs.last_served) as cached_last_served
+            MAX(cs.last_served) as cached_last_served,
+            COALESCE(r.zone_id, '00000000-0000-0000-0000-000000000001')
         FROM repositories r
         LEFT JOIN artifacts a ON r.repository_id = a.repository_id AND a.tenant_id = $1
         LEFT JOIN LATERAL (
@@ -1082,6 +1087,7 @@ func (r *RepositoryRepository) ListWithStatsByTenant(tenantID uuid.UUID) ([]mode
 			&cachedCount,
 			&cachedSize,
 			&cachedLastServed,
+			&repo.ZoneID,
 		)
 
 		if err != nil {

@@ -96,6 +96,7 @@
       "setup": "Set me up",
       "trust": "Trust policy",
       "access": "Access",
+      "storage": "Storage",
       "copies": "Copies"
     },
     "emptyTitle": "This repository has no artifacts yet.",
@@ -448,5 +449,49 @@
   "empty": {
     "noneVisibleTitle": "No repositories yet",
     "noneVisibleBody": "Repositories you have access to appear here. Ask an artifact administrator to create one or to give you access."
+  },
+  "zones": {
+    "title": "Storage zones",
+    "defaultIntro": "Choose where the files of new repositories are kept. Repositories that exist already stay where they are.",
+    "defaultLegend": "New repositories",
+    "defaultSaved": "Setting saved",
+    "createLegend": "Where are the files kept?",
+    "createFailed": "The storage zones could not be loaded. The repository gets your organisation's default zone.",
+    "badgeHint": "Storage zone",
+    "confined": "Files may not leave",
+    "remote": "Object store",
+    "disks": "Servers' own disks",
+    "encrypted": "Encrypted before upload",
+    "remoteHint": "Downloads that this repository caches stay on the servers' disks. If files may not leave the zone, the cache is not shared through an object store.",
+    "repoTitle": "Where the files are kept",
+    "loading": "Loading...",
+    "loadFailed": "The storage zone could not be loaded.",
+    "listFailed": "The storage zones could not be loaded.",
+    "retry": "Try again",
+    "locked": "Files may not leave this zone. Only a platform administrator can move this repository.",
+    "moveTo": "Move the files to",
+    "move": "Move to {{zone}}",
+    "moveStarted": "The files are being moved",
+    "moveFailed": "That did not work",
+    "moveNote": "New files go to the new zone at once. The others are moved one by one, and each is checked before the old one is deleted. You can go on using the repository.",
+    "toCloud": "Your files will leave the servers' own disks.",
+    "toConfined": "Afterwards only a platform administrator can move the repository out again. Copies on the storage nodes are deleted.",
+    "versions": "If the bucket keeps old versions, the provider still has the files until those are deleted there.",
+    "reason": "Reason why the files may leave the zone",
+    "moving": "Moving from {{from}} to {{to}}",
+    "moved": "Moved from {{from}} to {{to}} on {{when}}",
+    "progress": "Files moved",
+    "movedFiles": "Files moved: {{files}} ({{size}}).",
+    "filesLeft": "Left: {{left}}.",
+    "usable": "The repository can be used meanwhile.",
+    "waiting": {
+      "servers": "Waiting until every server runs the same version.",
+      "unreachable": "One of the two storages does not answer. SecureStor tries again on its own.",
+      "damaged": "Some files are damaged and cannot be read. Ask your administrator to restore them from a backup.",
+      "uploads": "Waiting for uploads that are still running.",
+      "old_files": "All files have been moved. The old ones are kept for up to an hour for downloads that are still running.",
+      "copies": "Copies on the storage nodes are being recalled.",
+      "error": "Something went wrong. SecureStor tries again on its own."
+    }
   }
 }

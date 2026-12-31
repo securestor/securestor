@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-
-	"github.com/securestor/securestor/internal/storagemove"
 )
 
 func platformStorageCall(method, path, body string) *httptest.ResponseRecorder {
@@ -59,28 +57,6 @@ func TestPlatformStorageTest(t *testing.T) {
 		}
 		if want == 200 && !strings.Contains(w.Body.String(), `"code":"refused"`) {
 			t.Errorf("%s", w.Body)
-		}
-	}
-}
-
-func TestStorageConnectionAnswers(t *testing.T) {
-	// Without the manager, as in tools
-	if w := platformStorageCall(http.MethodPost, "/platform/storage/connection/copy", ""); w.Code != http.StatusNotFound {
-		t.Errorf("%d %s", w.Code, w.Body)
-	}
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	NewPlatformHandler(nil, nil, nil, nil, nil, PlatformSources{Move: &storagemove.Manager{Store: storagemove.BySettings}}).RegisterRoutes(r.Group(""))
-	for _, call := range [][3]string{
-		{"POST", "/platform/storage/connection", `{"backend":"s3","bucket":"b","secret_access_key":"topsecret"}`},
-		{"POST", "/platform/storage/connection/copy", ""},
-		{"POST", "/platform/storage/connection/switch", `{}`},
-		{"DELETE", "/platform/storage/connection", ""},
-	} {
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(call[0], call[1], strings.NewReader(call[2])))
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "BLOB_ settings") || strings.Contains(w.Body.String(), "topsecret") {
-			t.Errorf("%v: %d %s", call, w.Code, w.Body)
 		}
 	}
 }

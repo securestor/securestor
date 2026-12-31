@@ -25,6 +25,9 @@ func (bs *BlobStorage) DeleteTenant(ctx context.Context, tenantID uuid.UUID) err
 	if tenantID == uuid.Nil {
 		return errors.New("delete tenant content: no tenant given")
 	}
+	if bs.router != nil {
+		return bs.router.DeleteAll(ctx, tenantID, uuid.Nil)
+	}
 	return bs.deleteTree(ctx, tenantID.String())
 }
 
@@ -33,16 +36,15 @@ func (bs *BlobStorage) DeleteRepository(ctx context.Context, tenantID, repositor
 	if tenantID == uuid.Nil || repositoryID == uuid.Nil {
 		return errors.New("delete repository content: no repository given")
 	}
+	if bs.router != nil {
+		return bs.router.DeleteAll(ctx, tenantID, repositoryID)
+	}
 	return bs.deleteTree(ctx, tenantID.String()+"/"+repositoryID.String())
 }
 
 // deleteTree removes the folder dir ("<tenant>" or "<tenant>/<repository>")
 // from every place blobs are kept.
 func (bs *BlobStorage) deleteTree(ctx context.Context, dir string) error {
-	if err := bs.gate.enter(); err != nil {
-		return err
-	}
-	defer bs.gate.leave()
 	if bs.objects != nil {
 		var keys []string
 		if err := bs.objects.List(ctx, "blobs/"+dir+"/", func(key string, _ int64) error {

@@ -51,11 +51,18 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - **OCI referrers API.** Hosted and virtual Docker repositories list referrers with the artifactType
   filter, and pushes report OCI-Subject, after each server finishes its startup backfill. Remote
   repositories return 404 for the API, so clients use the fallback tag.
-- **Connect cloud storage on the Storage page.** Platform administrators can connect S3, Google Cloud
-  Storage or Azure, copy the artifacts there while the servers work, and switch. Uploads pause for the
-  last files and until every API server has been restarted; the files on the old disk are kept. With
-  `BLOB_BACKEND` set, nothing changes. See
-  [Move the artifacts to an object store](docs/production-hardening.md#move-the-artifacts-to-an-object-store).
+- **Storage zones: some repositories on your own disks, others in a cloud.** Platform administrators add
+  zones in **Platform Admin → Storage**: Amazon S3, S3-compatible storage such as MinIO, Ceph, STACKIT,
+  OVHcloud or Scaleway, Google Cloud Storage or Azure. A repository gets its zone when it is created and
+  can be moved later, in both directions, while it is in use. Files are encrypted before they are sent
+  to a cloud zone. Files may be forbidden to leave a zone: then they are not copied to storage nodes, and
+  only a platform administrator can move the repository out, with a reason. Available in every edition.
+  Nothing changes until you add a zone. See [Storage zones](docs/production-hardening.md#storage-zones),
+  also for what is **not** in SecureStor's backups.
+- **Storage that does not answer is reported as `503`** with `Retry-After`, not as `500`, so clients know
+  that they can try again. This covers all package formats.
+- **Downloads during a replacement work with several servers on one disk.** When another server replaced a
+  file just while it was opened, the download could fail with `insufficient shards`.
 - **The server starts while the object store does not answer.** It stopped at startup, because it could not
   read the shared proxy cache. Now it starts without that cache and enables it once the store answers.
   With `PROXY_SHARED_CACHE=on`, and when the store refuses the credentials or the bucket is missing, it

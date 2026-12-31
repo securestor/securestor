@@ -16,11 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
 	"github.com/securestor/securestor/internal/downloadgate"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/repository"
+	"github.com/securestor/securestor/internal/storage"
 )
 
 const (
@@ -432,5 +434,50 @@ func TestCachedImageForAManualScan(t *testing.T) {
 	clean()
 	if _, err := os.Stat(file); err == nil {
 		t.Error("the temporary file is still there")
+	}
+}
+
+// The layers that a scan downloads follow the rule of the repository, like the
+// ones a client asks for: none of a confined one go to the shared tier.
+func TestImageScanKeepsConfinedLayersOnThisServer(t *testing.T) {
+	for _, confined := range []bool{false, true} {
+		hub, url := newTestHub(t)
+		image := hub.image("content")
+		p := newImageProxy(t, url, strictPolicy)
+		store := storage.NewMemoryStore()
+		if err := p.EnableSharedCache(context.Background(), store, sharedTestConfig()); err != nil {
+			t.Fatal(err)
+		}
+		repo := uuid.New()
+		p.SetConfined(func(_ context.Context, _, id uuid.UUID) bool { return confined && id == repo })
+		r := gin.New()
+		r.GET("/*path", func(c *gin.Context) {
+			p.ServeRemote(c, "docker", c.Param("path"), "/v2/hub", uuid.New(), repo)
+		})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/v2/app/manifests/"+image, nil))
+		if w.Code != 200 || p.scanCount() != 1 {
+			t.Fatalf("confined=%v: %d %s, %d scans", confined, w.Code, w.Body, p.scanCount())
+		}
+		if !confined {
+			waitPublished(t, p.RemoteProxyHandler, p.dockerBlobSpec("library/app", sha256Digest([]byte("content"))).cacheKey())
+			continue
+		}
+		time.Sleep(300 * time.Millisecond) // publishing happens after the answer
+		if err := store.List(context.Background(), "", func(key string, size int64) error {
+			if size > 0 {
+				b, err := store.Get(context.Background(), key, 0, size)
+				if err != nil {
+					return err
+				}
+				defer b.Close()
+				if data, _ := io.ReadAll(b); strings.Contains(string(data), "content") || strings.Contains(string(data), "sha256") {
+					t.Errorf("%s is in the shared tier: %.80q", key, data)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

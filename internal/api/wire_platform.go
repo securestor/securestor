@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,8 +19,8 @@ import (
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/storage"
-	"github.com/securestor/securestor/internal/storagemove"
 	"github.com/securestor/securestor/internal/validation"
+	"github.com/securestor/securestor/internal/zones"
 )
 
 // platform is storage, keys, backups and the repositories and core
@@ -36,7 +37,7 @@ type platformStage struct {
 	repositoryService      *service.RepositoryService
 	complianceService      *service.ComplianceService
 	blobStorage            *storage.BlobStorage
-	storageMove            *storagemove.Manager
+	zones                  *zones.Manager
 	connectedStore         *storage.ObjectStoreCheck // from the Storage page; nil: BLOB_ settings or local disk
 	tmkService             *encrypt.TMKService
 	encryptionService      *encrypt.EncryptionService
@@ -83,23 +84,18 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 	// the Storage page), which every replica shares, or erasure-coded local
 	// disks (ERASURE_* settings).
 	var objects storage.ObjectStore
-	storesOn := storagemove.OnDisk
-	seal := storagemove.Sealer{KeyID: cfg.AWSKMSKeyID}
+	seal := zones.Sealer{KeyID: cfg.AWSKMSKeyID}
 	if !strings.EqualFold(cfg.EncryptionMode, "mock") {
 		seal.KMS = kmsClient
 	}
-	connected, err := storagemove.Active(ctx, db, seal)
+	connected, err := zones.Active(ctx, db, seal)
 	if err != nil {
 		// Never fall back to the disk: artifacts would seem lost and new ones
 		// would be stored in the wrong place
 		slog.Error("the storage connected in Platform Admin > Storage cannot be used; the BLOB_ settings of the server override it", "error", err)
 		os.Exit(1)
 	}
-	if storagemove.SetInEnvironment() {
-		storesOn = storagemove.BySettings
-	}
 	if connected != nil {
-		storesOn = storagemove.OnObjectStore
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		store, serr := connected.Open(ctx)
 		cancel()
@@ -118,13 +114,14 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 		}
 		objects = store
 	}
-	blobStorage, err := storage.NewBlobStorage(storage.StorageConfig{
+	storageConfig := storage.StorageConfig{
 		BasePath:     cfg.StoragePath,
 		DataShards:   cfg.ErasureDataShards,
 		ParityShards: cfg.ErasureParityShards,
 		ShardPaths:   cfg.ErasureShardPaths,
 		Objects:      objects,
-	})
+	}
+	blobStorage, err := storage.NewBlobStorage(storageConfig)
 	if err != nil {
 		slog.Error("failed to initialize blob storage", "error", err)
 		os.Exit(1)
@@ -145,10 +142,18 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 	// Set database for replication
 	blobStorage.SetDatabase(db)
 
-	// Moving the blobs to an object store pauses uploads here at the end
-	gate := &storage.WriteGate{}
-	blobStorage.SetWriteGate(gate)
-	storageMove := &storagemove.Manager{DB: db, NodeID: uuid.New(), Blobs: blobStorage, Gate: gate, Seal: seal, Dir: cfg.StoragePath, Store: storesOn}
+	// From here on every file goes to the storage zone of its repository
+	zoneManager := &zones.Manager{DB: db, NodeID: uuid.New(), Default: blobStorage, DiskDir: cfg.StoragePath, Seal: seal}
+	if objects != nil {
+		zoneManager.Disk = sync.OnceValues(func() (*storage.BlobStorage, error) { return storage.OnDisk(storageConfig) })
+	}
+	switch {
+	case !cfg.EncryptionEnabled:
+		zoneManager.NoObjectStores = "Encryption is off on this server (ENCRYPTION_ENABLED=false), so files cannot be protected in an object store. Turn it on first."
+	case seal.KMS == nil:
+		zoneManager.NoObjectStores = "This server runs with the test key service (ENCRYPTION_MODE=mock), whose key is public. Set up a key service first."
+	}
+	blobStorage.SetRouter(zoneManager)
 
 	// Initialize TMK (Tenant Master Key) Service for encryption
 	slog.Info("initializing tmk service", "component", "encryption", "mode", cfg.EncryptionMode)
@@ -200,7 +205,7 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 		repositoryService:      repositoryService,
 		complianceService:      complianceService,
 		blobStorage:            blobStorage,
-		storageMove:            storageMove,
+		zones:                  zoneManager,
 		connectedStore:         connected,
 		tmkService:             tmkService,
 		encryptionService:      encryptionService,

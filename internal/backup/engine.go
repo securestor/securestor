@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,8 @@ type KeyWrapper interface {
 type Root struct {
 	Name string
 	Path string
+	// Optional: the folder may not exist (yet).
+	Optional bool
 }
 
 // Config describes what to back up and where.
@@ -162,17 +165,28 @@ func (e *Engine) Contents() []string {
 	if e.cfg.DatabaseURL != "" {
 		out = append(out, "database")
 	}
-	if len(e.cfg.Roots) > 0 {
+	if e.hasBlobs() {
 		out = append(out, "blobs")
 	}
 	return out
+}
+
+// hasBlobs reports whether there is a folder to archive.
+func (e *Engine) hasBlobs() bool {
+	return slices.ContainsFunc(e.cfg.Roots, func(r Root) bool {
+		if !r.Optional {
+			return true
+		}
+		_, err := os.Stat(r.Path)
+		return err == nil
+	})
 }
 
 // Create makes a backup: the database first, then the blobs, so every blob
 // the dumped rows refer to is in the archive (blobs are written before the
 // rows that point at them).
 func (e *Engine) Create(ctx context.Context) (*Manifest, error) {
-	if e.cfg.DatabaseURL == "" && len(e.cfg.Roots) == 0 {
+	if e.cfg.DatabaseURL == "" && !e.hasBlobs() {
 		return nil, errors.New("backup: nothing to back up")
 	}
 	m := &Manifest{ID: uuid.New(), Format: formatV1, CreatedAt: time.Now().UTC()}
@@ -199,7 +213,7 @@ func (e *Engine) Create(ctx context.Context) (*Manifest, error) {
 		}
 		m.Parts = append(m.Parts, *p)
 	}
-	if len(e.cfg.Roots) > 0 {
+	if e.hasBlobs() {
 		var files int
 		p, err := e.writePart(ctx, work, m.ID, "blobs", "blobs.tar.enc", func(ctx context.Context, w io.Writer) error {
 			n, err := e.archiveBlobs(ctx, w)

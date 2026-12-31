@@ -120,4 +120,22 @@ describe('CreateRepositoryModal', () => {
     renderWizard();
     expect(await screen.findByRole('radio', { name: /PyPI/ })).toBeInTheDocument();
   });
+
+  it('asks for the storage zone when there is a choice', async () => {
+    const types = { types: [{ value: 'docker', label: 'Docker', description: '', category: 'containers' }] };
+    const zones = [{ id: 'd', name: 'Main', allowed: true, default: true }, { id: 'v', name: 'Vault', allowed: true, confined: true }, { id: 'x', name: 'Other', allowed: false }];
+    api.get.mockImplementation(async (path) => (path === '/storage/zones' ? { zones } : types));
+    renderWizard();
+    userEvent.click(await screen.findByRole('radio', { name: /Docker/ }));
+    userEvent.click(screen.getByText('create.wizard.next'));
+    userEvent.type(screen.getByLabelText('create.nameLabel'), 'plans');
+    expect(screen.getByRole('radio', { name: /Main/ })).toBeChecked();
+    expect(screen.queryByRole('radio', { name: /Other/ })).not.toBeInTheDocument();
+    userEvent.click(screen.getByRole('radio', { name: /Vault/ }));
+    userEvent.click(screen.getByText('create.wizard.next'));
+    expect(screen.getByText('Vault')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/create.neverCopyLabel/)).not.toBeInTheDocument();
+    userEvent.click(screen.getByText('create.createButton'));
+    await waitFor(() => expect(RepositoryAPI.createRepository).toHaveBeenCalledWith(expect.objectContaining({ zoneId: 'v' })));
+  });
 });

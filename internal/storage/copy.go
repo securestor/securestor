@@ -47,7 +47,12 @@ func (bs *BlobStorage) WalkLocal(ctx context.Context, fn func(BlobKey) error) er
 }
 
 func walkRoot(ctx context.Context, root string, fn func(BlobKey) error) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	return walkUnder(ctx, root, "", fn)
+}
+
+// walkUnder is walkRoot for one folder ("<tenant>/<repository>") of root.
+func walkUnder(ctx context.Context, root, dir string, fn func(BlobKey) error) error {
+	return filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 		// An artifact deleted during the walk is not an error.
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -84,6 +89,7 @@ func walkRoot(ctx context.Context, root string, fn func(BlobKey) error) error {
 // CopyResult counts what Copy did.
 type CopyResult struct {
 	Copied, Skipped int
+	Left            int // blobs that skip said must stay
 	Bytes           int64
 	Failed          []string
 }
@@ -92,10 +98,15 @@ type CopyResult struct {
 // SHA-256 against the source. Blobs dst already holds with the same checksum
 // are skipped, so an interrupted copy can be run again. dst should be a
 // store without a database or replication callback (as cmd/blobcopy builds
-// it), so the copy does not trigger replication.
-func Copy(ctx context.Context, src, dst *BlobStorage, dryRun bool, progress func(BlobKey, error)) (CopyResult, error) {
+// it), so the copy does not trigger replication. skip, if set, names blobs
+// that stay where they are.
+func Copy(ctx context.Context, src, dst *BlobStorage, dryRun bool, skip func(BlobKey) bool, progress func(BlobKey, error)) (CopyResult, error) {
 	var res CopyResult
 	err := src.WalkLocal(ctx, func(k BlobKey) error {
+		if skip != nil && skip(k) {
+			res.Left++
+			return nil
+		}
 		meta, err := src.GetMetadata(ctx, k.TenantID, k.RepositoryID, k.ArtifactID)
 		if err != nil {
 			res.Failed = append(res.Failed, fmt.Sprintf("%v: %v", k, err))

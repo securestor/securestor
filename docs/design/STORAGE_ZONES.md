@@ -1,6 +1,6 @@
 # Storage zones: confidential files at home, the rest in the cloud
 
-Status: **proposed** (December 2026). Stage 0 is built; the rest is not.
+Status: stages 0 and 1 are built (December 2026); 1b, 2 and 3 are proposed. See [Stage 1 as built](#stage-1-as-built).
 
 ## The question
 
@@ -427,6 +427,15 @@ copy of an older generation is never served.
 
 **Going back:** an older version does not know zones. The down migration refuses
 while any file is outside Default, and says to move the repositories back first.
+
+## Stage 1 as built
+
+- **Nothing is written to the new tables until a second zone exists.** An installation without zones works as before.
+- **Cost of the rows**, for a file of 10 kB on a developer's machine: an upload takes 29 ms instead of 24, a download 2.6 ms instead of 2.4. No cache is needed.
+- **A move checks twice that the file is unchanged:** before it claims a place for its copy, and when it changes the row. With the second check only, an old version could replace a newer one stored under the same name.
+- **Copies are read back** before the old file is deleted.
+- **"Connect cloud storage" was never released.** Its connection becomes a zone on upgrade; the write gate and the switch are gone.
+- **Tested against** the S3 emulator versitygw only. No product is called "tested" yet: MinIO or Ceph comes first.
 
 ## Decisions needed
 

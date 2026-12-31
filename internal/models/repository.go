@@ -32,6 +32,9 @@ type CreateRepositoryRequest struct {
 	// targets: inherit (the default: the tenant's switch) or never.
 	CopyPolicy string `json:"copy_policy,omitempty"`
 
+	// ZoneID is the storage zone for the files; nil: the tenant's default.
+	ZoneID *uuid.UUID `json:"zone_id,omitempty"`
+
 	// Cloud storage settings
 	CloudProvider   string `json:"cloud_provider"`
 	Region          string `json:"region"`
@@ -79,6 +82,8 @@ type RepositoryResponse struct {
 	CreatedAt           time.Time              `json:"created_at"`
 	UpdatedAt           time.Time              `json:"updated_at"`
 	Settings            map[string]interface{} `json:"settings,omitempty"`
+	// ZoneID is the storage zone of the files, in lists of a tenant
+	ZoneID *uuid.UUID `json:"zone_id,omitempty"`
 }
 
 type RepositoryStats struct {
