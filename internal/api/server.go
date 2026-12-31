@@ -131,6 +131,7 @@ type Server struct {
 	smtpConfigurationHandler   *handlers.SMTPConfigurationHandler
 	emailDeliveryHandler       *handlers.EmailDeliveryHandler
 	emailOutbox                *service.EmailOutbox
+	emailService               *service.EmailService
 	emailOutboxCancel          context.CancelFunc
 	passwordReset              *service.PasswordResetService
 	helmHandler                *HelmHandler
@@ -260,6 +261,7 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 		smtpConfigurationHandler:   id.smtpConfigurationHandler,
 		emailDeliveryHandler:       id.emailDeliveryHandler,
 		emailOutbox:                id.emailOutbox,
+		emailService:               id.emailService,
 		passwordReset:              id.passwordReset,
 		helmHandler:                d.helmHandler,
 		replicationSettingsHandler: d.replicationSettingsHandler,

@@ -139,7 +139,7 @@ func TestUserRateLimitIsPerUser(t *testing.T) {
 
 func TestPublicAdvisoriesHaveTheirOwnLimit(t *testing.T) {
 	limits := DefaultRateLimits()
-	for path, want := range map[string]string{"/csaf/alpha/": "public", "/csaf": "public", "/csafx": "ip", "/api/v1/advisories/publication": "ip"} {
+	for path, want := range map[string]string{"/csaf/alpha/": "public", "/csaf": "public", "/csafx": "ip", "/api/notices/unsubscribe/x": "public", "/api/v1/advisories/publication": "ip"} {
 		if bucket, _, ok := limits.classify("GET", path); bucket != want || !ok {
 			t.Errorf("%s: %q %v", path, bucket, ok)
 		}
