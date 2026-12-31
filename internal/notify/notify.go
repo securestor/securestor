@@ -10,6 +10,8 @@
 package notify
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -111,9 +113,20 @@ func (e *Event) validate() error {
 	}
 	e.Title = truncate(strings.TrimSpace(e.Title), maxTitle)
 	e.Message = truncate(e.Message, maxMessage)
-	e.DedupeKey = truncate(e.DedupeKey, 200)
+	e.ResourceID = fitKey(e.ResourceID, 100)
+	e.DedupeKey = fitKey(e.DedupeKey, 200)
 	e.Link = truncate(e.Link, 500)
 	return nil
+}
+
+// fitKey shortens a key that is too long for its column. Files from remote repositories have their
+// path in it. Different keys stay different.
+func fitKey(key string, limit int) string {
+	if len(key) <= limit {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return truncate(key, limit-33) + "~" + hex.EncodeToString(sum[:16])
 }
 
 func truncate(s string, n int) string {

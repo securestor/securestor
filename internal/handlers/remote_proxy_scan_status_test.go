@@ -27,7 +27,7 @@ func TestProxyContentKindAndScanApplicability(t *testing.T) {
 		{"npm tarball", proxySpec{artifactType: "npm", artifactPath: "lodash/-/lodash-4.17.21.tgz"}, "package", true},
 		{"npm packument", proxySpec{artifactType: "npm", artifactPath: "lodash", skipGate: true}, "metadata", false},
 		{"pypi wheel", proxySpec{artifactType: "pypi", artifactPath: "packages/ab/cd/x/requests-2.0-py3-none-any.whl"}, "package", true},
-		{"pypi sdist bz2", proxySpec{artifactType: "pypi", artifactPath: "packages/ab/cd/x/old-1.0.tar.bz2"}, "package", false},
+		{"pypi sdist bz2", proxySpec{artifactType: "pypi", artifactPath: "packages/ab/cd/x/old-1.0.tar.bz2"}, "package", true},
 		{"pypi index", proxySpec{artifactType: "pypi", artifactPath: "simple/requests/", skipGate: true}, "metadata", false},
 		{"maven jar", proxySpec{artifactType: "maven", artifactPath: "org/x/lib/1.0/lib-1.0.jar"}, "package", true},
 		{"maven pom", proxySpec{artifactType: "maven", artifactPath: "org/x/lib/1.0/lib-1.0.pom"}, "metadata", false},

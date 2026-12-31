@@ -64,6 +64,7 @@
     "scan": "Scan artefakt",
     "download": "Download artefakt",
     "remove": "Fjern fra cache",
+    "scanTag": "Et tag kan føre til flere images: scan imagets manifest med digest",
     "scanNotApplicable": "Intet at scanne: dette er et indeks, en metadatafil eller et imagelag",
     "scanNotCached": "Ikke længere i proxy-cachen: den scannes, når den hentes igen",
     "scanInProgress": "Scanning i gang"
@@ -92,8 +93,8 @@
   },
   "kindHints": {
     "package": "En pakkefil",
-    "metadata": "Et indeks, pakkemetadata, POM, checksum eller manifest: ingen kode at scanne",
-    "layer": "Et lag i et containerimage: images kontrolleres ud fra deres gemte scanningsresultater"
+    "metadata": "Et indeks, pakkemetadata, POM, checksum eller manifest",
+    "layer": "Et lag i et containerimage: scannes sammen med sit image"
   },
   "statusHints": {
     "pending": "Venter på scanning: den kører, når pakken hentes næste gang, eller scan den nu",
@@ -102,6 +103,6 @@
     "completed": "Scannet",
     "quarantined": "Scannet og sat i karantæne: download er blokeret",
     "failed": "Den seneste scanning fejlede: scan igen",
-    "not_applicable": "Indekser, metadata og imagelag scannes ikke; det gør de pakker, de viser"
+    "not_applicable": "Indekser, metadata og enkelte imagelag scannes ikke; det gør pakker og images"
   }
 }

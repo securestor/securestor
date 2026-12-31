@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -296,15 +297,21 @@ func (h *RemoteProxyHandler) ScanConcurrency() int { return cap(h.scanSlots) }
 // packages at a time; scanning them all at once would push every scan past its time limit, and
 // a scan that timed out blocks the download. The limit starts when the scan does.
 func (h *RemoteProxyHandler) scanInSlot(ctx context.Context, artifactType, artifactPath, file string) (proxyScanResult, error) {
+	return h.inScanSlot(ctx, h.gate.Policy().ScanTimeout, func(ctx context.Context) (proxyScanResult, error) {
+		return h.scanFile(ctx, artifactType, artifactPath, file)
+	})
+}
+
+func (h *RemoteProxyHandler) inScanSlot(ctx context.Context, limit time.Duration, scan func(context.Context) (proxyScanResult, error)) (proxyScanResult, error) {
 	select {
 	case h.scanSlots <- struct{}{}:
 	case <-ctx.Done():
 		return proxyScanResult{}, ctx.Err()
 	}
 	defer func() { <-h.scanSlots }()
-	ctx, cancel := context.WithTimeout(ctx, h.gate.Policy().ScanTimeout)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	return h.scanFile(ctx, artifactType, artifactPath, file)
+	return scan(ctx)
 }
 
 // proxyCheck is the outcome of checking a proxied artifact.
@@ -312,6 +319,8 @@ type proxyCheck struct {
 	verdict    downloadgate.Verdict
 	scanned    *proxyScanResult // set when this request ran a new scan
 	scanFailed bool             // this request ran a scan and it failed
+
+	unavailable error // an image cannot be scanned or served: its layers could not be downloaded
 }
 
 // checkProxied evaluates a proxied artifact for one tenant, scanning the file on
@@ -332,8 +341,11 @@ func (h *RemoteProxyHandler) checkProxied(ctx context.Context, tenantID uuid.UUI
 	if policy.RequireMalwareScan && !state.MalwareScanned && h.malwareAvailable() {
 		needed = true // scanned before ClamAV was installed
 	}
-	// Docker layer blobs can't be judged one at a time, so images rely on stored results.
-	if needed && !state.Quarantined && artifactType != "docker" && h.shouldScan(artifactPath) && h.scanFile != nil {
+	if artifactType == "docker" {
+		// A layer is judged with its image, when the client asks for the manifest
+		needed, policy.BlockUnscanned, policy.RequireMalwareScan = false, false, false
+	}
+	if needed && !state.Quarantined && h.shouldScan(artifactPath) && h.scanFile != nil {
 		found, leader, err := h.gateScans.do(ctx, tenantID.String()+"|"+cacheKey, func() (proxyScanResult, error) {
 			// Not the request's context: a scan can take longer than a client waits (pip
 			// gives up after 15 seconds). It finishes anyway, so the client's retry is served.
@@ -354,76 +366,6 @@ func (h *RemoteProxyHandler) checkProxied(ctx context.Context, tenantID uuid.UUI
 
 	result.verdict = h.evaluateAndReport(policy, state, tenantID, cacheKey, artifactPath, artifactType)
 	return result
-}
-
-// checkDockerManifest gates a proxied image manifest for one tenant. It combines
-// the tenant's state for the tag key and for the manifest digest, and, when the
-// same digest is a hosted image in this tenant, that image's scan result. Lookup
-// errors fail closed.
-func (h *RemoteProxyHandler) checkDockerManifest(ctx context.Context, tenantID uuid.UUID, repo, cacheKey, digest string) proxyCheck {
-	policy := h.gate.Policy()
-	name := repo + "@" + digest
-
-	keys := []string{cacheKey}
-	if digestKey := "docker:v2/" + repo + "/manifests/" + digest; digest != "" && digestKey != cacheKey {
-		keys = append(keys, digestKey)
-	}
-	var states []downloadgate.ScanState
-	for _, key := range keys {
-		st, _, err := h.gateCachedState(ctx, tenantID, key)
-		if err != nil {
-			slog.WarnContext(ctx, "download gate could not read scan state", "cache_key", key, "error", err)
-			st = downloadgate.ScanState{ScanFailed: true}
-		}
-		states = append(states, st)
-	}
-	merged := mergeScanStates(states...)
-
-	if !merged.Quarantined && !merged.ScanFailed && digest != "" && tenantID != uuid.Nil && h.lookupHostedImage != nil {
-		hosted, err := h.lookupHostedImage(ctx, tenantID, digest)
-		switch {
-		case err != nil:
-			slog.WarnContext(ctx, "download gate hosted image lookup failed", "image", name, "error", err)
-			merged = mergeScanStates(merged, downloadgate.ScanState{ScanFailed: true})
-		case hosted != nil:
-			// The same image is hosted and scanned here: its result is authoritative.
-			if gerr := h.gate.CheckArtifact(ctx, hosted); gerr != nil {
-				var be *downloadgate.BlockedError
-				if errors.As(gerr, &be) {
-					return proxyCheck{verdict: downloadgate.Verdict{Blocked: true, Reason: be.Reason}}
-				}
-				slog.WarnContext(ctx, "download gate evaluating hosted image failed", "image", name, "error", gerr)
-				return proxyCheck{verdict: h.evaluateAndReport(policy, downloadgate.ScanState{ScanFailed: true}, tenantID, cacheKey, name, "docker")}
-			}
-			return proxyCheck{}
-		}
-	}
-	return proxyCheck{verdict: h.evaluateAndReport(policy, merged, tenantID, cacheKey, name, "docker")}
-}
-
-// mergeScanStates keeps the most restrictive view: quarantine, then a failed
-// scan or lookup, then the highest counts of any completed scan.
-func mergeScanStates(states ...downloadgate.ScanState) downloadgate.ScanState {
-	var out downloadgate.ScanState
-	unchecked := false
-	for _, s := range states {
-		out.MalwareScanFailed = out.MalwareScanFailed || s.MalwareScanFailed
-		out.Quarantined = out.Quarantined || s.Quarantined
-		out.ScanFailed = out.ScanFailed || s.ScanFailed
-		if s.Scanned {
-			out.Scanned = true
-			unchecked = unchecked || !s.MalwareScanned
-			out.Counts.Critical = max(out.Counts.Critical, s.Counts.Critical)
-			out.Counts.High = max(out.Counts.High, s.Counts.High)
-			out.Counts.Medium = max(out.Counts.Medium, s.Counts.Medium)
-			out.Counts.Low = max(out.Counts.Low, s.Counts.Low)
-		}
-	}
-	out.MalwareScanned = out.Scanned && !unchecked
-	if out.ScanFailed {
-		out.Scanned = false
-	}
-	return out
 }
 
 func (h *RemoteProxyHandler) evaluateAndReport(policy downloadgate.Policy, state downloadgate.ScanState, tenantID uuid.UUID, cacheKey, artifactName, artifactType string) downloadgate.Verdict {
@@ -454,7 +396,12 @@ func hostedImageLookup(repo *repository.DownloadGateRepository) func(ctx context
 
 // respondIfBlocked writes a 403 for blocked downloads and a warning header
 // for warn-mode violations. It reports whether the request was handled.
-func (h *RemoteProxyHandler) respondIfBlocked(c *gin.Context, v downloadgate.Verdict) bool {
+func (h *RemoteProxyHandler) respondIfBlocked(c *gin.Context, artifactType string, v downloadgate.Verdict) bool {
+	if v.Blocked && artifactType == "docker" { // so that Docker shows the reason
+		c.Header("X-SecureStor-Policy", "blocked")
+		respondProxyError(c, artifactType, http.StatusForbidden, "denied", (&downloadgate.BlockedError{Reason: v.Reason}).Error())
+		return true
+	}
 	return respondToVerdict(c, v)
 }
 

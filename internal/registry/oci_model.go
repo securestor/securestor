@@ -1,16 +1,13 @@
 package registry
 
 import (
-	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/securestor/securestor/internal/models"
 )
@@ -63,8 +60,7 @@ func ociModelFormat(m manifestDoc) (string, error) {
 			format = f
 		}
 	}
-	switch m.Config.MediaType {
-	case "", "application/vnd.docker.container.image.v1+json", "application/vnd.oci.image.config.v1+json":
+	if isImageConfig(m.Config.MediaType) {
 		if format != "" && others > 0 {
 			return "", errMixedModel
 		}
@@ -89,6 +85,15 @@ func ociModelFormat(m manifestDoc) (string, error) {
 	return "", nil
 }
 
+// isImageConfig reports whether a container runtime can start what has a config of this type.
+func isImageConfig(mediaType string) bool {
+	switch mediaType {
+	case "", "application/vnd.docker.container.image.v1+json", "application/vnd.oci.image.config.v1+json":
+		return true
+	}
+	return false
+}
+
 // ociModelFile names a layer's file for the scanners, which go by the name where the content does
 // not tell. No name leads out of the archive.
 func ociModelFile(l descriptor, i int) string {
@@ -107,46 +112,6 @@ func ociModelFile(l descriptor, i int) string {
 		return fmt.Sprintf("layer-%d.safetensors", i)
 	}
 	return fmt.Sprintf("layer-%d", i)
-}
-
-// writeModelTar writes the files of a model to w as one tar.
-func (s *Service) writeModelTar(ctx context.Context, repo *models.Repository, m manifestDoc, w io.Writer) error {
-	tw := tar.NewWriter(w)
-	var total int64
-	seen := map[string]bool{}
-	add := func(name string, d descriptor) error {
-		blob, err := s.openBlob(ctx, repo, blobID(d.Digest))
-		if foreignLayer(d) && errors.Is(err, ErrNotFound) {
-			return nil // not stored here
-		}
-		if err != nil {
-			return fmt.Errorf("blob %s: %w", d.Digest, err)
-		}
-		defer blob.Close()
-		if total += blob.Size(); total > maxScanImageBlobs*s.maxBlob() {
-			return errTooLarge
-		}
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: blob.Size(), Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0)}); err != nil {
-			return err
-		}
-		_, err = io.Copy(tw, blob.Reader())
-		return err
-	}
-	if err := add("oci-config.json", *m.Config); err != nil {
-		return err
-	}
-	seen["oci-config.json"] = true
-	for i, l := range m.Layers {
-		name := ociModelFile(l, i+1)
-		if seen[name] {
-			name = fmt.Sprintf("layer-%d/%s", i+1, name)
-		}
-		seen[name] = true
-		if err := add(name, l); err != nil {
-			return err
-		}
-	}
-	return tw.Close()
 }
 
 // ScanType is the type whose scan workflow applies to an artifact. It is read from the content, so

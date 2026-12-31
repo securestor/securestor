@@ -101,6 +101,21 @@ func TestStoreAgainstSchema(t *testing.T) {
 		}
 	}
 
+	// Files from remote repositories have long keys, and still one notification each.
+	for _, image := range []string{"a", "a", "b"} {
+		key := "docker:v2/library/python/manifests/sha256:" + strings.Repeat("0", 160) + image
+		if err := svc.Deliver(ctx, Event{TenantID: tenant, Category: CategoryDownloads, Severity: SeverityMedium,
+			Title: "blocked", ResourceType: "artifact", ResourceID: key, DedupeKey: "download:" + key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := store.UnreadCount(ctx, tenant, dev); err != nil || n != 2 {
+		t.Errorf("%d notifications about long paths (%v), want 2", n, err)
+	}
+	if _, err := db.Exec(`DELETE FROM notifications WHERE tenant_id = $1 AND title = 'blocked'`, tenant); err != nil {
+		t.Fatal(err)
+	}
+
 	// Paging, newest first.
 	p1, err := store.List(ctx, tenant, sec, ListQuery{Limit: 2})
 	if err != nil || len(p1.Items) != 2 || p1.NextCursor == "" || p1.Items[0].Title != "CVE C" {

@@ -799,10 +799,38 @@ Limits:
   Only a few packages are scanned at once and the rest wait
   (`DOWNLOAD_GATE_SCAN_CONCURRENCY`, by default a quarter of the CPUs, at least
   2), so the first install of a large project takes minutes.
+- Images and AI models are scanned too: see [Images from Docker Hub](#images-from-docker-hub).
 - Pushes to a remote repository return `405`.
 - The cache is shared by all remote repositories of a format, in every tenant: a
   file fetched through one is served from the cache to the others. Each tenant's
   download policy still applies.
+
+### Images from Docker Hub
+
+With the download gate on, an image is downloaded and scanned before its first pull. The scan covers
+the platform the client asks for, with the same scanners as a pushed image. `docker pull` waits at
+the start; the layers then come from the cache. If the download policy blocks the image, Docker
+shows the reason. With the gate off, the image is served at once and scanned in the background.
+
+- The result belongs to the image's digest and your tenant. A tag that moves to another image is
+  scanned again.
+- The first image a new server scans takes some minutes longer, because Trivy downloads its database
+  for Java.
+- A large image can take minutes. A client that gives up and tries again joins the running scan. An
+  image's scan may take 10 minutes, or `DOWNLOAD_GATE_SCAN_TIMEOUT` if that is longer; the download
+  does not count.
+- If a scan fails, `DOWNLOAD_GATE_BLOCK_FAILED` decides. The next pull tries again.
+- "Scan" on the Cache page scans an image under its digest. Tags show the result of the image that was
+  scanned last.
+- AI models are scanned as models, Helm charts as charts, and signatures and other artifacts as
+  files.
+- `docker manifest inspect` of a tag with several platforms and `HEAD` requests do not start a scan.
+- A layer that a client requests by its digest, without the manifest, is served without a check. Docker,
+  Podman and containerd always ask for the manifest first.
+- Known malicious packages inside an image are found by its scan. The waiting time for new versions
+  does not apply to images.
+- During the scan, the server needs free space for the image twice: in `PROXY_CACHE_DIR` and in the
+  temporary directory.
 
 ## Limits and configuration
 
