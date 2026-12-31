@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	_ "github.com/lib/pq"
 
 	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/models"
@@ -33,7 +32,7 @@ func complianceTestDB(t *testing.T) *sql.DB {
 	if err != nil || !strings.Contains(strings.ToLower(u.Path), "test") {
 		t.Fatalf("refusing to run: database name in TEST_DATABASE_URL must contain \"test\"")
 	}
-	db, err := sql.Open("postgres", raw)
+	db, err := database.Open(raw) // as the server does: times are in UTC
 	if err != nil {
 		t.Fatal(err)
 	}
