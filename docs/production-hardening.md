@@ -336,18 +336,18 @@ aws s3 cp $BACKUP_DIR/db_${DATE}.sql.gz.enc \
 
 Several replicas behind a load balancer need shared state in four places.
 
-**Blob storage.** Connect an object store in [Platform Admin → Storage](#move-the-artifacts-to-an-object-store), or set `BLOB_BACKEND` to `s3`, `gcs` or `azure` and `BLOB_BUCKET` (Helm: `storage.objectStore`). Every replica then reads and writes the same bucket, Docker chunked uploads are staged in it under `uploads/`, and the pod keeps only temporary files. Erasure coding is off in this mode, because the store keeps its own redundancy.
+**Blob storage.** Set `BLOB_BACKEND` to `s3`, `gcs` or `azure` and `BLOB_BUCKET` (Helm: `storage.objectStore`). Every replica then reads and writes the same bucket, Docker chunked uploads are staged in it under `uploads/`, and the pod keeps only temporary files. Erasure coding is off in this mode, because the store keeps its own redundancy.
 
 | Setting | Meaning |
 |---|---|
-| `BLOB_BACKEND` | `s3`, `gcs` or `azure`; empty for the store connected on the Storage page, or else local erasure-coded disks; `local` for local disks whatever the page says |
+| `BLOB_BACKEND` | `s3`, `gcs` or `azure`; empty or `local` for local erasure-coded disks. This is the zone Default; more places can be added as [storage zones](#storage-zones) |
 | `BLOB_BUCKET`, `BLOB_PREFIX` | Bucket (Azure: container) and an optional key prefix |
 | `BLOB_S3_REGION`, `BLOB_S3_ENDPOINT`, `BLOB_S3_FORCE_PATH_STYLE` | Region; endpoint and path-style addressing for MinIO, Ceph RGW or R2 |
 | `BLOB_S3_SSE`, `BLOB_S3_KMS_KEY_ID` | Server-side encryption: `AES256` or `aws:kms` with a key |
 | `BLOB_AZURE_ACCOUNT_URL` | `https://<account>.blob.core.windows.net` (Workload Identity or managed identity) |
 | `BLOB_PART_SIZE_MB` | Upload part size, default 16 (minimum 5) |
 
-**Platform Admin → Storage** shows which store is in use and tests a new one before you switch: it writes, reads, lists and deletes one small object, says which step fails and why, and lists the settings to add. If `BLOB_BACKEND` is set, as Helm's `storage.objectStore` does, the settings of the server apply and the page only shows and tests. Otherwise you can connect a store there and [move the artifacts to it](#move-the-artifacts-to-an-object-store).
+**Platform Admin → Storage** shows the main storage and can test another store for it: it writes, reads, lists and deletes one small object, says which step fails and why, and lists the settings to add.
 
 Credentials come from the platform: IRSA or EKS Pod Identity, GKE Workload Identity, or Azure Workload Identity. Give the role read, write, delete and list on the bucket only. On the bucket:
 - Turn on versioning, and replication to a second region for disaster recovery. Backups then cover the database only.
@@ -366,25 +366,39 @@ To move an existing installation to a store set with `BLOB_*`, copy the blobs, t
 
 `blobcopy` checks every copy's SHA-256 and skips blobs already copied. Run it once while the API is still serving, then again after writes are stopped.
 
-#### Move the artifacts to an object store
+#### Storage zones
 
-A platform administrator does this in **Platform Admin → Storage**. The new store must be empty of SecureStor data, and all API servers must run this version and use the same local storage.
+A zone is a place for files. The zone **Default** is the storage described above. A platform administrator can add others in **Platform Admin → Storage**, and each repository keeps its files in one zone. So confidential files can stay on your own disks while others are in a cloud.
 
-1. **Test and connect.** Tests the store and saves the connection. Nothing else changes. Without typed keys, the servers use their own identity (IRSA, Workload Identity), which is the better choice. Typed keys are encrypted with the key service, so they cannot be saved with `ENCRYPTION_MODE=mock`.
-2. **Copy artifacts.** Copies everything and compares SHA-256 checksums. Uploads and downloads go on. It continues after a server restart, and you can cancel it.
-3. **Switch to this store.** Copies what is new, then pauses uploads and deletions on every server for the last files. Clients get `503` and can try again; downloads work.
-4. **Restart every API server** when the page asks for it. Each one uses the new store from its next start, and takes uploads again. The page names the servers that are still missing.
+**Before you add a zone**, update every API server. Until then the page names the servers that are missing and refuses. Zones in object stores need `ENCRYPTION_ENABLED=true` and a real key service, not `ENCRYPTION_MODE=mock`.
 
-If something goes wrong before step 4, uploads resume, the page says why, and you can switch again. Files that were damaged before the move cannot be copied; the page lists them and asks whether to go on without them.
+**Add a zone.** Choose the provider and enter a bucket that exists and is empty of SecureStor data. The test also uploads a file in parts, reads part of it and lists many objects, because some S3-compatible products differ there. Nothing is saved unless it passes. Notes:
 
-**After the move:**
+- Without typed keys, the servers use their own identity (IRSA, Workload Identity). Typed keys are saved encrypted.
+- For a storage with a certificate of your own authority, paste that certificate under "More settings".
+- Choose which organizations may use the zone. Each organization sets its default for new repositories under **Replication**.
+- If `BLOB_BACKEND` is a bucket, you can also add one zone on the servers' disks (`STORAGE_PATH`). All API servers must then share these disks.
 
-- The files on the old disk are kept. Delete them only when you have checked the new store, and delete only the folders of the tenants (named with a UUID). **Keep the rest of `STORAGE_PATH`**, such as `keys/` and `audit/`.
-- Backups hold the database only. Turn on versioning in the bucket.
-- The page cannot move artifacts back. What was uploaded after the switch is in the bucket only.
-- If the servers cannot use the store, they stop at the start with the reason instead of showing an empty disk. If the saved keys are lost, set `BLOB_*` for the same bucket and prefix with new credentials. If the store itself is lost, `BLOB_BACKEND=local` starts the servers on the old disk: artifacts uploaded after the switch are missing then, and new uploads stay on that disk.
-- The connection is in the database. **A copy of the production database**, for staging for example, points at the production bucket: start it with `BLOB_BACKEND` set, before anything can delete artifacts there.
-- After restoring a database backup from before the switch, the servers use the old disk again. Connect the bucket again with `BLOB_*`, or restore a later backup.
+**Files may not leave this zone.** With this option:
+
+- files are not copied to storage nodes, and copies that exist are recalled;
+- unfinished uploads are kept in the zone, and the shared proxy cache is not used;
+- `blobcopy` and `replicate-s3` leave these repositories out and list them;
+- only a platform administrator can move a repository out, with a reason that is recorded in the audit log.
+
+It does not cover everything yet. Backups in `BACKUP_DIR` contain the files, transfer bundles can be exported, scan workers on other machines receive the files they scan, some scanners look up package names online, and everybody with read access can download.
+
+**Move a repository** in its tab **Storage**. New files go to the new zone at once. The others are copied one by one, read back and compared, and only then deleted in the old zone. Uploads and downloads go on, and another server continues if one stops. The tab says what a move waits for. Old files in a bucket are kept for an hour for downloads that are still running. **If the bucket has versioning, the provider keeps deleted files** until its lifecycle rule removes them.
+
+**Encryption and recovery.** Files in object store zones are encrypted with AES-256-GCM before they are sent. Their names in the bucket are random. To read them you need three things: the bucket, a backup of the **database**, and the **master key** (`LOCAL_KMS_KEY_FILE` or the AWS KMS key). Without the last two, nobody can recover them.
+
+**Backups.** SecureStor's own backups contain the files on the servers' disks, but not those in object store zones. Turn on versioning or replication at the provider.
+
+**If a bucket does not answer,** only its repositories fail, with `503`. The servers stay ready, and other repositories work as usual. SecureStor never stores a file in another zone instead.
+
+**A copy of the production database**, for staging for example, points at the production buckets. Do not start it with access to the master key or the network of the buckets.
+
+**Going back to an older version** is possible only while no file is outside Default. Move the repositories back first; the down migration refuses otherwise.
 
 **Background jobs.** The compliance scheduler, tenant purge, audit-chain checkpoints and replication-node health checks each run on one replica at a time. Each job's leader holds a PostgreSQL session advisory lock, and another replica takes over within about 15 seconds of the leader's database session ending. The `securestor_leader{job}` metric shows which replica leads which job. Session-level locks need a direct or session-pooled database connection, not a transaction-mode PgBouncer.
 

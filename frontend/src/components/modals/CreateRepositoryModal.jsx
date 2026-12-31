@@ -6,6 +6,9 @@ import RepositoryAPI from '../../services/api/repositoryAPI';
 import { api } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { useTranslation } from '../../hooks/useTranslation';
+import { zoneFacts } from '../../features/repositories/components/ZoneBadge';
+import ZoneChoice from '../../features/repositories/components/ZoneChoice';
+import { useZones } from '../../features/repositories/zonesService';
 import { repositoryPath } from '../../routing/dashboardRoutes';
 import {
   FALLBACK_FORMATS,
@@ -36,6 +39,7 @@ const INITIAL_FORM = {
   githubRepo: '',
   publicAccess: false,
   neverCopy: false,
+  zoneId: '', // the organisation's default
   enableIndexing: true,
   enableEncryption: false,
   encryptionKey: '',
@@ -108,6 +112,11 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
       .catch(() => { /* keep the built-in list */ });
     return () => { cancelled = true; };
   }, [isOpen]);
+
+  // Asked only if there is a choice
+  const { zones: allZones, failed: zonesFailed } = useZones(isOpen);
+  const zones = allZones.filter(z => z.allowed);
+  const zone = zones.find(z => z.id === form.zoneId) || zones.find(z => z.default);
 
   const groups = useMemo(() => groupFormats(formats, query), [formats, query]);
   const selectedFormat = formats.find(f => f.value === form.type);
@@ -354,6 +363,14 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
               </div>
             )}
 
+            {zones.length > 1 && (
+              <div>
+                <ZoneChoice zones={zones} value={zone?.id} onChange={(id) => update('zoneId', id)} legend={t('zones.createLegend')} />
+                {form.repositoryType === 'remote' && <p className="mt-2 text-xs text-gray-500">{t('zones.remoteHint')}</p>}
+              </div>
+            )}
+            {zonesFailed && <p role="alert" className="text-sm text-amber-800">{t('zones.createFailed')}</p>}
+
             {form.repositoryType === 'cloud' && (
               <div className="space-y-3 rounded-lg border border-gray-200 p-4">
                 <div>
@@ -420,6 +437,12 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
                   {form.repositoryType === 'cloud' && <span className="block font-normal text-gray-600">{t(PROVIDER_LABELS[form.cloudProvider])}</span>}
                 </dd>
               </div>
+              {zones.length > 1 && zone && (
+                <div>
+                  <dt className="text-gray-500">{t('zones.createLegend')}</dt>
+                  <dd className="font-medium text-gray-900">{zone.name}<span className="block font-normal text-gray-600">{zoneFacts(t, zone)}</span></dd>
+                </div>
+              )}
               {form.description && (
                 <div>
                   <dt className="text-gray-500">{t('create.descriptionLabel')}</dt>
@@ -465,7 +488,7 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
                   )}
                 </span>
               </label>
-              <label className="flex items-start gap-2">
+              {!zone?.confined && <label className="flex items-start gap-2">
                 <input
                   type="checkbox"
                   checked={form.neverCopy}
@@ -476,7 +499,7 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
                   {t('create.neverCopyLabel')}
                   <span className="mt-1 block text-xs text-gray-500">{t('create.neverCopyHint')}</span>
                 </span>
-              </label>
+              </label>}
             </fieldset>
           </section>
         )}

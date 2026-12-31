@@ -13,6 +13,7 @@ import (
 	"github.com/securestor/securestor/internal/promotion"
 	"github.com/securestor/securestor/internal/repoaccess"
 	"github.com/securestor/securestor/internal/virtualrepo"
+	"github.com/securestor/securestor/internal/zones"
 )
 
 func overlay(t *testing.T) *overlayFile {
@@ -187,6 +188,9 @@ func TestOverlaySchemasMatchModels(t *testing.T) {
 		"RollbackInput":           promotion.RollbackInput{},
 		"StageView":               promotion.View{},
 		"Board":                   promotion.Board{},
+		"StorageZone":             zones.Choice{},
+		"StorageZoneMove":         zones.Move{},
+		"RepositoryZone":          zones.RepositoryZone{},
 	}
 	ov := overlay(t)
 	for name, model := range modelTypes {

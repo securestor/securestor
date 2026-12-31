@@ -21,7 +21,7 @@ import (
 	"github.com/securestor/securestor/internal/license"
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/service"
-	"github.com/securestor/securestor/internal/storagemove"
+	"github.com/securestor/securestor/internal/zones"
 )
 
 // PlatformHandler serves the platform administration screens under
@@ -44,8 +44,10 @@ type PlatformSources struct {
 	Cache func(ctx context.Context) (version string, err error)
 	// Storage describes where artifacts are stored.
 	Storage func(ctx context.Context) PlatformStorage
-	// Move connects an object store and moves the artifacts there.
-	Move *storagemove.Manager
+	// Zones manages the storage zones.
+	Zones *zones.Manager
+	// MasterKey says where the key is that protects the zones: local, aws, mock.
+	MasterKey string
 	// Jobs lists the background jobs that run on one server at a time.
 	Jobs func(ctx context.Context) ([]PlatformJob, error)
 	// Backups reports whether backups succeed (healthy, degraded, not_configured).
@@ -111,12 +113,13 @@ func (h *PlatformHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	g.GET("/infrastructure", h.Infrastructure)
 	g.GET("/storage", h.Storage)
 	g.POST("/storage/test", h.TestStorage)
-	g.POST("/storage/connection", h.ConnectStorage)
-	g.PUT("/storage/connection/credentials", h.StorageCredentials)
-	g.DELETE("/storage/connection", h.DisconnectStorage)
-	g.POST("/storage/connection/copy", h.CopyStorage)
-	g.POST("/storage/connection/switch", h.SwitchStorage)
-	g.POST("/storage/connection/cancel", h.CancelStorage)
+	if h.sources.Zones != nil {
+		g.GET("/storage/zones", h.ListZones)
+		g.POST("/storage/zones", h.CreateZone)
+		g.POST("/storage/zones/check", h.CheckZone)
+		g.PATCH("/storage/zones/:zone_id", h.UpdateZone)
+		g.DELETE("/storage/zones/:zone_id", h.DeleteZone)
+	}
 	g.GET("/security", h.Security)
 	g.GET("/audit-integrity", h.AuditIntegrity)
 	g.GET("/users", h.Users)

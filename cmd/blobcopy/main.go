@@ -9,7 +9,9 @@
 // does), checks the SHA-256 of every copy, and skips blobs the bucket already
 // holds, so it can be run again after an interruption. Run it with the API
 // stopped, or run it twice: once live and once after stopping writes, then
-// start the API with the BLOB_* settings.
+// start the API with the BLOB_* settings. DATABASE_URL must lead to the
+// installation's database: repositories in a confined storage zone are listed
+// and stay on the disk.
 package main
 
 import (
@@ -21,9 +23,13 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/google/uuid"
+
 	"github.com/securestor/securestor/internal/config"
+	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/logger"
 	"github.com/securestor/securestor/internal/storage"
+	"github.com/securestor/securestor/internal/zones"
 )
 
 func main() {
@@ -71,12 +77,30 @@ func main() {
 		fail("object storage: %v", err)
 	}
 
+	// Repositories whose files may not leave their storage zone stay
+	db, err := database.NewPostgresDB(cfg.DatabaseURL)
+	if err != nil {
+		fail("database (it says which repositories may be copied): %v", err)
+	}
+	confined, err := zones.ConfinedRepositories(ctx, db)
+	db.Close()
+	if err != nil {
+		fail("%v", err)
+	}
+	for id, name := range confined {
+		fmt.Printf("not copied, because files may not leave the storage zone: repository %s (%s)\n", name, id)
+	}
+
 	verb := "copying"
 	if *dryRun {
 		verb = "would copy"
 	}
 	fmt.Printf("%s blobs from %s to %s\n", verb, *storagePath, store)
-	res, err := storage.Copy(ctx, src, dst, *dryRun, func(k storage.BlobKey, err error) {
+	res, err := storage.Copy(ctx, src, dst, *dryRun, func(k storage.BlobKey) bool {
+		id, err := uuid.Parse(k.RepositoryID)
+		_, stays := confined[id]
+		return err != nil || stays
+	}, func(k storage.BlobKey, err error) {
 		switch {
 		case err != nil:
 			fmt.Fprintf(os.Stderr, "FAILED %s/%s/%s: %v\n", k.TenantID, k.RepositoryID, k.ArtifactID, err)
@@ -84,7 +108,7 @@ func main() {
 			fmt.Printf("%s %s/%s/%s\n", verb, k.TenantID, k.RepositoryID, k.ArtifactID)
 		}
 	})
-	fmt.Printf("%d copied (%d bytes), %d already present, %d failed\n", res.Copied, res.Bytes, res.Skipped, len(res.Failed))
+	fmt.Printf("%d copied (%d bytes), %d already present, %d left in their storage zone, %d failed\n", res.Copied, res.Bytes, res.Skipped, res.Left, len(res.Failed))
 	if err != nil {
 		fail("%v", err)
 	}

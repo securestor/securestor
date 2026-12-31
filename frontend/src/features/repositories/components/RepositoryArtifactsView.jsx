@@ -33,6 +33,7 @@ import { DeployArtifactModal } from '../../../components/modals/DeployArtifactMo
 import RepositorySetupPanel from './RepositorySetupPanel';
 import RepositoryTrustPolicyPanel from './RepositoryTrustPolicyPanel';
 import RepositoryCopiesPanel from './RepositoryCopiesPanel';
+import RepositoryZonePanel from './RepositoryZonePanel';
 import RepositoryAccessPanel from './RepositoryAccessPanel';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
@@ -65,7 +66,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
   const { openArtifact } = useDashboard();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedView = searchParams.get('view');
-  const view = ['setup', 'trust', 'access', 'copies'].includes(requestedView) ? requestedView : 'artifacts';
+  const view = ['setup', 'trust', 'access', 'storage', 'copies'].includes(requestedView) ? requestedView : 'artifacts';
   const [showDeploy, setShowDeploy] = useState(false);
   const selectView = (next) => {
     const params = new URLSearchParams(searchParams);
@@ -437,6 +438,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
           { id: 'setup', label: t('artifactsView.tabs.setup') },
           { id: 'trust', label: t('artifactsView.tabs.trust') },
           { id: 'access', label: t('artifactsView.tabs.access') },
+          { id: 'storage', label: t('artifactsView.tabs.storage') },
           { id: 'copies', label: t('artifactsView.tabs.copies') },
         ].map(tab => (
           <button
@@ -459,6 +461,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
       )}
       {view === 'trust' && <RepositoryTrustPolicyPanel repository={repository} />}
       {view === 'access' && <RepositoryAccessPanel repository={repository} />}
+      {view === 'storage' && <RepositoryZonePanel key={repository.id} repository={repository} />}
       {view === 'copies' && <RepositoryCopiesPanel repository={repository} />}
       {view === 'artifacts' && (
       <>

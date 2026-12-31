@@ -34,10 +34,12 @@ var ErrNoRepository = errors.New("repository not found")
 type State struct {
 	TenantOn bool
 	Policy   string // of the repository
+	// Zoned: the repository is in a storage zone whose files are not copied.
+	Zoned bool
 }
 
 // On reports whether files are copied.
-func (s State) On() bool { return s.TenantOn && s.Policy != PolicyNever }
+func (s State) On() bool { return s.TenantOn && s.Policy != PolicyNever && !s.Zoned }
 
 type rowQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
@@ -50,8 +52,11 @@ func ReadState(ctx context.Context, q rowQueryer, tenantID, repositoryID uuid.UU
 	var policy sql.NullString
 	err := q.QueryRowContext(ctx, `
 		SELECT COALESCE((SELECT enable_replication_default FROM tenant_replication_config WHERE tenant_id = $1), true),
-		       (SELECT copy_policy FROM repositories WHERE tenant_id = $1 AND repository_id = $2)`,
-		tenantID, repositoryID).Scan(&s.TenantOn, &policy)
+		       (SELECT copy_policy FROM repositories WHERE tenant_id = $1 AND repository_id = $2),
+		       COALESCE((SELECT z.kind <> 'default' OR z.confined FROM repositories r
+		                 JOIN storage_zones z ON z.zone_id = COALESCE(r.zone_id, '00000000-0000-0000-0000-000000000001')
+		                 WHERE r.tenant_id = $1 AND r.repository_id = $2), false)`,
+		tenantID, repositoryID).Scan(&s.TenantOn, &policy, &s.Zoned)
 	if err != nil {
 		return State{}, fmt.Errorf("read the copy settings: %w", err)
 	}

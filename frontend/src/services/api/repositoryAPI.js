@@ -51,6 +51,7 @@ class RepositoryAPI {
       
       // Replication settings
       copy_policy: repositoryData.neverCopy ? 'never' : 'inherit',
+      ...(repositoryData.zoneId && { zone_id: repositoryData.zoneId }),
       
       // Cloud storage settings
       cloud_provider: repositoryData.cloudProvider || '',

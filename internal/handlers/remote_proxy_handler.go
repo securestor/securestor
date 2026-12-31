@@ -220,7 +220,8 @@ type RemoteProxyHandler struct {
 
 	cfg       proxyConfig
 	store     *proxyStore
-	shared    *proxySharedTier // nil without a shared object-storage tier
+	shared    *proxySharedTier                                                 // nil without a shared object-storage tier
+	confined  func(ctx context.Context, tenantID, repositoryID uuid.UUID) bool // nil: none
 	tokens    *registryTokenCache
 	flights   *flightGroup
 	hostRules []proxyHostRule
@@ -302,6 +303,12 @@ func newRemoteProxyHandler(scanManager *scanner.ScannerManager, repo *repository
 // SetReplicationMixin enables replication support for proxied artifacts
 func (h *RemoteProxyHandler) SetReplicationMixin(mixin *ReplicationMixin) {
 	h.replicationMixin = mixin
+}
+
+// SetConfined tells for which repositories files may not leave their storage
+// zone. The shared tier is not used for them.
+func (h *RemoteProxyHandler) SetConfined(confined func(ctx context.Context, tenantID, repositoryID uuid.UUID) bool) {
+	h.confined = confined
 }
 
 // InvalidateCacheKey drops one proxied entry ("<type>:<path>") from the proxy cache.
@@ -678,6 +685,7 @@ type proxySpec struct {
 	hintKey string           // integrity recorded from upstream metadata, if any
 
 	repositoryID uuid.UUID // the remote repository requested, if any (set by proxyArtifact)
+	thisServer   bool      // keep it out of the shared tier: the repository is confined
 
 	afterFetch func(file string)                                  // runs once per download, before serving
 	rewrite    func(c *gin.Context, body []byte) ([]byte, string) // serve-time transform (links)
@@ -1092,6 +1100,7 @@ func (h *RemoteProxyHandler) proxyArtifact(c *gin.Context, spec *proxySpec) {
 	if v, ok := c.Get(proxyRepositoryContextKey); ok {
 		if id, ok := v.(uuid.UUID); ok {
 			spec.repositoryID = id
+			spec.thisServer = h.confined != nil && h.shared != nil && h.confined(ctx, tenantID, id)
 		}
 	}
 
@@ -1172,7 +1181,7 @@ func (h *RemoteProxyHandler) fetchAndStore(spec *proxySpec, cacheKey string) (*p
 	defer cancel()
 
 	var staleShared *proxyCacheEntry
-	if h.shared != nil {
+	if h.shared != nil && !spec.thisServer {
 		if e, stale := h.shared.lookup(ctx, cacheKey); e != nil {
 			switch {
 			case !stale:
@@ -1199,7 +1208,7 @@ func (h *RemoteProxyHandler) fetchAndStore(spec *proxySpec, cacheKey string) (*p
 		return nil, err
 	}
 	entry.origin = "remote"
-	if h.shared != nil {
+	if h.shared != nil && !spec.thisServer {
 		h.shared.publish(entry)
 	}
 	return entry, nil

@@ -200,6 +200,7 @@
     "versionsUnknown": "Denne bucket oplyser ikke, om den gemmer ældre versioner.",
     "noTargets": "Der var ingen lagernoder.",
     "adminRecall": "En administrator i organisationen kan tilbagekalde kopier.",
-    "forbidden": "Du har ikke adgang til kopiindstillingerne for dette repository."
+    "forbidden": "Du har ikke adgang til kopiindstillingerne for dette repository.",
+    "zoned": "Repositoryets lagerzone tillader ikke kopier, så nye filer kopieres ikke, uanset hvad der vælges her."
   }
 }

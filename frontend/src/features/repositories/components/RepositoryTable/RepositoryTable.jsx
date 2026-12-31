@@ -5,6 +5,7 @@ import { useDashboard } from '../../../../context/DashboardContext';
 import { Card, CardHeader, CardContent } from '../../../../components/common';
 import { CreateRepositoryModal } from '../../../../components/modals';
 import { filterRepositories } from '../../utils';
+import { useZones } from '../../zonesService';
 import { useToast } from '../../../../context/ToastContext';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import repositoryAPI from '../../../../services/api/repositoryAPI';
@@ -26,6 +27,8 @@ export const RepositoryTable = () => {
     refreshRepositories
   } = useDashboard();
   
+  // Shown when there is more than one place
+  const { zones } = useZones();
   const [showCreateRepo, setShowCreateRepo] = useState(false);
   // Creating and deleting repositories: artifact admins and admins
   const { can } = useCurrentUser();
@@ -195,6 +198,7 @@ export const RepositoryTable = () => {
                     <RepositoryRow
                       key={repo.id}
                       repo={repo}
+                      zone={zones.length > 1 ? zones.find((z) => z.id === repo.zone_id) : undefined}
                       onClick={() => setSelectedRepo(repo)}
                       onCopyName={handleCopyName}
                       onDelete={canManage ? handleDelete : undefined}

@@ -19,11 +19,12 @@ import (
 // wirePlatformAdmin builds the platform administration handler on the parts
 // of the running server it reports on.
 func (s *Server) wirePlatformAdmin() {
-	s.nodeID = s.storageMove.NodeID
+	s.nodeID = s.zones.NodeID
 	sources := handlers.PlatformSources{
 		NodeID:     s.nodeID,
 		Storage:    s.storageState,
-		Move:       s.storageMove,
+		Zones:      s.zones,
+		MasterKey:  strings.ToLower(s.config.EncryptionMode),
 		Jobs:       s.jobStates,
 		RLS:        func(ctx context.Context) (*database.RLSStatus, error) { return database.GetRLSStatus(ctx, s.db) },
 		MFAMinimum: s.config.MFAMinimumPolicy,

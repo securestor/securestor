@@ -20,6 +20,7 @@ import { useToast } from '../../../context/ToastContext';
 import { useLicense } from '../../../context/LicenseContext';
 import { evaluateScreen } from '../../licensing/screenEntitlements';
 import CopyControl from './CopyControl';
+import DefaultZone from './DefaultZone';
 import { Modal, modalButtonDark, modalPrimary } from '../../../components/modals/Modal';
 
 const ReplicationSettings = () => {
@@ -526,6 +527,7 @@ const ReplicationSettings = () => {
         </div>
       )}
 
+      <DefaultZone />
       <CopyControl />
 
       {/* Erasure Coding Configuration */}

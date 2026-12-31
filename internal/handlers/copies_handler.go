@@ -24,7 +24,7 @@ import (
 //	POST /copies/recalls                        {repository_id} or {all: true}: removes the copies made so far
 //	POST /copies/recalls/:recall_id/cancel
 //	GET  /copies/recalls/:recall_id/receipt     the signed receipt
-//	GET  /repositories/:id/copies               {policy, tenant_enabled, copied}
+//	GET  /repositories/:id/copies               {policy, tenant_enabled, copied, zoned}
 //	PUT  /repositories/:id/copies               {policy: inherit|never}
 type CopiesHandler struct {
 	db      *sql.DB
@@ -137,7 +137,7 @@ func (h *CopiesHandler) getRepository(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"policy": s.Policy, "tenant_enabled": s.TenantOn, "copied": s.On()})
+	c.JSON(http.StatusOK, gin.H{"policy": s.Policy, "tenant_enabled": s.TenantOn, "copied": s.On(), "zoned": s.Zoned})
 }
 
 func (h *CopiesHandler) setRepository(c *gin.Context) {

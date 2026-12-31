@@ -27,7 +27,7 @@ func TestCopyLocalBlobsToObjectStore(t *testing.T) {
 	}
 	dst := newObjectBlobStorage(t, NewMemoryStore())
 
-	res, err := Copy(ctx, local, dst, true, func(BlobKey, error) {})
+	res, err := Copy(ctx, local, dst, true, nil, func(BlobKey, error) {})
 	if err != nil || res.Copied != 3 || len(res.Failed) != 0 {
 		t.Fatalf("dry run: %+v %v", res, err)
 	}
@@ -35,7 +35,7 @@ func TestCopyLocalBlobsToObjectStore(t *testing.T) {
 		t.Fatal("dry run copied data")
 	}
 
-	res, err = Copy(ctx, local, dst, false, func(BlobKey, error) {})
+	res, err = Copy(ctx, local, dst, false, nil, func(BlobKey, error) {})
 	if err != nil || res.Copied != 3 || len(res.Failed) != 0 {
 		t.Fatalf("copy: %+v %v", res, err)
 	}
@@ -45,7 +45,7 @@ func TestCopyLocalBlobsToObjectStore(t *testing.T) {
 			t.Fatalf("%s copied wrong: %v", id, err)
 		}
 	}
-	res, err = Copy(ctx, local, dst, false, func(BlobKey, error) {})
+	res, err = Copy(ctx, local, dst, false, nil, func(BlobKey, error) {})
 	if err != nil || res.Copied != 0 || res.Skipped != 3 {
 		t.Fatalf("second run should skip everything: %+v %v", res, err)
 	}

@@ -2,9 +2,10 @@ import React from 'react';
 import { Database, Eye, Copy, Trash2, HardDrive, Cloud, Network, Globe, Lock } from 'lucide-react';
 import { Badge, StatusIndicator } from '../../../../components/common';
 import { useTranslation } from '../../../../hooks/useTranslation';
+import ZoneBadge from '../ZoneBadge';
 import { isProxyRepository } from '../../utils/setupInstructions';
 
-export const RepositoryRow = ({ repo, onClick, onCopyName, onDelete, deleting = false }) => {
+export const RepositoryRow = ({ repo, zone, onClick, onCopyName, onDelete, deleting = false }) => {
   const { t } = useTranslation('repositories');
   
   // Format the date
@@ -83,6 +84,7 @@ export const RepositoryRow = ({ repo, onClick, onCopyName, onDelete, deleting = 
           <span className={`inline-flex items-center px-2 py-0.5 text-xs font-medium rounded ${repoInfo.badgeColor}`}>
             {repoInfo.badge}
           </span>
+          <ZoneBadge zone={zone} />
           {/* Public Access Indicator */}
           {repo.public_access && (
             <span className="inline-flex items-center space-x-1 px-2 py-0.5 text-xs font-medium rounded bg-amber-100 text-amber-700">

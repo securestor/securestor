@@ -53,6 +53,7 @@ export const RepositoryCopiesPanel = ({ repository }) => {
   ];
   return (
     <section className="space-y-6 rounded-lg border border-gray-200 bg-white p-6">
+      {state.zoned && <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">{t('copies.zoned')}</p>}
       <fieldset disabled={saving}>
         <legend className="text-base font-semibold text-gray-900">{t('copies.repoTitle')}</legend>
         <p className="mt-1 text-sm text-gray-600">{t('copies.repoIntro')}</p>

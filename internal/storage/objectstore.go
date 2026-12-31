@@ -19,9 +19,11 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -197,7 +199,16 @@ func newS3Store(ctx context.Context, c ObjectStoreConfig, prefix string, partSiz
 		if co.refuseInternal {
 			// Only for requests to the store: the credentials chain has to
 			// reach the metadata service, which the guard refuses.
-			o.HTTPClient = awshttp.NewBuildableClient().WithDialerOptions(co.guard)
+			c := awshttp.NewBuildableClient().WithDialerOptions(co.guard)
+			if co.roots != nil {
+				c = c.WithTransportOptions(func(t *http.Transport) {
+					if t.TLSClientConfig == nil {
+						t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+					}
+					t.TLSClientConfig.RootCAs = co.roots
+				})
+			}
+			o.HTTPClient = c
 		}
 		if co.check {
 			o.RetryMaxAttempts = checkAttempts
@@ -326,7 +337,11 @@ func (s *s3Store) Delete(ctx context.Context, key string) error {
 }
 
 func (s *s3Store) List(ctx context.Context, prefix string, fn func(string, int64) error) error {
-	p := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(s.prefix + prefix)})
+	return s.listPages(ctx, prefix, 1000, fn)
+}
+
+func (s *s3Store) listPages(ctx context.Context, prefix string, pageSize int32, fn func(string, int64) error) error {
+	p := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(s.prefix + prefix), MaxKeys: aws.Int32(pageSize)})
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {

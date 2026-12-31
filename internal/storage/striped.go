@@ -209,10 +209,22 @@ func (bs *BlobStorage) Put(ctx context.Context, tenantID, repositoryID, artifact
 	if err := validBlobKey(tenantID, repositoryID, artifactID); err != nil {
 		return PutResult{}, err
 	}
-	if err := bs.gate.enter(); err != nil {
-		return PutResult{}, err
+	if bs.router != nil {
+		res, copied, err := bs.router.Put(ctx, BlobKey{tenantID, repositoryID, artifactID}, r)
+		if err == nil && copied {
+			bs.triggerReplication(tenantID, repositoryID, artifactID)
+		}
+		return res, err
 	}
-	defer bs.gate.leave()
+	res, err := bs.putOwn(ctx, tenantID, repositoryID, artifactID, r)
+	if err == nil {
+		bs.triggerReplication(tenantID, repositoryID, artifactID)
+	}
+	return res, err
+}
+
+// putOwn stores a blob in this store, whatever the router says.
+func (bs *BlobStorage) putOwn(ctx context.Context, tenantID, repositoryID, artifactID string, r io.Reader) (PutResult, error) {
 	if bs.objects != nil {
 		return bs.objPut(ctx, tenantID, repositoryID, artifactID, r)
 	}
@@ -363,7 +375,6 @@ func (bs *BlobStorage) Put(ctx context.Context, tenantID, repositoryID, artifact
 		}
 	}
 
-	bs.triggerReplication(tenantID, repositoryID, artifactID)
 	return PutResult{Size: size, SHA256: meta.Checksum}, nil
 }
 
@@ -397,7 +408,7 @@ type Object struct {
 	warn  func(format string, args ...interface{})
 
 	legacy *bytes.Reader // blobs written before striping, held in memory
-	remote *remoteBlob   // blobs in an object store
+	remote blobSource    // blobs in an object store
 
 	mu sync.Mutex
 	// cache: one healthy block, or every data block of a rebuilt stripe
@@ -419,16 +430,36 @@ func (bs *BlobStorage) Open(ctx context.Context, tenantID, repositoryID, artifac
 	if err := validBlobKey(tenantID, repositoryID, artifactID); err != nil {
 		return nil, err
 	}
+	if bs.router != nil {
+		return bs.router.Open(ctx, BlobKey{tenantID, repositoryID, artifactID})
+	}
+	return bs.openOwn(ctx, tenantID, repositoryID, artifactID)
+}
+
+func (bs *BlobStorage) openOwn(ctx context.Context, tenantID, repositoryID, artifactID string) (*Object, error) {
 	if bs.objects != nil {
 		return bs.objOpen(ctx, tenantID, repositoryID, artifactID)
 	}
 	unlock := bs.locks.acquire(blobKey(tenantID, repositoryID, artifactID), false)
 	defer unlock()
 
-	meta, err := bs.readMetadata(tenantID, repositoryID, artifactID)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBlobNotFound, err)
+	// The lock is this server's. Another one that shares the disks can replace
+	// the blob after its metadata was read here; then the new metadata is there
+	generation := ""
+	for try := 0; ; try++ {
+		meta, err := bs.readMetadata(tenantID, repositoryID, artifactID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrBlobNotFound, err)
+		}
+		o, err := bs.openGeneration(meta, tenantID, repositoryID, artifactID)
+		if err == nil || meta.Generation == "" || meta.Generation == generation || try > 5 {
+			return o, err
+		}
+		generation = meta.Generation
 	}
+}
+
+func (bs *BlobStorage) openGeneration(meta *BlobMetadata, tenantID, repositoryID, artifactID string) (_ *Object, err error) {
 	// Object.report logs degraded shards through slog; warn only enables it.
 	warn := func(format string, args ...interface{}) {}
 	if meta.Format != FormatStriped {

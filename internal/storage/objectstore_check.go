@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -44,6 +45,9 @@ type ObjectStoreCheck struct {
 	AccessKeyID     string // S3
 	SecretAccessKey string // S3
 	GCSCredentials  string // GCS: the JSON key file of a service account
+	// CACert (PEM) is trusted for an S3 endpoint in addition to the system's
+	// certificates.
+	CACert string
 }
 
 // CheckStep is one operation of a connection test.
@@ -76,6 +80,7 @@ type connectOptions struct {
 	// check: give up early. refuseInternal: do not connect to addresses only
 	// the server itself should reach.
 	check, refuseInternal bool
+	roots                 *x509.CertPool // nil: the system's
 }
 
 var errRefusedAddress = errors.New("this address is not allowed")
@@ -87,6 +92,8 @@ func (o connectOptions) guard(d *net.Dialer) {
 	if !o.refuseInternal {
 		return
 	}
+	// Files of other stores must not wait long for one that is down
+	d.Timeout = checkStepTimeout
 	d.Control = func(_, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)
 		if err != nil || refusedAddr(ap.Addr()) {
@@ -155,6 +162,9 @@ func (c ObjectStoreCheck) Validate() error {
 	if c.PartSizeMB != 0 && c.PartSizeMB < 5 {
 		return errors.New("the part size must be at least 5 MB")
 	}
+	if c.CACert != "" && (c.Backend != "s3" || c.Endpoint == "") {
+		return errors.New("a certificate can be given for an S3-compatible store with an endpoint only")
+	}
 	switch c.Backend {
 	case "s3":
 		if (c.AccessKeyID == "") != (c.SecretAccessKey == "") {
@@ -162,6 +172,9 @@ func (c ObjectStoreCheck) Validate() error {
 		}
 		if c.SSE != "" && c.SSE != "AES256" && c.SSE != "aws:kms" {
 			return errors.New("the encryption must be empty, AES256 or aws:kms")
+		}
+		if _, err := c.roots(); err != nil {
+			return err
 		}
 		if c.Endpoint != "" {
 			_, err := checkEndpoint("endpoint", c.Endpoint)
@@ -229,15 +242,67 @@ func checkServiceAccount(raw string) error {
 	return nil
 }
 
+// roots are the certificates to trust, nil for the system's.
+func (c ObjectStoreCheck) roots() (*x509.CertPool, error) {
+	if c.CACert == "" {
+		return nil, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	rest, found := []byte(c.CACert), false
+	for {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			return nil, errors.New("the certificate file contains something else, such as a private key; paste only the certificate of the authority (PEM)")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errors.New("the certificate cannot be read; paste it in PEM format, with the lines BEGIN CERTIFICATE and END CERTIFICATE")
+		}
+		pool.AddCert(cert)
+		found = true
+	}
+	if !found || len(bytes.TrimSpace(rest)) > 0 {
+		return nil, errors.New("the certificate cannot be read; paste it in PEM format, with the lines BEGIN CERTIFICATE and END CERTIFICATE")
+	}
+	return pool, nil
+}
+
+// RunStrict is Run, and also tests what large files need: an upload in
+// several parts, reading from the middle, and a list of several pages. Stores
+// that are only similar to S3 differ there.
+func (c ObjectStoreCheck) RunStrict(ctx context.Context) (*CheckResult, error) {
+	res, err := c.Run(ctx)
+	if err != nil || !res.OK {
+		return res, err
+	}
+	c.PartSizeMB = 5
+	store, err := c.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	checkLarge(ctx, store, res)
+	return res, nil
+}
+
 // Run tests the settings. The error says what is wrong with the settings
 // themselves; what the store answers is in the result.
 func (c ObjectStoreCheck) Run(ctx context.Context) (*CheckResult, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	roots, err := c.roots()
+	if err != nil {
+		return nil, err
+	}
 	return runCheck(ctx, c.ObjectStoreConfig, connectOptions{
 		accessKeyID: c.AccessKeyID, secretAccessKey: c.SecretAccessKey, gcsCredentials: c.GCSCredentials,
-		check: true, refuseInternal: true,
+		check: true, refuseInternal: true, roots: roots,
 	})
 }
 
@@ -247,9 +312,13 @@ func (c ObjectStoreCheck) Open(ctx context.Context) (ObjectStore, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	roots, err := c.roots()
+	if err != nil {
+		return nil, err
+	}
 	return newObjectStore(ctx, c.ObjectStoreConfig, connectOptions{
 		accessKeyID: c.AccessKeyID, secretAccessKey: c.SecretAccessKey, gcsCredentials: c.GCSCredentials,
-		refuseInternal: true,
+		refuseInternal: true, roots: roots,
 	})
 }
 
@@ -297,20 +366,7 @@ func checkStore(ctx context.Context, store ObjectStore) *CheckResult {
 	key := "securestor-connection-test/" + uuid.NewString()
 	content := []byte("SecureStor connection test. This object can be deleted.\n")
 	res := &CheckResult{Store: store.String(), OK: true}
-	run := func(name string, f func(context.Context) error) bool {
-		// Without the caller's cancellation, so that a closed browser tab does
-		// not leave the object behind
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkStepTimeout)
-		defer cancel()
-		step := CheckStep{Name: name, OK: true}
-		if err := f(sctx); err != nil {
-			logCheck(name, err)
-			step.OK, res.OK = false, false
-			step.Code, step.Message, step.Detail = explain(err)
-		}
-		res.Steps = append(res.Steps, step)
-		return step.OK
-	}
+	run := func(name string, f func(context.Context) error) bool { return res.run(ctx, name, checkStepTimeout, f) }
 	if !run("write", func(ctx context.Context) error { return store.Put(ctx, key, bytes.NewReader(content)) }) {
 		return res
 	}
@@ -351,6 +407,91 @@ func checkStore(ctx context.Context, store ObjectStore) *CheckResult {
 		last.Message += " The test object " + key + " is still there; delete it yourself."
 	}
 	return res
+}
+
+func (res *CheckResult) run(ctx context.Context, name string, limit time.Duration, f func(context.Context) error) bool {
+	// Without the caller's cancellation, so that a closed browser tab does
+	// not leave the object behind
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
+	step := CheckStep{Name: name, OK: true}
+	if err := f(sctx); err != nil {
+		logCheck(name, err)
+		step.OK, res.OK = false, false
+		step.Code, step.Message, step.Detail = explain(err)
+	}
+	res.Steps = append(res.Steps, step)
+	return step.OK
+}
+
+// pagedStore can list with a given page size.
+type pagedStore interface {
+	listPages(ctx context.Context, prefix string, pageSize int32, fn func(key string, size int64) error) error
+}
+
+// checkLarge adds the steps "large", "range" and "pages" to a check. store
+// uploads in parts of 5 MB.
+func checkLarge(ctx context.Context, store ObjectStore, res *CheckResult) {
+	const limit = time.Minute
+	dir := "securestor-connection-test/" + uuid.NewString() + "/"
+	key := dir + "large"
+	content := make([]byte, 5<<20+4321)
+	for i := range content {
+		content[i] = byte(i * 31 >> 7)
+	}
+	keys := []string{key}
+	ok := res.run(ctx, "large", limit, func(ctx context.Context) error {
+		if err := store.Put(ctx, key, bytes.NewReader(content)); err != nil {
+			return err
+		}
+		n, err := store.Size(ctx, key)
+		if err == nil && n != int64(len(content)) {
+			err = errWrongContent
+		}
+		return err
+	})
+	if ok {
+		res.run(ctx, "range", limit, func(ctx context.Context) error {
+			const off, length = 5<<20 - 100, 1000 // across the border of the parts
+			rc, err := store.Get(ctx, key, off, length)
+			if err != nil {
+				return err
+			}
+			defer rc.Close()
+			got, err := io.ReadAll(io.LimitReader(rc, length+1))
+			if err == nil && !bytes.Equal(got, content[off:off+length]) {
+				err = errWrongContent
+			}
+			return err
+		})
+	}
+	if paged, is := store.(pagedStore); ok && is {
+		for _, name := range []string{"a", "b"} {
+			keys = append(keys, dir+name)
+		}
+		res.run(ctx, "pages", limit, func(ctx context.Context) error {
+			for _, k := range keys[1:] {
+				if err := store.Put(ctx, k, strings.NewReader("x")); err != nil {
+					return err
+				}
+			}
+			seen := map[string]bool{}
+			if err := paged.listPages(ctx, dir, 1, func(k string, _ int64) error { seen[k] = true; return nil }); err != nil {
+				return err
+			}
+			if len(seen) != len(keys) {
+				return errNotListed
+			}
+			return nil
+		})
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
+	for _, k := range keys {
+		if err := store.Delete(cctx, k); err != nil {
+			logCheck("delete", err)
+		}
+	}
 }
 
 // logCheck leaves out the address of a failed request: an Azure connection

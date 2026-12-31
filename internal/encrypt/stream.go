@@ -118,32 +118,42 @@ func (s *EncryptionService) EncryptStreaming(tenantID string, src io.Reader, kek
 		return nil, nil, fmt.Errorf("failed to generate DEK: %w", err)
 	}
 	defer zeroBytes(dek)
-	aead, err := newGCM(dek)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create cipher: %w", err)
-	}
 	wrapped, err := s.kmsClient.Encrypt(kekKeyID, dek)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to encrypt DEK: %w", err)
+	}
+	r, env, err := EncryptStreamWithKey(dek, []byte(tenantID), src)
+	if err != nil {
+		return nil, nil, err
+	}
+	env.EncryptedDEK, env.TenantID = wrapped, tenantID
+	return r, env, nil
+}
+
+// EncryptStreamWithKey encrypts src like EncryptStreaming, with a key of the
+// caller. Use every key for one stream only. aad is authenticated with every
+// segment. The envelope has no EncryptedDEK and no TenantID.
+func EncryptStreamWithKey(dek, aad []byte, src io.Reader) (*EncryptingReader, *StreamEnvelope, error) {
+	aead, err := newGCM(dek)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create cipher: %w", err)
 	}
 	prefix := make([]byte, streamPrefixSize)
 	if _, err := rand.Read(prefix); err != nil {
 		return nil, nil, fmt.Errorf("failed to generate nonce: %w", err)
 	}
 	env := &StreamEnvelope{
-		EncryptedDEK: wrapped,
-		NoncePrefix:  prefix,
-		SegmentSize:  StreamSegmentSize,
-		Algorithm:    StreamAlgorithm,
-		KeyVersion:   1,
-		TenantID:     tenantID,
-		EncryptedAt:  currentUnixTimestamp(),
+		NoncePrefix: prefix,
+		SegmentSize: StreamSegmentSize,
+		Algorithm:   StreamAlgorithm,
+		KeyVersion:  1,
+		EncryptedAt: currentUnixTimestamp(),
 	}
 	return &EncryptingReader{
 		src:   src,
 		aead:  aead,
 		env:   env,
-		aad:   []byte(tenantID),
+		aad:   append([]byte(nil), aad...),
 		plain: make([]byte, StreamSegmentSize),
 		peek:  make([]byte, 1),
 		out:   make([]byte, 0, StreamSegmentSize+streamTagSize),
@@ -234,7 +244,7 @@ func (s *EncryptionService) DecryptStreaming(env *StreamEnvelope, kekKeyID strin
 	if env.SegmentSize <= 0 || env.SegmentSize > 16<<20 || len(env.NoncePrefix) != streamPrefixSize {
 		return nil, errors.New("invalid stream encryption parameters")
 	}
-	plain, segs, err := streamPlaintextSize(ciphertextSize, env.SegmentSize)
+	plain, _, err := streamPlaintextSize(ciphertextSize, env.SegmentSize)
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +256,18 @@ func (s *EncryptionService) DecryptStreaming(env *StreamEnvelope, kekKeyID strin
 		return nil, fmt.Errorf("failed to decrypt DEK: %w", err)
 	}
 	defer zeroBytes(dek)
+	return DecryptStreamWithKey(dek, []byte(env.TenantID), env.NoncePrefix, env.SegmentSize, src, ciphertextSize)
+}
+
+// DecryptStreamWithKey opens what EncryptStreamWithKey made, for random access.
+func DecryptStreamWithKey(dek, aad, noncePrefix []byte, segmentSize int, src io.ReaderAt, ciphertextSize int64) (*DecryptingReaderAt, error) {
+	if segmentSize <= 0 || segmentSize > 16<<20 || len(noncePrefix) != streamPrefixSize {
+		return nil, errors.New("invalid stream encryption parameters")
+	}
+	plain, segs, err := streamPlaintextSize(ciphertextSize, segmentSize)
+	if err != nil {
+		return nil, err
+	}
 	aead, err := newGCM(dek)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create cipher: %w", err)
@@ -253,13 +275,13 @@ func (s *EncryptionService) DecryptStreaming(env *StreamEnvelope, kekKeyID strin
 	return &DecryptingReaderAt{
 		src:      src,
 		aead:     aead,
-		prefix:   append([]byte(nil), env.NoncePrefix...),
-		aad:      []byte(env.TenantID),
-		segment:  int64(env.SegmentSize),
+		prefix:   append([]byte(nil), noncePrefix...),
+		aad:      append([]byte(nil), aad...),
+		segment:  int64(segmentSize),
 		segs:     segs,
 		size:     plain,
 		cacheIdx: -1,
-		sealed:   make([]byte, env.SegmentSize+streamTagSize),
+		sealed:   make([]byte, segmentSize+streamTagSize),
 	}, nil
 }
 
