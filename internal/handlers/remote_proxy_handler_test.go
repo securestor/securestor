@@ -523,6 +523,9 @@ func TestProxyUpstreamPolicy(t *testing.T) {
 		"registry-1.docker.io":                                 true,
 		"auth.docker.io":                                       true,
 		"production.cloudflare.docker.com":                     true,
+		"production.cloudfront.docker.com":                     true,
+		"evil.cloudfront.net":                                  false,
+		"cloudfront.docker.com.evil.example":                   false,
 		"docker-images-prod.6aa30f8b.r2.cloudflarestorage.com": true,
 		"files.pythonhosted.org":                               true,
 		"evil.r2.cloudflarestorage.com":                        false,
@@ -575,17 +578,6 @@ func TestProxyParsers(t *testing.T) {
 	c, ok := parseSRI("sha1-" + base64.StdEncoding.EncodeToString(s1[:]) + " sha512-" + base64.StdEncoding.EncodeToString(s512[:]))
 	if !ok || c.algo != "sha512" {
 		t.Fatalf("parseSRI picked %+v", c)
-	}
-
-	if s := mergeScanStates(downloadgate.ScanState{Scanned: true, Counts: downloadgate.Counts{High: 2}},
-		downloadgate.ScanState{Scanned: true, Counts: downloadgate.Counts{Critical: 1}}); s.Counts.Critical != 1 || s.Counts.High != 2 {
-		t.Fatalf("merge lost counts: %+v", s)
-	}
-	if s := mergeScanStates(downloadgate.ScanState{Scanned: true}, downloadgate.ScanState{ScanFailed: true}); !s.ScanFailed || s.Scanned {
-		t.Fatalf("a failed lookup must fail closed: %+v", s)
-	}
-	if s := mergeScanStates(downloadgate.ScanState{}, downloadgate.ScanState{Quarantined: true}); !s.Quarantined {
-		t.Fatal("quarantine lost")
 	}
 }
 

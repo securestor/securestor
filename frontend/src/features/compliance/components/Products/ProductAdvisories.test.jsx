@@ -13,7 +13,7 @@ vi.mock('../../../../extension', () => ({
   paidPanel: (place) => (place === 'public-advisories' ? () => <div>public address</div> : place === 'product-advisories' ? function Panel({ productId, vulnerabilityId, onOpen, onUnsaved }) {
     useEffect(() => { onUnsaved(vulnerabilityId === 'CVE-1'); }, [vulnerabilityId, onUnsaved]);
     return <div data-testid="panel">{productId} {vulnerabilityId || 'list'}<button type="button" onClick={() => onOpen(null)}>close</button></div>;
-  } : null),
+  } : place === 'product-risk-assessment' ? ({ productId, onUnsaved }) => <button type="button" data-testid="risks" onClick={() => onUnsaved(true)}>{productId}</button> : null),
 }));
 vi.mock('../../../../components/common/ConfirmDialog/confirmAction', () => ({ confirmAction: vi.fn() }));
 vi.mock('../../../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -65,4 +65,24 @@ test('the list of products has the public address below it', async () => {
   productsService.list.mockResolvedValue({ products: [] });
   render(<MemoryRouter initialEntries={['/products']}><ProductsPage /></MemoryRouter>);
   expect(await screen.findByText('public address')).toBeInTheDocument();
+});
+
+test('the risk assessment has its own address, and asks before unsaved text is lost', async () => {
+  render(<MemoryRouter initialEntries={['/products?product=p-1']}><ProductsPage /><Address /></MemoryRouter>);
+  userEvent.click(await screen.findByRole('tab', { name: 'products.tabs.risks' }));
+  expect(await screen.findByTestId('risks')).toHaveTextContent('p-1');
+  expect(screen.getByTestId('address')).toHaveTextContent('?product=p-1&risks=1');
+
+  userEvent.click(screen.getByTestId('risks')); // now there is unsaved text
+  userEvent.click(screen.getByRole('tab', { name: 'products.tabs.risks' }));
+  expect(confirmAction).not.toHaveBeenCalled(); // it is open already
+  confirmAction.mockResolvedValueOnce(false);
+  userEvent.click(screen.getByRole('tab', { name: 'products.tabs.advisories' }));
+  await waitFor(() => expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ message: 'products.unsavedRisks' })));
+  expect(screen.getByTestId('risks')).toBeInTheDocument();
+
+  confirmAction.mockResolvedValueOnce(true);
+  userEvent.click(screen.getByRole('tab', { name: 'products.tabs.advisories' }));
+  expect(await screen.findByTestId('panel')).toHaveTextContent('list');
+  expect(screen.getByTestId('address')).toHaveTextContent('?product=p-1');
 });

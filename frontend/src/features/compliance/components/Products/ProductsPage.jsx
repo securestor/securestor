@@ -24,7 +24,9 @@ import { confirmAction } from '../../../../components/common/ConfirmDialog/confi
 const TechnicalFiles = paidPanel('release-technical-files');
 // The security advisories of a product, too
 const Advisories = paidPanel('product-advisories');
-// The public address for them, which belongs to the whole tenant
+// Its cybersecurity risk assessment
+const RiskAssessment = paidPanel('product-risk-assessment');
+// The public address for the advisories, which belongs to the whole tenant
 const PublicAdvisories = paidPanel('public-advisories');
 
 const formatDate = (value) => {
@@ -68,23 +70,25 @@ export const ProductsPage = () => {
   const productId = searchParams.get('product');
   const releaseId = searchParams.get('release');
   const advisory = Advisories ? searchParams.get('advisory') : null; // a vulnerability ID
+  const risks = Boolean(RiskAssessment) && searchParams.has('risks');
 
   const go = (next) => {
     const params = new URLSearchParams();
     if (next.product) params.set('product', next.product);
     if (next.release) params.set('release', next.release);
     if (next.advisory) params.set('advisory', next.advisory);
+    if (next.risks) params.set('risks', '1');
     setSearchParams(params);
   };
 
   if (productId && releaseId) {
-    return <ReleaseView productId={productId} releaseId={releaseId} onBack={() => go({ product: productId })} />;
+    return <ReleaseView productId={productId} releaseId={releaseId} onBack={() => go({ product: productId })} onRisks={() => go({ product: productId, risks: true })} />;
   }
   if (productId) {
     return (
       <ProductView
-        productId={productId} advisory={advisory} onBack={() => go({})}
-        onOpenRelease={(id) => go({ product: productId, release: id })} onAdvisory={(id) => go({ product: productId, advisory: id })}
+        productId={productId} advisory={advisory} risks={risks} onBack={() => go({})}
+        onOpenRelease={(id) => go({ product: productId, release: id })} onAdvisory={(id) => go({ product: productId, advisory: id })} onRisks={() => go({ product: productId, risks: true })}
       />
     );
   }
@@ -183,14 +187,14 @@ const ProductList = ({ onOpen }) => {
   );
 };
 
-const ProductView = ({ productId, advisory, onBack, onOpenRelease, onAdvisory }) => {
+const ProductView = ({ productId, advisory, risks, onBack, onOpenRelease, onAdvisory, onRisks }) => {
   const { t } = useTranslation('compliance');
   const { showDeleted, showError } = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [chosen, setTab] = useState('releases');
-  const tab = advisory ? 'advisories' : chosen;
-  const unsaved = useRef(false); // text in an advisory
+  const tab = advisory ? 'advisories' : risks ? 'risks' : chosen;
+  const unsaved = useRef(false); // text in an advisory or the risk assessment
   const [editing, setEditing] = useState(false);
   const [releaseDialog, setReleaseDialog] = useState(false);
 
@@ -210,7 +214,7 @@ const ProductView = ({ productId, advisory, onBack, onOpenRelease, onAdvisory })
   const setUnsaved = useCallback((value) => { unsaved.current = value; }, []);
   // leave asks before unsaved text is lost
   const leave = async (next) => {
-    if (unsaved.current && !(await confirmAction({ action: 'discard', title: t('products.unsaved'), message: t('products.unsavedNote') }))) return;
+    if (unsaved.current && !(await confirmAction({ action: 'discard', title: t('products.unsaved'), message: t(tab === 'risks' ? 'products.unsavedRisks' : 'products.unsavedNote') }))) return;
     unsaved.current = false;
     next();
   };
@@ -285,13 +289,13 @@ const ProductView = ({ productId, advisory, onBack, onOpenRelease, onAdvisory })
       <ProductProjects productId={product.id} projects={projects} onChange={(next) => setData((d) => ({ ...d, projects: next }))} />
 
       <div className="flex gap-1 border-b border-gray-200" role="tablist" aria-label={product.name}>
-        {['releases', 'vulnerabilities', ...(Advisories ? ['advisories'] : [])].map((id) => (
+        {['releases', 'vulnerabilities', ...(Advisories ? ['advisories'] : []), ...(RiskAssessment ? ['risks'] : [])].map((id) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={tab === id}
-            onClick={() => leave(() => { setTab(id); if (advisory) onAdvisory(null); })}
+            onClick={() => (id === 'risks' && risks) || leave(() => { if (id === 'risks') { onRisks(); return; } setTab(id); if (advisory || risks) onAdvisory(null); })}
             className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${tab === id ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-600 hover:text-gray-900'}`}
           >
             {t(`products.tabs.${id}`)}
@@ -302,6 +306,11 @@ const ProductView = ({ productId, advisory, onBack, onOpenRelease, onAdvisory })
       {tab === 'advisories' && Advisories && (
         <Suspense fallback={<p className="text-gray-500" aria-busy="true">{t('products.loading')}</p>}>
           <Advisories productId={product.id} vulnerabilityId={advisory} onOpen={openAdvisory} onUnsaved={setUnsaved} />
+        </Suspense>
+      )}
+      {tab === 'risks' && (
+        <Suspense fallback={<p className="text-gray-500" aria-busy="true">{t('products.loading')}</p>}>
+          <RiskAssessment productId={product.id} onUnsaved={setUnsaved} />
         </Suspense>
       )}
       {tab === 'vulnerabilities' && <ProductVulnerabilities product={product} onAdvisory={Advisories && openAdvisory} />}
@@ -439,7 +448,7 @@ const CHECKLIST_STYLES = {
   manufacturer: 'border-gray-300 bg-gray-100 text-gray-700',
 };
 
-const ReleaseView = ({ productId, releaseId, onBack }) => {
+const ReleaseView = ({ productId, releaseId, onBack, onRisks }) => {
   const { t } = useTranslation('compliance');
   const { openArtifact } = useDashboard();
   const { showDeleted, showError } = useToast();
@@ -605,6 +614,9 @@ const ReleaseView = ({ productId, releaseId, onBack }) => {
                   <div className="font-medium text-gray-900">{item.title}</div>
                   <div className="text-xs text-gray-500">{item.ref}{item.note ? ` · ${item.note}` : ''}</div>
                 </div>
+                {RiskAssessment && item.document === 'risk_assessment' && item.status !== 'included' && (
+                  <button type="button" onClick={onRisks} className="text-xs font-medium text-blue-700 hover:underline">{t('products.checklist.risks')}</button>
+                )}
                 {TechnicalFiles && item.document && item.status !== 'included' && (
                   <IfAllowed need={ACCESS.MANAGE_SECURITY}>
                     <button type="button" onClick={() => setAdding(item.document)} aria-label={t('products.checklist.addFor', { item: item.title })} className="text-xs font-medium text-blue-700 hover:underline">

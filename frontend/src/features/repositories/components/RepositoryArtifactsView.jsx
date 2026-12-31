@@ -39,6 +39,7 @@ import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { ACCESS } from '../../access/screenAccess';
 import { shortLabel } from '../../../utils/shorten';
 import logger from '../../../utils/logger';
+import { pageNumbers } from '../../../utils/pageNumbers';
 import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
 
 export const RepositoryArtifactsView = ({ repository, onBack }) => {
@@ -843,10 +844,7 @@ export const RepositoryArtifactsView = ({ repository, onBack }) => {
                 </button>
                 
                 {/* Page numbers */}
-                {Array.from({ length: Math.min(5, pagination.totalPages) }, (_, i) => {
-                  const pageNum = Math.max(1, pagination.page - 2) + i;
-                  if (pageNum > pagination.totalPages) return null;
-                  
+                {pageNumbers(pagination.page, pagination.totalPages).map((pageNum) => {
                   return (
                     <button
                       key={pageNum}

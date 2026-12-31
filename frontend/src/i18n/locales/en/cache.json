@@ -64,6 +64,7 @@
     "scan": "Scan artifact",
     "download": "Download artifact",
     "remove": "Remove from cache",
+    "scanTag": "A tag can lead to several images: scan the image's manifest by digest",
     "scanNotApplicable": "Nothing to scan: this is an index, metadata file or image layer",
     "scanNotCached": "No longer in the proxy cache: it is scanned when fetched again",
     "scanInProgress": "Scan in progress"
@@ -92,8 +93,8 @@
   },
   "kindHints": {
     "package": "A package file",
-    "metadata": "An index, package metadata, POM, checksum or manifest: no code to scan",
-    "layer": "A container image layer: images are checked from their stored scan results"
+    "metadata": "An index, package metadata, POM, checksum or manifest",
+    "layer": "A container image layer: scanned together with its image"
   },
   "statusHints": {
     "pending": "Waiting for a scan: it runs when the package is next downloaded, or scan it now",
@@ -102,6 +103,6 @@
     "completed": "Scanned",
     "quarantined": "Scanned and quarantined: downloads are blocked",
     "failed": "The last scan failed: scan it again",
-    "not_applicable": "Indexes, metadata and image layers are not scanned; the packages they list are"
+    "not_applicable": "Indexes, metadata and single image layers are not scanned; packages and images are"
   }
 }

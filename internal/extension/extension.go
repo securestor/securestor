@@ -255,6 +255,7 @@ func PaidAreas() []Area {
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-file", Exact: true},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/releases/:releaseId/technical-files"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/documents"},
+		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/risk-assessment"},
 		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies", Changes: true},
 		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies/:id/versions", Exact: true},
 		{Feature: license.FeaturePolicyGates, Prefix: "/compliance/policies/:id/versions/:version", Exact: true},

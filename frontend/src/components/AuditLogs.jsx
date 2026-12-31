@@ -18,6 +18,7 @@ import {
   Database
 } from 'lucide-react';
 import logger from '../utils/logger';
+import { pageNumbers } from '../utils/pageNumbers';
 import { Modal } from '../components/modals/Modal';
 
 const AuditLogs = () => {
@@ -591,10 +592,7 @@ const AuditLogs = () => {
                       <ChevronLeft className="h-5 w-5" />
                     </button>
                     
-                    {[...Array(Math.min(5, totalPages))].map((_, i) => {
-                      const pageNum = Math.max(1, Math.min(currentPage - 2 + i, totalPages - 4 + i));
-                      if (pageNum > totalPages) return null;
-                      
+                    {pageNumbers(currentPage, totalPages).map((pageNum) => {
                       return (
                         <button
                           key={pageNum}

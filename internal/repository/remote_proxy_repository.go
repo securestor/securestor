@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 // RemoteProxyRepository stores the bookkeeping of the remote (pull-through)
@@ -121,6 +122,8 @@ func (r *RemoteProxyRepository) UpsertCachedArtifact(ctx context.Context, a Remo
 				WHEN EXCLUDED.scan_status = 'not_applicable'
 				     AND (cached_artifacts.scan_status IS NULL OR cached_artifacts.scan_status IN ('pending', 'queued'))
 				THEN 'not_applicable'
+				WHEN EXCLUDED.scan_status = 'pending' AND cached_artifacts.scan_status = 'not_applicable'
+				THEN 'pending' -- a later version scans it
 				WHEN cached_artifacts.checksum IS DISTINCT FROM EXCLUDED.checksum
 				THEN EXCLUDED.scan_status
 				ELSE cached_artifacts.scan_status END,
@@ -149,6 +152,46 @@ func (r *RemoteProxyRepository) UpsertCachedArtifact(ctx context.Context, a Remo
 		}
 	}
 	return id, nil
+}
+
+// CachedImageTags lists the cache keys of the tenant's image tags whose path starts with prefix,
+// those used last first.
+func (r *RemoteProxyRepository) CachedImageTags(ctx context.Context, tenantID uuid.UUID, prefix string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT cache_key FROM cached_artifacts
+		WHERE tenant_id = $1 AND artifact_type = 'docker' AND content_kind = 'package' AND starts_with(artifact_path, $2)
+		ORDER BY last_accessed DESC NULLS LAST LIMIT 100`, tenantID, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list cached tags: %w", err)
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
+// CopyCachedScan gives the items in to the scan result of from. It never quarantines them.
+func (r *RemoteProxyRepository) CopyCachedScan(ctx context.Context, tenantID uuid.UUID, from string, to []string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE cached_artifacts t
+		SET scan_status = s.scan_status, last_scan_at = s.last_scan_at, next_scan_at = s.next_scan_at,
+		    vulnerabilities_count = s.vulnerabilities_count,
+		    critical_vulnerabilities = s.critical_vulnerabilities, high_vulnerabilities = s.high_vulnerabilities,
+		    medium_vulnerabilities = s.medium_vulnerabilities, low_vulnerabilities = s.low_vulnerabilities,
+		    malware_scanned = s.malware_scanned
+		FROM cached_artifacts s
+		WHERE s.tenant_id = $1 AND s.cache_key = $2 AND s.scan_status IN ('completed', 'quarantined', 'failed')
+		  AND t.tenant_id = $1 AND t.cache_key = ANY($3)`, tenantID, from, pq.Array(to))
+	if err != nil {
+		return fmt.Errorf("copy cached scan: %w", err)
+	}
+	return nil
 }
 
 // LogCacheWrite records that the proxy wrote a tenant's cached artifact.
