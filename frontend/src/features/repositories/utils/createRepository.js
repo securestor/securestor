@@ -35,6 +35,10 @@ export const REMOTE_UPSTREAMS = {
   npm: { url: 'https://registry.npmjs.org', hosts: ['registry.npmjs.org'] },
   pypi: { url: 'https://pypi.org', hosts: ['pypi.org', 'files.pythonhosted.org'] },
   nuget: { url: 'https://api.nuget.org/v3/index.json', hosts: ['api.nuget.org', 'www.nuget.org', 'nuget.org'] },
+  conan: { url: 'https://center2.conan.io', hosts: ['center2.conan.io'] },
+  terraform: { url: 'https://registry.terraform.io', hosts: ['registry.terraform.io', 'registry.opentofu.org'] },
+  model: { url: 'https://huggingface.co', hosts: ['huggingface.co'] },
+  dataset: { url: 'https://huggingface.co', hosts: ['huggingface.co'] },
 };
 export const REMOTE_FORMATS = Object.keys(REMOTE_UPSTREAMS);
 

@@ -26,6 +26,12 @@ var byFormat = map[string]upstream{
 	"maven":  {"https://repo1.maven.org/maven2", []string{"repo1.maven.org", "repo.maven.apache.org"}},
 	"docker": {"https://registry-1.docker.io", []string{"registry-1.docker.io", "docker.io", "index.docker.io", "hub.docker.com"}},
 	"nuget":  {"https://api.nuget.org/v3/index.json", []string{"api.nuget.org", "www.nuget.org", "nuget.org"}},
+	"conan":  {"https://center2.conan.io", []string{"center2.conan.io"}},
+	// Hugging Face
+	"model":   {"https://huggingface.co", []string{"huggingface.co"}},
+	"dataset": {"https://huggingface.co", []string{"huggingface.co"}},
+	// The proxy reads from the registry whose URL the repository has
+	"terraform": {"https://registry.terraform.io", []string{"registry.terraform.io", "registry.opentofu.org"}},
 }
 
 // Formats lists the formats a remote repository can proxy.

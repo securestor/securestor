@@ -333,7 +333,51 @@ const remoteNugetSteps = (origin, name) => [
   { titleKey: 'install', code: `dotnet add package Newtonsoft.Json -s securestor-${name}` },
 ];
 
+const remoteConanSteps = (origin, name) => [
+  {
+    titleKey: 'configure',
+    // Conan asks all its remotes: without the last line it can go around this repository
+    code: `${conanSteps(origin, name)[0].code}\nconan remote disable conancenter`,
+  },
+  { titleKey: 'install', code: `conan install --requires=zlib/1.3.1 -r ${name}` },
+];
+
+// The first download waits for the scan, longer than the client does by default
+const remoteHfSteps = (option, example) => (origin, name) => [
+  { titleKey: 'configure', code: `${hfSteps(option)(origin, name)[0].code}\nexport HF_HUB_DOWNLOAD_TIMEOUT=600` },
+  { titleKey: 'install', code: `hf download ${example}${option && ` --repo-type ${option}`}` },
+];
+
+// Public addresses have no place for a repository, so the clients are told where the public
+// registry is. They send this host's key to the addresses given here only.
+const remoteTerraformSteps = (origin, name, source) => {
+  const openTofu = source.includes('opentofu');
+  const host = openTofu ? 'registry.opentofu.org' : 'registry.terraform.io';
+  return [
+    {
+      titleKey: 'configure',
+      code: [
+        openTofu ? '# ~/.tofurc' : '# ~/.terraformrc',
+        `host "${host}" {`,
+        '  services = {',
+        `    "modules.v1"   = "${origin}/terraform/${name}/"`,
+        `    "providers.v1" = "${origin}/terraform/${name}/-/providers/"`,
+        '  }',
+        '}',
+        `credentials "${host}" {`,
+        `  token = "${API_KEY_PLACEHOLDER}"`,
+        '}',
+      ].join('\n'),
+    },
+    { titleKey: 'install', code: openTofu ? 'tofu init' : 'terraform init' },
+  ];
+};
+
 const REMOTE = {
+  conan: remoteConanSteps,
+  terraform: remoteTerraformSteps,
+  model: remoteHfSteps('', 'openai-community/gpt2'),
+  dataset: remoteHfSteps('dataset', 'stanfordnlp/imdb'),
   docker: remoteDockerSteps,
   npm: remoteNpmSteps,
   pypi: remotePypiSteps,
@@ -351,7 +395,7 @@ export const buildSetupInstructions = (repo, origin) => {
   if (!repo?.name || !origin) return { kind: 'rest', steps: [] };
   if (isProxyRepository(repo)) {
     const remote = REMOTE[String(repo.type || '').toLowerCase()];
-    return remote ? { kind: 'proxy', steps: remote(origin, repo.name) } : { kind: 'proxyUnsupported', steps: [] };
+    return remote ? { kind: 'proxy', steps: remote(origin, repo.name, repo.remote_url) } : { kind: 'proxyUnsupported', steps: [] };
   }
   if (isRemoteRepository(repo)) return { kind: 'remote', steps: [] };
   const native = NATIVE[String(repo.type || '').toLowerCase()];

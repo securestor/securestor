@@ -16,10 +16,14 @@ type remoteCall struct {
 	tenant              uuid.UUID
 }
 
-type fakeRemote struct{ calls []remoteCall }
+type fakeRemote struct {
+	calls []remoteCall
+	link  RemoteLink // of the last call
+}
 
 func (r *fakeRemote) ServeRemote(c *gin.Context, format, path, mount string, tenantID, _ uuid.UUID) {
 	r.calls = append(r.calls, remoteCall{format, path, mount, tenantID})
+	r.link, _ = c.Value(RemoteLinkKey).(RemoteLink)
 	c.String(http.StatusOK, "from upstream")
 }
 

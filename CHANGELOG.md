@@ -5,6 +5,14 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Public models, C and C++ libraries, and Terraform modules through SecureStor.** Remote repositories
+  can now read from the Hugging Face Hub (models and datasets), ConanCenter, and the public Terraform
+  and OpenTofu registries, including their providers. Files are cached, checked against the
+  registry's checksums, and scanned before they are served; the download policy decides. Virtual
+  repositories can put your own packages in front of the public ones. The "Set me up" tab shows how to
+  configure the clients. **Many Terraform providers have critical vulnerabilities** in the Go libraries
+  they are built with, and the default policy blocks those. See
+  [Remote repositories](docs/NATIVE_REGISTRIES.md#remote-repositories).
 - **Images from Docker Hub are scanned before they are pulled.** Remote and virtual Docker repositories
   served public images without a scan. With the download gate on, the first pull of an image now waits
   until it is downloaded and scanned, and the download policy decides about the result. AI models and

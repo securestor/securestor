@@ -71,6 +71,8 @@ is wrong.
 
 - **Container images** do not wait: registries give no reliable date. Malicious
   packages inside a stored image are found by its scan.
+- **ConanCenter, Hugging Face and Terraform** are not covered: neither check applies to them. Their files
+  are scanned.
 - **Maven**: refused versions stay in `maven-metadata.xml`, because its checksums
   are published. Version ranges and `LATEST` can therefore fail with `403`.
 - **NuGet search** still shows withheld versions. Installing them does not work.

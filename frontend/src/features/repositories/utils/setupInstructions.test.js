@@ -185,6 +185,32 @@ describe('buildSetupInstructions', () => {
       expect(code).toContain('<server><id>securestor-central</id>');
     });
 
+    it('sets up Conan without ConanCenter', () => {
+      const result = remote('conan', 'cpp-public');
+      expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'install']);
+      expect(codeOf(result)).toContain('conan remote add cpp-public https://registry.example.com/conan/cpp-public');
+      expect(codeOf(result)).toContain('conan remote disable conancenter');
+      expect(codeOf(result)).not.toContain('conan upload');
+    });
+
+    it('gives the Hugging Face client time for the scan', () => {
+      const code = codeOf(remote('dataset', 'hub-data'));
+      expect(code).toContain('export HF_ENDPOINT=https://registry.example.com/hf/hub-data');
+      expect(code).toContain('export HF_HUB_DOWNLOAD_TIMEOUT=600');
+      expect(code).toContain('hf download stanfordnlp/imdb --repo-type dataset');
+      expect(codeOf(remote('model', 'hub'))).not.toContain('--repo-type');
+    });
+
+    it('sends Terraform and OpenTofu here for their own public registry', () => {
+      const steps = (url) => codeOf(buildSetupInstructions({ name: 'tf', type: 'terraform', remote_url: url }, origin));
+      const terraform = steps('https://registry.terraform.io');
+      expect(terraform).toContain('host "registry.terraform.io" {');
+      expect(terraform).toContain('"providers.v1" = "https://registry.example.com/terraform/tf/-/providers/"');
+      expect(terraform).toContain('credentials "registry.terraform.io" {');
+      expect(steps('https://registry.opentofu.org')).toContain('host "registry.opentofu.org" {');
+      expect(steps('https://registry.opentofu.org')).toContain('tofu init');
+    });
+
     it('says when a remote format cannot be pulled through', () => {
       expect(remote('helm', 'charts')).toEqual({ kind: 'proxyUnsupported', steps: [] });
     });

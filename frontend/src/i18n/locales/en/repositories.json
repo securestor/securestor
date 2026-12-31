@@ -254,6 +254,7 @@
       "next": "Next"
     },
     "remoteUrlHint": "Packages are fetched from this public registry through SecureStor, which caches them, checks their integrity and applies your download policy. Private mirrors and upstream credentials are not supported yet.",
+    "remoteUrlHintTerraform": "For OpenTofu, use https://registry.opentofu.org.",
     "testConnection": "Test connection",
     "testingConnection": "Testing…",
     "neverCopyLabel": "Never copy files of this repository",
@@ -372,7 +373,7 @@
     "proxyBody": "Packages come from {{source}} through SecureStor. The first download fetches and caches each file, later ones are served from the cache, every file is integrity-checked, and your download policy applies. Nothing can be pushed here.",
     "proxyIntro": "These commands point the standard {{type}} client at this repository. Give the API key artifacts:read.",
     "proxyUnsupportedTitle": "Downloads are not available",
-    "proxyUnsupportedBody": "This {{type}} repository points at {{source}}, but SecureStor only reads Docker, Maven, npm and PyPI packages from their public registries. Clients cannot pull through it."
+    "proxyUnsupportedBody": "This {{type}} repository points at {{source}}, but SecureStor only reads Docker, Maven, npm, PyPI, NuGet, Conan, Terraform and Hugging Face from their public registries. Clients cannot pull through it."
   },
   "trustPolicy": {
     "title": "Trust policy",

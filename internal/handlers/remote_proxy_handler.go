@@ -35,6 +35,7 @@ import (
 	"github.com/securestor/securestor/internal/downloadgate"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/publicurl"
+	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/replicate"
 	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/scanner"
@@ -47,6 +48,7 @@ import (
 // Remote proxy configuration, read from the environment at startup:
 //
 //	PROXY_MAX_ARTIFACT_MB      largest artifact downloaded from an upstream (default 2048)
+//	PROXY_MAX_MODEL_MB         the same for a file of a Hugging Face model or dataset (default 20480)
 //	PROXY_MAX_METADATA_MB      largest index / packument / tag list (default 128)
 //	PROXY_CACHE_DIR            on-disk proxy cache (default $STORAGE_PATH/proxy-cache, else ./data/proxy-cache)
 //	PROXY_CACHE_MAX_GB         evict least recently used entries above this size (default 0: unbounded)
@@ -97,6 +99,10 @@ type proxyUpstreams struct {
 	// nugetAPI serves nuget.org's flat container and registrations;
 	// nugetSearch its search service.
 	nugetAPI, nugetSearch string
+	conan, huggingFace    string
+	// terraform and openTofu are module and provider registries; the modules themselves
+	// come from githubArchive.
+	terraform, openTofu, githubArchive string
 }
 
 func defaultProxyUpstreams() proxyUpstreams {
@@ -109,15 +115,23 @@ func defaultProxyUpstreams() proxyUpstreams {
 		npm:         "https://registry.npmjs.org",
 		nugetAPI:    "https://api.nuget.org",
 		nugetSearch: "https://azuresearch-usnc.nuget.org",
+		conan:       "https://center2.conan.io",
+		huggingFace: "https://huggingface.co",
+		terraform:   "https://registry.terraform.io",
+		openTofu:    "https://registry.opentofu.org",
+
+		githubArchive: "https://codeload.github.com",
 	}
 }
 
 func (u proxyUpstreams) all() []string {
-	return []string{u.maven, u.pypiIndex, u.pypiFiles, u.helm, u.docker, u.npm, u.nugetAPI, u.nugetSearch}
+	return []string{u.maven, u.pypiIndex, u.pypiFiles, u.helm, u.docker, u.npm, u.nugetAPI, u.nugetSearch,
+		u.conan, u.huggingFace, u.terraform, u.openTofu, u.githubArchive}
 }
 
 type proxyConfig struct {
 	maxArtifactBytes    int64
+	maxModelBytes       int64 // a file of a Hugging Face model or dataset
 	maxMetadataBytes    int64
 	legacyCacheMaxBytes int64
 	cacheDir            string
@@ -152,6 +166,7 @@ func proxyConfigFromEnv() proxyConfig {
 	}
 	return proxyConfig{
 		maxArtifactBytes:    envNonNegativeInt64("PROXY_MAX_ARTIFACT_MB", 2048) << 20,
+		maxModelBytes:       envNonNegativeInt64("PROXY_MAX_MODEL_MB", 20480) << 20,
 		maxMetadataBytes:    envNonNegativeInt64("PROXY_MAX_METADATA_MB", 128) << 20,
 		legacyCacheMaxBytes: envNonNegativeInt64("PROXY_LEGACY_CACHE_MAX_MB", 64) << 20,
 		cacheDir:            cacheDir,
@@ -465,6 +480,11 @@ func buildProxyHostRules(up proxyUpstreams) []proxyHostRule {
 		}
 	}
 	return append(rules,
+		proxyHostRule{exact: "releases.hashicorp.com"},                                    // Terraform providers
+		proxyHostRule{exact: "github.com"},                                                // Terraform providers
+		proxyHostRule{exact: "release-assets.githubusercontent.com"},                      // files of GitHub releases
+		proxyHostRule{exact: "objects.githubusercontent.com"},                             // files of GitHub releases
+		proxyHostRule{suffix: ".hf.co"},                                                   // Hugging Face file storage
 		proxyHostRule{exact: "auth.docker.io"},                                            // Docker Hub token service
 		proxyHostRule{suffix: ".cloudflare.docker.com"},                                   // Docker Hub blob CDN
 		proxyHostRule{suffix: ".cloudfront.docker.com"},                                   // Docker Hub blob CDN
@@ -478,6 +498,7 @@ func proxySSRFDomains(up proxyUpstreams) []string {
 		"repo1.maven.org", "pypi.org", "files.pythonhosted.org", "charts.helm.sh",
 		"registry-1.docker.io", "registry.npmjs.org", "docker.io", "gcr.io", "quay.io",
 		"auth.docker.io", "cloudflare.docker.com", "cloudfront.docker.com", "r2.cloudflarestorage.com",
+		"releases.hashicorp.com", "github.com", "githubusercontent.com", "hf.co",
 	}
 	for _, base := range up.all() {
 		if u, err := url.Parse(base); err == nil && u.Hostname() != "" {
@@ -689,6 +710,12 @@ type proxySpec struct {
 
 	checks  []integrityCheck // always-on integrity checks
 	hintKey string           // integrity recorded from upstream metadata, if any
+
+	checksumHeader string                      // response header with the file's SHA-256
+	bodyHeader     string                      // response header to store instead of the body, when there is one
+	convert        func(src, dst string) error // repackages the download before it is stored
+	etag           string                      // instead of one made from the stored file
+	moves          bool                        // the URL names something else later, though the file never changes
 
 	repositoryID uuid.UUID // the remote repository requested, if any (set by proxyArtifact)
 
@@ -1251,11 +1278,18 @@ func (h *RemoteProxyHandler) fetchUpstream(ctx context.Context, spec *proxySpec,
 		fileName:                 spec.artifactPath,
 		checks:                   checks,
 		verifyDockerDigestHeader: spec.verifyDockerDigestHeader,
+		checksumHeader:           spec.checksumHeader,
+		bodyHeader:               spec.bodyHeader,
 	})
 	if err != nil {
 		return nil, err
 	}
 	defer res.cleanup()
+	if spec.convert != nil {
+		if err := res.convert(spec.convert); err != nil {
+			return nil, fmt.Errorf("repackage %s: %w", cacheKey, err)
+		}
+	}
 
 	if spec.artifactType == "docker" {
 		switch {
@@ -1327,10 +1361,14 @@ func (h *RemoteProxyHandler) serveEntry(c *gin.Context, spec *proxySpec, entry *
 	c.Header("Content-Type", contentType)
 	if spec.artifactType == "docker" {
 		c.Header("ETag", `"`+entryDockerDigest(entry)+`"`)
+	} else if spec.etag != "" {
+		c.Header("ETag", `"`+spec.etag+`"`)
 	} else {
 		c.Header("ETag", `"sha256:`+entry.Object+`"`)
 	}
-	if !spec.mutable {
+	if spec.moves {
+		c.Header("Cache-Control", "no-cache")
+	} else if !spec.mutable {
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	http.ServeContent(c.Writer, c.Request, "", entry.FetchedAt, file)
@@ -1479,6 +1517,17 @@ func respondProxyError(c *gin.Context, artifactType string, status int, code, me
 		c.JSON(status, gin.H{"errors": []gin.H{{"code": strings.ToUpper(code), "message": message}}})
 		return
 	}
+	switch artifactType {
+	case "conan": // shows the text to its user
+		c.String(status, "%s", message)
+		return
+	case "terraform":
+		c.JSON(status, gin.H{"errors": []string{message}})
+		return
+	case "model", "dataset":
+		registry.HFError(c, status, "", message)
+		return
+	}
 	c.JSON(status, gin.H{"error": message, "code": code})
 }
 
@@ -1487,7 +1536,7 @@ func respondFetchError(c *gin.Context, artifactType string, err error) {
 	var se *upstreamStatusError
 	switch {
 	case errors.Is(err, errProxyTooLarge):
-		respondProxyError(c, artifactType, http.StatusBadGateway, "upstream_too_large", "artifact exceeds the proxy size limit (PROXY_MAX_ARTIFACT_MB)")
+		respondProxyError(c, artifactType, http.StatusBadGateway, "upstream_too_large", "artifact exceeds the proxy size limit (PROXY_MAX_ARTIFACT_MB; PROXY_MAX_MODEL_MB for models and datasets)")
 	case errors.Is(err, errProxyIntegrity):
 		respondProxyError(c, artifactType, http.StatusBadGateway, "integrity_mismatch", "upstream content failed integrity verification")
 	case errors.Is(err, errProxyRefused):
@@ -1535,8 +1584,16 @@ func newProxyHasher(algo string) hash.Hash {
 		hh, _ := blake2b.New256(nil)
 		return hh
 	}
+	if size, ok := strings.CutPrefix(algo, gitBlob); ok {
+		hh := sha1.New()
+		fmt.Fprintf(hh, "blob %s\x00", size)
+		return hh
+	}
 	return nil
 }
+
+// gitBlob and a size in bytes is the algorithm of the ID that Git gives a file of that size.
+const gitBlob = "git-blob-"
 
 // digestCheck parses an OCI digest ("sha256:<hex>"); other algorithms are not checkable.
 func digestCheck(digest, source string) (integrityCheck, bool) {
@@ -1600,6 +1657,8 @@ type fetchRequest struct {
 	fileName                 string
 	checks                   []integrityCheck
 	verifyDockerDigestHeader bool
+	checksumHeader           string
+	bodyHeader               string
 }
 
 type fetchResult struct {
@@ -1611,6 +1670,25 @@ type fetchResult struct {
 }
 
 func (r *fetchResult) cleanup() { os.RemoveAll(r.dir) }
+
+// convert replaces the file by what fn makes of it.
+func (r *fetchResult) convert(fn func(src, dst string) error) error {
+	dst := filepath.Join(r.dir, "converted")
+	if err := fn(r.file, dst); err != nil {
+		return err
+	}
+	f, err := os.Open(dst)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	sum := sha256.New()
+	if r.size, err = io.Copy(sum, f); err != nil {
+		return err
+	}
+	r.sha256Hex = hex.EncodeToString(sum.Sum(nil))
+	return os.Rename(dst, r.file)
+}
 
 // idleReader cancels the download when the body makes no progress for too long.
 type idleReader struct {
@@ -1639,6 +1717,9 @@ func (h *RemoteProxyHandler) fetchToFile(ctx context.Context, fr fetchRequest) (
 	}
 	defer resp.Body.Close()
 
+	if v := resp.Header.Get(fr.bodyHeader); fr.bodyHeader != "" && v != "" && resp.StatusCode/100 == 2 {
+		resp.StatusCode, resp.ContentLength, resp.Body = http.StatusOK, int64(len(v)), io.NopCloser(strings.NewReader(v))
+	}
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil, &upstreamStatusError{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After")}
@@ -1653,6 +1734,14 @@ func (h *RemoteProxyHandler) fetchToFile(ctx context.Context, fr fetchRequest) (
 		if c, ok := digestCheck(dockerDigest, "Docker-Content-Digest header"); ok {
 			checks = append(checks, c)
 		}
+	}
+
+	if v := strings.TrimSpace(resp.Header.Get(fr.checksumHeader)); fr.checksumHeader != "" && v != "" {
+		c, ok := digestCheck("sha256:"+v, fr.checksumHeader+" header")
+		if !ok {
+			return nil, fmt.Errorf("%w: unusable %s header", errProxyIntegrity, fr.checksumHeader)
+		}
+		checks = append(checks, c)
 	}
 
 	dir, err := h.store.tempDir()
@@ -2484,7 +2573,7 @@ func proxyContentKind(spec *proxySpec) string {
 			return "layer"
 		}
 		return "metadata"
-	case hasAnySuffix(spec.artifactPath, proxyPackageExts):
+	case shouldScan(spec.artifactType, spec.artifactPath):
 		return "package"
 	}
 	return "metadata"
@@ -2497,10 +2586,16 @@ func (h *RemoteProxyHandler) proxyScanApplicable(spec *proxySpec) bool {
 	if spec.artifactType == "docker" {
 		return spec.scanned
 	}
-	return !spec.skipGate && h.shouldScan(spec.artifactPath)
+	return !spec.skipGate && shouldScan(spec.artifactType, spec.artifactPath)
 }
 
-func (h *RemoteProxyHandler) shouldScan(path string) bool {
+func shouldScan(artifactType, path string) bool {
+	switch artifactType {
+	case "conan":
+		return conanScanned(path)
+	case "model", "dataset":
+		return hfScanned(artifactType, path)
+	}
 	return hasAnySuffix(path, proxyPackageExts)
 }
 
@@ -2630,6 +2725,23 @@ func (h *RemoteProxyHandler) parseArtifactInfo(artifactPath, artifactType string
 				version = parts[3]
 			}
 		}
+	case "conan": // <name>/<version>/<user>/<channel>/...
+		if len(parts) >= 4 {
+			name, version = parts[0], parts[1]
+		}
+	case "terraform":
+		// <registry>/modules/<namespace>/<name>/<system>/<version>/..., <registry>/providers/<namespace>/<type>/<version>/...
+		if n := map[bool]int{true: 5, false: 4}[len(parts) > 1 && parts[1] == "modules"]; len(parts) > n {
+			name = strings.Join(parts[2:n], "/")
+			if parts[n] != "versions" {
+				version = parts[n]
+			}
+		}
+	case "model", "dataset": // <name>/resolve/<commit>/<file>
+		if id, rest, ok := strings.Cut(artifactPath, "/resolve/"); ok {
+			name = id
+			version, _, _ = strings.Cut(rest, "/")
+		}
 	case "docker":
 		if len(parts) >= 2 {
 			name = parts[len(parts)-2]
@@ -2733,6 +2845,12 @@ func (h *RemoteProxyHandler) ServeRemote(c *gin.Context, format, path, mount str
 		h.ProxyDocker(c)
 	case "nuget":
 		h.ProxyNuGet(c)
+	case "conan":
+		h.ProxyConan(c)
+	case "terraform":
+		h.ProxyTerraform(c)
+	case "model", "dataset":
+		h.ProxyHuggingFace(c, strings.ToLower(format))
 	default:
 		respondProxyError(c, format, http.StatusNotFound, "unsupported", "remote "+format+" repositories are not proxied")
 	}
