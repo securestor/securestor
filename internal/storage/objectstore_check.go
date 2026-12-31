@@ -379,10 +379,9 @@ func ExplainStoreError(err error) string {
 	return message
 }
 
-// explain turns a store's error into a code, a sentence and the store's own
-// error code. Other text from the store is not passed on.
-func explain(err error) (code, message, detail string) {
-	status := 0
+// storeAnswer returns the HTTP status and the error code in a store's answer;
+// both are empty when there was no answer.
+func storeAnswer(err error) (status int, detail string) {
 	var s3err smithy.APIError
 	var azerr *azcore.ResponseError
 	var gerr *googleapi.Error
@@ -398,6 +397,34 @@ func explain(err error) (code, message, detail string) {
 			status = httpErr.HTTPStatusCode()
 		}
 	}
+	return status, detail
+}
+
+// StoreUnavailable reports whether err means that the store did not answer, so
+// that the same request can work later without a change to the settings. A
+// store that refuses the request, such as for wrong credentials, a missing
+// bucket or an untrusted certificate, is not unavailable.
+func StoreUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch code, _, _ := explain(err); code {
+	case "dns", "refused", "timeout":
+		return true
+	case "tls", "address", "identity":
+		return false
+	}
+	if status, _ := storeAnswer(err); status != 0 {
+		return status >= http.StatusInternalServerError || status == http.StatusTooManyRequests
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// explain turns a store's error into a code, a sentence and the store's own
+// error code. Other text from the store is not passed on.
+func explain(err error) (code, message, detail string) {
+	status, detail := storeAnswer(err)
 	detail = shortCode(detail)
 	if detail == "" && status != 0 {
 		detail = "HTTP " + strconv.Itoa(status)
