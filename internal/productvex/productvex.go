@@ -122,7 +122,7 @@ func (e *Loader) Product(ctx context.Context, tenantID, productID uuid.UUID, nam
 	}
 	d.VEX = vex.Product{ID: p.ID, Name: p.Name, Manufacturer: manufacturer, Namespace: namespace}
 	for _, r := range d.Releases {
-		vr := vex.Release{ID: r.ID, Version: r.Version, ReleasedAt: r.ReleasedAt}
+		vr := vex.Release{ID: r.ID, Version: r.Version, ReleasedAt: r.ReleasedAt, CreatedAt: r.CreatedAt}
 		for _, a := range r.Artifacts {
 			vr.Artifacts = append(vr.Artifacts, Artifact(a, r.ReleasedAt, scanned))
 		}

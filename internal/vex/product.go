@@ -11,7 +11,8 @@ import (
 type Release struct {
 	ID         uuid.UUID
 	Version    string
-	ReleasedAt *time.Time
+	ReleasedAt *time.Time // a day, without a time
+	CreatedAt  time.Time  // decides between releases of the same day
 	Artifacts  []Artifact
 }
 
@@ -46,18 +47,19 @@ type ProductVuln struct {
 
 var statusRank = map[string]int{StatusNotAffected: 0, StatusAffected: 1, StatusUnderInvestigation: 2}
 
-// SortedReleases orders releases oldest first; releases without a date last.
+// SortedReleases orders releases oldest first; releases without a date last. Of
+// two with the same date, the one that was created first is the older one.
 func SortedReleases(rs []Release) []Release {
 	out := append([]Release(nil), rs...)
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].ReleasedAt, out[j].ReleasedAt
 		switch {
-		case a == nil:
-			return false
-		case b == nil:
-			return true
-		default:
+		case a != nil && b != nil && !a.Equal(*b):
 			return a.Before(*b)
+		case (a == nil) != (b == nil):
+			return b == nil
+		default:
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
 		}
 	})
 	return out
