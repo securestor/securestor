@@ -79,6 +79,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   wait. The note goes into the report and the technical file. Closing a report without one, or
   publishing an advisory about an exploited vulnerability that has no fix, shows a warning. It is in the
   paid plan with compliance reports. See [Tell your customers](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#tell-your-customers).
+- **Send messages to customers by email.** Each product can have contacts. A person chooses who gets the
+  message and presses Send; it goes out through the tenant's own mail server only, and SecureStor shows
+  the result for each address and notes that customers were informed. Customers can unsubscribe. Behind
+  your own reverse proxy, forward `/api/notices/`. It is in the paid plan with compliance reports. See
+  [Send it from SecureStor](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#send-it-from-securestor).
 - **A technical file also contains the CRA reports that name its release.** Before, it had only those
   about one of its artifacts. A frozen version with such a report can be downloaded by administrators only.
 - **Package URLs in OpenVEX documents changed** for scoped npm packages (`pkg:npm/%40scope/name`),

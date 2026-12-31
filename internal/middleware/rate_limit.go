@@ -70,7 +70,7 @@ func (l RateLimits) classify(method, path string) (bucket string, limit ratelimi
 		return "", ratelimit.Limit{}, false
 	case authPaths[path], strings.HasPrefix(path, "/api/v1/auth/sso/"):
 		return "auth", l.Auth, l.Auth.Valid()
-	case path == "/csaf", strings.HasPrefix(path, "/csaf/"):
+	case path == "/csaf", strings.HasPrefix(path, "/csaf/"), strings.HasPrefix(path, "/api/notices/"):
 		return "public", l.Public, l.Public.Valid()
 	}
 	for _, p := range registryPrefixes {

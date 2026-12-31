@@ -42,8 +42,9 @@ For local testing, point `SMTP_HOST` at a mail catcher such as Mailpit
 | API key created | A key was created for the account | Outbox |
 | Invitation accepted | Sent to the inviter | Outbox |
 | Security alerts | Vulnerabilities found, download blocked, audit log integrity failure | Outbox, to `ALERT_EMAIL_TO` |
+| Message to customers | A security administrator sends one | To the [contacts of a product](CRA_PRODUCTS_AND_TECHNICAL_FILE.md#send-it-from-securestor), only through the tenant's own mail server. Not in the outbox: the result is shown at the message |
 
-Security notices cannot be switched off by the recipient.
+Security notices cannot be switched off by the recipient. Customers can unsubscribe.
 
 ### Security of the links
 

@@ -53,8 +53,8 @@ func MountModules(root gin.IRouter, api *gin.RouterGroup, limit gin.HandlerFunc,
 		for _, r := range m.Routes {
 			api.Handle(r.Method, r.Path, r.Handler)
 		}
-		if m.Protocol != nil {
-			m.Protocol.Mount(root.Group(m.Protocol.Prefix), limit)
+		for _, p := range m.Protocols {
+			p.Mount(root.Group(p.Prefix), limit)
 		}
 	}
 	for _, a := range extension.Missing(modules) {
