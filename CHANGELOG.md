@@ -33,6 +33,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   last files and until every API server has been restarted; the files on the old disk are kept. With
   `BLOB_BACKEND` set, nothing changes. See
   [Move the artifacts to an object store](docs/production-hardening.md#move-the-artifacts-to-an-object-store).
+- **The server starts while the object store does not answer.** It stopped at startup, because it could not
+  read the shared proxy cache. Now it starts without that cache and enables it once the store answers.
+  With `PROXY_SHARED_CACHE=on`, and when the store refuses the credentials or the bucket is missing, it
+  still stops.
 - **The first uploads of a new tenant can arrive together.** With encryption on, only one of them worked
   and the others failed with `500`. When the key service cannot be reached, the server's log now says so.
 - **Helm charts can be downloaded when encryption is on.** `helm install` and `helm pull` failed with
