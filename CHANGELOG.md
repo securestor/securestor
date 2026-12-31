@@ -5,6 +5,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **The number of database connections can be set** with `DB_MAX_OPEN_CONNS` and `DB_MAX_IDLE_CONNS`.
+  The Docker Compose deployment now uses 50 instead of 25, which keeps the web interface faster while
+  many files are uploaded. Everywhere else the default stays 25. **With several API replicas**, check
+  that PostgreSQL accepts enough connections: see
+  [Database connections](docs/production-hardening.md#database-connections).
 - **Decide whether files are copied, and take copies back with a signed receipt.** The switch on the
   Replication page works, in every edition, and a repository can be set to "Never copy" (tab
   **Copies**). This also covers Helm charts and packages fetched from remote registries. "Recall
