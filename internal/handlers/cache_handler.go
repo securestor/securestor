@@ -256,6 +256,12 @@ func (h *CacheHandler) ScanCacheItem(c *gin.Context) {
 		})
 		return
 	}
+	if item.ArtifactType == "docker" && !isImageDigest(item.ArtifactType, item.ArtifactPath) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error": "A tag can lead to several images. Scan the image's manifest by digest instead",
+		})
+		return
+	}
 	if _, inCache := h.proxy.CachedObject(item.CacheKey); !inCache {
 		c.JSON(http.StatusConflict, gin.H{
 			"error": "The artifact is no longer in the proxy cache; it is scanned again when it is next fetched",
@@ -292,6 +298,28 @@ func (h *CacheHandler) ScanCacheItem(c *gin.Context) {
 	})
 }
 
+// scanInput returns the file the scanners read for an item, and the type to scan it as.
+func (h *CacheHandler) scanInput(ctx context.Context, target repository.CacheScanTarget) (file, scanType string, cleanup func(), err error) {
+	if target.ArtifactType == "docker" {
+		// What is stored for an image is only its manifest, in which no scanner finds anything
+		images, ok := h.proxy.(interface {
+			CachedImage(ctx context.Context, tenantID uuid.UUID, artifactPath string) (string, string, func(), error)
+		})
+		if !ok {
+			return "", "", nil, errors.New("the cache cannot read images")
+		}
+		scanType, file, cleanup, err = images.CachedImage(ctx, target.TenantID, target.ArtifactPath)
+		return file, scanType, cleanup, err
+	}
+	obj, found := h.proxy.CachedObject(target.CacheKey)
+	if !found {
+		return "", "", nil, errors.New("artifact is no longer in the cache")
+	}
+	// Scanners pick an analyzer by file name, so scan a link named after the artifact.
+	file, cleanup, err = linkTempArtifact(target.ArtifactPath, obj.Path)
+	return file, target.ArtifactType, cleanup, err
+}
+
 // performScan scans the item's stored bytes and records the outcome.
 func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, target repository.CacheScanTarget) {
 	cachedArtifactID, tenantID := target.ID, target.TenantID
@@ -313,26 +341,17 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 
 	var scanResults []*scanner.ScanResult
 	var checked proxyScanResult
-	var err error
-	obj, found := h.proxy.CachedObject(target.CacheKey)
-	if !found {
-		err = fmt.Errorf("artifact is no longer in the cache")
-	} else {
-		// Scanners pick an analyzer by file name, so scan a link named after the artifact.
-		file, cleanup, lerr := linkTempArtifact(artifactPath, obj.Path)
-		if lerr != nil {
-			err = lerr
-		} else {
-			checked, err = scanTempArtifact(ctx, h.malware, file, func(ctx context.Context) (downloadgate.Counts, error) {
-				var verr error
-				scanResults, verr = h.scannerManager.ScanWithAll(ctx, file, artifactType)
-				if verr == nil && len(scanResults) == 0 {
-					verr = fmt.Errorf("no scanner produced a result for %s artifacts", artifactType)
-				}
-				return downloadgate.Counts{}, verr // counted below
-			})
-			cleanup()
-		}
+	file, scanType, cleanup, err := h.scanInput(ctx, target)
+	if err == nil {
+		checked, err = scanTempArtifact(ctx, h.malware, file, func(ctx context.Context) (downloadgate.Counts, error) {
+			var verr error
+			scanResults, verr = h.scannerManager.ScanWithAll(ctx, file, scanType)
+			if verr == nil && len(scanResults) == 0 {
+				verr = fmt.Errorf("no scanner produced a result for %s artifacts", scanType)
+			}
+			return downloadgate.Counts{}, verr // counted below
+		})
+		cleanup()
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "scan failed for cached artifact", "cached_artifact_id", cachedArtifactID, "error", err)

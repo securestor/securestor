@@ -1,8 +1,6 @@
 package registry
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -841,73 +839,9 @@ func (s *Service) ScanSource(ctx context.Context, a *models.Artifact, w io.Write
 	if err != nil {
 		return true, err
 	}
-	m, digest, mediaType, body := picked.doc, picked.digest, picked.mediaType, picked.body
-	if format, err := ociModelFormat(m); err == nil && format != "" {
-		return true, s.writeModelTar(ctx, repo, m, w)
+	out := newScanTar(w, s.maxBlob(), s.blobOpener(ctx, repo))
+	if format, err := ociModelFormat(picked.doc); err == nil && format != "" {
+		return true, writeFilesTar(picked.doc, out)
 	}
-
-	tw := tar.NewWriter(w)
-	var total int64
-	entry := func(name string, size int64, src io.Reader) error {
-		if total += size; total > maxScanImageBlobs*s.maxBlob() {
-			return errTooLarge
-		}
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: size, Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0)}); err != nil {
-			return err
-		}
-		_, err := io.Copy(tw, src)
-		return err
-	}
-	add := func(name string, data []byte) error { return entry(name, int64(len(data)), bytes.NewReader(data)) }
-	index, _ := json.Marshal(map[string]interface{}{
-		"schemaVersion": 2,
-		"mediaType":     mtOCIIndex,
-		"manifests":     []descriptor{{MediaType: mediaType, Digest: digest, Size: int64(len(body))}},
-	})
-	if err := add("oci-layout", []byte(`{"imageLayoutVersion":"1.0.0"}`)); err != nil {
-		return true, err
-	}
-	if err := add("index.json", index); err != nil {
-		return true, err
-	}
-	if err := add("blobs/sha256/"+strings.TrimPrefix(digest, "sha256:"), body); err != nil {
-		return true, err
-	}
-	// The `docker save` manifest too, as Docker 25+ writes it next to the OCI
-	// layout: Trivy reads an image tar only in that form (an OCI layout it
-	// reads only as a directory).
-	blobPath := func(d string) string { return "blobs/sha256/" + strings.TrimPrefix(d, "sha256:") }
-	saved := struct {
-		Config   string
-		RepoTags []string
-		Layers   []string
-	}{Config: blobPath(m.Config.Digest), RepoTags: []string{}}
-	for _, l := range m.Layers {
-		saved.Layers = append(saved.Layers, blobPath(l.Digest))
-	}
-	dockerManifest, _ := json.Marshal([]interface{}{saved})
-	if err := add("manifest.json", dockerManifest); err != nil {
-		return true, err
-	}
-	for _, ref := range append([]descriptor{*m.Config}, m.Layers...) {
-		err := func() error {
-			blob, err := s.openBlob(ctx, repo, blobID(ref.Digest))
-			if foreignLayer(ref) && errors.Is(err, ErrNotFound) {
-				return nil // not stored here
-			}
-			if err != nil {
-				return fmt.Errorf("blob %s: %w", ref.Digest, err)
-			}
-			defer blob.Close()
-			return entry("blobs/sha256/"+strings.TrimPrefix(ref.Digest, "sha256:"), blob.Size(), blob.Reader())
-		}()
-		if err != nil {
-			return true, err
-		}
-	}
-	return true, tw.Close()
+	return true, writeImageTar(picked, out)
 }
-
-// maxScanImageBlobs bounds the image archive built for scanning, in units of
-// the per-blob upload limit (it is written to disk, not memory).
-const maxScanImageBlobs = 8

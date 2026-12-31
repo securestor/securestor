@@ -457,6 +457,7 @@ func buildProxyHostRules(up proxyUpstreams) []proxyHostRule {
 	return append(rules,
 		proxyHostRule{exact: "auth.docker.io"},                                            // Docker Hub token service
 		proxyHostRule{suffix: ".cloudflare.docker.com"},                                   // Docker Hub blob CDN
+		proxyHostRule{suffix: ".cloudfront.docker.com"},                                   // Docker Hub blob CDN
 		proxyHostRule{prefix: "docker-images-prod.", suffix: ".r2.cloudflarestorage.com"}, // Docker Hub blob storage
 	)
 }
@@ -466,7 +467,7 @@ func proxySSRFDomains(up proxyUpstreams) []string {
 	domains := []string{
 		"repo1.maven.org", "pypi.org", "files.pythonhosted.org", "charts.helm.sh",
 		"registry-1.docker.io", "registry.npmjs.org", "docker.io", "gcr.io", "quay.io",
-		"auth.docker.io", "cloudflare.docker.com", "r2.cloudflarestorage.com",
+		"auth.docker.io", "cloudflare.docker.com", "cloudfront.docker.com", "r2.cloudflarestorage.com",
 	}
 	for _, base := range up.all() {
 		if u, err := url.Parse(base); err == nil && u.Hostname() != "" {
@@ -474,6 +475,16 @@ func proxySSRFDomains(up proxyUpstreams) []string {
 		}
 	}
 	return domains
+}
+
+// withoutURL removes the address from an HTTP client's error: registries redirect to links that let
+// anyone who reads them in a log download the file.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }
 
 // canonicalHost returns the lower-case host, dropping the scheme's default port.
@@ -663,6 +674,8 @@ type proxySpec struct {
 	dockerDigest             string // known content digest (blobs, manifests by digest)
 	dockerManifest           bool
 	verifyDockerDigestHeader bool
+	head                     bool // the client asks for the headers only (set by proxyArtifact)
+	scanned                  bool // the manifest of an image, which is scanned (set by recordManifest)
 
 	checks  []integrityCheck // always-on integrity checks
 	hintKey string           // integrity recorded from upstream metadata, if any
@@ -820,6 +833,19 @@ func normalizeDockerRepo(name string) string {
 	return name
 }
 
+func (h *RemoteProxyHandler) dockerBlobSpec(repo, digest string) *proxySpec {
+	check, _ := digestCheck(digest, "Docker blob digest")
+	return &proxySpec{
+		artifactType: "docker",
+		artifactPath: "v2/" + repo + "/blobs/" + digest,
+		remoteURL:    h.cfg.upstreams.docker + "/v2/" + repo + "/blobs/" + digest,
+		maxBytes:     h.cfg.maxArtifactBytes,
+		dockerRepo:   repo,
+		dockerDigest: digest,
+		checks:       []integrityCheck{check},
+	}
+}
+
 // ProxyDocker handles Docker Hub proxy - GET /api/v1/proxy/docker/v2/*path
 func (h *RemoteProxyHandler) ProxyDocker(c *gin.Context) {
 	if p := strings.Trim(c.Param("path"), "/"); p == "v2" {
@@ -834,17 +860,7 @@ func (h *RemoteProxyHandler) ProxyDocker(c *gin.Context) {
 	base := h.cfg.upstreams.docker
 
 	if m := dockerBlobRe.FindStringSubmatch(artifactPath); m != nil {
-		repo, digest := normalizeDockerRepo(m[1]), m[2]
-		check, _ := digestCheck(digest, "Docker blob digest")
-		h.proxyArtifact(c, &proxySpec{
-			artifactType: "docker",
-			artifactPath: "v2/" + repo + "/blobs/" + digest,
-			remoteURL:    base + "/v2/" + repo + "/blobs/" + digest,
-			maxBytes:     h.cfg.maxArtifactBytes,
-			dockerRepo:   repo,
-			dockerDigest: digest,
-			checks:       []integrityCheck{check},
-		})
+		h.proxyArtifact(c, h.dockerBlobSpec(normalizeDockerRepo(m[1]), m[2]))
 		return
 	}
 	if m := dockerManifestRe.FindStringSubmatch(artifactPath); m != nil {
@@ -1078,6 +1094,7 @@ func (h *RemoteProxyHandler) proxyArtifact(c *gin.Context, spec *proxySpec) {
 	}
 
 	cacheKey := spec.cacheKey()
+	spec.head = c.Request.Method == http.MethodHead
 	tenantID := h.resolveTenantID(c)
 	if v, ok := c.Get(proxyRepositoryContextKey); ok {
 		if id, ok := v.(uuid.UUID); ok {
@@ -1086,7 +1103,7 @@ func (h *RemoteProxyHandler) proxyArtifact(c *gin.Context, spec *proxySpec) {
 	}
 
 	// Known malware and versions that are too new are refused before anything is fetched
-	if h.respondIfBlocked(c, h.screen(ctx, tenantID, spec, cacheKey)) {
+	if h.respondIfBlocked(c, spec.artifactType, h.screen(ctx, tenantID, spec, cacheKey)) {
 		h.recordDownload(ctx, artifactType, artifactPath, false, "blocked", time.Since(startTime))
 		return
 	}
@@ -1131,18 +1148,30 @@ func (h *RemoteProxyHandler) proxyArtifact(c *gin.Context, spec *proxySpec) {
 
 	// Step 3: the download gate runs for this tenant on every request, hit or miss
 	var check proxyCheck
+	var manifest *proxiedManifest
+	if spec.dockerManifest {
+		manifest = readProxiedManifest(tenantID, spec, entry, file)
+		h.recordManifest(tenantID, spec, cacheKey, entry, manifest)
+	}
 	if h.gateEnabled() && !spec.skipGate {
-		if spec.dockerManifest {
-			check = h.checkDockerManifest(ctx, tenantID, spec.dockerRepo, cacheKey, entryDockerDigest(entry))
+		if manifest != nil {
+			check = h.checkDockerManifest(ctx, tenantID, cacheKey, manifest, spec.head)
 		} else {
 			check = h.checkProxied(ctx, tenantID, artifactType, artifactPath, cacheKey, file.Name())
 		}
 	}
 
-	// Step 4: per-tenant bookkeeping, background scan, mirroring and replication (async)
-	go h.afterServe(tenantID, spec, cacheKey, entry, check, fetched)
+	if check.unavailable != nil {
+		slog.ErrorContext(ctx, "proxy could not download an image", "cache_key", cacheKey, "error", check.unavailable)
+		respondFetchError(c, artifactType, check.unavailable)
+		h.recordDownload(ctx, artifactType, artifactPath, false, "remote", time.Since(startTime))
+		return
+	}
 
-	if h.respondIfBlocked(c, check.verdict) {
+	// Step 4: per-tenant bookkeeping, background scan, mirroring and replication (async)
+	go h.afterServe(tenantID, spec, cacheKey, entry, manifest, check, fetched)
+
+	if h.respondIfBlocked(c, spec.artifactType, check.verdict) {
 		h.recordDownload(ctx, artifactType, artifactPath, !fetched, "blocked", time.Since(startTime))
 		return
 	}
@@ -1299,7 +1328,7 @@ func (h *RemoteProxyHandler) serveEntry(c *gin.Context, spec *proxySpec, entry *
 
 // afterServe persists the tenant's cache record, records or runs the security
 // scan, and replicates newly fetched artifacts.
-func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cacheKey string, entry *proxyCacheEntry, check proxyCheck, fetched bool) {
+func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cacheKey string, entry *proxyCacheEntry, manifest *proxiedManifest, check proxyCheck, fetched bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("recovered from panic in proxy after-serve", "cache_key", cacheKey, "panic", r)
@@ -1307,7 +1336,9 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 	}()
 
 	// The row must exist before a scan result can be recorded against it.
-	h.persistCachedArtifact(tenantID, spec, cacheKey, entry)
+	if manifest == nil { // recordManifest did it for those
+		h.persistCachedArtifact(tenantID, spec, cacheKey, entry)
+	}
 
 	if fetched {
 		h.replicate(tenantID, spec, entry)
@@ -1317,6 +1348,18 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 		return
 	}
 	bg := context.Background()
+	applicable := h.proxyScanApplicable(spec)
+	scan := func() (proxyScanResult, error) {
+		return h.scanInSlot(bg, spec.artifactType, spec.artifactPath, h.store.objectPath(entry.Object))
+	}
+	if manifest != nil {
+		if manifest.image == nil || spec.head {
+			return
+		}
+		cacheKey, applicable = manifest.key, true
+		scan = func() (proxyScanResult, error) { return h.scanImage(bg, manifest) }
+		defer h.showImageScan(bg, tenantID, manifest)
+	}
 	if check.scanFailed {
 		h.recordScanFailure(bg, tenantID, cacheKey)
 		return
@@ -1327,13 +1370,13 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 	// result yet, not only on a fresh download: another tenant, another
 	// replica or the shared tier may have fetched the bytes first, and the
 	// tenant's record would then stay pending for good.
-	if found == nil && !h.gateEnabled() && h.proxyScanApplicable(spec) && h.scanFile != nil && h.needsScan(bg, tenantID, cacheKey, fetched) {
+	if found == nil && !h.gateEnabled() && applicable && h.scanFile != nil && h.needsScan(bg, tenantID, cacheKey, fetched) {
 		guard := tenantID.String() + "|" + cacheKey
 		if _, running := h.backgroundScans.LoadOrStore(guard, struct{}{}); running {
 			return
 		}
 		defer h.backgroundScans.Delete(guard)
-		res, err := h.scanInSlot(bg, spec.artifactType, spec.artifactPath, h.store.objectPath(entry.Object))
+		res, err := scan()
 		if err != nil {
 			slog.Warn("download gate background scan failed", "cache_key", cacheKey, "error", err)
 			h.recordScanFailure(bg, tenantID, cacheKey)
@@ -1689,7 +1732,8 @@ func (h *RemoteProxyHandler) doUpstream(ctx context.Context, fr fetchRequest) (*
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
-		return h.client.Do(req)
+		resp, err := h.client.Do(req)
+		return resp, withoutURL(err)
 	}
 
 	registry := canonicalHost(u)
@@ -2437,20 +2481,17 @@ func proxyContentKind(spec *proxySpec) string {
 }
 
 // proxyScanApplicable reports whether the proxy scans the item: package files
-// the scanners read. Docker images rely on stored results (layers cannot be
-// judged one at a time); indexes and metadata hold no code to scan.
+// the scanners read, and the manifests of images (see scanImage). Layers cannot be
+// judged one at a time; indexes and metadata hold no code to scan.
 func (h *RemoteProxyHandler) proxyScanApplicable(spec *proxySpec) bool {
-	return !spec.skipGate && spec.artifactType != "docker" && h.shouldScan(spec.artifactPath)
+	if spec.artifactType == "docker" {
+		return spec.scanned
+	}
+	return !spec.skipGate && h.shouldScan(spec.artifactPath)
 }
 
 func (h *RemoteProxyHandler) shouldScan(path string) bool {
-	scannable := []string{".jar", ".war", ".whl", ".tar.gz", ".tgz", ".zip", ".nupkg"}
-	for _, ext := range scannable {
-		if strings.HasSuffix(path, ext) {
-			return true
-		}
-	}
-	return false
+	return hasAnySuffix(path, proxyPackageExts)
 }
 
 func (h *RemoteProxyHandler) recordDownload(ctx context.Context, repoType, artifactPath string, cacheHit bool, source string, responseTime time.Duration) {

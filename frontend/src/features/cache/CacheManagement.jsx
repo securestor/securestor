@@ -240,6 +240,7 @@ const CacheManagement = () => {
 
   const scanDisabledReason = (item) => {
     if (item.scan_status === 'not_applicable') return t('actions.scanNotApplicable');
+    if (item.artifact_type === 'docker' && item.content_kind === 'package') return t('actions.scanTag');
     if (!item.in_cache) return t('actions.scanNotCached');
     if (IN_PROGRESS.has(item.scan_status) || scanningItems.has(item.id)) return t('actions.scanInProgress');
     return null;

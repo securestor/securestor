@@ -5,6 +5,21 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Images from Docker Hub are scanned before they are pulled.** Remote and virtual Docker repositories
+  served public images without a scan. With the download gate on, the first pull of an image now waits
+  until it is downloaded and scanned, and the download policy decides about the result. AI models and
+  Helm charts from Docker Hub are scanned as such. See
+  [Images from Docker Hub](docs/NATIVE_REGISTRIES.md#images-from-docker-hub). **Check before the
+  upgrade:** images with more critical vulnerabilities than `DOWNLOAD_GATE_MAX_CRITICAL` allows (default
+  0) can no longer be pulled, also those that are already in the cache.
+- **Pulls from Docker Hub work again.** Docker Hub now serves layers from `production.cloudfront.docker.com`,
+  which the proxy refused, so remote Docker repositories could not deliver images that were not in the
+  cache. If a firewall limits what the server can reach, allow this host. Signed download links no
+  longer appear in the server's log.
+- **Notifications about blocked downloads with a long path arrive.** For files from remote repositories
+  they were lost when the path had more than about 100 characters.
+- **Every package type is scanned in remote repositories.** `.aar`, `.ear`, `.egg`, `.tar.bz2` and
+  `.tar.xz` files were served without a scan.
 - **Decide whether files are copied, and take copies back with a signed receipt.** The switch on the
   Replication page works, in every edition, and a repository can be set to "Never copy" (tab
   **Copies**). This also covers Helm charts and packages fetched from remote registries. "Recall
