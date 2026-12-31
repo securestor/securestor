@@ -150,3 +150,30 @@ func TestProductVulnerabilities(t *testing.T) {
 		t.Errorf("counts: %+v", vulns[0])
 	}
 }
+
+// The store lists releases newest first, and their dates have no time.
+func TestReleasesOfTheSameDay(t *testing.T) {
+	day := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	release := func(version string, date *time.Time, hour int) Release {
+		return Release{ID: uuid.New(), Version: version, ReleasedAt: date, CreatedAt: day.Add(time.Duration(hour) * time.Hour),
+			Artifacts: []Artifact{{ID: uuid.New(), ScannedAt: &day}}}
+	}
+	earlier := day.AddDate(0, 0, -1)
+	// 1.0 is older although it was recorded last
+	p := Product{Releases: []Release{release("undated 2", nil, 4), release("undated 1", nil, 3), release("2.1", &day, 2), release("2.0", &day, 1), release("1.0", &earlier, 5)}}
+	var order []string
+	for _, r := range SortedReleases(p.Releases) {
+		order = append(order, r.Version)
+	}
+	if got := strings.Join(order, ", "); got != "1.0, 2.0, 2.1, undated 1, undated 2" {
+		t.Errorf("order: %s", got)
+	}
+	vulns := ProductVulnerabilities(p, map[uuid.UUID][]Assessment{p.Releases[3].Artifacts[0].ID: {{VulnID: "CVE-1", Status: StatusUnderInvestigation}}})
+	status := map[string]string{}
+	for _, r := range vulns[0].Releases {
+		status[r.Version] = r.Status
+	}
+	if status["2.1"] != StatusFixed || status["2.0"] != StatusUnderInvestigation || status["1.0"] != StatusNotAffected {
+		t.Errorf("status: %v", status)
+	}
+}

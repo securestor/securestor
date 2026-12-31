@@ -16,6 +16,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   which the proxy refused, so remote Docker repositories could not deliver images that were not in the
   cache. If a firewall limits what the server can reach, allow this host. Signed download links no
   longer appear in the server's log.
+- **A fix released on the same day counts as a fix.** If the affected release and the one with the fix had
+  the same release date, the second was shown as "not affected" instead of "fixed", also in security
+  advisories. The release that was created first now counts as the earlier one.
 - **Notifications about blocked downloads with a long path arrive.** For files from remote repositories
   they were lost when the path had more than about 100 characters.
 - **Every package type is scanned in remote repositories.** `.aar`, `.ear`, `.egg`, `.tar.bz2` and
