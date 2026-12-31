@@ -315,9 +315,14 @@ func (h *CacheHandler) scanInput(ctx context.Context, target repository.CacheSca
 	if !found {
 		return "", "", nil, errors.New("artifact is no longer in the cache")
 	}
+	scanType, input, done, err := proxyScanInput(target.ArtifactType, target.ArtifactPath, obj.Path)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer done()
 	// Scanners pick an analyzer by file name, so scan a link named after the artifact.
-	file, cleanup, err = linkTempArtifact(target.ArtifactPath, obj.Path)
-	return file, target.ArtifactType, cleanup, err
+	file, cleanup, err = linkTempArtifact(target.ArtifactPath, input)
+	return file, scanType, cleanup, err
 }
 
 // performScan scans the item's stored bytes and records the outcome.

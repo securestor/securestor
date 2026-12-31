@@ -61,3 +61,18 @@ func TestReplicateStreamToNodes(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// A copy never lands outside the folder of its node.
+func TestReplicateStaysInNode(t *testing.T) {
+	top := t.TempDir()
+	node := StorageNode{ID: "a", Path: filepath.Join(top, "node"), NodeType: "local"}
+	rs := testService(t, []StorageNode{node})
+	for _, name := range [][2]string{{"../out", "x"}, {"repo", "../../x"}, {"repo/../..", "x"}, {"repo", "/x"}, {"", "x"}, {"repo", ""}} {
+		if err := rs.replicateToNode(context.Background(), node, name[0], name[1], strings.NewReader("data")); err == nil || !strings.Contains(err.Error(), "invalid name") {
+			t.Errorf("%q: got %v", name, err)
+		}
+	}
+	if files, err := os.ReadDir(top); err != nil || len(files) != 0 {
+		t.Errorf("files were written: %v %v", files, err)
+	}
+}

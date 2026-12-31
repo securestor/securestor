@@ -251,6 +251,10 @@ type scanFlights struct {
 	calls map[string]*scanFlight
 }
 
+// scanResultKept is how long a result answers further requests. It is stored after the first answer,
+// and some clients send their next request at once.
+const scanResultKept = 5 * time.Second
+
 type scanFlight struct {
 	done chan struct{}
 	res  proxyScanResult
@@ -276,10 +280,17 @@ func (g *scanFlights) do(ctx context.Context, key string, fn func() (proxyScanRe
 	}
 	g.calls[key] = f
 	g.mu.Unlock()
-	defer func() {
+	forget := func() {
 		g.mu.Lock()
 		delete(g.calls, key)
 		g.mu.Unlock()
+	}
+	defer func() {
+		if f.err != nil {
+			forget()
+		} else {
+			time.AfterFunc(scanResultKept, forget)
+		}
 		close(f.done)
 	}()
 	f.res, f.err = fn()
@@ -297,8 +308,17 @@ func (h *RemoteProxyHandler) ScanConcurrency() int { return cap(h.scanSlots) }
 // packages at a time; scanning them all at once would push every scan past its time limit, and
 // a scan that timed out blocks the download. The limit starts when the scan does.
 func (h *RemoteProxyHandler) scanInSlot(ctx context.Context, artifactType, artifactPath, file string) (proxyScanResult, error) {
-	return h.inScanSlot(ctx, h.gate.Policy().ScanTimeout, func(ctx context.Context) (proxyScanResult, error) {
-		return h.scanFile(ctx, artifactType, artifactPath, file)
+	limit := h.gate.Policy().ScanTimeout
+	if artifactType == "model" || artifactType == "dataset" || artifactType == "terraform" { // can be large
+		limit = max(limit, imageScanTimeout)
+	}
+	return h.inScanSlot(ctx, limit, func(ctx context.Context) (proxyScanResult, error) {
+		scanType, input, cleanup, err := proxyScanInput(artifactType, artifactPath, file)
+		if err != nil {
+			return proxyScanResult{}, err
+		}
+		defer cleanup()
+		return h.scanFile(ctx, scanType, artifactPath, input)
 	})
 }
 
@@ -345,8 +365,8 @@ func (h *RemoteProxyHandler) checkProxied(ctx context.Context, tenantID uuid.UUI
 		// A layer is judged with its image, when the client asks for the manifest
 		needed, policy.BlockUnscanned, policy.RequireMalwareScan = false, false, false
 	}
-	if needed && !state.Quarantined && h.shouldScan(artifactPath) && h.scanFile != nil {
-		found, leader, err := h.gateScans.do(ctx, tenantID.String()+"|"+cacheKey, func() (proxyScanResult, error) {
+	if needed && !state.Quarantined && shouldScan(artifactType, artifactPath) && h.scanFile != nil {
+		found, leader, err := h.gateScans.do(ctx, tenantID.String()+"|"+cacheKey+"|"+file, func() (proxyScanResult, error) {
 			// Not the request's context: a scan can take longer than a client waits (pip
 			// gives up after 15 seconds). It finishes anyway, so the client's retry is served.
 			return h.scanInSlot(context.WithoutCancel(ctx), artifactType, artifactPath, file)
@@ -397,7 +417,12 @@ func hostedImageLookup(repo *repository.DownloadGateRepository) func(ctx context
 // respondIfBlocked writes a 403 for blocked downloads and a warning header
 // for warn-mode violations. It reports whether the request was handled.
 func (h *RemoteProxyHandler) respondIfBlocked(c *gin.Context, artifactType string, v downloadgate.Verdict) bool {
-	if v.Blocked && artifactType == "docker" { // so that Docker shows the reason
+	switch artifactType {
+	case "docker", "conan", "terraform", "model", "dataset": // in the form in which the client shows the reason
+	default:
+		return respondToVerdict(c, v)
+	}
+	if v.Blocked {
 		c.Header("X-SecureStor-Policy", "blocked")
 		respondProxyError(c, artifactType, http.StatusForbidden, "denied", (&downloadgate.BlockedError{Reason: v.Reason}).Error())
 		return true

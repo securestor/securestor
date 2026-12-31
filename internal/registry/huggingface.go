@@ -346,9 +346,6 @@ func (s *Service) hfAccess(c *gin.Context, format string, write bool) (p *Princi
 	case status != 0:
 		hfError(c, status, "", msg)
 		return nil, nil, false
-	case IsRemote(repo):
-		hfError(c, http.StatusNotFound, "RepoNotFound", "remote Hugging Face repositories are not supported")
-		return nil, nil, false
 	}
 	return p, repo, true
 }
@@ -422,7 +419,8 @@ func (s *Service) huggingFace(c *gin.Context) {
 			return
 		}
 		if len(segs) == 2 && read {
-			if _, repo, ok := s.hfAccess(c, format, false); ok {
+			p, repo, ok := s.hfAccess(c, format, false)
+			if ok && !(IsRemote(repo) && s.hfFromRemote(c, p, repo, "", "list")) {
 				s.hfList(c, repo)
 			}
 			return
@@ -454,7 +452,10 @@ func (s *Service) huggingFace(c *gin.Context) {
 		hfError(c, http.StatusNotFound, "", "not found")
 		return
 	}
-	s.hfServe(c, hfRequest{p, repo, name, rest}, rest[1], strings.Join(rest[2:], "/"))
+	r := hfRequest{p, repo, name, rest}
+	if !s.hfRemoteRead(c, r, rest[0]) {
+		s.hfServe(c, r, rest[1], strings.Join(rest[2:], "/"))
+	}
 }
 
 // hfAPI answers /api/models/<name>/... and /api/datasets/<name>/...
@@ -481,7 +482,9 @@ func (s *Service) hfAPI(c *gin.Context, format string, segs []string, read bool)
 	case strings.HasPrefix(action, "xet-"):
 		hfError(c, http.StatusBadRequest, "", "SecureStor does not use Xet storage. Set HF_HUB_DISABLE_XET=1 and try again")
 	case read || pathsInfo:
-		s.hfRead(c, r, action, arg)
+		if !s.hfRemoteRead(c, r, action) {
+			s.hfRead(c, r, action, arg)
+		}
 	case action == "preupload" && len(rest) == 2:
 		s.hfPreupload(c, r, arg)
 	case action == "commit" && len(rest) == 2:
@@ -556,30 +559,9 @@ func (s *Service) hfRead(c *gin.Context, r hfRequest, action, arg string) {
 		if len(r.rest) > 2 {
 			dir = strings.Trim(strings.Join(r.rest[2:], "/"), "/")
 		}
-		entries := hfTree(m, dir, c.Query("recursive") == "true" || c.Query("recursive") == "True" || c.Query("recursive") == "1")
-		if len(entries) == 0 {
-			c.Header("X-Repo-Commit", commit.id)
-			hfError(c, http.StatusNotFound, "EntryNotFound", dir+" does not exist in "+r.what())
-			return
-		}
-		c.JSON(http.StatusOK, entries)
+		hfServeTree(c, m, commit.id, r.what(), dir)
 	case "paths-info":
-		paths, err := hfPaths(c)
-		if err != nil {
-			hfError(c, http.StatusBadRequest, "", "invalid request")
-			return
-		}
-		out := []gin.H{}
-		folders := hfFolders(m)
-		for _, p := range paths {
-			p = strings.Trim(p, "/")
-			if f, ok := m.find(p); ok {
-				out = append(out, f.info())
-			} else if oid, ok := folders[p]; ok {
-				out = append(out, hfFolder(p, oid))
-			}
-		}
-		c.JSON(http.StatusOK, out)
+		hfServePaths(c, m)
 	default:
 		info := hfInfo(r.repo, r.name, h, commit)
 		siblings := make([]gin.H, len(m.Files))
@@ -595,6 +577,35 @@ func (s *Service) hfRead(c *gin.Context, r hfRequest, action, arg string) {
 		info["siblings"] = siblings
 		c.JSON(http.StatusOK, info)
 	}
+}
+
+func hfServeTree(c *gin.Context, m *hfManifest, commit, what, dir string) {
+	entries := hfTree(m, dir, c.Query("recursive") == "true" || c.Query("recursive") == "True" || c.Query("recursive") == "1")
+	if len(entries) == 0 {
+		c.Header("X-Repo-Commit", commit)
+		hfError(c, http.StatusNotFound, "EntryNotFound", dir+" does not exist in "+what)
+		return
+	}
+	c.JSON(http.StatusOK, entries)
+}
+
+func hfServePaths(c *gin.Context, m *hfManifest) {
+	paths, err := hfPaths(c)
+	if err != nil {
+		hfError(c, http.StatusBadRequest, "", "invalid request")
+		return
+	}
+	out := []gin.H{}
+	folders := hfFolders(m)
+	for _, p := range paths {
+		p = strings.Trim(p, "/")
+		if f, ok := m.find(p); ok {
+			out = append(out, f.info())
+		} else if oid, ok := folders[p]; ok {
+			out = append(out, hfFolder(p, oid))
+		}
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 func hfPaths(c *gin.Context) ([]string, error) {

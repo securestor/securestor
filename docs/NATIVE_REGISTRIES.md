@@ -576,7 +576,8 @@ vulnerability databases use, for example `curl` for `libcurl`. Keep in mind:
 TruffleHog looks for secrets. A binary or recipe that the download policy blocks answers `403`,
 and Conan shows the reason.
 
-Not supported: remote repositories that cache ConanCenter, Conan 1, and `conan remove`.
+ConanCenter can be read through a [remote repository](#conancenter). Not supported: Conan 1, and
+`conan remove`.
 
 ## Hugging Face models and datasets
 
@@ -595,8 +596,8 @@ export HF_HUB_DISABLE_XET=1
   of the Hugging Face Hub. Without this setting, uploads of large or binary files fail with
   `400 Bad Request` and an address that contains `xet-write-token`.
 - `HF_ENDPOINT` applies to everything the client does in this shell. **Public models are not
-  available through it.** Unset it to use the Hugging Face Hub. For datasets, set it to the dataset
-  repository.
+  available through a local repository.** For those, use a
+  [remote or virtual repository](#hugging-face). For datasets, set it to the dataset repository.
 - If SecureStor uses a private CA, set `SSL_CERT_FILE=/path/to/ca.pem`.
 
 ### Uploading and downloading
@@ -634,8 +635,7 @@ problem can still be downloaded. Names, file lists and model information stay vi
 A [Cosign](https://docs.sigstore.dev/) signature of a file does not work for a commit: the checksum of
 the artifact is that of its list of files, not of the `.tar`.
 
-Not supported: remote repositories that cache the Hugging Face Hub, `git clone`, pull requests,
-discussions, Spaces, renaming, and `hf repo delete`.
+Not supported: `git clone`, pull requests, discussions, Spaces, renaming, and `hf repo delete`.
 
 ## Terraform and OpenTofu modules
 
@@ -697,8 +697,8 @@ uses the module (`local-exec`, the data source `external`) is reported as medium
 `examples` and `tests` are not checked. **Modules that a module calls from other addresses are not
 downloaded or checked**; publish and scan them on their own.
 
-Virtual repositories work. Not supported: remote repositories that cache the public registry,
-providers, and state storage.
+Virtual repositories work. Public modules and providers can be read through a
+[remote repository](#terraform-and-opentofu). Not supported: your own providers, and state storage.
 
 ## Helm
 
@@ -772,6 +772,9 @@ applies. The repository's Set me up tab shows the commands.
 | PyPI | `https://pypi.org` | `https://<host>/pypi/<repository>/simple/` |
 | Maven | `https://repo1.maven.org/maven2` | `https://<host>/maven/<repository>/` (a `settings.xml` mirror) |
 | NuGet | `https://api.nuget.org/v3/index.json` | `https://<host>/nuget/<repository>/v3/index.json` |
+| Conan | `https://center2.conan.io` | `https://<host>/conan/<repository>`, see [ConanCenter](#conancenter) |
+| Terraform | `https://registry.terraform.io` or `https://registry.opentofu.org` | `https://<host>/terraform/<repository>/`, see [Terraform and OpenTofu](#terraform-and-opentofu) |
+| Models, datasets | `https://huggingface.co` | `https://<host>/hf/<repository>`, see [Hugging Face](#hugging-face) |
 
 Limits:
 
@@ -801,6 +804,9 @@ Limits:
   2), so the first install of a large project takes minutes.
 - Images and AI models are scanned too: see [Images from Docker Hub](#images-from-docker-hub).
 - Pushes to a remote repository return `405`.
+- One file can have up to 2 GB (`PROXY_MAX_ARTIFACT_MB=2048`), and a file of a model or dataset 20 GB
+  (`PROXY_MAX_MODEL_MB=20480`). `PROXY_CACHE_MAX_GB` limits the whole cache; without it, the cache
+  grows until files expire.
 - The cache is shared by all remote repositories of a format, in every tenant: a
   file fetched through one is served from the cache to the others. Each tenant's
   download policy still applies.
@@ -831,6 +837,91 @@ shows the reason. With the gate off, the image is served at once and scanned in 
   does not apply to images.
 - During the scan, the server needs free space for the image twice: in `PROXY_CACHE_DIR` and in the
   temporary directory.
+
+### ConanCenter
+
+```bash
+conan remote add conan-public https://securestor.example.com/conan/conan-public
+conan remote login conan-public ci -p '<key_id>:<secret>'
+conan remote disable conancenter
+conan install --requires=zlib/1.3.1 -r conan-public
+```
+
+- **Disable `conancenter`.** Conan asks all its remotes, and would take blocked packages from there.
+- Recipes, sources and binaries are scanned with the name and version of the library, as described
+  under [Conan packages](#conan-packages). Conan shows the reason when one is blocked.
+- Recipes download source code from the addresses of each project when Conan builds a package
+  (`--build`). That does not go through SecureStor.
+- In a virtual repository, a name that a hosted member has is answered from there only, also for
+  versions it does not have. A search with a wildcard in the name shows hosted packages only.
+
+### Hugging Face
+
+```bash
+export HF_ENDPOINT=https://securestor.example.com/hf/hub
+export HF_TOKEN='<key_id>:<secret>'
+export HF_HUB_DISABLE_XET=1
+export HF_HUB_DOWNLOAD_TIMEOUT=600
+
+hf download openai-community/gpt2
+```
+
+A remote `model` repository reads models, and a remote `dataset` repository datasets.
+
+- **The first download of a file waits** until SecureStor has fetched and scanned it. The client gives
+  up after 10 seconds unless `HF_HUB_DOWNLOAD_TIMEOUT` is set. If it gives up, try again: the work on
+  the server goes on. A proxy in front of SecureStor needs a long timeout too.
+- **Each file is scanned on its own**, not the model as a whole. If a model has a dangerous `.bin` file,
+  the client cannot download that file but can still get `model.safetensors`. `hf download <model>`
+  then stops with the reason; `--exclude '*.bin'` leaves the file out.
+- Text and pictures (`.md`, `.png`, and for models also `.json`, `.txt` and `.yaml`) are served without
+  a scan.
+- Files are checked against the checksums of the Hub, and cached by commit. A branch such as `main` is
+  looked up again after `PROXY_METADATA_TTL` (10 minutes).
+- Models that need an accepted licence (gated) and private ones cannot be downloaded: SecureStor uses
+  no Hugging Face account. Download such a model yourself and upload it to a local repository.
+- Lists of models have one page only. In a virtual repository, they show hosted models only, and a
+  name that a hosted member has is answered from there only.
+
+### Terraform and OpenTofu
+
+The addresses in your configuration stay as they are, such as `terraform-aws-modules/vpc/aws`. Tell the
+client where to find the public registry, in `~/.terraformrc`:
+
+```hcl
+host "registry.terraform.io" {
+  services = {
+    "modules.v1"   = "https://securestor.example.com/terraform/tf-public/"
+    "providers.v1" = "https://securestor.example.com/terraform/tf-public/-/providers/"
+  }
+}
+credentials "registry.terraform.io" {
+  token = "<key_id>:<secret>"
+}
+```
+
+For OpenTofu, create the repository with the URL `https://registry.opentofu.org`, and use that host in
+`~/.tofurc`. This was tested with Terraform 1.13 and OpenTofu 1.10. Modules that a public module calls
+come through SecureStor as well.
+
+- **Keep both lines.** The client sends the token to the addresses given here. With the public
+  address in one of them, your API key would go to the public registry.
+- **Providers are scanned as programs, and many are blocked by the default policy.** They are written
+  in Go, and a release that is some months old usually has known critical vulnerabilities in the Go
+  libraries it was built with. Use a newer version, or raise `DOWNLOAD_GATE_MAX_CRITICAL`, which
+  applies to all formats.
+- When a provider is blocked, the client shows only `403`. The reason is in the notification and on the
+  Cache page. For a module it shows the reason, except when the first scan takes longer than 7
+  seconds: run `init` again.
+- The registries keep modules on GitHub. SecureStor fetches the commit that the registry names, puts
+  the files that links lead to in their place, and leaves out the folders `test`, `tests` and hidden
+  ones at the top. Git submodules are not included. Modules at other places are refused.
+- Providers keep the signature of their publisher, which the client checks.
+- In a virtual repository, your own modules (`<host>/<repository>/<name>/<system>`) and the public
+  ones both work, and cannot be confused.
+
+The [minimum age](MALICIOUS_PACKAGES.md) for new versions and the list of known malware do not apply to
+ConanCenter, Hugging Face and Terraform.
 
 ## Limits and configuration
 

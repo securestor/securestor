@@ -345,7 +345,7 @@ export const CreateRepositoryModal = ({ isOpen, onClose, onSubmit }) => {
                     aria-invalid={Boolean(errors.remoteUrl)}
                   />
                   {fieldError('remoteUrl')}
-                  <p id="repo-remote-url-hint" className="mt-1 text-xs text-gray-500">{t('create.remoteUrlHint')}</p>
+                  <p id="repo-remote-url-hint" className="mt-1 text-xs text-gray-500">{t('create.remoteUrlHint')}{form.type === 'terraform' && ` ${t('create.remoteUrlHintTerraform')}`}</p>
                   <div className="mt-2 flex items-center gap-3">
                     <button
                       type="button"

@@ -123,10 +123,6 @@ func (s *Service) conan(c *gin.Context) {
 		conanError(c, status, msg)
 		return
 	}
-	if IsRemote(repo) {
-		conanError(c, http.StatusNotFound, "remote Conan repositories are not supported")
-		return
-	}
 	switch rel {
 	case "v1/ping", "v2/ping":
 		c.Header("X-Conan-Server-Capabilities", "revisions")
@@ -136,7 +132,17 @@ func (s *Service) conan(c *gin.Context) {
 		c.String(http.StatusOK, p.Username)
 		return
 	case "v2/conans/search":
-		s.conanSearch(c, repo)
+		// By name, for a version range, or with wildcards
+		name, _, _ := strings.Cut(strings.TrimSuffix(c.Query("q"), "*"), "/")
+		if strings.ContainsAny(name, "*?") || name == "" {
+			if !IsRemote(repo) {
+				s.conanSearch(c, repo)
+				return
+			}
+		}
+		if !s.conanFromRemote(c, p, repo, name, rel) {
+			s.conanSearch(c, repo)
+		}
 		return
 	}
 	segs := strings.Split(rel, "/")
@@ -154,7 +160,9 @@ func (s *Service) conan(c *gin.Context) {
 	case method == http.MethodDelete:
 		conanError(c, http.StatusMethodNotAllowed, "delete packages in the SecureStor web interface or API, where retention rules and legal holds apply")
 	case read:
-		s.conanRead(c, repo, t, segs[6:])
+		if !s.conanFromRemote(c, p, repo, ref.Name, rel) {
+			s.conanRead(c, repo, t, segs[6:])
+		}
 	case method == http.MethodPut:
 		file, ok := t.parseFile(segs[6:])
 		if !ok {
@@ -165,6 +173,23 @@ func (s *Service) conan(c *gin.Context) {
 	default:
 		conanError(c, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+// conanFromRemote answers a read from ConanCenter, if repo is a remote repository, or a virtual one
+// with a remote member and no hosted package called name. It reports false if hosted packages answer.
+func (s *Service) conanFromRemote(c *gin.Context, p *Principal, repo *models.Repository, name, rel string) bool {
+	m, err := s.remoteFor(c.Request.Context(), repo, name)
+	if err != nil {
+		s.conanFailed(c, repo, conanTarget{ref: conan.Ref{Name: name}}, "look up the name", err)
+		return true
+	}
+	if m == nil {
+		return false
+	}
+	if status, msg := s.serveRemote(c, p, m, rel, "/conan/"+repo.Name); status != 0 {
+		conanError(c, status, msg)
+	}
+	return true
 }
 
 // parseFile reads the part of a URL after the reference that names a file of a revision:
