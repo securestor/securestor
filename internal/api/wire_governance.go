@@ -26,6 +26,7 @@ import (
 	"github.com/securestor/securestor/internal/productvex"
 	"github.com/securestor/securestor/internal/promotion"
 	"github.com/securestor/securestor/internal/repository"
+	"github.com/securestor/securestor/internal/scanner"
 	"github.com/securestor/securestor/internal/scanworkflow"
 	"github.com/securestor/securestor/internal/scheduler"
 	"github.com/securestor/securestor/internal/service"
@@ -191,6 +192,7 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 	// artifacts whose last scan is old (MONITORING_*, KEV_*, SCAN_REFRESH_* settings)
 	monitor := monitoring.New(db, monitoring.ConfigFromEnv(config.GetEnvWithFallback))
 	monitor.SetRescanner(scanService.RefreshScan)
+	monitor.SetSBOMRechecker(scanner.SBOMDataBuilt, scanService.RecheckSBOM)
 	monitor.SetAlerter(func(ctx context.Context, group []monitoring.Exposure) {
 		tenantID := group[0].TenantID
 		ev, notice := exploitedAlert(group)

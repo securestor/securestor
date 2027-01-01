@@ -150,7 +150,7 @@ func (s *NuGetScanner) Scan(ctx context.Context, artifactPath string, artifactTy
 		vulns = append(vulns, deps...)
 	}
 
-	return &ScanResult{
+	res := &ScanResult{
 		ScannerName:     s.Name(),
 		ScannerVersion:  "1.0.0",
 		ArtifactType:    artifactType,
@@ -158,7 +158,12 @@ func (s *NuGetScanner) Scan(ctx context.Context, artifactPath string, artifactTy
 		Summary:         calculateSummary(vulns),
 		ScanDuration:    time.Since(start).Seconds(),
 		Metadata:        metadata,
-	}, nil
+	}
+	if err == nil && deps != nil {
+		document, _ := nugetSBOM(m, version)
+		declareSBOM(res, document)
+	}
+	return res, nil
 }
 
 type addFinding func(id, severity, title, description, file string)

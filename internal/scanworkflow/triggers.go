@@ -80,6 +80,7 @@ func (s *Store) Candidates(ctx context.Context, tenantID uuid.UUID, scope Scope,
 				SELECT max(COALESCE(ss.completed_at, ss.created_at)) AS last_scan
 				FROM security_scans ss
 				WHERE ss.artifact_id = a.artifact_id AND ss.status IN ('completed', 'failed')
+				  AND ss.scan_type <> 'sbom_recheck'
 			) ls ON true
 			WHERE a.tenant_id = $1
 			  AND (cardinality($2::uuid[]) = 0 OR a.repository_id = ANY($2::uuid[]))

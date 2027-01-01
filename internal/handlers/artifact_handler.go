@@ -505,13 +505,20 @@ func (h *ArtifactHandler) GetScanHistory(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	response := gin.H{
 		"scans":    scans,
 		"total":    total,
 		"artifact": artifact.Name,
 		"limit":    limit,
 		"offset":   offset,
-	})
+	}
+	// Between scans the stored SBOM is matched against new vulnerability data
+	if checked, built, ok, err := h.scanService.SBOMCheckTimes(c.Request.Context(), tenantID, artifactID); err != nil {
+		slog.WarnContext(c.Request.Context(), "sbom check times unavailable", "component", "scan", "artifact_id", artifactID, "error", err)
+	} else if ok {
+		response["sbom_check"] = gin.H{"checked_at": checked, "vulnerability_data_built_at": built}
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // GetAvailableScanners handles GET /artifacts/scanners

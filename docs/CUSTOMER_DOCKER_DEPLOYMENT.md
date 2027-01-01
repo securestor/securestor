@@ -166,7 +166,8 @@ Worth reviewing:
   internal mirror. `DEPENDENCY_OUTDATED_MAX_LOOKUPS` (default 1000) and
   `DEPENDENCY_OUTDATED_TIMEOUT_SECONDS` (default 60) bound each scan.
 - `MONITORING_ENABLED=true`: matches every artifact's latest scan against the
-  CISA and EU lists of exploited vulnerabilities every 15 minutes and re-scans
+  CISA and EU lists of exploited vulnerabilities every 15 minutes, checks
+  stored SBOMs whenever there is new vulnerability data (`SBOM_RECHECK_ENABLED`) and re-scans
   artifacts not scanned for a week (`SCAN_REFRESH_AFTER`). A match raises an
   `ALERT_*` alert, emails the tenant's administrators and appears under
   Compliance > CRA Reporting. Air-gapped installations point `KEV_FEED_URL`

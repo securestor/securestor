@@ -58,6 +58,10 @@ func (f *fakeSBOMStore) StoreGeneratedSBOM(_ context.Context, tenantID, artifact
 	return &embedded.SBOMSummary{ID: uuid.New(), Source: embedded.SBOMSourceGenerated, SHA256: doc.SHA256}, nil
 }
 
+func (f *fakeSBOMStore) GetSBOMDocument(context.Context, uuid.UUID, uuid.UUID) (*embedded.SBOMSummary, []byte, error) {
+	return nil, nil, embedded.ErrNotFound
+}
+
 func sbomTestService(t *testing.T, r sbom.Runner, cfg func(*sbom.GeneratorConfig), store GeneratedSBOMStore) *ScanService {
 	t.Helper()
 	exe, err := os.Executable() // any absolute executable path; the fake runner never runs it

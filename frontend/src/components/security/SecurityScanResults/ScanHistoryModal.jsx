@@ -3,6 +3,7 @@ import { Modal } from '../../modals/Modal';
 import { Clock, Shield, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
 import scanAPI from '../../../services/api/scanAPI';
 import logger from '../../../utils/logger';
+import { scanTypeLabel } from '../../../utils/scanType';
 
 export const ScanHistoryModal = ({ isOpen, onClose, artifactId }) => {
   const [scans, setScans] = useState([]);
@@ -124,7 +125,7 @@ export const ScanHistoryModal = ({ isOpen, onClose, artifactId }) => {
                         Scan #{scan.id}
                       </div>
                       <div className="text-sm text-gray-500">
-                        {scan.scan_type} • {scan.priority} priority
+                        {scanTypeLabel(scan.scan_type)} • {scan.priority} priority
                       </div>
                     </div>
                   </div>

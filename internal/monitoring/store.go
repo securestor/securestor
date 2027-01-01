@@ -260,15 +260,10 @@ func othersShare(batch int) int {
 	return max(1, batch/4)
 }
 
-// StaleArtifacts picks up to limit artifacts whose last finished scan is older
-// than before and that are not being scanned. Artifacts of supported releases
-// come first, then the others; within each, the oldest scan. Places that one
-// group leaves free go to the other.
-func (s *Store) StaleArtifacts(ctx context.Context, before time.Time, limit int) (StaleScans, error) {
-	var st StaleScans
-	var ids []string
-	err := s.db.QueryRowContext(ctx, `
-		WITH linked AS (
+// releasedArtifacts finds the artifacts of released product versions that are
+// still supported.
+const releasedArtifacts = `
+		linked AS (
 			SELECT DISTINCT l.artifact_id
 			FROM product_release_artifacts l
 			JOIN product_releases r ON r.release_id = l.release_id
@@ -282,7 +277,17 @@ func (s *Store) StaleArtifacts(ctx context.Context, before time.Time, limit int)
 			JOIN artifacts i ON i.artifact_id = linked.artifact_id AND i.metadata ? 'child_digests'
 			JOIN artifacts c ON c.tenant_id = i.tenant_id AND c.repository_id = i.repository_id AND c.name = i.name
 				AND i.metadata->'child_digests' ? c.checksum
-		),
+		)`
+
+// StaleArtifacts picks up to limit artifacts whose last finished scan is older
+// than before and that are not being scanned. Artifacts of supported releases
+// come first, then the others; within each, the oldest scan. Places that one
+// group leaves free go to the other.
+func (s *Store) StaleArtifacts(ctx context.Context, before time.Time, limit int) (StaleScans, error) {
+	var st StaleScans
+	var ids []string
+	err := s.db.QueryRowContext(ctx, `
+		WITH `+releasedArtifacts+`,
 		scanned AS (
 			SELECT a.artifact_id, s.last_scan, a.artifact_id IN (SELECT artifact_id FROM released) AS released
 			FROM artifacts a
@@ -290,6 +295,7 @@ func (s *Store) StaleArtifacts(ctx context.Context, before time.Time, limit int)
 				SELECT max(COALESCE(ss.completed_at, ss.created_at)) AS last_scan
 				FROM security_scans ss
 				WHERE ss.artifact_id = a.artifact_id AND ss.status IN ('completed', 'failed')
+				  AND ss.scan_type <> 'sbom_recheck' -- it did not read the content again
 			) s ON s.last_scan IS NOT NULL
 		),
 		waiting AS (
@@ -317,6 +323,47 @@ func (s *Store) StaleArtifacts(ctx context.Context, before time.Time, limit int)
 		st.IDs = append(st.IDs, id)
 	}
 	return st, nil
+}
+
+// DueSBOMChecks picks up to limit artifacts whose SBOM, or what their scan read
+// in the package's manifest (scanner.DeclaredSBOMKey), was not matched yet
+// against the vulnerability data built at built, or whose scan or SBOM changed
+// since. Only artifacts whose latest scan completed are picked: the findings of
+// that scan are what new ones are added to. Artifacts of supported releases come
+// first. One that failed waits until its last attempt is before retryBefore.
+func (s *Store) DueSBOMChecks(ctx context.Context, built, retryBefore time.Time, limit int) ([]uuid.UUID, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		WITH `+releasedArtifacts+`
+		SELECT b.artifact_id
+		FROM artifacts b
+		LEFT JOIN artifact_sboms d ON d.tenant_id = b.tenant_id AND d.artifact_id = b.artifact_id
+		JOIN LATERAL (
+			SELECT ss.scan_id, ss.status, ss.metadata FROM security_scans ss
+			WHERE ss.tenant_id = b.tenant_id AND ss.artifact_id = b.artifact_id AND ss.status IN ('completed', 'failed')
+			ORDER BY COALESCE(ss.completed_at, ss.created_at) DESC LIMIT 1
+		) l ON l.status = 'completed'
+		LEFT JOIN sbom_checks c ON c.artifact_id = b.artifact_id
+		WHERE (d.artifact_id IS NOT NULL OR l.metadata ? 'declared_sbom')
+		  AND (c.data_built_at IS NULL OR c.data_built_at < $1
+		       OR c.scan_id IS DISTINCT FROM l.scan_id OR c.sbom_sha256 IS DISTINCT FROM COALESCE(d.sha256, ''))
+		  AND (c.failed_at IS NULL OR c.failed_at < $2)
+		  AND NOT EXISTS (SELECT 1 FROM security_scans r
+		                  WHERE r.artifact_id = b.artifact_id AND r.status IN ('initiated', 'pending', 'running'))
+		ORDER BY b.artifact_id IN (SELECT artifact_id FROM released) DESC, c.checked_at NULLS FIRST, b.artifact_id
+		LIMIT $3`, built, retryBefore, limit)
+	if err != nil {
+		return nil, fmt.Errorf("find SBOMs to check: %w", err)
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 const exposureSelect = `

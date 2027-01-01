@@ -33,7 +33,7 @@ type SecurityScan struct {
 	TenantID          uuid.UUID              `json:"tenant_id"`
 	ArtifactID        uuid.UUID              `json:"artifact_id"`
 	Status            string                 `json:"status"`    // initiated, running, completed, failed, cancelled
-	ScanType          string                 `json:"scan_type"` // full, quick, custom, bulk
+	ScanType          string                 `json:"scan_type"` // full, quick, custom, bulk, sbom_recheck
 	Priority          string                 `json:"priority"`  // low, normal, high, critical
 	VulnerabilityScan bool                   `json:"vulnerability_scan"`
 	MalwareScan       bool                   `json:"malware_scan"`
@@ -50,6 +50,11 @@ type SecurityScan struct {
 	CreatedAt         time.Time              `json:"created_at"`
 	UpdatedAt         time.Time              `json:"updated_at"`
 }
+
+// ScanKindSBOMRecheck is the scan_type of a scan that only matched the stored SBOM
+// against newer vulnerability data. It repeats what the scan before it found
+// and adds the new findings, so it is complete, but the content was not read again.
+const ScanKindSBOMRecheck = "sbom_recheck"
 
 // ScanFilter selects scans of a tenant. Empty fields match everything.
 type ScanFilter struct {

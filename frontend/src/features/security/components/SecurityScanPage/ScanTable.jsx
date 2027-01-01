@@ -10,6 +10,7 @@ import {
 import { useTranslation } from '../../../../hooks/useTranslation';
 import { useDashboard } from '../../../../context/DashboardContext/useDashboard';
 import { shorten, shortName } from '../../../../utils/shorten';
+import { scanTypeLabel } from '../../../../utils/scanType';
 
 // ArtifactName links a scan to its artifact's page, unless the scan is of a
 // cache item or the artifact has been deleted.
@@ -176,7 +177,7 @@ export const ScanTable = ({ scans, loading, filtered, onViewDetails, onRefresh }
             </div>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-600">
-            <span className="capitalize">{scan.scan_type}</span>
+            <span className="capitalize">{scanTypeLabel(scan.scan_type)}</span>
             <span className={getPriorityBadge(scan.priority)}>{scan.priority}</span>
             <span>{formatDate(scan.started_at)}</span>
             <span>{formatDuration(scan.duration)}</span>
@@ -247,7 +248,7 @@ export const ScanTable = ({ scans, loading, filtered, onViewDetails, onRefresh }
                   </div>
                 </td>
                 <td className="px-3 lg:px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                  <span className="capitalize">{scan.scan_type}</span>
+                  <span className="capitalize">{scanTypeLabel(scan.scan_type)}</span>
                 </td>
                 <td className="px-3 lg:px-6 py-4 whitespace-nowrap">
                   <div className="flex items-center space-x-2">

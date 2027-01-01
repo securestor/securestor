@@ -85,6 +85,9 @@ type ScanService struct {
 	// vulnDB, if set, is compared with each scan's findings (scan_vulndb.go).
 	vulnDB VulnerabilityDatabase
 
+	// matchSBOM finds the vulnerabilities of an SBOM (sbom_recheck.go).
+	matchSBOM func(ctx context.Context, document []byte) ([]scanner.Vulnerability, error)
+
 	// queue, if set, runs scans on the bounded, durable worker pool (scan_queue.go).
 	queue *ScanQueue
 }
@@ -95,6 +98,8 @@ type ScanService struct {
 // and returns the artifact's current SBOM after the call.
 type GeneratedSBOMStore interface {
 	StoreGeneratedSBOM(ctx context.Context, tenantID, artifactID uuid.UUID, data []byte, generator string) (*embedded.SBOMSummary, error)
+	// GetSBOMDocument returns the artifact's current SBOM, whoever made it.
+	GetSBOMDocument(ctx context.Context, tenantID, artifactID uuid.UUID) (*embedded.SBOMSummary, []byte, error)
 }
 
 // SetGeneratedSBOMStore enables storing SBOMs generated during scans.
@@ -161,6 +166,7 @@ func NewScanService(
 		versionChecker:    depversions.NewChecker(depversions.ConfigFromEnv()),
 		licenseDenylist:   licenses.DenylistFromEnv(),
 		tempDir:           tempDir,
+		matchSBOM:         scanner.MatchSBOM,
 		scanProgress:      make(map[int64]bool),
 		// Encryption services will be set via SetEncryptionServices
 		encryptionService: nil,
@@ -361,6 +367,10 @@ func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifac
 	}
 	scanResults, err := s.runWorkflow(ctx, scanned, scan, scanFile, written, scanMetadata)
 	scan.Metadata[sbom.MetaGeneration] = sbomJob.wait()
+	delete(scan.Metadata, scanner.DeclaredSBOMKey)
+	if doc := scanner.DeclaredSBOM(scanResults); doc != "" {
+		scan.Metadata[scanner.DeclaredSBOMKey] = doc // for sbom_recheck.go
+	}
 	if err != nil {
 		// No scanner produced a result. Record the scan as failed, never as a
 		// clean result: the download gate blocks artifacts whose latest scan
@@ -389,6 +399,12 @@ func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifac
 		"license", results.LicenseResults.Status, "license_violations", len(results.LicenseResults.PolicyViolations),
 		"dependency", results.DependencyResults.Status, "dependencies", results.DependencyResults.TotalDependencies)
 
+	// What is known already, so that a re-scan tells people only about new findings
+	previous, rescan, err := s.earlierFindings(artifact.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "earlier findings unknown, reporting all", "component", "scan", "artifact_id", artifact.ID, "error", err)
+	}
+
 	// Save scan results
 	if err := s.scanRepo.SaveResults(results); errors.Is(err, repository.ErrScanDeleted) {
 		slog.InfoContext(ctx, "scan results dropped, the artifact was deleted meanwhile", "component", "scan", "artifact_id", artifact.ID, "scan_id", scan.ID)
@@ -397,22 +413,6 @@ func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifac
 		return fmt.Errorf("failed to save scan results: %w", err)
 	}
 
-	if v := results.VulnerabilityResults; v != nil && v.Critical+v.High > 0 {
-		severity := notify.SeverityHigh
-		if v.Critical > 0 {
-			severity = notify.SeverityCritical
-		}
-		// Keyed on the counts, so a re-scan with the same findings stays quiet
-		// and one that finds more (or fewer) tells people again.
-		s.notify.Publish(notify.Event{
-			TenantID: artifact.TenantID, Category: notify.CategoryVulnerabilities, Severity: severity,
-			Title:        fmt.Sprintf("%s %s: %d critical, %d high vulnerabilities", artifact.Name, artifact.Version, v.Critical, v.High),
-			Message:      fmt.Sprintf("The latest scan found %d critical, %d high, %d medium and %d low findings.", v.Critical, v.High, v.Medium, v.Low),
-			Link:         "artifact:" + artifact.ID.String(),
-			ResourceType: "artifact", ResourceID: artifact.ID.String(),
-			DedupeKey: fmt.Sprintf("vulns:%s:%d:%d", artifact.ID, v.Critical, v.High),
-		})
-	}
 	if m := results.MalwareResults; m != nil && m.ThreatsFound > 0 {
 		s.notify.Publish(notify.Event{
 			TenantID: artifact.TenantID, Category: notify.CategoryVulnerabilities, Severity: notify.SeverityCritical,
@@ -423,19 +423,8 @@ func (s *ScanService) scanArtifact(ctx context.Context, artifact *models.Artifac
 			DedupeKey: fmt.Sprintf("malware:%s:%d", artifact.ID, m.ThreatsFound),
 		})
 	}
-	if v := results.VulnerabilityResults; v != nil && s.alerts.ShouldAlert(v.Critical, v.High) {
-		s.alerts.SendAsync(alerts.Event{
-			Type:         alerts.EventVulnerabilitiesFound,
-			TenantID:     artifact.TenantID.String(),
-			ArtifactID:   artifact.ID.String(),
-			ArtifactName: artifact.Name,
-			Version:      artifact.Version,
-			ArtifactType: artifact.Type,
-			Critical:     v.Critical,
-			High:         v.High,
-			Medium:       v.Medium,
-			Low:          v.Low,
-		})
+	if v := results.VulnerabilityResults; v != nil {
+		s.tellNewFindings(artifact, v, newFindings(previous, v.Vulnerabilities), rescan)
 	}
 
 	// Update scan record
@@ -714,7 +703,14 @@ func (s *ScanService) convertScannerResults(scanResults []*scanner.ScanResult) *
 		}
 	}
 
-	// Calculate counts by severity
+	countFindings(vulnResults)
+	return vulnResults
+}
+
+// countFindings sets the counts from the findings.
+func countFindings(vulnResults *models.VulnerabilityResults) {
+	vulnResults.TotalFound, vulnResults.Critical, vulnResults.High = 0, 0, 0
+	vulnResults.Medium, vulnResults.Low, vulnResults.Info = 0, 0, 0
 	for _, vuln := range vulnResults.Vulnerabilities {
 		vulnResults.TotalFound++
 		switch strings.ToUpper(strings.TrimSpace(vuln.Severity)) {
@@ -733,8 +729,6 @@ func (s *ScanService) convertScannerResults(scanResults []*scanner.ScanResult) *
 
 	// For now, assume all vulnerabilities are unfixed
 	vulnResults.Unfixed = vulnResults.TotalFound
-
-	return vulnResults
 }
 
 // mergeFinding folds another scanner's report of the same finding into dst: the higher
