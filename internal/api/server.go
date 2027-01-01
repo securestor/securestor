@@ -293,6 +293,9 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 
 	server.zones.RecallCopies = recallForZone(server.recalls)
 	server.zones.OnMoved = recordZoneMove(server.auditLogService)
+	server.zones.OnLeft = recordZoneException(server.auditLogService)
+	server.zones.OnSameFile = reportSameFile(server.auditLogService, sc.notifications)
+	p.artifactRepo.SetSameFileCheck(sameFileCheck(server.zones))
 	server.wirePlatformAdmin()
 	server.wireModules(p, sc, g, factories)
 	server.tenantService.SetContentPurge(server.tenantContentPurge(p.blobStorage))
@@ -1170,6 +1173,23 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) b
 	if cfg.LocalKMSKeyFile != "" {
 		bc.Exclude = append(bc.Exclude, cfg.LocalKMSKeyFile)
 	}
+	if cfg.BackupIncludeBlobs {
+		folders := ZoneFolders(cfg)
+		bc.More = func(ctx context.Context) ([]backup.Root, error) {
+			db, err := sql.Open("postgres", dbURL)
+			if err != nil {
+				return nil, err
+			}
+			defer db.Close()
+			list, err := zones.BackupFolders(ctx, db, folders)
+			var out []backup.Root
+			for _, f := range list {
+				out = append(out, backup.Root{Name: f.Name, Path: f.Path})
+			}
+			return out, err
+		}
+		bc.Locate = func(name string) (string, bool, error) { return zones.FolderOfBackup(folders, name) }
+	}
 	if cfg.BackupIncludeBlobs && objectStore {
 		// Blobs are in the object store, not under STORAGE_PATH. Protect them
 		// there: bucket versioning, cross-region replication and object lock.
@@ -1190,6 +1210,15 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) b
 		}
 	}
 	return bc
+}
+
+// ZoneFolders are the folders that the administrator has approved for zones.
+func ZoneFolders(cfg *config.Config) []zones.Folder {
+	out := make([]zones.Folder, len(cfg.ZoneFolders))
+	for i, f := range cfg.ZoneFolders {
+		out[i] = zones.Folder(f)
+	}
+	return out
 }
 
 // NewKMSClient returns the key management client for ENCRYPTION_MODE.

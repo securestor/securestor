@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 // ErrCacheScanInProgress means a scan is already running for the cached
@@ -223,6 +224,7 @@ type CacheScanTarget struct {
 	Checksum      string
 	ScanStatus    string
 	IsQuarantined bool
+	Repositories  []uuid.UUID // the remote repositories it was fetched for
 }
 
 // GetScanTarget loads a cached item of the tenant, or ErrNotFound.
@@ -233,11 +235,12 @@ func (r *CacheRepository) GetScanTarget(ctx context.Context, tenantID, id uuid.U
 	)
 	err := r.db.QueryRowContext(ctx, `
 		SELECT id, artifact_id, artifact_path, artifact_type, cache_level, cache_key, checksum, scan_status,
-		       COALESCE(is_quarantined, false), tenant_id
+		       COALESCE(is_quarantined, false), tenant_id,
+		       ARRAY(SELECT r.repository_id::text FROM cached_artifact_repositories r WHERE r.cached_artifact_id = id AND r.tenant_id = $2)
 		FROM cached_artifacts
 		WHERE id = $1 AND tenant_id = $2
 	`, id, tenantID).Scan(&t.ID, &t.ArtifactID, &t.ArtifactPath, &t.ArtifactType, &t.CacheLevel, &t.CacheKey,
-		&checksum, &scanStatus, &t.IsQuarantined, &t.TenantID)
+		&checksum, &scanStatus, &t.IsQuarantined, &t.TenantID, pq.Array(&t.Repositories))
 	if errors.Is(err, sql.ErrNoRows) {
 		return CacheScanTarget{}, ErrNotFound
 	}

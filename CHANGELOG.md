@@ -67,6 +67,13 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   only a platform administrator can move the repository out, with a reason. Available in every edition.
   Nothing changes until you add a zone. See [Storage zones](docs/production-hardening.md#storage-zones),
   also for what is **not** in SecureStor's backups.
+- **A network drive can be a storage zone.** The server's administrator approves the folder with
+  `STORAGE_ZONE_DIRS`. While the drive is not mounted, its files are unavailable, but nothing is written to
+  the wrong disk and nothing looks deleted.
+- **"Files may not leave this zone" now also covers scans, backups and the same file elsewhere.** Scan workers
+  get such files only with `SCAN_WORKER_ZONE_TOKEN`; **if you use scan workers, set it up, or scans of
+  these repositories fail.** A copy of a file that is uploaded to another zone is reported or refused. Scanners can be
+  kept from looking up package names online, for any zone. The screen lists what the rule does not cover.
 - **Storage that does not answer is reported as `503`** with `Retry-After`, not as `500`, so clients know
   that they can try again. This covers all package formats.
 - **Downloads during a replacement work with several servers on one disk.** When another server replaced a

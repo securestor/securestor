@@ -27,6 +27,8 @@ type Config struct {
 	// ErasureShardPaths spreads shards across these directories, one per
 	// disk or volume (ERASURE_SHARD_PATHS, comma-separated). Empty: StoragePath.
 	ErasureShardPaths []string
+	// ZoneFolders may be used for storage zones (STORAGE_ZONE_DIRS).
+	ZoneFolders []Folder
 
 	// Redis Configuration
 	RedisCacheTTL   int
@@ -169,6 +171,10 @@ func Load() (*Config, error) {
 			shardPaths = append(shardPaths, p)
 		}
 	}
+	zoneFolders, err := parseFolders(GetEnvWithFallback("STORAGE_ZONE_DIRS", ""), takenFolders(shardPaths))
+	if err != nil {
+		return nil, err
+	}
 	redisCacheTTL, _ := strconv.Atoi(GetEnvWithFallback("REDIS_CACHE_TTL", "3600"))
 	redisSessionTTL, _ := strconv.Atoi(GetEnvWithFallback("REDIS_SESSION_TTL", "86400"))
 	keyCacheTTL, _ := strconv.Atoi(GetEnvWithFallback("KEY_CACHE_TTL_MINUTES", "5"))
@@ -254,6 +260,7 @@ func Load() (*Config, error) {
 		ErasureDataShards:     dataShards,
 		ErasureParityShards:   parityShards,
 		ErasureShardPaths:     shardPaths,
+		ZoneFolders:           zoneFolders,
 		RedisCacheTTL:         redisCacheTTL,
 		RedisSessionTTL:       redisSessionTTL,
 

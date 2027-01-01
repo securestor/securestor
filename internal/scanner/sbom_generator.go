@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,6 +28,9 @@ func NewSBOMGenerator(tempDir string) *SBOMGenerator {
 
 // GenerateMavenSBOM generates an SBOM for a Maven project using cdxgen
 func (g *SBOMGenerator) GenerateMavenSBOM(ctx context.Context, pomFilePath string, artifactID uuid.UUID, scanID uuid.UUID) (string, error) {
+	if !LimitsOf(ctx).Online("cdxgen") {
+		return "", errors.New("the dependencies of the POM are not resolved, because that asks servers outside the storage zone of this file")
+	}
 	if remote != nil {
 		return remoteMavenSBOM(ctx, pomFilePath, g.tempDir)
 	}

@@ -43,25 +43,12 @@ func (c *Config) jobPolicy(scratch string) sandbox.Policy {
 		OOMScore: jobOOMScore, MaxFileBytes: maxFileBytes}
 }
 
-// online are the programs that look packages up on the internet while they
-// scan. All others are refused network connections.
-func online(program string) bool {
-	switch program {
-	case "osv-scanner", // asks api.osv.dev about the packages it finds
-		"cdxgen": // resolves a POM's dependencies with Maven
-		return true
-	case "trufflehog":
-		return scanner.VerifySecrets()
-	}
-	return false
-}
-
 // confineTools puts each program a job starts in a sandbox within the job's:
 // the artifact cannot be changed, and most programs get no network.
-func confineTools(files bool, read []string, input, tmp string) {
+func confineTools(files bool, read []string, input, tmp string, limits scanner.Limits) {
 	self, err := os.Executable()
 	toolenv.Confine(func(program, path string, args []string) (string, []string) {
-		p := sandbox.Policy{Files: files, Read: append(read[:len(read):len(read)], input), Write: []string{tmp}, NoNetwork: !online(program)}
+		p := sandbox.Policy{Files: files, Read: append(read[:len(read):len(read)], input), Write: []string{tmp}, NoNetwork: !limits.Online(program)}
 		if program == "osv-scanner" {
 			p.List = []string{"/"} // it walks down from the root to the file it scans
 		}

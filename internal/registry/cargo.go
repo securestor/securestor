@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/crate"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/validation"
 )
 
@@ -337,6 +338,10 @@ func (s *Service) cargoPublish(c *gin.Context, repoName string) {
 	}
 	a := s.newArtifact(p, repo, name, version, size, "sha256:"+sum, storageID, meta)
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
+		if errors.Is(err, repository.ErrSameFile) {
+			cargoError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			cargoError(c, http.StatusConflict, "crate "+pub.Name+" "+version+" already exists; versions are immutable")
 			return

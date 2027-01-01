@@ -2315,7 +2315,7 @@
           "id": {"type": "string", "format": "uuid"},
           "name": {"type": "string"},
           "description": {"type": "string"},
-          "kind": {"type": "string", "enum": ["default", "disk", "object_store"]},
+          "kind": {"type": "string", "enum": ["default", "disk", "object_store", "folder"]},
           "provider": {"type": "string"},
           "region": {"type": "string"},
           "remote": {"type": "boolean", "description": "In an object store, not on the servers' disks."},

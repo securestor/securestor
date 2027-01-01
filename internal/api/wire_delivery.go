@@ -81,10 +81,11 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		if sc.vulnDB.Enabled() {
 			remoteProxyHandler.SetVulnerabilityDatabase(sc.vulnDB)
 		}
-		remoteProxyHandler.SetConfined(p.zones.Confined)
+		remoteProxyHandler.SetZones(zoneLimits(p.zones))
 		enableProxySharedCache(remoteProxyHandler, blobStorage.ObjectStore(), p.connectedStore)
 		cacheHandler = handlers.NewCacheHandler(remoteProxyHandler, scannerManager, repository.NewCacheRepository(db))
 		cacheHandler.SetDownloadGate(downloadGate)
+		cacheHandler.SetZones(zoneLimits(p.zones))
 		slog.Debug("remote proxy handler initialized with replication support", "component", "proxy")
 	} else {
 		slog.Warn("remote proxy handler not initialized; the scanner manager is missing", "component", "proxy")

@@ -74,6 +74,8 @@ func wireScanning(cfg *config.Config, db *sql.DB, p *platformStage) *scanningSta
 		cfg.StoragePath+"/temp",
 	)
 
+	scanService.SetZoneLimits(zoneLimits(p.zones))
+
 	// Real-time security alerts (ALERT_* settings); nil when no destination is configured
 	alertNotifier := alerts.New(alerts.ConfigFromEnv(config.GetEnvWithFallback))
 	scanService.SetAlerts(alertNotifier)

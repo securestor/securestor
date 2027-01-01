@@ -105,8 +105,15 @@ func (m *Manager) target(ctx context.Context, f file) (target, error) {
 		WHERE r.tenant_id = $1 AND r.repository_id = $2`, f.tenant, f.repo, f.ArtifactID, DefaultID).
 		Scan(&t.zone, &t.kind, &t.confined, &t.revision, &t.unrecorded, &t.zones, &t.known)
 	if errors.Is(err, sql.ErrNoRows) {
-		t = target{zone: DefaultID, kind: KindDefault, noRepo: true}
-		err = m.DB.QueryRowContext(ctx, `SELECT `+zonesInUse).Scan(&t.zones)
+		// Files of a product, such as its technical documentation, are not in
+		// a repository. They are in Default
+		t = target{zone: DefaultID, kind: KindDefault, unrecorded: true}
+		err = m.DB.QueryRowContext(ctx, `SELECT z.confined, z.revision, `+zonesInUse+`,
+				NOT EXISTS (SELECT 1 FROM products WHERE tenant_id = $1 AND product_id = $2),
+				EXISTS (SELECT 1 FROM blob_locations l WHERE l.tenant_id = $1 AND l.repository_id = $2 AND l.storage_id = $3)
+				OR EXISTS (SELECT 1 FROM blob_pending p WHERE p.tenant_id = $1 AND p.repository_id = $2 AND p.storage_id = $3)
+			FROM storage_zones z WHERE z.zone_id = $4`, f.tenant, f.repo, f.ArtifactID, DefaultID).
+			Scan(&t.confined, &t.revision, &t.zones, &t.noRepo, &t.known)
 	}
 	if err != nil {
 		return t, fmt.Errorf("look up the storage zone: %w", err)
@@ -156,6 +163,8 @@ func (m *Manager) claim(ctx context.Context, f file, p *place, expect *location)
 		if p.own == nil {
 			r := randomHex(16)
 			n.key = "files/" + r[:2] + "/" + r
+		} else if p.kind == KindFolder {
+			n.key = "f" + randomHex(16) // servers on a network drive cannot lock a file for each other
 		} else {
 			// An existing file under its usual key is replaced in place,
 			// which these stores do in one step
@@ -396,7 +405,8 @@ var errZoneChanged = errors.New("the repository has another storage zone now")
 // the new zone, or the move sees the claim and waits for it.
 func (m *Manager) stillHere(ctx context.Context, f file, p *place) error {
 	var now uuid.UUID
-	err := m.DB.QueryRowContext(ctx, `SELECT COALESCE(zone_id, $3) FROM repositories WHERE tenant_id = $1 AND repository_id = $2`, f.tenant, f.repo, DefaultID).Scan(&now)
+	err := m.DB.QueryRowContext(ctx, `SELECT COALESCE(zone_id, $3) FROM repositories WHERE tenant_id = $1 AND repository_id = $2
+		UNION ALL SELECT $3 FROM products WHERE tenant_id = $1 AND product_id = $2`, f.tenant, f.repo, DefaultID).Scan(&now)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNoRepository

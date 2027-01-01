@@ -48,6 +48,7 @@ func (s *Server) wireModules(p *platformStage, sc *scanningStage, g *governanceS
 		Licensed:       s.licensed,
 		TenantStatus:   s.tenantService.GetTenantStatus,
 		CallerIsAdmin:  middleware.CallerIsAdmin,
+		MayLeave:       s.zones.MayLeave,
 		Audit:          s.auditModule,
 		Remind:         sc.notifications.Remind,
 		Mail:           s.emailService,

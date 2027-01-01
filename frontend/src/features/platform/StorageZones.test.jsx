@@ -7,7 +7,7 @@ import { platformApi } from './platformApi';
 import { connectionFor, preset, withRegion } from './zoneSettings';
 
 vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }));
-vi.mock('./platformApi', () => ({ platformApi: { zones: vi.fn(), checkZone: vi.fn(), createZone: vi.fn(), updateZone: vi.fn(), deleteZone: vi.fn(), tenants: vi.fn() } }));
+vi.mock('./platformApi', () => ({ platformApi: { zones: vi.fn(), checkZone: vi.fn(), createZone: vi.fn(), updateZone: vi.fn(), deleteZone: vi.fn(), stateBackupPlace: vi.fn(), tenants: vi.fn() } }));
 
 const MAIN = { id: 'd', name: 'Default', description: '', kind: 'default', confined: false, all_tenants: true, tenant_ids: [], settings: {}, files: 3, bytes: 2048, repositories: 2, state: 'ok' };
 const CLOUD = { ...MAIN, id: 'c', name: 'Cloud', kind: 'object_store', confined: true, keys: true, settings: { provider: 'ovh', backend: 's3', bucket: 'files', region: 'gra', endpoint: 'https://s3.gra.io.cloud.ovh.net' } };
@@ -92,4 +92,49 @@ test('sends only the fields of the chosen backend, and keeps an endpoint that wa
   expect(withRegion(f, 'eu02').endpoint).toBe('https://object.storage.eu02.onstackit.cloud');
   expect(withRegion({ ...f, endpoint: 'https://own' }, 'eu02')).toEqual({ region: 'eu02' });
   expect(connectionFor({ ...f, backend: 'gcs', identity: 'keys', gcs_credentials: '{}' })).toEqual({ backend: 'gcs', bucket: 'b', prefix: '', gcs_credentials: '{}' });
+});
+
+const DRIVE = { ...MAIN, id: 'f', name: 'Drive', kind: 'folder', confined: true, online_lookups: false, same_file: 'block', in_backup: true, settings: { folder: 'nas', location: 'Building 2' } };
+
+test('adds a zone in an approved folder, and never asks for a path', async () => {
+  platformApi.zones.mockResolvedValue(answer({ no_object_stores: 'Encryption is off.', folders: [{ name: 'old', state: 'used' }, { name: 'nas', state: 'free', same_disk: true }, { name: 'gone', state: 'missing' }] }));
+  platformApi.createZone.mockResolvedValue({ id: 'n' });
+  render(<StorageZones />);
+  expect(await screen.findByText(/not there on this server: gone/)).toBeInTheDocument();
+  userEvent.click(screen.getByRole('button', { name: 'Add a zone' }));
+  const form = within(screen.getByRole('dialog'));
+  expect(within(form.getByLabelText('Where')).getAllByRole('option').map((o) => o.textContent)).toEqual(['The folder nas']);
+  expect(form.getByText(/it is not mounted now/)).toBeInTheDocument();
+  userEvent.type(form.getByLabelText(/^Name/), 'Drive');
+  userEvent.type(form.getByLabelText(/^Where the drive is/), 'Building 2');
+  userEvent.click(form.getByLabelText(/^Files may not leave/));
+  userEvent.selectOptions(form.getByLabelText(/^If the same file/), 'block');
+  userEvent.click(form.getByLabelText(/^Scanners may look up/));
+  userEvent.click(form.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(platformApi.createZone).toHaveBeenCalled());
+  const body = platformApi.createZone.mock.calls[0][0];
+  expect(body).toMatchObject({ kind: 'folder', folder: 'nas', location: 'Building 2', confined: true, same_file: 'block', online_lookups: false, in_backup: true });
+  expect(body).not.toHaveProperty('connection');
+});
+
+test('shows the rules of a folder zone, servers without the drive, and asks where the backups are', async () => {
+  platformApi.zones.mockResolvedValue(answer({ backups: true, zones: [MAIN, { ...DRIVE, not_seen_by: ['api-2'] }] }));
+  platformApi.stateBackupPlace.mockResolvedValue();
+  render(<StorageZones />);
+  expect(await screen.findByText('The folder nas, Building 2')).toBeInTheDocument();
+  expect(screen.getByText('No online lookups')).toBeInTheDocument();
+  expect(screen.getByText('Refuse it')).toBeInTheDocument();
+  expect(screen.getByText(/cannot use its files: api-2/)).toBeInTheDocument();
+  expect(screen.getByText(/State where the backup folder/)).toBeInTheDocument();
+  userEvent.click(screen.getByRole('button', { name: 'State the place' }));
+  userEvent.type(screen.getByLabelText('Place of the backup folder'), 'Basement');
+  userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(platformApi.stateBackupPlace).toHaveBeenCalledWith('Basement'));
+});
+
+test('does not ask about backups that hold no confined files', async () => {
+  platformApi.zones.mockResolvedValue(answer({ backups: true, zones: [MAIN, { ...DRIVE, in_backup: false }, CLOUD, { ...MAIN, id: 'r', name: 'Main bucket', confined: true, remote: true }] }));
+  render(<StorageZones />);
+  expect(await screen.findByText('Left out of the backups')).toBeInTheDocument();
+  expect(screen.queryByText('Where the backups are')).not.toBeInTheDocument();
 });

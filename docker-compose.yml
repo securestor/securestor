@@ -161,7 +161,7 @@ services:
     environment:
       # Only these: the worker must not get the settings in .env
       SCAN_WORKER_SERVER: http://api:8092
-      SCAN_WORKER_TOKEN: ${SCAN_WORKER_TOKEN:-}
+      SCAN_WORKER_TOKEN: ${SCAN_WORKER_ZONE_TOKEN:-${SCAN_WORKER_TOKEN:-}}
       SCAN_WORKER_SLOTS: ${SCAN_WORKER_SLOTS:-}
       SCAN_WORKER_UPDATE: ${SCAN_WORKER_UPDATE:-true}
       SCAN_WORKER_DEPSCAN_DB: ${SCAN_WORKER_DEPSCAN_DB:-app}

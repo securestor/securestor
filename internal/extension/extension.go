@@ -27,6 +27,7 @@ import (
 	"github.com/securestor/securestor/internal/posture"
 	"github.com/securestor/securestor/internal/promotion"
 	"github.com/securestor/securestor/internal/service"
+	"github.com/securestor/securestor/internal/zones"
 )
 
 // Access says who may call a route. The zero value is not valid: every route
@@ -154,6 +155,10 @@ type Core struct {
 	TenantStatus func(ctx context.Context, tenantID uuid.UUID) (string, error)
 	// CallerIsAdmin reports whether an /api/v1 caller administers the tenant.
 	CallerIsAdmin func(*gin.Context) bool
+	// MayLeave returns nil if files of repositories may leave their storage
+	// zones, and otherwise an error whose text is for the person who asked
+	// (*zones.Refused). Ask before each export of files.
+	MayLeave func(ctx context.Context, l zones.Leaving) error
 	// Audit writes to the tenant's audit log.
 	Audit func(ctx context.Context, e AuditEvent)
 	// Remind tells one user (event.UserID) about a duty with a deadline, in the

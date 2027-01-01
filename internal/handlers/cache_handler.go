@@ -29,7 +29,11 @@ type CacheHandler struct {
 	repo           *repository.CacheRepository
 	gate           *downloadgate.Gate // optional vulnerability policy for downloads
 	malware        *scanner.MalwareEngine
+	zones          ZoneLimits // nil: none
 }
+
+// SetZones makes scans obey the storage zones of the repositories.
+func (h *CacheHandler) SetZones(z ZoneLimits) { h.zones = z }
 
 // ProxyCache is the remote proxy's cache: this replica's disk and, when
 // configured, the shared object-storage tier behind it.
@@ -346,7 +350,13 @@ func (h *CacheHandler) performScan(ctx context.Context, scanQueueID uuid.UUID, t
 
 	var scanResults []*scanner.ScanResult
 	var checked proxyScanResult
-	file, scanType, cleanup, err := h.scanInput(ctx, target)
+	var file, scanType string
+	var cleanup func()
+	ctx, err := h.zones.withLimits(ctx, tenantID, target.Repositories...)
+	if err == nil {
+		ctx = withProxyOwner(ctx, proxyOwner{thisServer: scanner.LimitsOf(ctx).Confined})
+		file, scanType, cleanup, err = h.scanInput(ctx, target)
+	}
 	if err == nil {
 		checked, err = scanTempArtifact(ctx, h.malware, file, func(ctx context.Context) (downloadgate.Counts, error) {
 			var verr error

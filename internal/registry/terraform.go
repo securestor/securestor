@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/tfmodule"
 	"github.com/securestor/securestor/internal/validation"
 )
@@ -245,6 +246,10 @@ func (s *Service) tfPublish(c *gin.Context, repoName, name, version string) {
 		"original_filename": strings.ReplaceAll(name, "/", "-") + "-" + version + ".tar.gz",
 	})
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
+		if errors.Is(err, repository.ErrSameFile) {
+			tfError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			tfError(c, http.StatusConflict, exists)
 			return

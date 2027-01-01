@@ -733,6 +733,10 @@ func (s *Service) conanPublish(c *gin.Context, p *Principal, repo *models.Reposi
 	meta[conanTime] = time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")
 	a := s.newArtifact(p, repo, t.ref.Name, t.version(), size, checksum, storageID, meta)
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
+		if errors.Is(err, repository.ErrSameFile) {
+			conanError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check
 			if existing, ferr := s.Backend.FindArtifact(ctx, repo, t.ref.Name, t.version()); ferr == nil {
 				s.conanForget(ctx, p, repo, t)
@@ -845,6 +849,8 @@ func (s *Service) conanAddMetadata(c *gin.Context, p *Principal, repo *models.Re
 	a.Metadata[conanFiles] = jsonValue(stored)
 	if err := s.replace(ctx, repo, a, old, storageID); err != nil {
 		switch {
+		case errors.Is(err, repository.ErrSameFile):
+			conanError(c, http.StatusForbidden, err.Error())
 		case errors.Is(err, repository.ErrUnderLegalHold), errors.Is(err, repository.ErrPromoted), errors.Is(err, repository.ErrReleased):
 			conanError(c, http.StatusForbidden, "the package is protected and cannot get metadata: "+err.Error())
 		default:

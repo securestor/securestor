@@ -18,7 +18,10 @@ const Check = ({ checked, onChange, label, hint, ...props }) => (
 
 export const placeOf = (z) => (z.kind === 'object_store'
   ? [providerLabel(z.settings), z.settings.region].filter(Boolean).join(', ')
-  : z.kind === 'disk' ? "The servers' disks" : 'The main storage of this installation');
+  : z.kind === 'disk' ? "The servers' disks"
+    : z.kind === 'folder' ? `The folder ${z.settings.folder}${z.settings.location ? `, ${z.settings.location}` : ''}` : 'The main storage of this installation');
+
+const SAME_FILE = { allow: 'Allow it', warn: 'Allow it and tell the administrators', block: 'Refuse it' };
 
 // Connection asks for the storage of a zone. saved: the zone being changed;
 // its bucket stays, because the files are in it.
@@ -126,17 +129,36 @@ const Tenants = ({ all, ids, change }) => {
   );
 };
 
+// StillLeaves names what the rule "Files may not leave this zone" does not cover.
+const StillLeaves = ({ online }) => (
+  <details className="text-sm text-gray-700 dark:text-gray-300">
+    <summary className="cursor-pointer font-medium">What this rule does not cover</summary>
+    <ul className="mt-2 list-disc space-y-1 pl-5">
+      <li>People and programs that may read a repository can download its files.</li>
+      <li>Names, versions, checksums and scan results are in the database, and so in its backups and replicas.</li>
+      {online && <li>Scanners look up names and versions of packages on the internet, unless you turn that off above.</li>}
+      <li>While a file is scanned or unpacked, a temporary copy is on the disk of that server or scan worker.</li>
+      <li>Files fetched through a remote repository are also in the proxy cache on the servers&apos; disks.</li>
+      <li>The same file is found as a whole only: not single layers of an image, or a file that was packed again.</li>
+    </ul>
+  </details>
+);
+
 const ZoneDrawer = ({ zone, info, onClose, onSaved }) => {
   const [form, setForm] = useState(() => (zone
     ? { ...preset('other'), ...zone.settings, ...NO_KEYS, provider: zone.settings.provider, name: zone.name, description: zone.description, confined: zone.confined,
+        online_lookups: zone.online_lookups !== false, same_file: zone.same_file || 'warn', in_backup: zone.in_backup !== false, location: zone.settings.location || '',
         all_tenants: zone.all_tenants, tenant_ids: zone.tenant_ids || [], identity: zone.keys ? 'saved' : 'server' }
-    : { ...preset(info.no_object_stores ? 'other' : 'aws'), place: info.no_object_stores ? 'disk' : 'aws', bucket: '', prefix: '', name: '', description: '', confined: false,
+    : { ...preset(info.no_object_stores ? 'other' : 'aws'), place: !info.no_object_stores ? 'aws' : info.disk_available ? 'disk' : `folder:${freeFolders(info)[0]?.name}`,
+        online_lookups: true, same_file: 'warn', in_backup: true, location: '', bucket: '', prefix: '', name: '', description: '', confined: false,
         all_tenants: true, tenant_ids: [], identity: 'server' }));
   const [state, setState] = useState({});
   const [connecting, setConnecting] = useState(!zone); // the connection is part of what is saved
   const [reason, setReason] = useState('');
   const change = (values) => { setForm((f) => ({ ...f, ...values })); setState({}); };
-  const store = zone ? zone.kind === 'object_store' : form.place !== 'disk';
+  const kind = zone?.kind || (form.place === 'disk' ? 'disk' : form.place.startsWith('folder:') ? 'folder' : 'object_store');
+  const store = kind === 'object_store';
+  const folder = kind === 'folder' && !zone && info.folders.find((f) => `folder:${f.name}` === form.place);
   const opening = zone?.confined && !form.confined;
 
   const run = async (action) => {
@@ -155,7 +177,8 @@ const ZoneDrawer = ({ zone, info, onClose, onSaved }) => {
     e.preventDefault();
     const body = {
       name: form.name, description: form.description, confined: form.confined, all_tenants: form.all_tenants, tenant_ids: form.all_tenants ? [] : form.tenant_ids,
-      ...(!zone && { kind: store ? 'object_store' : 'disk' }), ...(store && connecting && connection()),
+      online_lookups: form.online_lookups, same_file: form.same_file, ...(kind === 'folder' && { in_backup: form.in_backup, location: form.location }),
+      ...(!zone && { kind }), ...(folder && { folder: folder.name }), ...(store && connecting && connection()),
       ...(!zone && store && { provider: form.provider }), ...(opening && { reason }),
     };
     const answer = await run(() => (zone ? platformApi.updateZone(zone.id, body) : platformApi.createZone(body)));
@@ -177,13 +200,25 @@ const ZoneDrawer = ({ zone, info, onClose, onSaved }) => {
           {!zone && (
             <Field label="Where">
               <select className={input} value={form.place}
-                onChange={(e) => change(e.target.value === 'disk' ? { place: 'disk' } : { ...preset(e.target.value), place: e.target.value, identity: 'server' })}>
+                onChange={(e) => change(/^(disk$|folder:)/.test(e.target.value) ? { place: e.target.value } : { ...preset(e.target.value), place: e.target.value, identity: 'server' })}>
                 {info.disk_available && <option value="disk">The servers&apos; disks</option>}
+                {freeFolders(info).map((f) => <option key={f.name} value={`folder:${f.name}`}>The folder {f.name}</option>)}
                 {!info.no_object_stores && Object.entries(PROVIDERS).map(([v, o]) => <option key={v} value={v}>{o.label}</option>)}
               </select>
             </Field>
           )}
-          {!zone && !store && <p className={note}>Files are kept on the servers&apos; own disks, in a folder of their own next to the main storage. All servers must see the same disks.</p>}
+          {kind === 'folder' && (
+            <>
+              {!zone && <p className={note}>Files are kept on this drive, in a folder of their own. Every server must have it mounted. SecureStor repairs damaged files, but they do not survive the loss of the drive, and they are not encrypted by the zone.</p>}
+              {folder?.same_disk && <p className={warning}>This folder is on the same disk as SecureStor&apos;s main storage. If a network drive should be there, it is not mounted now: mount it first.</p>}
+              <Field label="Where the drive is (optional)" hint="Such as a building or data center. SecureStor cannot check it, and shows it as your statement.">
+                <input className={input} value={form.location} maxLength={200} onChange={(e) => change({ location: e.target.value })} />
+              </Field>
+              <Check checked={form.in_backup} onChange={(v) => change({ in_backup: v })} label="Include its files in SecureStor's backups"
+                hint="Turn this off only if the drive has a backup of its own. A backup fails if the drive is not mounted." />
+            </>
+          )}
+          {!zone && kind === 'disk' && <p className={note}>Files are kept on the servers&apos; own disks, in a folder of their own next to the main storage. All servers must see the same disks.</p>}
           {store && connecting && <Connection form={form} change={change} saved={zone} />}
           {store && !connecting && <button type="button" className={button} onClick={() => setConnecting(true)}>Change the connection</button>}
           {store && !zone && (
@@ -196,7 +231,17 @@ const ZoneDrawer = ({ zone, info, onClose, onSaved }) => {
             </div>
           )}
           <Check checked={form.confined} onChange={(v) => change({ confined: v })} label="Files may not leave this zone"
-            hint="They are not copied to storage nodes, and only a platform administrator can move a repository out, with a reason." />
+            hint="They are not copied to storage nodes or sent to scan workers outside the zone. Moving a repository out or exporting its files needs a platform administrator and a reason." />
+          {form.confined && (
+            <Field label="If the same file is uploaded to another zone" hint="The person who uploads it is not told where else it is.">
+              <select className={input} value={form.same_file} onChange={(e) => change({ same_file: e.target.value })}>
+                {Object.entries(SAME_FILE).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+              </select>
+            </Field>
+          )}
+          <Check checked={form.online_lookups} onChange={(v) => change({ online_lookups: v })} label="Scanners may look up package names on the internet"
+            hint="Without these lookups, scans use only the vulnerability data on the servers and can find less." />
+          {form.confined && <StillLeaves online={form.online_lookups} />}
           {opening && (
             <Field label="Reason" hint="Recorded in the audit log.">
               <input className={input} value={reason} required maxLength={1000} onChange={(e) => setReason(e.target.value)} />
@@ -219,6 +264,43 @@ const ZoneDrawer = ({ zone, info, onClose, onSaved }) => {
   );
 };
 
+// BackupPlace asks where the backups are, as files of confined zones are in them.
+const BackupPlace = ({ place, needed, onSaved }) => {
+  const [text, setText] = useState(null); // null: not being changed
+  const [problem, setProblem] = useState('');
+  const save = async (e) => {
+    e.preventDefault();
+    try {
+      await platformApi.stateBackupPlace(text);
+      setText(null);
+      onSaved();
+    } catch (err) {
+      setProblem(err.message);
+    }
+  };
+  return (
+    <Panel title="Where the backups are" description="Backups are encrypted, but they contain the files of zones that files may not leave. SecureStor cannot check where the backup folder is, so it shows what you state here.">
+      {text === null ? (
+        <div className="space-y-3">
+          {place ? <p className={note}>Stated by {place.by || 'an administrator'} on {when(place.at)}: {place.text}</p>
+            : needed && <p className={warning}>State where the backup folder (BACKUP_DIR) is, such as the building or data center.</p>}
+          <button type="button" className={button} onClick={() => setText(place?.text || '')}>{place ? 'Change' : 'State the place'}</button>
+        </div>
+      ) : (
+        <form onSubmit={save} className="space-y-3">
+          <Field label="Place of the backup folder"><input className={input} value={text} required maxLength={500} onChange={(e) => setText(e.target.value)} /></Field>
+          <Problem>{problem}</Problem>
+          <div className="flex gap-2">
+            <button type="submit" className={primary}>Save</button>
+            <button type="button" className={button} onClick={() => setText(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </Panel>
+  );
+};
+
+const freeFolders = (info) => (info.folders || []).filter((f) => f.state === 'free');
 const files = (n) => `${count(n)} ${n === 1 ? 'file' : 'files'}`;
 
 const Moves = ({ moves }) => (
@@ -268,7 +350,9 @@ const StorageZones = () => {
   return (
     <Loaded state={state}>
       {(d) => {
-        const canAdd = !d.no_object_stores || d.disk_available;
+        const canAdd = !d.no_object_stores || d.disk_available || freeFolders(d).length > 0;
+        const missing = (d.folders || []).filter((f) => f.state === 'missing').map((f) => f.name);
+        const inBackup = d.backups && d.zones.some((z) => z.confined && (z.kind === 'disk' || (z.kind === 'folder' && z.in_backup) || (z.kind === 'default' && !z.remote)));
         return (
           <>
             <Panel title="Storage zones" description="Each repository keeps its files in one zone, so files on your own disks and files in a cloud can exist side by side."
@@ -276,6 +360,7 @@ const StorageZones = () => {
               <div className="space-y-4">
                 {d.no_object_stores && <p className={warning}>{d.no_object_stores}</p>}
                 {d.servers_not_ready?.length > 0 && <p className={warning}>These servers run an older version. Update them before you add zones or move repositories: {d.servers_not_ready.join(', ')}.</p>}
+                {missing.length > 0 && <p className={warning}>Approved folders that are not there on this server: {missing.join(', ')}. Is the drive mounted?</p>}
                 <ul className="space-y-4">
                   {d.zones.map((z) => (
                     <li key={z.id} aria-label={z.name} className="space-y-3 rounded-md border border-gray-200 p-4 dark:border-gray-700">
@@ -286,11 +371,14 @@ const StorageZones = () => {
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {z.confined && <Badge tone="blue">Files may not leave</Badge>}
+                          {z.online_lookups === false && <Badge tone="blue">No online lookups</Badge>}
                           <Badge tone={z.state === 'ok' ? 'green' : 'red'}>{z.state === 'ok' ? 'Works' : 'Not available'}</Badge>
                         </div>
                       </div>
                       <Problem>{z.state !== 'ok' && z.message}</Problem>
+                      {z.not_seen_by?.length > 0 && <p className={warning}>These servers do not see the folder of this zone and cannot use its files: {z.not_seen_by.join(', ')}.</p>}
                       <Facts rows={[['Bucket', z.settings.bucket && `${z.settings.bucket}${z.settings.prefix ? `/${z.settings.prefix}` : ''}`], ['Endpoint', z.settings.endpoint],
+                        ['Same file in another zone', z.confined ? SAME_FILE[z.same_file] : undefined], ['Backup', z.kind !== 'folder' ? undefined : z.in_backup ? "In SecureStor's backups" : 'Left out of the backups'],
                         ['Repositories', count(z.repositories)], ['Stored', z.counting ? 'Files are being counted' : `${files(z.files)}, ${size(z.bytes)}`],
                         ['Used by', z.all_tenants ? 'All organizations' : `${count(z.tenant_ids?.length)} chosen organizations`]]} />
                       <div className="flex flex-wrap gap-2">
@@ -302,6 +390,7 @@ const StorageZones = () => {
                 </ul>
               </div>
             </Panel>
+            {(inBackup || d.backup_place) && <BackupPlace place={d.backup_place} needed={inBackup} onSaved={reload} />}
             {d.moves.length > 0 && <Moves moves={d.moves} />}
             {editing && (
               <ZoneDrawer zone={editing === 'new' ? null : editing} info={d} onClose={() => setEditing(null)}

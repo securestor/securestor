@@ -44,7 +44,7 @@ func RunJob() error {
 	if err := json.NewDecoder(os.Stdin).Decode(&spec); err != nil {
 		return fmt.Errorf("read the job: %w", err)
 	}
-	confineTools(spec.Limit, spec.Read, spec.Input, spec.Tmp)
+	confineTools(spec.Limit, spec.Read, spec.Input, spec.Tmp, spec.Job.Limits)
 	scanner.UseGrypeDB(spec.Grype)
 	if spec.Clamd {
 		syscall.CloseOnExec(clamdFD) // for this process only, not the scanners

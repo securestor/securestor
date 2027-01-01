@@ -231,6 +231,9 @@ func (s *Service) mavenPutFile(c *gin.Context, p *Principal, repo *models.Reposi
 	case errors.Is(err, ErrExists): // deployed by someone else since the check above
 		s.mavenExists(c, p, repo, a)
 		return
+	case errors.Is(err, repository.ErrSameFile):
+		mavenError(c, http.StatusForbidden, err.Error())
+		return
 	case errors.Is(err, repository.ErrUnderLegalHold):
 		mavenError(c, http.StatusForbidden, path.Base(file)+" is under a legal hold and cannot be replaced")
 		return

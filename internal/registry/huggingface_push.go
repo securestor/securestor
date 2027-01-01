@@ -376,6 +376,8 @@ func (s *Service) hfAnswer(c *gin.Context, r hfRequest, what string, err error) 
 		hfError(c, refused.status, refused.code, refused.msg)
 	case errors.As(err, &tooLarge):
 		hfError(c, http.StatusRequestEntityTooLarge, "", "the commit is too large; upload fewer files at once")
+	case errors.Is(err, repository.ErrSameFile):
+		hfError(c, http.StatusForbidden, "", err.Error())
 	case errors.Is(err, repository.ErrUnderLegalHold), errors.Is(err, repository.ErrPromoted), repository.ReleaseViolation(err) != nil:
 		hfError(c, http.StatusForbidden, "", "the commit is protected and cannot be changed: "+err.Error())
 	default:

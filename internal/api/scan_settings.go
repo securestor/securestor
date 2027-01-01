@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -131,10 +132,17 @@ func executionSettings(workers *scanworker.Server) handlers.SettingGroup {
 		if w.Isolation != scanworker.IsolationSandbox {
 			help = "Not fully isolated: this host's kernel does not offer Landlock."
 		}
+		if w.Trusted {
+			help += " Inside the storage zones: it also gets files that may not leave them."
+		}
 		group.Items = append(group.Items, handlers.Setting{Label: w.ID, Value: state, Help: help})
 	}
 	if len(list) == 0 {
 		group.Items = append(group.Items, handlers.Setting{Label: "Scan workers", Value: "None connected", Help: "Scans wait until one connects."})
+	}
+	if !slices.ContainsFunc(list, func(w scanworker.WorkerInfo) bool { return w.Trusted && w.Connected }) {
+		group.Items = append(group.Items, handlers.Setting{Label: "Workers inside the storage zones", Value: "None connected", Key: "SCAN_WORKER_ZONE_TOKEN",
+			Help: "Files that may not leave their storage zone cannot be scanned until a worker connects with this token."})
 	}
 	return group
 }
