@@ -66,6 +66,7 @@ For the API:
 |---|---|---|
 | `SCAN_EXECUTION` | `embedded` | `worker`: use scan workers |
 | `SCAN_WORKER_TOKEN` or `SCAN_WORKER_TOKEN_FILE` | | At least 32 characters. The API accepts several, separated by spaces or lines |
+| `SCAN_WORKER_ZONE_TOKEN` or `SCAN_WORKER_ZONE_TOKEN_FILE` | | Tokens of workers inside the storage zones. See [Storage zones](#storage-zones) |
 | `SCAN_WORKER_LISTEN` | `:8092` | Where workers connect. Do not publish this port |
 | `SCAN_WORKER_WAIT` | `10m` | How long a scan waits when no worker is connected. Then it fails; it never counts as clean |
 | `SCAN_WORKER_TLS_CERT`, `SCAN_WORKER_TLS_KEY` | | Certificate for the port |
@@ -91,6 +92,24 @@ Scanner settings such as `SCAN_VERIFY_SECRETS`, `TRIVY_*`, `GRYPE_*` and
 **Change the token:** add the new one to the API next to the old one and
 restart it, switch the workers, then remove the old one.
 
+## Storage zones
+
+A [storage zone](production-hardening.md#storage-zones) can have the option
+"Files may not leave this zone". A worker receives the files it scans, so these
+files go only to workers that you trust with them:
+
+1. Create a second token with `openssl rand -hex 32`.
+2. Give it to the API as `SCAN_WORKER_ZONE_TOKEN`.
+3. Give the same token, as `SCAN_WORKER_TOKEN`, to the workers that run where these
+   files may be.
+
+The bundled Compose files do step 3 when `SCAN_WORKER_ZONE_TOKEN` is set in `.env`. With
+Helm, set `scanWorkers.insideZones=true`. If all your workers are inside, you can
+leave out `SCAN_WORKER_TOKEN` on the API. The same token in both settings is refused.
+
+**Until such a worker is connected, scans of these files fail** and say why. They never
+count as clean. The worker also has to run this version: older ones get none of these files.
+
 ## What isolates a scan
 
 1. **The worker's supervisor** holds the token and talks to the API. It never
@@ -115,9 +134,9 @@ These programs still get a network connection while they scan:
 
 | Program | Why |
 |---|---|
-| OSV-Scanner | Sends the names and versions of the packages it finds to `api.osv.dev` |
-| cdxgen | Resolves a Maven POM's dependencies |
-| TruffleHog | Only with `SCAN_VERIFY_SECRETS=true` |
+| OSV-Scanner | Not for repositories in a zone without online lookups. Sends the names and versions of the packages it finds to `api.osv.dev` |
+| cdxgen | Resolves a Maven POM's dependencies. Not for a zone that files may not leave, or without online lookups |
+| TruffleHog | Only with `SCAN_VERIFY_SECRETS=true`, and not for those zones either |
 
 The worker also downloads vulnerability data, in a separate process that sees no
 artifact. So it needs outbound HTTPS.

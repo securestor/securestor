@@ -301,6 +301,7 @@ func (h *RemoteProxyHandler) readReleases(ctx context.Context, format string, p 
 
 // metadata returns an index through the cache, as a client would get it.
 func (h *RemoteProxyHandler) metadata(ctx context.Context, spec *proxySpec) ([]byte, error) {
+	spec.ownedBy(ctx)
 	key := spec.cacheKey()
 	entry, hit := h.store.lookup(key)
 	if !hit || !time.Now().Before(entry.ExpiresAt) {

@@ -45,19 +45,24 @@ func bearer(r *http.Request) string {
 	return token
 }
 
-func (b *Board) workerOnly(next http.HandlerFunc) http.HandlerFunc {
+// workerOnly checks the token. trusted: it is one of a worker inside the
+// storage zones.
+func (b *Board) workerOnly(next func(w http.ResponseWriter, r *http.Request, trusted bool)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sum := sha256.Sum256([]byte(bearer(r)))
-		ok := 0
+		ok, trusted := 0, 0
 		for i := range b.tokens {
 			ok |= subtle.ConstantTimeCompare(sum[:], b.tokens[i][:])
 		}
-		if ok != 1 {
+		for i := range b.trusted {
+			trusted |= subtle.ConstantTimeCompare(sum[:], b.trusted[i][:])
+		}
+		if ok|trusted != 1 {
 			slog.Warn("scan worker refused: wrong token", "component", "scan-worker", "remote", r.RemoteAddr)
 			http.Error(w, "wrong scan worker token", http.StatusUnauthorized)
 			return
 		}
-		next(w, r)
+		next(w, r, trusted == 1)
 	}
 }
 
@@ -71,7 +76,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
 	return true
 }
 
-func (b *Board) serveHello(w http.ResponseWriter, r *http.Request) {
+func (b *Board) serveHello(w http.ResponseWriter, r *http.Request, trusted bool) {
 	var h Hello
 	if !readJSON(w, r, maxHelloBytes, &h) {
 		return
@@ -84,16 +89,16 @@ func (b *Board) serveHello(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "incomplete report", http.StatusBadRequest)
 		return
 	}
-	b.hello(h)
+	b.hello(h, trusted)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (b *Board) serveClaim(w http.ResponseWriter, r *http.Request) {
+func (b *Board) serveClaim(w http.ResponseWriter, r *http.Request, trusted bool) {
 	var req ClaimRequest
 	if !readJSON(w, r, maxHelloBytes, &req) {
 		return
 	}
-	offer, err := b.claim(r.Context(), req.WorkerID, time.Duration(req.WaitMS)*time.Millisecond)
+	offer, err := b.claim(r.Context(), req.WorkerID, trusted, time.Duration(req.WaitMS)*time.Millisecond)
 	switch {
 	case errors.Is(err, errUnknownWorker):
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -180,7 +185,7 @@ func FromEnv() (*Server, error) {
 	default:
 		return nil, fmt.Errorf("SCAN_EXECUTION is %q; use embedded or worker", mode)
 	}
-	tokens, err := TokensFromEnv()
+	tokens, trusted, err := serverTokens()
 	if err != nil {
 		return nil, fmt.Errorf("SCAN_EXECUTION=worker: %w", err)
 	}
@@ -192,6 +197,7 @@ func FromEnv() (*Server, error) {
 	}
 	s := &Server{Board: NewBoard(tokens, wait), addr: strings.TrimSpace(os.Getenv("SCAN_WORKER_LISTEN")),
 		cert: strings.TrimSpace(os.Getenv("SCAN_WORKER_TLS_CERT")), key: strings.TrimSpace(os.Getenv("SCAN_WORKER_TLS_KEY"))}
+	s.Trust(trusted)
 	if s.addr == "" {
 		s.addr = ":8092"
 	}

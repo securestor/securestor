@@ -7,6 +7,7 @@ import (
 
 	"github.com/securestor/securestor/internal/depversions"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/scanner"
 )
 
 // latestVersionLookup is what annotateOutdated needs from a version checker.
@@ -26,6 +27,11 @@ func annotateOutdated(ctx context.Context, checker latestVersionLookup, r *model
 	}
 	if checker == nil || !checker.Enabled() {
 		r.OutdatedNote = "Latest-version checks are turned off on this server (DEPENDENCY_OUTDATED_CHECK)."
+		return
+	}
+
+	if scanner.LimitsOf(ctx).Offline {
+		r.OutdatedNote = "Latest versions are not looked up, because the storage zone of this artifact allows no online lookups."
 		return
 	}
 

@@ -172,6 +172,10 @@ func (h *RemoteProxyHandler) scanImage(ctx context.Context, m *proxiedManifest) 
 		return proxyScanResult{}, err
 	}
 	limit := max(h.gate.Policy().ScanTimeout, imageScanTimeout)
+	ctx, err := h.zones.withLimits(ctx, m.tenantID, m.repositoryID)
+	if err != nil {
+		return proxyScanResult{}, err
+	}
 	return h.inScanSlot(ctx, limit, func(ctx context.Context) (proxyScanResult, error) {
 		scanType, file, cleanup, err := h.writeImage(m)
 		if err != nil {
@@ -230,6 +234,7 @@ func isImageDigest(artifactType, artifactPath string) bool {
 func (h *RemoteProxyHandler) CachedImage(ctx context.Context, tenantID uuid.UUID, artifactPath string) (scanType, file string, cleanup func(), err error) {
 	repo, digest, _ := strings.Cut(strings.TrimPrefix(artifactPath, "v2/"), "/manifests/")
 	spec := &proxySpec{artifactType: "docker", artifactPath: artifactPath, dockerRepo: repo, dockerDigest: digest}
+	spec.ownedBy(ctx)
 	entry, ok := h.store.lookup(spec.cacheKey())
 	if !ok {
 		return "", "", nil, errors.New("the manifest is no longer in the cache")

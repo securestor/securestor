@@ -85,6 +85,9 @@ type ScanService struct {
 	// vulnDB, if set, is compared with each scan's findings (scan_vulndb.go).
 	vulnDB VulnerabilityDatabase
 
+	// limits, if set, returns the rules of a repository's storage zone.
+	limits func(ctx context.Context, tenantID, repositoryID uuid.UUID) (scanner.Limits, error)
+
 	// queue, if set, runs scans on the bounded, durable worker pool (scan_queue.go).
 	queue *ScanQueue
 }
@@ -123,6 +126,11 @@ func (s *ScanService) SetScanTypeProvider(p func(ctx context.Context, artifact *
 // SetScanSourceProvider registers a ScanSourceProvider.
 func (s *ScanService) SetScanSourceProvider(p ScanSourceProvider) {
 	s.scanSource = p
+}
+
+// SetZoneLimits makes scans obey the storage zone of the artifact's repository.
+func (s *ScanService) SetZoneLimits(f func(ctx context.Context, tenantID, repositoryID uuid.UUID) (scanner.Limits, error)) {
+	s.limits = f
 }
 
 // SetNotifications enables in-app notifications for scans that find critical
@@ -185,7 +193,17 @@ func (s *ScanService) SetEncryptionServices(
 // wrong (content unreadable, temp space, scanners) the scan ends as 'failed'
 // with the reason, never stuck as running and never as a clean result.
 func (s *ScanService) ScanArtifact(ctx context.Context, artifact *models.Artifact, scan *models.SecurityScan) error {
-	err := scanner.WaitReady(ctx)
+	var err error
+	if s.limits != nil {
+		var l scanner.Limits
+		if l, err = s.limits(ctx, artifact.TenantID, artifact.RepositoryID); err != nil {
+			err = fmt.Errorf("look up the storage zone before the scan: %w", err)
+		}
+		ctx = scanner.WithLimits(ctx, l)
+	}
+	if err == nil {
+		err = scanner.WaitReady(ctx)
+	}
 	if err == nil {
 		var release func()
 		if release, err = acquireScanSlot(ctx); err == nil {

@@ -32,6 +32,11 @@ type Zone struct {
 	Description  string      `json:"description"`
 	Kind         string      `json:"kind"`
 	Confined     bool        `json:"confined"`
+	Remote       bool        `json:"remote"`         // in an object store
+	Online       bool        `json:"online_lookups"` // scans may look up package names on the internet
+	SameFile     string      `json:"same_file"`      // of a confined zone: allow, warn or block
+	InBackup     bool        `json:"in_backup"`      // of a folder
+	NotSeenBy    []string    `json:"not_seen_by"`    // servers that cannot use the folder
 	AllTenants   bool        `json:"all_tenants"`
 	TenantIDs    []uuid.UUID `json:"tenant_ids"`
 	Settings     Settings    `json:"settings"`
@@ -54,15 +59,15 @@ type record struct {
 	revision         int64
 }
 
-const zoneColumns = `zone_id, name, description, kind, confined, all_tenants, settings, secrets, zone_key, revision, created_by, created_at`
+const zoneColumns = `zone_id, name, description, kind, confined, online_lookups, same_file, in_backup, all_tenants, settings, secrets, zone_key, revision, created_by, created_at`
 
 func scanZone(row interface{ Scan(...any) error }) (*record, error) {
 	var z record
 	var raw []byte
-	if err := row.Scan(&z.ID, &z.Name, &z.Description, &z.Kind, &z.Confined, &z.AllTenants, &raw, &z.secrets, &z.zoneKey, &z.revision, &z.CreatedBy, &z.CreatedAt); err != nil {
+	if err := row.Scan(&z.ID, &z.Name, &z.Description, &z.Kind, &z.Confined, &z.Online, &z.SameFile, &z.InBackup, &z.AllTenants, &raw, &z.secrets, &z.zoneKey, &z.revision, &z.CreatedBy, &z.CreatedAt); err != nil {
 		return nil, err
 	}
-	z.Keys, z.TenantIDs = z.secrets != "", []uuid.UUID{}
+	z.Keys, z.TenantIDs, z.NotSeenBy = z.secrets != "", []uuid.UUID{}, []string{}
 	return &z, json.Unmarshal(raw, &z.Settings)
 }
 
@@ -104,6 +109,15 @@ func (m *Manager) List(ctx context.Context) ([]*Zone, error) {
 	if err := m.count(ctx, byID); err != nil {
 		return nil, err
 	}
+	for _, z := range all {
+		if z.Kind == KindFolder {
+			hosts, err := m.serversNotSeeing(ctx, z.ID)
+			if err != nil {
+				return nil, err
+			}
+			z.NotSeenBy = append(z.NotSeenBy, hosts...)
+		}
+	}
 	var wg sync.WaitGroup
 	for _, z := range all {
 		wg.Go(func() {
@@ -117,6 +131,7 @@ func (m *Manager) List(ctx context.Context) ([]*Zone, error) {
 	wg.Wait()
 	out := make([]*Zone, len(all))
 	for i, z := range all {
+		z.Remote = m.choice(z).Remote
 		out[i] = &z.Zone
 	}
 	return out, nil
@@ -127,6 +142,13 @@ func explain(err error) string {
 	if errors.As(err, &u) {
 		err = u.Err
 	}
+	var na *notApproved
+	if errors.As(err, &na) {
+		return fmt.Sprintf("The folder %q is not approved on this server any more (STORAGE_ZONE_DIRS).", na.folder)
+	}
+	if errors.Is(err, storage.ErrNotMounted) {
+		return "This server does not see the folder of the zone. Is the drive mounted? Until then its files cannot be used, and nothing is written elsewhere."
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return "This server does not see the disk of the zone."
 	}
@@ -136,6 +158,15 @@ func explain(err error) string {
 func (m *Manager) probe(ctx context.Context, z *record) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if z.Kind == KindFolder {
+		return within(ctx, func() error {
+			p, err := m.zone(ctx, z.ID, z.revision)
+			if err != nil {
+				return err
+			}
+			return p.own.Here()
+		})
+	}
 	p, err := m.zone(ctx, z.ID, z.revision)
 	if err != nil {
 		return err
@@ -213,6 +244,11 @@ type Input struct {
 	Description *string
 	Kind        string
 	Confined    *bool
+	Online      *bool
+	SameFile    *string
+	InBackup    *bool
+	Folder      string  // of a new folder zone
+	Location    *string // of a folder zone: where the drive is, as the administrator says
 	AllTenants  *bool
 	TenantIDs   *[]uuid.UUID
 	Provider    *string
@@ -222,6 +258,31 @@ type Input struct {
 	KeepKeys   bool // use the saved credentials
 	Reason     string
 	By         string
+}
+
+// rules takes over what the input says about the rules of the zone.
+func (z *record) rules(in Input) error {
+	if in.Online != nil {
+		z.Online = *in.Online
+	}
+	if in.SameFile != nil {
+		if !slices.Contains([]string{SameFileAllow, SameFileWarn, SameFileBlock}, *in.SameFile) {
+			return refuse("The rule for the same file is allow, warn or block.")
+		}
+		z.SameFile = *in.SameFile
+	}
+	if in.InBackup != nil {
+		if z.Kind != KindFolder && !*in.InBackup {
+			return refuse("Only a zone in a folder can be left out of the backup.")
+		}
+		z.InBackup = *in.InBackup
+	}
+	if in.Location != nil && z.Kind == KindFolder {
+		if z.Settings.Location = strings.TrimSpace(*in.Location); len(z.Settings.Location) > 200 {
+			return refuse("Enter a location of up to 200 characters.")
+		}
+	}
+	return nil
 }
 
 func cleanName(name string) (string, error) {
@@ -237,6 +298,9 @@ func nameTaken(err error) error {
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		if pe.Constraint == "idx_storage_zones_single" {
 			return refuse("There is a zone on the servers' disks already.")
+		}
+		if pe.Constraint == "idx_storage_zones_folder" {
+			return refuse("There is a zone in this folder already.")
 		}
 		return refuse("There is a zone with this name already.")
 	}
@@ -271,6 +335,10 @@ func (m *Manager) Create(ctx context.Context, in Input) (uuid.UUID, *storage.Che
 		z.Description = strings.TrimSpace(*in.Description)
 	}
 	z.Confined = in.Confined != nil && *in.Confined
+	z.Online, z.SameFile, z.InBackup = true, SameFileWarn, true
+	if err := z.rules(in); err != nil {
+		return uuid.Nil, nil, err
+	}
 	z.AllTenants = in.AllTenants != nil && *in.AllTenants
 	if in.TenantIDs != nil {
 		z.TenantIDs = *in.TenantIDs
@@ -304,6 +372,11 @@ func (m *Manager) Create(ctx context.Context, in Input) (uuid.UUID, *storage.Che
 			return uuid.Nil, nil, fmt.Errorf("mark the disk: %w", err)
 		}
 		cleanup = func() { os.Remove(m.diskMarker(z.ID)) }
+	case KindFolder:
+		z.Settings.Folder = in.Folder
+		if cleanup, err = m.prepareFolder(ctx, z); err != nil {
+			return uuid.Nil, nil, err
+		}
 	case KindObjectStore:
 		if m.NoObjectStores != "" {
 			return uuid.Nil, nil, refuse("%s", m.NoObjectStores)
@@ -335,7 +408,7 @@ func (m *Manager) Create(ctx context.Context, in Input) (uuid.UUID, *storage.Che
 		}
 		cleanup = func() { m.release(ctx, check) }
 	default:
-		return uuid.Nil, nil, refuse("The kind of a zone is disk or object_store.")
+		return uuid.Nil, nil, refuse("The kind of a zone is disk, folder or object_store.")
 	}
 	if err := m.inTx(sctx, func(tx *sql.Tx) error { return insertZone(sctx, tx, z) }); err != nil {
 		cleanup()
@@ -349,9 +422,9 @@ func insertZone(ctx context.Context, tx *sql.Tx, z *record) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO storage_zones (zone_id, name, description, kind, confined, all_tenants, settings, secrets, zone_key, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		z.ID, z.Name, z.Description, z.Kind, z.Confined, z.AllTenants, raw, z.secrets, z.zoneKey, z.CreatedBy); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO storage_zones (zone_id, name, description, kind, confined, all_tenants, settings, secrets, zone_key, created_by, online_lookups, same_file, in_backup)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		z.ID, z.Name, z.Description, z.Kind, z.Confined, z.AllTenants, raw, z.secrets, z.zoneKey, z.CreatedBy, z.Online, z.SameFile, z.InBackup); err != nil {
 		return err
 	}
 	return setTenants(ctx, tx, z.ID, z.TenantIDs)
@@ -407,6 +480,9 @@ func (m *Manager) Update(ctx context.Context, id uuid.UUID, in Input) (*Change, 
 	if in.Confined != nil {
 		z.Confined = *in.Confined
 	}
+	if err := z.rules(in); err != nil {
+		return nil, nil, err
+	}
 	if was.Confined && !z.Confined && strings.TrimSpace(in.Reason) == "" {
 		return nil, nil, refuse("Give the reason why files may leave this zone from now on.")
 	}
@@ -448,8 +524,8 @@ func (m *Manager) Update(ctx context.Context, id uuid.UUID, in Input) (*Change, 
 	}
 	err = m.inTx(ctx, func(tx *sql.Tx) error {
 		done, err := tx.ExecContext(ctx, `UPDATE storage_zones SET name = $2, description = $3, confined = $4, all_tenants = $5, settings = $6, secrets = $7,
-			revision = revision + $8, updated_at = now() WHERE zone_id = $1 AND revision = $9`,
-			id, z.Name, z.Description, z.Confined, z.AllTenants, raw, z.secrets, btoi(in.Connection != nil), z.revision)
+			revision = revision + $8, online_lookups = $10, same_file = $11, in_backup = $12, updated_at = now() WHERE zone_id = $1 AND revision = $9`,
+			id, z.Name, z.Description, z.Confined, z.AllTenants, raw, z.secrets, btoi(in.Connection != nil), z.revision, z.Online, z.SameFile, z.InBackup)
 		if err != nil {
 			return err
 		}
@@ -518,6 +594,8 @@ func (m *Manager) DeleteZone(ctx context.Context, id uuid.UUID) (*Zone, error) {
 	}
 	if z.Kind == KindDisk {
 		os.Remove(m.diskMarker(id))
+	} else if z.Kind == KindFolder {
+		m.removeFolder(ctx, z)
 	} else if check, err := m.Seal.connection(z); err == nil {
 		m.release(ctx, check)
 	}

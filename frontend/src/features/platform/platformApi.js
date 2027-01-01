@@ -38,6 +38,7 @@ export const platformApi = {
   checkZone: (zone) => send('POST', '/platform/storage/zones/check', zone),
   createZone: (zone) => send('POST', '/platform/storage/zones', zone),
   updateZone: (id, zone) => send('PATCH', `/platform/storage/zones/${id}`, zone),
+  stateBackupPlace: (statement) => send('PUT', '/platform/storage/backup-place', { statement }),
   deleteZone: (id) => send('DELETE', `/platform/storage/zones/${id}`),
   security: () => get('/platform/security'),
   auditIntegrity: () => get('/platform/audit-integrity'),
