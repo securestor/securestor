@@ -338,6 +338,11 @@ func (rs *ReplicationService) replicateToNode(ctx context.Context, node StorageN
 	default:
 	}
 
+	// Both come from the names that clients give to files
+	if !filepath.IsLocal(bucketName) || !filepath.IsLocal(filename) {
+		return fmt.Errorf("invalid name for a copy: %q in %q", filename, bucketName)
+	}
+
 	switch node.NodeType {
 	case "s3", "minio":
 		return rs.replicateToS3(ctx, node, bucketName, filename, r)

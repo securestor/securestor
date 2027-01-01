@@ -320,6 +320,10 @@ const CacheManagement = () => {
               <option value="nuget">{t('filters.nuget')}</option>
               <option value="helm">{t('filters.helm')}</option>
               <option value="docker">{t('filters.docker')}</option>
+              <option value="conan">{t('filters.conan')}</option>
+              <option value="terraform">{t('filters.terraform')}</option>
+              <option value="model">{t('filters.model')}</option>
+              <option value="dataset">{t('filters.dataset')}</option>
             </select>
             <select
               value={selectedKind}

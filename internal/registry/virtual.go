@@ -132,6 +132,24 @@ func remoteMember(ctx context.Context, repo *models.Repository) *models.Reposito
 	return nil
 }
 
+// remoteFor is the remote repository that answers for a package: repo itself, or the remote member
+// of a virtual repository in which no hosted member has the name, so that a public package cannot
+// take the place of a private one. It is nil if hosted members answer.
+func (s *Service) remoteFor(ctx context.Context, repo *models.Repository, name string) (*models.Repository, error) {
+	if IsRemote(repo) {
+		return repo, nil
+	}
+	m := remoteMember(ctx, repo)
+	if m == nil {
+		return nil, nil
+	}
+	hosted, err := s.Backend.ListRecords(ctx, repo, name)
+	if err != nil || len(hosted) > 0 {
+		return nil, err
+	}
+	return m, nil
+}
+
 // WithVirtual makes a Backend resolve virtual repositories: reads search the
 // hosted members the request may see, in order; writes never reach a virtual
 // repository (access sends pushes to its deploy repository).

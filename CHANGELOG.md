@@ -7,7 +7,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 - **New vulnerabilities are found without a new scan.** When there is newer vulnerability data, usually
   once a day, SecureStor matches the stored SBOM of each artifact, or the components in its package
-  manifest, against it and adds what is new to the findings. Before, this waited for the weekly re-scan. The artifact's page shows how current the data is.
+  manifest, against it and adds what is new to the findings. Before, this waited for the weekly
+  re-scan. The artifact's page shows how current the data is.
   See [New vulnerabilities between scans](docs/POST_RELEASE_MONITORING.md#new-vulnerabilities-between-scans).
   **Check before the upgrade:** with the download gate on, an artifact can now be blocked as soon as a
   new critical vulnerability in it is known. Separate scan workers must be updated too.
@@ -16,6 +17,20 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   every time, and stayed silent in the app when a new vulnerability replaced a fixed one. Now
   people are told about each new critical or high finding, and not again about known ones. Webhooks have
   the new field `new`.
+- **Production checks the address of Redis.** With `ENVIRONMENT=production`, the server refuses to start if
+  `REDIS_URL` has no password, and logs a warning if it does not use TLS. **Check before the upgrade:** a
+  managed Redis without a password, such as ElastiCache without an AUTH token, needs one now. Without
+  `REDIS_URL`, a production server runs without Redis and no longer looks for one on `localhost`.
+  Spaces and line breaks around the address are ignored, and a wrong address no longer appears in the
+  log, where it showed the password.
+- **Public models, C and C++ libraries, and Terraform modules through SecureStor.** Remote repositories
+  can now read from the Hugging Face Hub (models and datasets), ConanCenter, and the public Terraform
+  and OpenTofu registries, including their providers. Files are cached, checked against the
+  registry's checksums, and scanned before they are served; the download policy decides. Virtual
+  repositories can put your own packages in front of the public ones. The "Set me up" tab shows how to
+  configure the clients. **Many Terraform providers have critical vulnerabilities** in the Go libraries
+  they are built with, and the default policy blocks those. See
+  [Remote repositories](docs/NATIVE_REGISTRIES.md#remote-repositories).
 - **Images from Docker Hub are scanned before they are pulled.** Remote and virtual Docker repositories
   served public images without a scan. With the download gate on, the first pull of an image now waits
   until it is downloaded and scanned, and the download policy decides about the result. AI models and

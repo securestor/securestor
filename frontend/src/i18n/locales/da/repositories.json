@@ -153,6 +153,7 @@
       "next": "Næste"
     },
     "remoteUrlHint": "Pakker hentes fra dette offentlige registry gennem SecureStor, som cacher dem, kontrollerer deres integritet og anvender jeres downloadpolitik. Private spejle og upstream-legitimationsoplysninger understøttes endnu ikke.",
+    "remoteUrlHintTerraform": "Til OpenTofu: brug https://registry.opentofu.org.",
     "testConnection": "Test forbindelsen",
     "testingConnection": "Tester…",
     "neverCopyLabel": "Kopiér aldrig filer i dette repository",
@@ -262,7 +263,7 @@
     "proxyBody": "Pakker kommer fra {{source}} gennem SecureStor. Første download henter og cacher hver fil, senere downloads leveres fra cachen, hver fil kontrolleres for integritet, og jeres downloadpolitik gælder. Der kan ikke pushes hertil.",
     "proxyIntro": "Disse kommandoer peger den almindelige {{type}}-klient på dette repository. Giv API-nøglen artifacts:read.",
     "proxyUnsupportedTitle": "Downloads er ikke tilgængelige",
-    "proxyUnsupportedBody": "Dette {{type}}-repository peger på {{source}}, men SecureStor læser kun Docker-, Maven-, npm- og PyPI-pakker fra deres offentlige registries. Klienter kan ikke hente gennem det."
+    "proxyUnsupportedBody": "Dette {{type}}-repository peger på {{source}}, men SecureStor læser kun Docker, Maven, npm, PyPI, NuGet, Conan, Terraform og Hugging Face fra deres offentlige registries. Klienter kan ikke hente gennem det."
   },
   "validation": {
     "formatRequired": "Vælg et format",

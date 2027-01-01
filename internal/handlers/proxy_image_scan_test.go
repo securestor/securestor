@@ -64,6 +64,20 @@ func newTestHub(t *testing.T) (*testHub, string) {
 	return hub, srv.URL
 }
 
+// pulled counts the downloads of a blob, or of all when digest is empty.
+func (hub *testHub) pulled(digest string) int {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if digest != "" {
+		return hub.pulls[digest]
+	}
+	n := 0
+	for _, c := range hub.pulls {
+		n += c
+	}
+	return n
+}
+
 func (hub *testHub) blob(mediaType, data string) map[string]any {
 	d := sha256Digest([]byte(data))
 	hub.mu.Lock()
@@ -204,8 +218,8 @@ func TestProxiedImageIsScannedBeforeItIsServed(t *testing.T) {
 	if w := p.request("HEAD", "manifests/"+amd, a); w.Code != 200 {
 		t.Fatalf("HEAD: %d", w.Code)
 	}
-	if n := p.scanCount(); n != 0 || len(hub.pulls) != 0 {
-		t.Fatalf("%d scans and %d layer downloads before the image was asked for", n, len(hub.pulls))
+	if n := p.scanCount(); n != 0 || hub.pulled("") != 0 {
+		t.Fatalf("%d scans and %d layer downloads before the image was asked for", n, hub.pulled(""))
 	}
 
 	p.want(200, "manifests/"+amd, a)
@@ -217,16 +231,16 @@ func TestProxiedImageIsScannedBeforeItIsServed(t *testing.T) {
 	p.recorded(a, amd)
 	p.want(200, "blobs/"+layer, a)
 	p.want(200, "manifests/"+amd, a)
-	if hub.pulls[layer] != 1 || p.scanCount() != 1 {
-		t.Errorf("layer downloaded %d times, %d scans", hub.pulls[layer], p.scanCount())
+	if hub.pulled(layer) != 1 || p.scanCount() != 1 {
+		t.Errorf("layer downloaded %d times, %d scans", hub.pulled(layer), p.scanCount())
 	}
 
 	// Another tenant has a result of its own, and another platform as well
 	p.want(200, "manifests/"+amd, b)
 	p.recorded(b, amd)
 	p.want(200, "manifests/"+arm, a)
-	if p.scanCount() != 3 || hub.pulls[layer] != 1 {
-		t.Errorf("%d scans, layer downloaded %d times", p.scanCount(), hub.pulls[layer])
+	if p.scanCount() != 3 || hub.pulled(layer) != 1 {
+		t.Errorf("%d scans, layer downloaded %d times", p.scanCount(), hub.pulled(layer))
 	}
 }
 
@@ -274,10 +288,15 @@ func TestProxiedImageScanFailure(t *testing.T) {
 
 	// A layer that cannot be downloaded: the image cannot be judged
 	gone := hub.image("gone", "2")
+	hub.mu.Lock()
 	delete(hub.blobs, sha256Digest([]byte("gone")))
+	hub.mu.Unlock()
 	n := p.scanCount()
 	p.want(404, "manifests/2", tenant) // what the registry said, not "the scan failed"
-	if _, ok := p.states[tenant.String()+"docker:v2/library/app/manifests/"+gone]; ok || p.scanCount() != n {
+	p.mu.Lock()
+	_, ok := p.states[tenant.String()+"docker:v2/library/app/manifests/"+gone]
+	p.mu.Unlock()
+	if ok || p.scanCount() != n {
 		t.Errorf("%d scans, recorded: %v", p.scanCount()-n, ok)
 	}
 }

@@ -2,6 +2,7 @@ package cache
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +51,16 @@ func TestBuildRedisOptionsSentinel(t *testing.T) {
 	}
 	if !reflect.DeepEqual(failover.SentinelAddrs, []string{"s0:26379", "s1:26379"}) {
 		t.Fatalf("sentinel addrs = %v", failover.SentinelAddrs)
+	}
+}
+
+func TestInvalidRedisURLIsNotShown(t *testing.T) {
+	for _, url := range []string{"redis://:secret@redis:6379/0\n", "redis://:secret/x@redis:6379/0", "redis://:123/secret@redis:6379/0"} {
+		_, _, err := buildRedisOptions(RedisConfig{URL: url})
+		if err == nil {
+			t.Errorf("%q was accepted", url)
+		} else if strings.Contains(err.Error(), "secret") {
+			t.Errorf("the error shows the password: %v", err)
+		}
 	}
 }

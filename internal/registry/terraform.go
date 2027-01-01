@@ -17,7 +17,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/tfmodule"
 	"github.com/securestor/securestor/internal/validation"
@@ -58,8 +57,8 @@ func tfError(c *gin.Context, status int, msg string) {
 }
 
 func (s *Service) terraform(c *gin.Context) {
-	repoName := c.Param("repo")
-	parts := strings.Split(strings.Trim(c.Param("path"), "/"), "/")
+	repoName, path := c.Param("repo"), strings.Trim(c.Param("path"), "/")
+	parts := strings.Split(path, "/")
 	switch c.Request.Method {
 	case http.MethodPut:
 		if len(parts) != 3 {
@@ -72,12 +71,19 @@ func (s *Service) terraform(c *gin.Context) {
 			s.tfDownload(c, parts[0]+"/"+parts[1], parts[2])
 			return
 		}
-		_, repo, status, msg := s.access(c, repoName, tfFormat, false)
+		if file, ok := strings.CutPrefix(path, tfRemoteFiles); ok {
+			s.tfRemoteFile(c, file)
+			return
+		}
+		p, repo, status, msg := s.access(c, repoName, tfFormat, false)
+		public, ok := tfRemotePath(path)
 		switch {
 		case status != 0:
 			tfError(c, status, msg)
+		case ok:
+			s.tfRemote(c, p, repo, public)
 		case IsRemote(repo):
-			tfError(c, http.StatusNotFound, "remote Terraform repositories are not supported")
+			tfError(c, http.StatusNotFound, "this repository reads from a public registry: keep the public address of the module, and set up the host in the CLI configuration as the repository's Set me up tab shows")
 		case len(parts) == 3 && parts[2] == "versions":
 			s.tfVersions(c, repo, parts[0]+"/"+parts[1])
 		case len(parts) == 4 && parts[3] == "download":
@@ -140,28 +146,13 @@ func (s *Service) tfSign(repo *models.Repository, name, version, expires string)
 func (s *Service) tfDownload(c *gin.Context, name, version string) {
 	tenant, err1 := uuid.Parse(c.Query("tenant"))
 	repository, err2 := uuid.Parse(c.Query("repository"))
-	expires, err3 := strconv.ParseInt(c.Query("expires"), 10, 64)
 	repo := &models.Repository{ID: repository, TenantID: tenant, Type: tfFormat, RepositoryType: "local"}
-	if len(s.DownloadKey) == 0 || errors.Join(err1, err2, err3) != nil ||
-		!hmac.Equal([]byte(c.Query("signature")), []byte(s.tfSign(repo, name, version, c.Query("expires")))) {
-		tfError(c, http.StatusForbidden, "this download address is not valid; get a new one from <version>/download")
+	valid := errors.Join(err1, err2) == nil && len(s.DownloadKey) > 0 &&
+		hmac.Equal([]byte(c.Query("signature")), []byte(s.tfSign(repo, name, version, c.Query("expires"))))
+	if !s.tfPermitted(c, tenant, valid) {
 		return
 	}
-	if time.Now().Unix() > expires {
-		tfError(c, http.StatusForbidden, "this download address has expired; run init again")
-		return
-	}
-	ctx := database.WithTenantScope(c.Request.Context(), tenant)
-	c.Request = c.Request.WithContext(ctx)
-	if s.TenantStatus != nil {
-		if status, err := s.TenantStatus(ctx, tenant); err != nil {
-			tfError(c, http.StatusServiceUnavailable, "could not check the status of your organization, try again")
-			return
-		} else if status == "suspended" {
-			tfError(c, http.StatusForbidden, "your organization is suspended; contact your platform administrator")
-			return
-		}
-	}
+	ctx := c.Request.Context()
 	a, ok := s.tfFind(c, repo, name, version)
 	if !ok {
 		return
