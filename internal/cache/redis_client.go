@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -63,7 +64,8 @@ func buildRedisOptions(config RedisConfig) (*redis.Options, *redis.FailoverOptio
 	if config.URL != "" {
 		parsedOpts, err := redis.ParseURL(config.URL)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to parse Redis URL: %w", err)
+			// The parser's error quotes the URL, which can hold the password.
+			return nil, nil, errors.New("the Redis URL is not valid (not shown here, as it can contain the password)")
 		}
 		opts = parsedOpts
 
