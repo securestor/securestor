@@ -52,6 +52,13 @@ type Config struct {
 	DatabaseURL string
 	// Roots are the blob store directories. Empty skips blobs.
 	Roots []Root
+	// More, if set, returns further roots for each backup. Each has to be there
+	// during the whole backup.
+	More func(ctx context.Context) ([]Root, error)
+	// Locate, if set, says where the files of a root that is not in Roots
+	// belong. The folder has to exist: on a drive that is not mounted the files
+	// would end up on the wrong disk.
+	Locate func(rootName string) (path string, ok bool, err error)
 	// Exclude lists paths inside Roots that are not archived (the backup
 	// directory itself, the local KMS master key).
 	Exclude []string
@@ -159,13 +166,23 @@ func New(cfg Config) (*Engine, error) {
 // KeepMin is how many backups are kept past the retention period.
 func (e *Engine) KeepMin() int { return e.cfg.KeepMin }
 
+// more lists the further roots of a backup made now.
+func (e *Engine) more(ctx context.Context) ([]Root, error) {
+	if e.cfg.More == nil {
+		return nil, nil
+	}
+	return e.cfg.More(ctx)
+}
+
 // Contents names the parts of the backups made now.
 func (e *Engine) Contents() []string {
 	out := []string{}
 	if e.cfg.DatabaseURL != "" {
 		out = append(out, "database")
 	}
-	if e.hasBlobs() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if more, err := e.more(ctx); e.hasBlobs() || err != nil || len(more) > 0 {
 		out = append(out, "blobs")
 	}
 	return out
@@ -186,7 +203,11 @@ func (e *Engine) hasBlobs() bool {
 // the dumped rows refer to is in the archive (blobs are written before the
 // rows that point at them).
 func (e *Engine) Create(ctx context.Context) (*Manifest, error) {
-	if e.cfg.DatabaseURL == "" && !e.hasBlobs() {
+	more, err := e.more(ctx) // before the dump, which can take long
+	if err != nil {
+		return nil, fmt.Errorf("backup: %w", err)
+	}
+	if e.cfg.DatabaseURL == "" && !e.hasBlobs() && len(more) == 0 {
 		return nil, errors.New("backup: nothing to back up")
 	}
 	m := &Manifest{ID: uuid.New(), Format: formatV1, CreatedAt: time.Now().UTC()}
@@ -213,10 +234,14 @@ func (e *Engine) Create(ctx context.Context) (*Manifest, error) {
 		}
 		m.Parts = append(m.Parts, *p)
 	}
-	if e.hasBlobs() {
+	// Again: there may be another one by now
+	if more, err = e.more(ctx); err != nil {
+		return nil, fmt.Errorf("backup: %w", err)
+	}
+	if e.hasBlobs() || len(more) > 0 {
 		var files int
 		p, err := e.writePart(ctx, work, m.ID, "blobs", "blobs.tar.enc", func(ctx context.Context, w io.Writer) error {
-			n, err := e.archiveBlobs(ctx, w)
+			n, err := e.archiveBlobs(ctx, w, more)
 			files = n
 			return err
 		})
@@ -350,10 +375,24 @@ func (e *Engine) excluded(path string) bool {
 	return false
 }
 
-func (e *Engine) archiveBlobs(ctx context.Context, w io.Writer) (int, error) {
+func (e *Engine) archiveBlobs(ctx context.Context, w io.Writer, more []Root) (int, error) {
 	tw := tar.NewWriter(w)
 	files := 0
-	for _, root := range e.cfg.Roots {
+	for i, root := range slices.Concat(e.cfg.Roots, more) {
+		there := func() error { return nil }
+		if i >= len(e.cfg.Roots) {
+			before, err := os.Stat(root.Path)
+			if err != nil {
+				return files, err
+			}
+			there = func() error {
+				after, err := os.Stat(root.Path)
+				if err == nil && !os.SameFile(before, after) {
+					err = fmt.Errorf("%s is on another drive now", root.Path)
+				}
+				return err
+			}
+		}
 		err := filepath.WalkDir(root.Path, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
@@ -405,6 +444,9 @@ func (e *Engine) archiveBlobs(ctx context.Context, w io.Writer) (int, error) {
 			files++
 			return nil
 		})
+		if err == nil {
+			err = there() // files of a drive that went away look like removed ones
+		}
 		if err != nil {
 			return files, err
 		}
@@ -515,6 +557,11 @@ type VerifyReport struct {
 // authentication tag and the file hashes, reads the database archive's table
 // of contents with pg_restore --list and walks the blob archive.
 func (e *Engine) Verify(ctx context.Context, id uuid.UUID) (*VerifyReport, error) {
+	return e.verify(ctx, id, nil)
+}
+
+// verify also calls eachFile, if set, for every file in the blob archive.
+func (e *Engine) verify(ctx context.Context, id uuid.UUID, eachFile func(*tar.Header) error) (*VerifyReport, error) {
 	m, err := e.Get(id)
 	if err != nil {
 		return nil, err
@@ -529,7 +576,17 @@ func (e *Engine) Verify(ctx context.Context, id uuid.UUID) (*VerifyReport, error
 		case "database":
 			rep.DBObjects, err = e.listDump(ctx, r)
 		case "blobs":
-			rep.BlobFiles, err = walkArchive(r, nil)
+			var each func(*tar.Header, io.Reader) error
+			if eachFile != nil {
+				each = func(hdr *tar.Header, r io.Reader) error {
+					if err := eachFile(hdr); err != nil {
+						return err
+					}
+					_, err := io.Copy(io.Discard, r)
+					return err
+				}
+			}
+			rep.BlobFiles, err = walkArchive(r, each)
 			if err == nil && rep.BlobFiles != p.Files {
 				err = fmt.Errorf("archive holds %d files, manifest says %d", rep.BlobFiles, p.Files)
 			}
@@ -620,7 +677,20 @@ func (e *Engine) Restore(ctx context.Context, id uuid.UUID, opt RestoreOptions) 
 	if opt.DatabaseURL == "" && !opt.Blobs {
 		return errors.New("backup: nothing selected to restore")
 	}
-	if _, err := e.Verify(ctx, id); err != nil {
+	var place func(*tar.Header) error
+	if opt.Blobs { // before anything is replaced
+		known := map[string]bool{}
+		place = func(hdr *tar.Header) error {
+			name, _, _ := strings.Cut(hdr.Name, "/")
+			if known[name] {
+				return nil
+			}
+			known[name] = true
+			_, _, err := e.rootOf(name)
+			return err
+		}
+	}
+	if _, err := e.verify(ctx, id, place); err != nil {
 		return fmt.Errorf("refusing to restore a backup that does not verify: %w", err)
 	}
 	m, err := e.Get(id)
@@ -772,6 +842,41 @@ func copyStatements(w io.Writer, r io.Reader) error {
 	return err
 }
 
+// rootOf says where the files of a root belong on this server, and whether that
+// folder has to be there already.
+func (e *Engine) rootOf(name string) (path string, mustExist bool, err error) {
+	for _, r := range e.cfg.Roots {
+		if r.Name == name {
+			return r.Path, false, nil
+		}
+	}
+	if e.cfg.Locate != nil {
+		path, ok, err := e.cfg.Locate(name)
+		if err != nil {
+			return "", true, err
+		}
+		if ok {
+			if _, err := os.Stat(path); err != nil {
+				return "", true, fmt.Errorf("mount the drive of the storage zone first; if it is a new, empty drive, create the folder %s on it: %w", path, err)
+			}
+			return path, true, nil
+		}
+	}
+	return "", false, fmt.Errorf("unknown root %q", name)
+}
+
+// mkdirsIn creates the folders rel in root, but never root itself.
+func mkdirsIn(root, rel string) error {
+	at := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		at = filepath.Join(at, part)
+		if err := os.Mkdir(at, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 // extract writes one archived file under its root, refusing any path that
 // would land outside it.
 func (e *Engine) extract(hdr *tar.Header, r io.Reader) error {
@@ -779,20 +884,20 @@ func (e *Engine) extract(hdr *tar.Header, r io.Reader) error {
 	if !ok || rel == "" {
 		return fmt.Errorf("invalid archive entry %q", hdr.Name)
 	}
-	var root string
-	for _, rt := range e.cfg.Roots {
-		if rt.Name == rootName {
-			root = rt.Path
-		}
-	}
-	if root == "" {
-		return fmt.Errorf("archive entry %q belongs to unknown root %q", hdr.Name, rootName)
+	root, mustExist, err := e.rootOf(rootName)
+	if err != nil {
+		return fmt.Errorf("archive entry %q: %w", hdr.Name, err)
 	}
 	if !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return fmt.Errorf("archive entry %q escapes its root", hdr.Name)
 	}
 	dst := filepath.Join(root, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+	if mustExist {
+		err = mkdirsIn(root, filepath.Dir(filepath.FromSlash(rel)))
+	} else {
+		err = os.MkdirAll(filepath.Dir(dst), 0o750)
+	}
+	if err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".restore-*")

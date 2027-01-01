@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/validation"
 )
 
@@ -351,6 +352,10 @@ func (s *Service) npmPublish(c *gin.Context, repoName, pkg string) {
 		"original_filename": npmTarballName(pkg, version),
 	})
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
+		if errors.Is(err, repository.ErrSameFile) {
+			npmError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			npmError(c, http.StatusForbidden, "cannot publish over the previously published version "+version)
 			return

@@ -36,6 +36,8 @@ type BlobStorage struct {
 	// shards (object_blobs.go).
 	objects ObjectStore
 	router  Router // nil: everything is in this store
+	// existing: see StorageConfig
+	existing bool
 }
 
 // StorageConfig contains configuration for blob storage
@@ -52,6 +54,9 @@ type StorageConfig struct {
 	// Objects, if set, stores blobs in S3, GCS or Azure instead of local
 	// disk. BasePath is then used only for temporary files.
 	Objects ObjectStore
+	// Existing: BasePath is on a drive that can be missing. It is never
+	// created, and without it every operation fails with ErrUnavailable.
+	Existing bool
 }
 
 // BlobMetadata contains metadata about stored blobs
@@ -164,7 +169,11 @@ func NewBlobStorage(config StorageConfig) (*BlobStorage, error) {
 	}
 
 	// Create base directory if it doesn't exist
-	if err := os.MkdirAll(config.BasePath, 0755); err != nil {
+	if config.Existing {
+		if _, err := os.Stat(config.BasePath); err != nil {
+			return nil, notMounted(err)
+		}
+	} else if err := os.MkdirAll(config.BasePath, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create base directory: %w", err)
 	}
 
@@ -208,11 +217,14 @@ func NewBlobStorage(config StorageConfig) (*BlobStorage, error) {
 		erasureCoder: erasureCoder,
 		blockSize:    blockSize,
 		objects:      config.Objects,
+		existing:     config.Existing,
 	}
 
 	// Create required subdirectories
-	if err := bs.ensureDirectories(); err != nil {
-		return nil, err
+	if !config.Existing {
+		if err := bs.ensureDirectories(); err != nil {
+			return nil, err
+		}
 	}
 
 	return bs, nil

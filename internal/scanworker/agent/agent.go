@@ -133,7 +133,7 @@ func (a *agent) hello(ctx context.Context) {
 		a.noteMissingData(status)
 	}
 	a.client.hello(ctx, scanworker.Hello{Protocol: scanworker.Protocol, WorkerID: a.ID, Ready: a.ready.Load(), Slots: a.Slots,
-		Isolation: a.Isolation, Status: status})
+		Isolation: a.Isolation, Status: status, Limits: true})
 }
 
 // noteMissingData marks the scanners whose database is not there.

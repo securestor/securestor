@@ -143,7 +143,8 @@ func wirePlatform(cfg *config.Config, db *sql.DB) *platformStage {
 	blobStorage.SetDatabase(db)
 
 	// From here on every file goes to the storage zone of its repository
-	zoneManager := &zones.Manager{DB: db, NodeID: uuid.New(), Default: blobStorage, DiskDir: cfg.StoragePath, Seal: seal}
+	zoneManager := &zones.Manager{DB: db, NodeID: uuid.New(), Default: blobStorage, DiskDir: cfg.StoragePath, Seal: seal, Folders: ZoneFolders(cfg),
+		FolderStore: func(dir string) (*storage.BlobStorage, error) { return storage.InFolder(storageConfig, dir) }}
 	if objects != nil {
 		zoneManager.Disk = sync.OnceValues(func() (*storage.BlobStorage, error) { return storage.OnDisk(storageConfig) })
 	}

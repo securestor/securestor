@@ -307,7 +307,12 @@ func (h *RemoteProxyHandler) ScanConcurrency() int { return cap(h.scanSlots) }
 // scanInSlot scans a file once fewer than scanConcurrency scans are running. npm downloads 15
 // packages at a time; scanning them all at once would push every scan past its time limit, and
 // a scan that timed out blocks the download. The limit starts when the scan does.
-func (h *RemoteProxyHandler) scanInSlot(ctx context.Context, artifactType, artifactPath, file string) (proxyScanResult, error) {
+func (h *RemoteProxyHandler) scanInSlot(ctx context.Context, tenantID uuid.UUID, spec *proxySpec, file string) (proxyScanResult, error) {
+	artifactType, artifactPath := spec.artifactType, spec.artifactPath
+	ctx, err := h.zones.withLimits(ctx, tenantID, spec.repositoryID)
+	if err != nil {
+		return proxyScanResult{}, err
+	}
 	limit := h.gate.Policy().ScanTimeout
 	if artifactType == "model" || artifactType == "dataset" || artifactType == "terraform" { // can be large
 		limit = max(limit, imageScanTimeout)
@@ -346,7 +351,8 @@ type proxyCheck struct {
 // checkProxied evaluates a proxied artifact for one tenant, scanning the file on
 // disk first if that tenant has no completed scan yet and it is a package file the
 // scanners understand. Unknown state fails closed (ScanFailed).
-func (h *RemoteProxyHandler) checkProxied(ctx context.Context, tenantID uuid.UUID, artifactType, artifactPath, cacheKey, file string) proxyCheck {
+func (h *RemoteProxyHandler) checkProxied(ctx context.Context, tenantID uuid.UUID, spec *proxySpec, cacheKey, file string) proxyCheck {
+	artifactType, artifactPath := spec.artifactType, spec.artifactPath
 	policy := h.gate.Policy()
 
 	state, _, err := h.gateCachedState(ctx, tenantID, cacheKey)
@@ -369,7 +375,7 @@ func (h *RemoteProxyHandler) checkProxied(ctx context.Context, tenantID uuid.UUI
 		found, leader, err := h.gateScans.do(ctx, tenantID.String()+"|"+cacheKey+"|"+file, func() (proxyScanResult, error) {
 			// Not the request's context: a scan can take longer than a client waits (pip
 			// gives up after 15 seconds). It finishes anyway, so the client's retry is served.
-			return h.scanInSlot(context.WithoutCancel(ctx), artifactType, artifactPath, file)
+			return h.scanInSlot(context.WithoutCancel(ctx), tenantID, spec, file)
 		})
 		// Only the request that ran the scan records its outcome
 		if err != nil {

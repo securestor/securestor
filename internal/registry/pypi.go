@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/validation"
 )
 
@@ -301,6 +302,10 @@ func (s *Service) pypiUpload(c *gin.Context, repoName string) {
 	// One artifact per distribution file: name = project, version = file name
 	a := s.newArtifact(p, repo, project, filename, size, "sha256:"+hexSum, storageID, meta)
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
+		if errors.Is(err, repository.ErrSameFile) {
+			pypiError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			pypiError(c, http.StatusConflict, "File already exists")
 			return

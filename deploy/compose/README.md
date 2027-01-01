@@ -159,6 +159,9 @@ Schedule a daily backup, for example with cron:
   outside SecureStor.
 - `ERASURE_SHARD_PATHS`: spread erasure-coded shards over several disks. Mount
   them into `api` with a `compose.override.yaml`.
+- `STORAGE_ZONE_DIRS`: folders for storage zones, such as a network drive, as
+  `name=/path`. Mount them into `api` with a `compose.override.yaml`, writable
+  for user 1000.
 - Identity provider: configure OIDC or SAML in the admin UI after sign-in.
 
 ## Scan workers (optional)
@@ -175,6 +178,10 @@ Run `./init.sh` once if `.env` has no `SCAN_WORKER_TOKEN` yet, then
 `docker compose up -d`. The host needs Linux 5.13 or later with Landlock and
 about 15 GB of disk for vulnerability data. Scans wait during the first
 download. For more capacity: `docker compose up -d --scale scan-worker=2`.
+
+If a storage zone has the option "Files may not leave this zone", its files are
+scanned only by workers that you trust with them. To trust this one, set
+`SCAN_WORKER_ZONE_TOKEN` in `.env` to another value from `openssl rand -hex 32`.
 
 Details, limits and all settings: `docs/SCAN_WORKERS.md` in the SecureStor
 repository.

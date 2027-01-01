@@ -169,6 +169,10 @@ func (s *Service) distroPublish(c *gin.Context, p *Principal, repo *models.Repos
 	u.metadata[u.places] = []string{u.place}
 	a := s.newArtifact(p, repo, u.name, u.version, u.size, u.checksum, storageID, u.metadata)
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
+		if errors.Is(err, repository.ErrSameFile) {
+			distroError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			s.distroAddPlace(c, p, repo, u)
 			return

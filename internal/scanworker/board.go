@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -23,6 +24,9 @@ import (
 // ErrNoWorker means that no scan worker connected in time. The artifact was
 // not scanned.
 var ErrNoWorker = errors.New("no scan worker is connected, so the scan could not run")
+
+// ErrNoTrustedWorker means that no worker may have the file. It was not scanned.
+var ErrNoTrustedWorker = errors.New("files of this repository may not leave their storage zone, and no scan worker inside the zone is connected (SCAN_WORKER_ZONE_TOKEN), so the scan could not run")
 
 const (
 	workerGone     = 3 * HelloEvery // not heard of for this long: not connected
@@ -38,9 +42,10 @@ const (
 // Jobs live in memory, for as long as the scan that waits for them: when the
 // server stops, the scan itself is what the durable scan queue runs again.
 type Board struct {
-	tokens [][sha256.Size]byte
-	wait   time.Duration // how long a job waits when no worker is connected
-	lease  time.Duration
+	tokens  [][sha256.Size]byte
+	trusted [][sha256.Size]byte // of workers inside the storage zones
+	wait    time.Duration       // how long a job waits when no worker is connected
+	lease   time.Duration
 
 	mu      sync.Mutex
 	changed chan struct{} // closed and replaced whenever something below changes
@@ -51,9 +56,15 @@ type Board struct {
 }
 
 type worker struct {
-	hello Hello
-	caps  map[string]bool
-	seen  time.Time
+	hello   Hello
+	caps    map[string]bool
+	seen    time.Time
+	trusted bool
+}
+
+// may reports whether the worker may have files with the limits.
+func (w *worker) may(l scanner.Limits) bool {
+	return l == scanner.Limits{} || w.hello.Limits && (w.trusted || !l.Confined)
 }
 
 type job struct {
@@ -80,6 +91,23 @@ func NewBoard(tokens []string, wait time.Duration) *Board {
 	return b
 }
 
+// Trust adds tokens of workers that run inside the storage zones. Only they get
+// files that may not leave their zone.
+func (b *Board) Trust(tokens []string) {
+	for _, t := range tokens {
+		b.trusted = append(b.trusted, sha256.Sum256([]byte(t)))
+	}
+}
+
+// noneFor is why no worker can have files with the limits, or nil if only
+// none is connected.
+func (b *Board) noneFor(l scanner.Limits) error {
+	if l.Confined && len(b.trusted) == 0 {
+		return ErrNoTrustedWorker
+	}
+	return nil
+}
+
 // notifyLocked wakes everyone who waits for a change.
 func (b *Board) notifyLocked() {
 	close(b.changed)
@@ -99,10 +127,17 @@ func (b *Board) connectedLocked() []*worker {
 	return out
 }
 
-// bestLocked is the connected worker that can do most.
-func (b *Board) bestLocked() *worker {
+// connectedForLocked lists the connected workers that may have files with the
+// limits.
+func (b *Board) connectedForLocked(l scanner.Limits) []*worker {
+	return slices.DeleteFunc(b.connectedLocked(), func(w *worker) bool { return !w.may(l) })
+}
+
+// bestLocked is the connected worker that can do most, of those that may have
+// files with the limits.
+func (b *Board) bestLocked(l scanner.Limits) *worker {
 	var best *worker
-	for _, w := range b.connectedLocked() {
+	for _, w := range b.connectedForLocked(l) {
 		if best == nil || len(w.caps) > len(best.caps) || (len(w.caps) == len(best.caps) && w.hello.WorkerID < best.hello.WorkerID) {
 			best = w
 		}
@@ -114,19 +149,30 @@ func (b *Board) bestLocked() *worker {
 func (b *Board) Status() *scanner.WorkerStatus {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if best := b.bestLocked(); best != nil {
+	if best := b.bestLocked(scanner.Limits{}); best != nil {
 		b.last = best.hello.Status
 	}
 	return b.last
 }
 
+// Can implements scanner.Remote.
+func (b *Board) Can(l scanner.Limits, capability string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.ContainsFunc(b.connectedForLocked(l), func(w *worker) bool { return w.caps[capability] })
+}
+
 // WaitReady implements scanner.Remote.
 func (b *Board) WaitReady(ctx context.Context) error {
+	limits := scanner.LimitsOf(ctx)
+	if err := b.noneFor(limits); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, b.wait)
 	defer cancel()
 	for {
 		b.mu.Lock()
-		ready, changed := len(b.connectedLocked()) > 0, b.changed
+		ready, changed := len(b.connectedForLocked(limits)) > 0, b.changed
 		b.mu.Unlock()
 		if ready {
 			return nil
@@ -134,9 +180,16 @@ func (b *Board) WaitReady(ctx context.Context) error {
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return ErrNoWorker
+			return noWorker(limits)
 		}
 	}
+}
+
+func noWorker(l scanner.Limits) error {
+	if l.Confined {
+		return ErrNoTrustedWorker
+	}
+	return ErrNoWorker
 }
 
 // scanTempName is the name of a scan's temporary file, which holds the IDs of
@@ -145,6 +198,9 @@ var scanTempName = regexp.MustCompile(`^artifact-[0-9a-f-]{36}-[0-9a-f-]{36}`)
 
 // Run implements scanner.Remote.
 func (b *Board) Run(ctx context.Context, spec *scanner.Job, paths ...string) (*scanner.JobResult, error) {
+	if err := b.noneFor(spec.Limits); err != nil {
+		return nil, err
+	}
 	j := &job{id: randomHex(16), spec: spec, paths: paths, done: make(chan *scanner.JobResult, 1)}
 	for _, path := range paths {
 		st, err := os.Stat(path)
@@ -179,24 +235,24 @@ func (b *Board) Run(ctx context.Context, spec *scanner.Job, paths ...string) (*s
 		case <-ctx.Done():
 			metrics.ScanWorkerJobs.WithLabelValues("canceled").Inc()
 			b.mu.Lock()
-			waiting, connected := j.workerID == "", len(b.connectedLocked()) > 0
+			waiting, connected := j.workerID == "", len(b.connectedForLocked(spec.Limits)) > 0
 			b.mu.Unlock()
 			switch {
 			case waiting && !connected:
-				return nil, fmt.Errorf("%w before its time limit: %w", ErrNoWorker, ctx.Err())
+				return nil, fmt.Errorf("%w (the time limit of the scan has passed: %w)", noWorker(spec.Limits), ctx.Err())
 			case waiting:
 				return nil, fmt.Errorf("no scan worker was free before the scan's time limit: %w", ctx.Err())
 			}
 			return nil, fmt.Errorf("the scan worker did not finish in time: %w", ctx.Err())
 		case now := <-check.C:
 			b.mu.Lock()
-			if len(b.connectedLocked()) > 0 || j.workerID != "" {
+			if len(b.connectedForLocked(spec.Limits)) > 0 || j.workerID != "" {
 				noWorkerSince = now
 			}
 			err := b.checkLeaseLocked(j, now)
 			b.mu.Unlock()
 			if err == nil && now.Sub(noWorkerSince) > b.wait {
-				err = ErrNoWorker
+				err = noWorker(spec.Limits)
 			}
 			if err != nil {
 				metrics.ScanWorkerJobs.WithLabelValues("failed").Inc()
@@ -243,7 +299,7 @@ func (b *Board) dropPendingLocked(j *job) {
 }
 
 // hello records a worker's report.
-func (b *Board) hello(h Hello) {
+func (b *Board) hello(h Hello, trusted bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	old := b.workers[h.WorkerID]
@@ -253,7 +309,7 @@ func (b *Board) hello(h Hello) {
 			slog.Warn("scan worker runs scanners without file isolation", "component", "scan-worker", "worker", h.WorkerID)
 		}
 	}
-	b.workers[h.WorkerID] = &worker{hello: h, caps: h.Status.Capabilities(), seen: time.Now()}
+	b.workers[h.WorkerID] = &worker{hello: h, caps: h.Status.Capabilities(), seen: time.Now(), trusted: trusted}
 	if h.Ready || b.last == nil {
 		b.last = h.Status
 	}
@@ -261,8 +317,9 @@ func (b *Board) hello(h Hello) {
 	b.notifyLocked()
 }
 
-// claim waits up to wait for a job the worker can do.
-func (b *Board) claim(ctx context.Context, workerID string, wait time.Duration) (*Offer, error) {
+// claim waits up to wait for a job the worker can do. trusted comes with every
+// claim, so that no worker gets files by using the name of another.
+func (b *Board) claim(ctx context.Context, workerID string, trusted bool, wait time.Duration) (*Offer, error) {
 	timer := time.NewTimer(min(wait, maxClaimWait))
 	defer timer.Stop()
 	for {
@@ -273,7 +330,7 @@ func (b *Board) claim(ctx context.Context, workerID string, wait time.Duration) 
 			return nil, errUnknownWorker
 		}
 		w.seen = time.Now()
-		if j := b.nextLocked(w); j != nil {
+		if j := b.nextLocked(w, trusted); j != nil {
 			offer := b.offerLocked(j, workerID)
 			b.mu.Unlock()
 			return offer, nil
@@ -292,13 +349,19 @@ func (b *Board) claim(ctx context.Context, workerID string, wait time.Duration) 
 
 // nextLocked is the first pending job for w. While workers differ, for example
 // during an update, a job goes to one that has all the scanners it can get.
-func (b *Board) nextLocked(w *worker) *job {
-	best := b.bestLocked()
-	if best == nil {
-		return nil
+func (b *Board) nextLocked(w *worker, trusted bool) *job {
+	if !trusted && w.trusted {
+		return nil // another worker has this name
 	}
 next:
 	for _, j := range b.pending {
+		if !w.may(j.spec.Limits) || j.spec.Limits.Confined && !trusted {
+			continue
+		}
+		best := b.bestLocked(j.spec.Limits)
+		if best == nil {
+			continue
+		}
 		for _, need := range j.spec.Needs {
 			if best.caps[need] && !w.caps[need] {
 				continue next
@@ -375,6 +438,7 @@ type WorkerInfo struct {
 	Slots     int
 	Busy      int
 	Isolation string
+	Trusted   bool // gets files that may not leave their storage zone
 	Seen      time.Time
 }
 
@@ -390,7 +454,7 @@ func (b *Board) Workers() []WorkerInfo {
 	out := make([]WorkerInfo, 0, len(b.workers))
 	for id, w := range b.workers {
 		out = append(out, WorkerInfo{ID: id, Connected: time.Since(w.seen) <= workerGone, Ready: w.hello.Ready, Slots: w.hello.Slots,
-			Busy: busy[id], Isolation: w.hello.Isolation, Seen: w.seen})
+			Busy: busy[id], Isolation: w.hello.Isolation, Trusted: w.trusted && w.hello.Limits, Seen: w.seen})
 	}
 	sort.Slice(out, func(i, k int) bool { return out[i].ID < out[k].ID })
 	return out

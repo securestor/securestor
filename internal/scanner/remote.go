@@ -48,6 +48,7 @@ type Job struct {
 	Steps        *StepRun               `json:"steps,omitempty"`
 	NameHint     string                 `json:"name_hint,omitempty"`
 	ToolID       string                 `json:"tool_id,omitempty"`
+	Limits       Limits                 `json:"limits"`
 	// Needs are the scanners and capabilities the job uses.
 	Needs []string `json:"-"`
 }
@@ -105,7 +106,11 @@ type Remote interface {
 	// Status is the latest report of the best equipped worker, or nil when no
 	// worker has connected since this server started.
 	Status() *WorkerStatus
-	// WaitReady waits until a worker is connected.
+	// Can reports whether a connected worker with the capability may have files
+	// with the limits.
+	Can(l Limits, capability string) bool
+	// WaitReady waits until a worker is connected that may have files with the
+	// limits of ctx.
 	WaitReady(ctx context.Context) error
 }
 
@@ -146,7 +151,7 @@ func runRemoteScan(ctx context.Context, job *Job, path string, metadata map[stri
 			job.Metadata[sbom.MetaPath] = "" // the worker has its own path
 		}
 	}
-	res, err := remoteResult(remote.Run(ctx, job, files...))
+	res, err := remoteResult(sendJob(ctx, job, files...))
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +219,7 @@ func (RemoteSBOM) Ready() error {
 
 // Generate returns the document a worker generated.
 func (RemoteSBOM) Generate(ctx context.Context, path, nameHint, artifactType string) ([]byte, error) {
-	res, err := remote.Run(ctx, &Job{Kind: JobSBOM, ArtifactType: artifactType, NameHint: nameHint, Needs: []string{CapSBOM}}, path)
+	res, err := sendJob(ctx, &Job{Kind: JobSBOM, ArtifactType: artifactType, NameHint: nameHint, Needs: []string{CapSBOM}}, path)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +240,7 @@ func RemoteSBOMGenerator() sbom.Remote {
 
 // remoteMavenSBOM stores the SBOM a worker resolved from a POM in dir.
 func remoteMavenSBOM(ctx context.Context, pomPath, dir string) (string, error) {
-	res, err := remoteResult(remote.Run(ctx, &Job{Kind: JobMavenSBOM, Needs: []string{CapMavenSBOM}}, pomPath))
+	res, err := remoteResult(sendJob(ctx, &Job{Kind: JobMavenSBOM, Needs: []string{CapMavenSBOM}}, pomPath))
 	if err != nil {
 		return "", err
 	}
@@ -279,6 +284,7 @@ func localSBOMGenerator(tempDir string) *sbom.Generator {
 // files, in the order they were sent.
 func RunJob(ctx context.Context, sm *ScannerManager, job *Job, files []string) *JobResult {
 	res := &JobResult{}
+	ctx = WithLimits(ctx, job.Limits)
 	if err := runJob(ctx, sm, job, files, res); err != nil {
 		res.Error = err.Error()
 		if res.Error == "" {

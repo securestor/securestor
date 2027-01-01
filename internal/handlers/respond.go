@@ -33,6 +33,11 @@ func respondInternal(c *gin.Context, err error, message string) {
 	if RespondReleased(c, err) {
 		return
 	}
+	if errors.Is(err, repository.ErrSameFile) {
+		_ = c.Error(err)
+		c.JSON(http.StatusForbidden, gin.H{"error": "This file is also kept in a storage zone that files may not leave, so it cannot be uploaded here. Ask an administrator.", "code": "same_file"})
+		return
+	}
 	// A value the database cannot take is the caller's mistake.
 	if msg, ok := badInput(err); ok {
 		_ = c.Error(err)

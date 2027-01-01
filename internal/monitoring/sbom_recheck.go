@@ -2,10 +2,13 @@ package monitoring
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/securestor/securestor/internal/scanner"
 )
 
 const (
@@ -36,7 +39,7 @@ func (m *Monitor) RecheckSBOMs(ctx context.Context) (int, error) {
 		return 0, nil // no vulnerability data yet
 	}
 	at := m.now()
-	checked, failed, found, inARow := 0, 0, 0, 0
+	checked, failed, found, inARow, notAllowed := 0, 0, 0, 0, 0
 	seen := map[uuid.UUID]bool{} // each one once per run, whatever comes of it
 	var stop error
 	for stop == nil {
@@ -60,6 +63,11 @@ func (m *Monitor) RecheckSBOMs(ctx context.Context) (int, error) {
 			one, cancel := context.WithTimeout(ctx, sbomRecheckTimeout)
 			n, err := m.recheck(one, id, built)
 			cancel()
+			if errors.Is(err, scanner.ErrMatchNotAllowed) {
+				failed++
+				notAllowed++ // says nothing about the next one
+				continue
+			}
 			if err != nil {
 				failed++
 				inARow++
@@ -77,6 +85,9 @@ func (m *Monitor) RecheckSBOMs(ctx context.Context) (int, error) {
 		if !progress {
 			break
 		}
+	}
+	if notAllowed > 0 {
+		slog.WarnContext(ctx, "sboms not checked", "component", "monitoring", "sboms", notAllowed, "error", scanner.ErrMatchNotAllowed)
 	}
 	if checked+failed == 0 && stop == nil {
 		return 0, nil

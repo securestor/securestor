@@ -188,15 +188,15 @@ func (m *Manager) DeleteAll(ctx context.Context, tenantID, repositoryID uuid.UUI
 		return err
 	}
 	places := []uuid.UUID{DefaultID}
-	disk, err := m.diskZone(db)
+	local, err := m.localZones(db, tenantID, repositoryID)
 	if err != nil {
 		return err
 	}
-	if disk != nil {
-		if err := disk.own.DeleteAll(ctx, tenantID, repositoryID); err != nil {
+	for _, p := range local {
+		if err := p.own.DeleteAll(ctx, tenantID, repositoryID); err != nil {
 			return err
 		}
-		places = append(places, disk.id)
+		places = append(places, p.id)
 	}
 	for _, id := range places {
 		if _, err := m.DB.ExecContext(db, `DELETE FROM blob_pending WHERE zone_id = $3 AND state = 'removing' AND due_at <= now() AND`+which, tenantID, repositoryID, id); err != nil {
@@ -228,18 +228,38 @@ func (m *Manager) DeleteAll(ctx context.Context, tenantID, repositoryID uuid.UUI
 	return nil
 }
 
-// diskZone opens the disk zone, if there is one.
-func (m *Manager) diskZone(ctx context.Context) (*place, error) {
-	var id uuid.UUID
-	var revision int64
-	err := m.DB.QueryRowContext(ctx, `SELECT zone_id, revision FROM storage_zones WHERE kind = 'disk'`).Scan(&id, &revision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+// localZones opens the disk zone, and the folder zones that have files of the
+// tenant or repository.
+func (m *Manager) localZones(ctx context.Context, tenantID, repositoryID uuid.UUID) ([]*place, error) {
+	rows, err := m.DB.QueryContext(ctx, `SELECT zone_id, revision FROM storage_zones z WHERE kind = 'disk' OR kind = 'folder'
+		AND EXISTS (SELECT 1 FROM blob_pending p WHERE p.zone_id = z.zone_id AND p.tenant_id = $1
+			AND ($2 = '00000000-0000-0000-0000-000000000000'::uuid OR p.repository_id = $2))`, tenantID, repositoryID)
 	if err != nil {
 		return nil, err
 	}
-	return m.zone(ctx, id, revision)
+	defer rows.Close()
+	revisions := map[uuid.UUID]int64{}
+	for rows.Next() {
+		var id uuid.UUID
+		var revision int64
+		if err := rows.Scan(&id, &revision); err != nil {
+			return nil, err
+		}
+		revisions[id] = revision
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	var out []*place
+	for id, revision := range revisions {
+		p, err := m.zone(ctx, id, revision)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // removeBatch removes the bytes of up to 500 rows and returns how many are gone.

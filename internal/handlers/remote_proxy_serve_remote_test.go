@@ -72,3 +72,20 @@ func TestRemoteUpstreamsMatchProxy(t *testing.T) {
 		}
 	}
 }
+
+// Indexes would take the name of the folder that the files go to.
+func TestIndexesAreNotCopiedToNodes(t *testing.T) {
+	h := &RemoteProxyHandler{}
+	for name, tt := range map[string]struct {
+		spec *proxySpec
+		want bool
+	}{
+		"npm version list": {h.npmPackumentSpec("express", false), false},
+		"npm package":      {&proxySpec{artifactType: "npm", artifactPath: "express/-/express-4.0.0.tgz"}, true},
+		"docker tag":       {&proxySpec{artifactType: "docker", mutable: true, dockerManifest: true}, true},
+	} {
+		if got := tt.spec.copied(); got != tt.want {
+			t.Errorf("%s: copied %v", name, got)
+		}
+	}
+}

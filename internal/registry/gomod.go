@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/gomodule"
 	"github.com/securestor/securestor/internal/models"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/validation"
 	"golang.org/x/mod/module"
 )
@@ -271,6 +272,10 @@ func (s *Service) goPublish(c *gin.Context, repoName, rel string) {
 	}
 	a := s.newArtifact(p, repo, modPath, version, counted.n, "sha256:"+hex.EncodeToString(h.Sum(nil)), storageID, m.Metadata(time.Now()))
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
+		if errors.Is(err, repository.ErrSameFile) {
+			goError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			goError(c, http.StatusConflict, exists)
 			return

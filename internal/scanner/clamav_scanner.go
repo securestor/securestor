@@ -69,7 +69,7 @@ func (e *MalwareEngine) Available() bool {
 // An error means the scan did not complete; it never means "clean".
 func (e *MalwareEngine) Scan(ctx context.Context, path string) (*MalwareReport, error) {
 	if remote != nil {
-		res, err := remoteResult(remote.Run(ctx, &Job{Kind: JobMalware, Needs: []string{CapMalware}}, path))
+		res, err := remoteResult(sendJob(ctx, &Job{Kind: JobMalware, Needs: []string{CapMalware}}, path))
 		if err != nil {
 			return nil, err
 		}

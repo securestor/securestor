@@ -36,32 +36,52 @@ type Own struct{ bs *BlobStorage }
 func (bs *BlobStorage) Own() Own { return Own{bs} }
 
 // Put stores a blob, replacing one with the same key.
-func (o Own) Put(ctx context.Context, k BlobKey, r io.Reader) (PutResult, error) {
+func (o Own) Put(ctx context.Context, k BlobKey, r io.Reader) (res PutResult, err error) {
 	if err := validBlobKey(k.TenantID, k.RepositoryID, k.ArtifactID); err != nil {
 		return PutResult{}, err
 	}
-	return o.bs.putOwn(ctx, k.TenantID, k.RepositoryID, k.ArtifactID, r)
+	err = o.bs.mounted(func() (err error) {
+		res, err = o.bs.putOwn(ctx, k.TenantID, k.RepositoryID, k.ArtifactID, r)
+		return err
+	})
+	return res, err
 }
 
 // Open opens a blob.
-func (o Own) Open(ctx context.Context, k BlobKey) (*Object, error) {
+func (o Own) Open(ctx context.Context, k BlobKey) (obj *Object, err error) {
 	if err := validBlobKey(k.TenantID, k.RepositoryID, k.ArtifactID); err != nil {
 		return nil, err
 	}
-	return o.bs.openOwn(ctx, k.TenantID, k.RepositoryID, k.ArtifactID)
+	err = o.bs.mounted(func() (err error) {
+		obj, err = o.bs.openOwn(ctx, k.TenantID, k.RepositoryID, k.ArtifactID)
+		return err
+	})
+	if err != nil && obj != nil {
+		obj.Close()
+		obj = nil
+	}
+	return obj, err
 }
 
 // Stat describes a blob.
-func (o Own) Stat(ctx context.Context, k BlobKey) (*BlobMetadata, error) {
+func (o Own) Stat(ctx context.Context, k BlobKey) (meta *BlobMetadata, err error) {
 	if err := validBlobKey(k.TenantID, k.RepositoryID, k.ArtifactID); err != nil {
 		return nil, err
 	}
-	return o.bs.getMetadata(ctx, k.TenantID, k.RepositoryID, k.ArtifactID)
+	err = o.bs.mounted(func() (err error) {
+		meta, err = o.bs.getMetadata(ctx, k.TenantID, k.RepositoryID, k.ArtifactID)
+		return err
+	})
+	return meta, err
 }
 
 // Verify checks a blob and lists its bad shards.
-func (o Own) Verify(ctx context.Context, k BlobKey) (bool, []int, error) {
-	return o.bs.verifyOwn(ctx, k.TenantID, k.RepositoryID, k.ArtifactID)
+func (o Own) Verify(ctx context.Context, k BlobKey) (ok bool, bad []int, err error) {
+	err = o.bs.mounted(func() (err error) {
+		ok, bad, err = o.bs.verifyOwn(ctx, k.TenantID, k.RepositoryID, k.ArtifactID)
+		return err
+	})
+	return ok, bad, err
 }
 
 // Delete removes a blob.
@@ -69,7 +89,7 @@ func (o Own) Delete(ctx context.Context, k BlobKey) error {
 	if err := validBlobKey(k.TenantID, k.RepositoryID, k.ArtifactID); err != nil {
 		return err
 	}
-	return o.bs.deleteOwn(ctx, k.TenantID, k.RepositoryID, k.ArtifactID)
+	return o.bs.mounted(func() error { return o.bs.deleteOwn(ctx, k.TenantID, k.RepositoryID, k.ArtifactID) })
 }
 
 // DeleteAll removes every blob of a tenant, or of one repository.
@@ -78,7 +98,7 @@ func (o Own) DeleteAll(ctx context.Context, tenantID, repositoryID uuid.UUID) er
 	if repositoryID != uuid.Nil {
 		dir += "/" + repositoryID.String()
 	}
-	return o.bs.deleteTree(ctx, dir)
+	return o.bs.mounted(func() error { return o.bs.deleteTree(ctx, dir) })
 }
 
 // Walk calls fn for every blob of a repository.
@@ -124,6 +144,13 @@ func OnDisk(config StorageConfig) (*BlobStorage, error) {
 		paths[i] = filepath.Join(p, "disk-zone")
 	}
 	config.ShardPaths = paths
+	return NewBlobStorage(config)
+}
+
+// InFolder returns a store in a folder that exists, with all shards of a blob
+// in it. The folder can be on a drive that is missing at times.
+func InFolder(config StorageConfig, dir string) (*BlobStorage, error) {
+	config.Objects, config.BasePath, config.ShardPaths, config.Existing = nil, dir, nil, true
 	return NewBlobStorage(config)
 }
 

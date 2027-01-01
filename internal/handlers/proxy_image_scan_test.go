@@ -22,6 +22,7 @@ import (
 	"github.com/securestor/securestor/internal/downloadgate"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/repository"
+	"github.com/securestor/securestor/internal/scanner"
 	"github.com/securestor/securestor/internal/storage"
 )
 
@@ -468,7 +469,9 @@ func TestImageScanKeepsConfinedLayersOnThisServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		repo := uuid.New()
-		p.SetConfined(func(_ context.Context, _, id uuid.UUID) bool { return confined && id == repo })
+		p.SetZones(func(_ context.Context, _, id uuid.UUID) (scanner.Limits, error) {
+			return scanner.Limits{Confined: confined && id == repo}, nil
+		})
 		r := gin.New()
 		r.GET("/*path", func(c *gin.Context) {
 			p.ServeRemote(c, "docker", c.Param("path"), "/v2/hub", uuid.New(), repo)
@@ -498,5 +501,50 @@ func TestImageScanKeepsConfinedLayersOnThisServer(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Scans of what a remote repository fetches obey the zone of that repository,
+// and do not run if the zone cannot be looked up.
+func TestProxyScansObeyTheZone(t *testing.T) {
+	hub, url := newTestHub(t)
+	image := hub.image("content")
+	repo := uuid.New()
+	want := scanner.Limits{Confined: true, Offline: true}
+	for _, fail := range []bool{false, true} {
+		p := newImageProxy(t, url, strictPolicy)
+		var got []scanner.Limits
+		scan := p.scanFile
+		p.scanFile = func(ctx context.Context, typ, name, file string) (proxyScanResult, error) {
+			got = append(got, scanner.LimitsOf(ctx))
+			return scan(ctx, typ, name, file)
+		}
+		p.SetZones(func(_ context.Context, _, id uuid.UUID) (scanner.Limits, error) {
+			if fail {
+				return scanner.Limits{}, errors.New("no database")
+			}
+			if id != repo {
+				t.Errorf("asked about %s", id)
+			}
+			return want, nil
+		})
+		r := gin.New()
+		r.GET("/*path", func(c *gin.Context) { p.ServeRemote(c, "docker", c.Param("path"), "/v2/hub", uuid.New(), repo) })
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/v2/app/manifests/"+image, nil))
+		if fail && (w.Code == 200 || len(got) != 0) {
+			t.Errorf("zone unknown: %d with %d scans", w.Code, len(got))
+		}
+		if !fail && (w.Code != 200 || len(got) != 1 || got[0] != want) {
+			t.Errorf("%d, scans with %+v", w.Code, got)
+		}
+	}
+	// "Scan now" on the cache page: the strictest of the repositories it was fetched for
+	z := ZoneLimits(func(_ context.Context, _, id uuid.UUID) (scanner.Limits, error) {
+		return scanner.Limits{Confined: id == repo}, nil
+	})
+	ctx, err := z.withLimits(context.Background(), uuid.New(), uuid.New(), repo)
+	if err != nil || !scanner.LimitsOf(ctx).Confined {
+		t.Errorf("%+v, %v", scanner.LimitsOf(ctx), err)
 	}
 }

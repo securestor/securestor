@@ -20,6 +20,7 @@ type fakeRemote struct {
 	err    error
 	job    *Job
 	files  []string
+	may    Limits // the only limits besides none that its workers may have
 }
 
 func (f *fakeRemote) Run(_ context.Context, job *Job, files ...string) (*JobResult, error) {
@@ -27,6 +28,7 @@ func (f *fakeRemote) Run(_ context.Context, job *Job, files ...string) (*JobResu
 	return f.result, f.err
 }
 func (f *fakeRemote) Status() *WorkerStatus           { return f.status }
+func (f *fakeRemote) Can(l Limits, _ string) bool     { return f.may == l }
 func (f *fakeRemote) WaitReady(context.Context) error { return f.err }
 
 func useFake(t *testing.T, f *fakeRemote) *ScannerManager {

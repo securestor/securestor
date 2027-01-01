@@ -46,6 +46,10 @@ and can need minutes for one with thousands of components. npm, Python, Rust, Nu
 an SBOM take part after their first full scan with this version. With separate scan workers, update
 the workers too: older ones cannot do this.
 
+An SBOM of an artifact in a [storage zone that files may not leave](production-hardening.md#storage-zones) goes
+only to scan workers [inside the zones](SCAN_WORKERS.md#storage-zones). Without one, these SBOMs are tried
+again every hour and the others are checked as usual.
+
 ### Released products come first
 
 Artifacts that belong to a product version with the status *released* are scanned again first, while

@@ -12,6 +12,10 @@ import (
 // ErrMatchUnavailable means that SBOMs cannot be matched now, whichever it is.
 var ErrMatchUnavailable = errors.New("SBOMs cannot be matched against vulnerability data")
 
+// ErrMatchNotAllowed means that no connected worker may have this SBOM, because
+// of the storage zone of its artifact. Others can still be matched.
+var ErrMatchNotAllowed = errors.New("the SBOM may not leave the storage zone of its artifact, and no scan worker inside the zone that can match it is connected (SCAN_WORKER_ZONE_TOKEN)")
+
 // DeclaredSBOMKey is where a scanner's result, and then the scan's metadata, hold
 // an SBOM of what the package's own manifest declares (package_manifest.go).
 // Syft lists nothing in such packages, so the artifact's SBOM does not have it.
@@ -71,6 +75,10 @@ func MatchSBOM(ctx context.Context, document []byte) ([]Vulnerability, error) {
 		if status := remote.Status(); status == nil || !status.MatchSBOM {
 			return nil, fmt.Errorf("%w: no scan worker that can do it is connected", ErrMatchUnavailable)
 		}
+		// Do not wait for a worker: SBOMs are checked one after the other
+		if l := LimitsOf(ctx); l != (Limits{}) && !remote.Can(l, CapMatchSBOM) {
+			return nil, ErrMatchNotAllowed
+		}
 	} else if !grypeInstalled() {
 		return nil, fmt.Errorf("%w: grype is not installed", ErrMatchUnavailable)
 	}
@@ -88,7 +96,7 @@ func MatchSBOM(ctx context.Context, document []byte) ([]Vulnerability, error) {
 	if remote == nil {
 		return matchSBOMFile(ctx, f.Name())
 	}
-	res, err := remoteResult(remote.Run(ctx, &Job{Kind: JobMatchSBOM, Needs: []string{CapMatchSBOM}}, f.Name()))
+	res, err := remoteResult(sendJob(ctx, &Job{Kind: JobMatchSBOM, Needs: []string{CapMatchSBOM}}, f.Name()))
 	if err != nil {
 		return nil, err
 	}
