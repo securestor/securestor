@@ -23,6 +23,10 @@ var relaxedEnvironments = map[string]bool{"development": true, "dev": true, "loc
 // placeholderSMTPKey is the old built-in SMTP_ENCRYPTION_KEY fallback.
 const placeholderSMTPKey = "your-32-byte-encryption-key-change-this!"
 
+func isProduction(environment string) bool {
+	return strings.EqualFold(strings.TrimSpace(environment), "production")
+}
+
 // IsRelaxed reports whether the environment is a development one.
 func (c *Config) IsRelaxed() bool {
 	return relaxedEnvironments[strings.ToLower(strings.TrimSpace(c.Environment))]
@@ -47,7 +51,12 @@ func (c *Config) Warnings() []string {
 		}
 		if raw := strings.TrimSpace(c.RedisURL); raw != "" {
 			if parsed, err := url.Parse(raw); err == nil && parsed.Scheme == "redis" {
-				w = append(w, "REDIS_URL uses redis:// without TLS: Redis connections are unencrypted; use rediss:// for TLS")
+				warning := "REDIS_URL uses redis:// without TLS: Redis connections are unencrypted; use rediss:// for TLS"
+				if strings.TrimSpace(c.RedisSentinelAddrs) != "" {
+					// The client uses the TLS settings of REDIS_URL for Sentinel too.
+					warning += ". With REDIS_SENTINEL_URL, rediss:// needs TLS on the Sentinels as well, and certificates valid for the host in REDIS_URL"
+				}
+				w = append(w, warning)
 			}
 		}
 		if strings.TrimSpace(c.RedisSentinelAddrs) != "" && strings.TrimSpace(c.RedisSentinelPassword) == "" {
@@ -139,7 +148,7 @@ func (c *Config) ValidateProduction() error {
 	if err := c.refusePublished(); err != nil {
 		return err
 	}
-	if !strings.EqualFold(strings.TrimSpace(c.Environment), "production") {
+	if !isProduction(c.Environment) {
 		if c.IsRelaxed() {
 			return nil
 		}
@@ -214,6 +223,9 @@ func validateProductionDatabaseURL(name, rawURL string) error {
 func (c *Config) validateProductionRedis() error {
 	rawURL := strings.TrimSpace(c.RedisURL)
 	if rawURL == "" {
+		if strings.TrimSpace(c.RedisSentinelAddrs) != "" {
+			return errors.New("REDIS_URL must be set with REDIS_SENTINEL_URL when ENVIRONMENT=production: the Redis password comes from it")
+		}
 		// An empty REDIS_URL disables the Redis cache.
 		return nil
 	}
