@@ -1397,7 +1397,7 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 		h.persistCachedArtifact(tenantID, spec, cacheKey, entry)
 	}
 
-	if fetched {
+	if fetched && spec.copied() {
 		h.replicate(tenantID, spec, entry)
 	}
 
@@ -1484,6 +1484,11 @@ func (h *RemoteProxyHandler) recordScanFailure(ctx context.Context, tenantID uui
 		slog.Error("failed to record failed proxy scan", "cache_key", cacheKey, "error", err)
 	}
 }
+
+// copied reports whether the item goes to the replication nodes. Version lists and other indexes do
+// not: they are out of date within minutes, and a list can have the name of the folder that its
+// files are in (npm).
+func (s *proxySpec) copied() bool { return !s.mutable || !s.skipGate }
 
 func (h *RemoteProxyHandler) replicate(tenantID uuid.UUID, spec *proxySpec, entry *proxyCacheEntry) {
 	if h.replicationMixin == nil || !h.replicationMixin.IsEnabled() || tenantID == uuid.Nil {
