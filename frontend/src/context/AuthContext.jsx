@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { getTenantApiUrl, getCurrentTenant, getTenantHeaders } from '../utils/tenant';
 import logger from '../utils/logger';
 import { takeSsoToken } from '../utils/ssoReturn';
@@ -30,6 +31,7 @@ const LEGACY_TOKEN_KEYS = ['auth_token', 'auth_user', 'token', 'jwt_token'];
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
 
   /**
    * Get tenant-aware API URL
@@ -176,6 +178,8 @@ export const AuthProvider = ({ children }) => {
       keepalive: true,
     }).catch(() => {});
     setUser(null);
+    // The next person to sign in may not have access to the page that is open.
+    navigate('/', { replace: true });
   };
 
   const changePassword = async (currentPassword, newPassword) => {
