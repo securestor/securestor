@@ -45,6 +45,14 @@ func (c *Config) Warnings() []string {
 		case anchor != "" && pathWithin(c.StoragePath, anchor):
 			w = append(w, "AUDIT_CHAIN_ANCHOR_FILE is on the storage volume: whoever can rewrite the data can rewrite the audit anchor too; put it on separate, ideally write-once storage")
 		}
+		if raw := strings.TrimSpace(c.RedisURL); raw != "" {
+			if parsed, err := url.Parse(raw); err == nil && parsed.Scheme == "redis" {
+				w = append(w, "REDIS_URL uses redis:// without TLS: Redis connections are unencrypted; use rediss:// for TLS")
+			}
+		}
+		if strings.TrimSpace(c.RedisSentinelAddrs) != "" && strings.TrimSpace(c.RedisSentinelPassword) == "" {
+			w = append(w, "REDIS_SENTINEL_URL is set without REDIS_SENTINEL_PASSWORD: connections to Redis Sentinel are not authenticated")
+		}
 	}
 	return w
 }
@@ -175,6 +183,9 @@ func (c *Config) ValidateProduction() error {
 			errs = append(errs, err)
 		}
 	}
+	if err := c.validateProductionRedis(); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -196,6 +207,27 @@ func validateProductionDatabaseURL(name, rawURL string) error {
 	}
 	if !filepath.IsAbs(strings.TrimSpace(query.Get("sslrootcert"))) {
 		return fmt.Errorf("%s must set an absolute sslrootcert path when ENVIRONMENT=production", name)
+	}
+	return nil
+}
+
+func (c *Config) validateProductionRedis() error {
+	rawURL := strings.TrimSpace(c.RedisURL)
+	if rawURL == "" {
+		// An empty REDIS_URL disables the Redis cache.
+		return nil
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "redis" && parsed.Scheme != "rediss") || parsed.Hostname() == "" {
+		// url.Parse's error echoes the raw URL, which holds the password.
+		return errors.New("REDIS_URL must be a redis:// or rediss:// URL with a host when ENVIRONMENT=production")
+	}
+	password, hasPassword := "", false
+	if parsed.User != nil {
+		password, hasPassword = parsed.User.Password()
+	}
+	if !hasPassword || password == "" {
+		return errors.New("REDIS_URL must include a password when ENVIRONMENT=production (for example redis://:<password>@host:6379/0)")
 	}
 	return nil
 }
