@@ -193,6 +193,7 @@ func wireGovernance(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanni
 	monitor := monitoring.New(db, monitoring.ConfigFromEnv(config.GetEnvWithFallback))
 	monitor.SetRescanner(scanService.RefreshScan)
 	monitor.SetSBOMRechecker(scanner.SBOMDataBuilt, scanService.RecheckSBOM)
+	monitor.SetSBOMScreener(scanService.ScreenSBOMs)
 	monitor.SetAlerter(func(ctx context.Context, group []monitoring.Exposure) {
 		tenantID := group[0].TenantID
 		ev, notice := exploitedAlert(group)

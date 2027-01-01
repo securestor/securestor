@@ -3,6 +3,7 @@ package monitoring
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,7 +11,7 @@ import (
 
 const (
 	sbomRecheckEvery   = 10 * time.Minute // how often to look for new data and new scans
-	sbomRecheckBatch   = 100
+	sbomRecheckBatch   = 1000
 	sbomRecheckTimeout = 10 * time.Minute // for one SBOM; the first may wait for the data's download
 	sbomRecheckRetry   = time.Hour
 	// So many failures in a row are not the SBOMs' fault: stop, and try later.
@@ -21,14 +22,18 @@ const (
 // built at built, and returns how many findings are new.
 type SBOMRechecker func(ctx context.Context, artifactID uuid.UUID, built time.Time) (int, error)
 
+// SBOMScreener matches the SBOMs of many artifacts at once, records those without
+// news as checked, and returns the others.
+type SBOMScreener func(ctx context.Context, artifactIDs []uuid.UUID, built time.Time) []uuid.UUID
+
 func (m *Monitor) sbomCycle(ctx context.Context) {
 	if _, err := m.RecheckSBOMs(ctx); err != nil && ctx.Err() == nil {
 		slog.ErrorContext(ctx, "sbom re-check failed", "component", "monitoring", "error", err)
 	}
 }
 
-// RecheckSBOMs checks every SBOM that is due, one after the other, and returns
-// how many it checked. Files are not read, so this finds vulnerabilities
+// RecheckSBOMs checks every SBOM that is due and returns how many it checked:
+// many at once, and then those with news one after the other. Files are not read, so this finds vulnerabilities
 // published after an artifact was scanned long before the next full scan.
 func (m *Monitor) RecheckSBOMs(ctx context.Context) (int, error) {
 	built, ok := m.built()
@@ -48,15 +53,22 @@ func (m *Monitor) RecheckSBOMs(ctx context.Context) (int, error) {
 		if len(ids) == 0 {
 			break
 		}
-		progress := false
+		ids = slices.DeleteFunc(ids, func(id uuid.UUID) bool { return seen[id] })
+		if len(ids) == 0 {
+			break
+		}
+		for _, id := range ids {
+			seen[id] = true
+		}
+		if m.screen != nil && len(ids) > 1 {
+			rest := m.screen(ctx, ids, built)
+			checked += len(ids) - len(rest)
+			ids = rest
+		}
 		for _, id := range ids {
 			if stop = ctx.Err(); stop != nil {
 				break
 			}
-			if seen[id] {
-				continue
-			}
-			seen[id], progress = true, true
 			one, cancel := context.WithTimeout(ctx, sbomRecheckTimeout)
 			n, err := m.recheck(one, id, built)
 			cancel()
@@ -73,9 +85,6 @@ func (m *Monitor) RecheckSBOMs(ctx context.Context) (int, error) {
 			inARow = 0
 			checked++
 			found += n
-		}
-		if !progress {
-			break
 		}
 	}
 	if checked+failed == 0 && stop == nil {
