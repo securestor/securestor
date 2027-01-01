@@ -101,8 +101,21 @@ func newServer(t *testing.T, db *sql.DB, dir string, objects storage.ObjectStore
 	return m
 }
 
+// down rolls back the migration that added the storage zones (0060), and the
+// newer ones before it.
 func down(db *sql.DB) error {
-	_, err := database.NewMigrator(db).Down(context.Background(), 1)
+	m := database.NewMigrator(db)
+	status, err := m.Status(context.Background())
+	if err != nil {
+		return err
+	}
+	steps := 0
+	for _, v := range status {
+		if v.Version >= 60 && v.AppliedAt != nil {
+			steps++
+		}
+	}
+	_, err = m.Down(context.Background(), steps)
 	return err
 }
 
