@@ -23,6 +23,10 @@ var relaxedEnvironments = map[string]bool{"development": true, "dev": true, "loc
 // placeholderSMTPKey is the old built-in SMTP_ENCRYPTION_KEY fallback.
 const placeholderSMTPKey = "your-32-byte-encryption-key-change-this!"
 
+func isProduction(environment string) bool {
+	return strings.EqualFold(strings.TrimSpace(environment), "production")
+}
+
 // IsRelaxed reports whether the environment is a development one.
 func (c *Config) IsRelaxed() bool {
 	return relaxedEnvironments[strings.ToLower(strings.TrimSpace(c.Environment))]
@@ -44,6 +48,19 @@ func (c *Config) Warnings() []string {
 			w = append(w, "AUDIT_CHAIN_ANCHOR_FILE=off: deleting the newest audit entries together with their checkpoints is not detectable")
 		case anchor != "" && pathWithin(c.StoragePath, anchor):
 			w = append(w, "AUDIT_CHAIN_ANCHOR_FILE is on the storage volume: whoever can rewrite the data can rewrite the audit anchor too; put it on separate, ideally write-once storage")
+		}
+		if raw := strings.TrimSpace(c.RedisURL); raw != "" {
+			if parsed, err := url.Parse(raw); err == nil && parsed.Scheme == "redis" {
+				warning := "REDIS_URL uses redis:// without TLS: Redis connections are unencrypted; use rediss:// for TLS"
+				if strings.TrimSpace(c.RedisSentinelAddrs) != "" {
+					// The client uses the TLS settings of REDIS_URL for Sentinel too.
+					warning += ". With REDIS_SENTINEL_URL, rediss:// needs TLS on the Sentinels as well, and certificates valid for the host in REDIS_URL"
+				}
+				w = append(w, warning)
+			}
+		}
+		if strings.TrimSpace(c.RedisSentinelAddrs) != "" && strings.TrimSpace(c.RedisSentinelPassword) == "" {
+			w = append(w, "REDIS_SENTINEL_URL is set without REDIS_SENTINEL_PASSWORD: connections to Redis Sentinel are not authenticated")
 		}
 	}
 	return w
@@ -131,7 +148,7 @@ func (c *Config) ValidateProduction() error {
 	if err := c.refusePublished(); err != nil {
 		return err
 	}
-	if !strings.EqualFold(strings.TrimSpace(c.Environment), "production") {
+	if !isProduction(c.Environment) {
 		if c.IsRelaxed() {
 			return nil
 		}
@@ -175,6 +192,9 @@ func (c *Config) ValidateProduction() error {
 			errs = append(errs, err)
 		}
 	}
+	if err := c.validateProductionRedis(); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -196,6 +216,30 @@ func validateProductionDatabaseURL(name, rawURL string) error {
 	}
 	if !filepath.IsAbs(strings.TrimSpace(query.Get("sslrootcert"))) {
 		return fmt.Errorf("%s must set an absolute sslrootcert path when ENVIRONMENT=production", name)
+	}
+	return nil
+}
+
+func (c *Config) validateProductionRedis() error {
+	rawURL := strings.TrimSpace(c.RedisURL)
+	if rawURL == "" {
+		if strings.TrimSpace(c.RedisSentinelAddrs) != "" {
+			return errors.New("REDIS_URL must be set with REDIS_SENTINEL_URL when ENVIRONMENT=production: the Redis password comes from it")
+		}
+		// An empty REDIS_URL disables the Redis cache.
+		return nil
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "redis" && parsed.Scheme != "rediss") || parsed.Hostname() == "" {
+		// url.Parse's error echoes the raw URL, which holds the password.
+		return errors.New("REDIS_URL must be a redis:// or rediss:// URL with a host when ENVIRONMENT=production")
+	}
+	password, hasPassword := "", false
+	if parsed.User != nil {
+		password, hasPassword = parsed.User.Password()
+	}
+	if !hasPassword || password == "" {
+		return errors.New("REDIS_URL must include a password when ENVIRONMENT=production (for example redis://:<password>@host:6379/0)")
 	}
 	return nil
 }

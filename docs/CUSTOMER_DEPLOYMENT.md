@@ -212,7 +212,7 @@ The Docker `backup.sh` does not apply. Back up:
 |---|---|
 | Kubernetes | EKS |
 | Database | RDS for PostgreSQL 16, Multi-AZ. Download the RDS CA bundle into the `caSecret` and use `sslmode=verify-full`. Set `max_locks_per_transaction` to 256 in the parameter group |
-| Redis | ElastiCache for Redis, with TLS (`rediss://` URL) |
+| Redis | ElastiCache for Redis, with TLS and an AUTH token: `rediss://:<token>@<endpoint>:6379/0`. Production refuses a Redis URL without a password |
 | Artifact storage | EFS through the EFS CSI driver (`ReadWriteMany`) |
 | Keys | AWS KMS, in the same region |
 | Ingress | ingress-nginx behind a Network Load Balancer, with ACM or cert-manager certificates |
@@ -242,7 +242,7 @@ The same Helm installation works, with:
 |---|---|---|
 | Kubernetes | AKS | GKE |
 | Database | Azure Database for PostgreSQL Flexible Server, server parameter `max_locks_per_transaction` = 256 | Cloud SQL for PostgreSQL, database flag `max_locks_per_transaction` = 256 |
-| Redis | Azure Cache for Redis | Memorystore for Redis |
+| Redis, with a password in `redis-url` | Azure Cache for Redis with access keys | Memorystore for Redis with AUTH enabled |
 | Artifact storage (`ReadWriteMany`) | Azure Files (NFS) | Filestore |
 
 **Key service:** Azure Key Vault and Google Cloud KMS are not supported yet. Use

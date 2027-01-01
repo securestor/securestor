@@ -152,6 +152,18 @@ func envInt(key string, fallback int) (int, error) {
 	return n, nil
 }
 
+// redisURL reads REDIS_URL. In production an unset or empty one means that the
+// server runs without Redis; elsewhere it defaults to a Redis on this machine.
+func redisURL(environment string) string {
+	if raw := strings.TrimSpace(GetEnvWithFallback("REDIS_URL", "")); raw != "" {
+		return raw
+	}
+	if isProduction(environment) {
+		return ""
+	}
+	return "redis://localhost:6379/0"
+}
+
 func Load() (*Config, error) {
 	// Use the centralized environment loader
 	LoadEnvOnce()
@@ -249,7 +261,7 @@ func Load() (*Config, error) {
 		Port:                  GetEnvWithFallback("PORT", "8080"),
 		DatabaseURL:           GetEnvWithFallback("DATABASE_URL", "postgresql://localhost:5432/securestor?sslmode=disable"),
 		DatabaseReplicaURL:    GetEnvWithFallback("DATABASE_REPLICA_URL", ""),
-		RedisURL:              GetEnvWithFallback("REDIS_URL", "redis://localhost:6379/0"),
+		RedisURL:              redisURL(environment),
 		RedisSentinelAddrs:    GetEnvWithFallback("REDIS_SENTINEL_URL", ""),
 		RedisSentinelMaster:   GetEnvWithFallback("REDIS_SENTINEL_MASTER", "mymaster"),
 		RedisSentinelPassword: GetEnvWithFallback("REDIS_SENTINEL_PASSWORD", ""),
