@@ -11,6 +11,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `REDIS_URL`, a production server runs without Redis and no longer looks for one on `localhost`.
   Spaces and line breaks around the address are ignored, and a wrong address no longer appears in the
   log, where it showed the password.
+- **Public packages are copied to storage nodes on a disk.** SecureStor did not create the folders that
+  most packages from npm, PyPI, Maven, Docker and other public registries need, so these copies failed
+  with `no such file or directory` in the log. Downloads and nodes in buckets were not affected. Version
+  lists and other indexes are no longer copied to any node, because they are soon out of date.
 - **Public models, C and C++ libraries, and Terraform modules through SecureStor.** Remote repositories
   can now read from the Hugging Face Hub (models and datasets), ConanCenter, and the public Terraform
   and OpenTofu registries, including their providers. Files are cached, checked against the

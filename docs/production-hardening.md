@@ -621,6 +621,10 @@ Replication**). Without other settings these are the folders `/app/storage/node1
   `PUT /api/v1/repositories/{id}/copies {"policy": "never"}`. For artifact administrators. You can also
   choose it when you create the repository. `inherit` follows the organisation.
 
+Files that SecureStor fetched from public registries are copied as well, up to
+`PROXY_LEGACY_CACHE_MAX_MB` each. Version lists and other indexes are not: they change all the time. What
+was fetched before an upgrade is copied when it is fetched again.
+
 If the setting cannot be read, nothing is copied. Files without copies are only in the main storage:
 have a [backup](#backups-and-restore).
 

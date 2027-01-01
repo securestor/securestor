@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/md5"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -358,11 +360,10 @@ func (rs *ReplicationService) replicateToNode(ctx context.Context, node StorageN
 
 func (rs *ReplicationService) replicateToLocal(ctx context.Context, node StorageNode, bucketName, filename string, r io.Reader) error {
 	replicaPath := filepath.Join(node.Path, bucketName)
-	if err := os.MkdirAll(replicaPath, 0700); err != nil {
+	fullPath := filepath.Join(replicaPath, filename)
+	if err := makeFolder(replicaPath, filepath.Dir(fullPath)); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
-
-	fullPath := filepath.Join(replicaPath, filename)
 	tempPath := fullPath + ".tmp"
 
 	file, err := os.Create(tempPath)
@@ -390,6 +391,24 @@ func (rs *ReplicationService) replicateToLocal(ctx context.Context, node Storage
 	}
 
 	return nil
+}
+
+// makeFolder creates dir, which is root or below it. Earlier versions copied the version list of an
+// npm package to the name that is now the folder of its files. Such a file below root is replaced.
+func makeFolder(root, dir string) error {
+	err := os.MkdirAll(dir, 0700)
+	if !errors.Is(err, syscall.ENOTDIR) {
+		return err
+	}
+	for p := dir; len(p) > len(root); p = filepath.Dir(p) {
+		if info, statErr := os.Lstat(p); statErr == nil && info.Mode().IsRegular() {
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			return os.MkdirAll(dir, 0700)
+		}
+	}
+	return err
 }
 
 func (rs *ReplicationService) replicateToS3(ctx context.Context, node StorageNode, bucketName, filename string, r io.ReadSeeker) error {
