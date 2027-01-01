@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **The backup status is no longer wrong for a moment.** A backup that had just started could
+  appear as failed with "The server stopped before this finished", and one that had just finished could
+  appear without the time of the last success. A new backup or check was sometimes refused with "already
+  running" right after the previous one ended.
 - **Production checks the address of Redis.** With `ENVIRONMENT=production`, the server refuses to start if
   `REDIS_URL` has no password, and logs a warning if it does not use TLS. **Check before the upgrade:** a
   managed Redis without a password, such as ElastiCache without an AUTH token, needs one now. Without
