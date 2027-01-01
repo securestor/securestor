@@ -74,6 +74,189 @@ func TestValidateProductionReportsEveryProblem(t *testing.T) {
 	}
 }
 
+func TestValidateProductionRedis(t *testing.T) {
+	strong := strings.Repeat("a1B2", 10)
+	const password = "redis-test-secret-password"
+	base := Config{
+		Environment:          "production",
+		JWTSecret:            strong,
+		EncryptionMode:       "aws",
+		DatabaseURL:          "postgresql://db.internal:5432/securestor?sslmode=verify-full&sslrootcert=/etc/ssl/postgres/ca.crt",
+		SMTPEncryptionKey:    strong,
+		AuditChainSigningKey: "injected",
+	}
+	tests := []struct {
+		name          string
+		environment   string
+		redisURL      string
+		sentinelAddrs string
+		sentinelPass  string
+		wantErrParts  []string
+		wantWarnParts []string
+		denyWarnParts []string
+	}{
+		{
+			name:          "password with TLS",
+			environment:   "production",
+			redisURL:      "rediss://:" + password + "@redis.internal:6379/0",
+			denyWarnParts: []string{"REDIS_URL", "REDIS_SENTINEL_PASSWORD"},
+		},
+		{
+			name:          "password without TLS warns but starts",
+			environment:   "production",
+			redisURL:      "redis://:" + password + "@redis.internal:6379/0",
+			wantWarnParts: []string{"REDIS_URL", "TLS"},
+		},
+		{
+			name:          "password with ACL username and TLS",
+			environment:   "production",
+			redisURL:      "rediss://default:" + password + "@redis.internal:6379/0",
+			denyWarnParts: []string{"REDIS_URL"},
+		},
+		{
+			name:         "no password refused",
+			environment:  "production",
+			redisURL:     "redis://redis.internal:6379/0",
+			wantErrParts: []string{"REDIS_URL", "password"},
+		},
+		{
+			name:         "no password with TLS still refused",
+			environment:  "production",
+			redisURL:     "rediss://redis.internal:6379/0",
+			wantErrParts: []string{"REDIS_URL", "password"},
+		},
+		{
+			name:         "username without password refused",
+			environment:  "production",
+			redisURL:     "rediss://default@redis.internal:6379/0",
+			wantErrParts: []string{"REDIS_URL", "password"},
+		},
+		{
+			name:         "empty password refused",
+			environment:  "production",
+			redisURL:     "redis://:@redis.internal:6379/0",
+			wantErrParts: []string{"REDIS_URL", "password"},
+		},
+		{
+			name:         "default localhost address without password refused",
+			environment:  "production",
+			redisURL:     "redis://localhost:6379/0",
+			wantErrParts: []string{"REDIS_URL", "password"},
+		},
+		{
+			name:         "wrong scheme refused without leaking credentials",
+			environment:  "production",
+			redisURL:     "http://:" + password + "@redis.internal:6379",
+			wantErrParts: []string{"REDIS_URL"},
+		},
+		{
+			name:         "malformed URL refused without leaking password",
+			environment:  "production",
+			redisURL:     "redis://:" + password + "@%zz",
+			wantErrParts: []string{"REDIS_URL"},
+		},
+		{
+			name:          "non-production development does not require password",
+			environment:   "development",
+			redisURL:      "redis://localhost:6379/0",
+			denyWarnParts: []string{"REDIS_URL", "TLS"},
+		},
+		{
+			name:        "non-production staging does not require password",
+			environment: "staging",
+			redisURL:    "redis://redis.internal:6379/0",
+		},
+		{
+			name:          "empty Redis URL leaves cache disabled",
+			environment:   "production",
+			redisURL:      "",
+			denyWarnParts: []string{"REDIS_URL"},
+		},
+		{
+			name:          "Sentinel with TLS and both passwords",
+			environment:   "production",
+			redisURL:      "rediss://:" + password + "@redis.internal:6379/0",
+			sentinelAddrs: "s0:26379,s1:26379",
+			sentinelPass:  "sentinel-test-secret",
+			denyWarnParts: []string{"REDIS_URL", "REDIS_SENTINEL_PASSWORD"},
+		},
+		{
+			name:          "Sentinel without TLS warns about TLS only",
+			environment:   "production",
+			redisURL:      "redis://:" + password + "@redis.internal:6379/0",
+			sentinelAddrs: "s0:26379,s1:26379",
+			sentinelPass:  "sentinel-test-secret",
+			wantWarnParts: []string{"REDIS_URL", "TLS"},
+			denyWarnParts: []string{"REDIS_SENTINEL_PASSWORD"},
+		},
+		{
+			name:          "Sentinel without its own password warns but starts",
+			environment:   "production",
+			redisURL:      "rediss://:" + password + "@redis.internal:6379/0",
+			sentinelAddrs: "s0:26379,s1:26379",
+			sentinelPass:  "",
+			wantWarnParts: []string{"REDIS_SENTINEL_PASSWORD"},
+			denyWarnParts: []string{"REDIS_URL"},
+		},
+		{
+			name:          "Sentinel password does not stand in for Redis password",
+			environment:   "production",
+			redisURL:      "redis://redis.internal:6379/0",
+			sentinelAddrs: "s0:26379,s1:26379",
+			sentinelPass:  "sentinel-test-secret",
+			wantErrParts:  []string{"REDIS_URL", "password"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := base
+			cfg.Environment = tt.environment
+			cfg.RedisURL = tt.redisURL
+			cfg.RedisSentinelAddrs = tt.sentinelAddrs
+			cfg.RedisSentinelPassword = tt.sentinelPass
+
+			err := cfg.ValidateProduction()
+			if len(tt.wantErrParts) == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			} else {
+				if err == nil {
+					t.Fatalf("expected error containing %v, got nil", tt.wantErrParts)
+				}
+				for _, part := range tt.wantErrParts {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("error %q does not contain %q", err, part)
+					}
+				}
+			}
+
+			warnings := strings.Join(cfg.Warnings(), "\n")
+			for _, part := range tt.wantWarnParts {
+				if !strings.Contains(warnings, part) {
+					t.Errorf("warnings %q do not contain %q", warnings, part)
+				}
+			}
+			for _, part := range tt.denyWarnParts {
+				if strings.Contains(warnings, part) {
+					t.Errorf("warnings %q must not contain %q", warnings, part)
+				}
+			}
+			for _, secret := range []string{password, tt.sentinelPass, "sentinel-test-secret"} {
+				if secret == "" {
+					continue
+				}
+				if err != nil && strings.Contains(err.Error(), secret) {
+					t.Errorf("error leaks secret: %v", err)
+				}
+				if strings.Contains(warnings, secret) {
+					t.Errorf("warning leaks secret: %q", warnings)
+				}
+			}
+		})
+	}
+}
+
 func TestErasureSettingsMustBeNumbers(t *testing.T) {
 	t.Setenv("ERASURE_DATA_SHARDS", "eight")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ERASURE_DATA_SHARDS") {

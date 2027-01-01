@@ -796,6 +796,7 @@ Issuers mapped with `SSO_OIDC_INTERNAL_URL_MAP` are trusted already.
 | `SMTP_ENCRYPTION_KEY` | 32+ random characters (`openssl rand -base64 32`). Required when `ENVIRONMENT=production`; it encrypts tenant SMTP passwords. |
 | `ENCRYPTION_MODE` | `local` or `aws`; `mock` is refused in production and logged as a warning elsewhere. |
 | `AUDIT_CHAIN_SIGNING_KEY` | Base64 32-byte Ed25519 seed (`openssl rand -base64 32`) from your secret store, or `AUDIT_CHAIN_KEY_FILE` on a mounted secret outside `STORAGE_PATH`. Required when `ENVIRONMENT=production`: it signs the audit checkpoints, and a key on the storage volume sits next to the data it protects. Upgrading: inject the existing `<STORAGE_PATH>/keys/audit-chain-ed25519.key` (see [AUDIT_LOG_INTEGRITY.md](AUDIT_LOG_INTEGRITY.md)). |
+| `REDIS_URL` | In production, when set, must be a `redis://` or `rediss://` URL with a password. Without TLS (`redis://`) it logs a warning instead of refusing startup, so Redis inside the Compose and Helm networks keeps working. With Sentinel (`REDIS_SENTINEL_URL`), the Redis password still comes from `REDIS_URL`; an unset `REDIS_SENTINEL_PASSWORD` logs a warning. |
 
 ### Scanning Limits
 
