@@ -74,6 +74,9 @@ func (h *RemoteProxyHandler) ProxyConan(c *gin.Context) {
 		if strings.HasSuffix(rest, "search") && strings.EqualFold(c.Query("list_only"), "true") {
 			query = "list_only=True"
 		}
+		if h.store != nil && h.conanSettled(c, artifactPath) {
+			return
+		}
 		list(artifactPath, artifactPath, query)
 	case conanFileRe.MatchString(rest):
 		spec := &proxySpec{

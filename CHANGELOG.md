@@ -8,6 +8,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - **What you have to tell the users of a product.** A new tab of a product has fields for the information
   that the Cyber Resilience Act asks for in Annex II, and says which points are still missing. See
   [User information](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#user-information).
+- **The minimum age covers ConanCenter, Hugging Face and the Terraform registries.** With
+  `DOWNLOAD_GATE_MIN_AGE_DAYS`, clients of these now get the newest version, revision or commit that is old
+  enough, as for npm, PyPI, NuGet and Maven. **If you have set it, newer versions that were served until now
+  are refused.** Exceptions such as `terraform:hashicorp/*` let packages through. See
+  [Malicious and brand-new packages](docs/MALICIOUS_PACKAGES.md).
 - **A message before support for a product version ends.** Administrators and security administrators are
   told 90, 30 and 7 days before, and on the day itself. After the upgrade, versions whose support ends
   within 90 days, or ended in the last 7, get one message each. See

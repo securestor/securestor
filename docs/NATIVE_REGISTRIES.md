@@ -964,8 +964,8 @@ come through SecureStor as well.
 - In a virtual repository, your own modules (`<host>/<repository>/<name>/<system>`) and the public
   ones both work, and cannot be confused.
 
-The [minimum age](MALICIOUS_PACKAGES.md) for new versions and the list of known malware do not apply to
-ConanCenter, Hugging Face and Terraform.
+The [minimum age](MALICIOUS_PACKAGES.md) for new versions applies to these formats too. There is no list of
+known malware for them.
 
 ## Limits and configuration
 
