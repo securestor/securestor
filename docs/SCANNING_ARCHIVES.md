@@ -8,6 +8,7 @@ components and their known vulnerabilities inside it.
 | Lock files and installed packages (`package-lock.json`, `*.dist-info`, `pom.xml`, …), Java archives | The components and their vulnerabilities |
 | Another archive: `.zip`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.whl`, `.egg`, `.nupkg` | The same for its content, up to 4 levels deep |
 | The files a Debian or RPM package (`.deb`, `.rpm`) installs, when the package is the artifact itself | The same for its content |
+| A Terraform provider | Known vulnerabilities of the libraries it was built with, and secrets ([details](NATIVE_REGISTRIES.md#your-own-providers)) |
 | A Terraform module | Insecure settings in its configuration, secrets, and programs it runs ([details](NATIVE_REGISTRIES.md#terraform-and-opentofu-modules)) |
 | A Conan package | The library itself and those built into it, by their names in the vulnerability databases ([details](NATIVE_REGISTRIES.md#conan-packages)) |
 | Installers and programs (`.msi`, `.exe`) | At most the product and what the program file itself declares. Libraries packed into an installer are usually not found: [upload an SBOM](CRA_PRODUCTS_AND_TECHNICAL_FILE.md) for them |

@@ -51,7 +51,7 @@ func init() {
 		{Name: "apt", Label: "APT", Description: "Debian and Ubuntu packages", Category: CategoryPackages, Immutable: true},
 		{Name: "rpm", Label: "RPM", Description: "Red Hat and Fedora packages", Category: CategoryPackages, Immutable: true},
 		{Name: "conan", Label: "Conan", Description: "C and C++ packages", Category: CategoryPackages, Immutable: true},
-		{Name: "terraform", Label: "Terraform", Description: "Terraform and OpenTofu modules", Category: CategoryPackages, Immutable: true},
+		{Name: "terraform", Label: "Terraform", Description: "Terraform and OpenTofu modules and providers", Category: CategoryPackages, Immutable: true},
 		{Name: "generic", Label: "Generic", Description: "Any file type", Category: CategorySpecialized},
 		{Name: "model", Label: "AI Model", Description: "Machine learning models", Category: CategoryAI},
 		{Name: "dataset", Label: "Dataset", Description: "Training and evaluation datasets", Category: CategoryAI},

@@ -118,9 +118,9 @@ var nativeProtocols = []nativeProtocol{
 		docs:        "https://huggingface.co/docs/huggingface_hub/",
 	},
 	{
-		prefix: "/terraform/", tag: "native-terraform", name: "Terraform module registry",
-		layout:      "/terraform/<repository>/<name>/<system>/versions, /terraform/<repository>/<name>/<system>/<version>/download, /terraform/<repository>/<name>/<system>/<version>.tar.gz (upload)",
-		description: "Native module registry for Terraform and OpenTofu. Use a module with `source = \"<host>/<repo>/<name>/<system>\"` and the API key `<key_id>:<secret>` as the token for the host. Publish with `PUT /terraform/<repo>/<name>/<system>/<version>.tar.gz`. Clients find the registry through `/.well-known/terraform.json`.",
+		prefix: "/terraform/", tag: "native-terraform", name: "Terraform module and provider registry",
+		layout:      "/terraform/<repository>/<name>/<system>/versions, /terraform/<repository>/<name>/<system>/<version>/download, /terraform/<repository>/<name>/<system>/<version>.tar.gz (upload), /terraform/-/providers/<repository>/<type>/versions, /terraform/-/providers/<repository>/<type>/<version>/download/<os>/<arch>, /terraform/<repository>/terraform-provider-<type>_<version>_<os>_<arch>.zip (upload)",
+		description: "Native registry of modules and providers for Terraform and OpenTofu. Use a module with `source = \"<host>/<repo>/<name>/<system>\"` and the API key `<key_id>:<secret>` as the token for the host. Publish with `PUT /terraform/<repo>/<name>/<system>/<version>.tar.gz`. Use a provider with `source = \"<host>/<repo>/<type>\"`, and publish it with `PUT /terraform/<repo>/terraform-provider-<type>_<version>_<os>_<arch>.zip`, one file for each platform. Clients find the registry through `/.well-known/terraform.json`.",
 		docs:        "https://developer.hashicorp.com/terraform/internals/module-registry-protocol",
 	},
 	{

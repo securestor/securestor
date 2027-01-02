@@ -698,7 +698,51 @@ uses the module (`local-exec`, the data source `external`) is reported as medium
 downloaded or checked**; publish and scan them on their own.
 
 Virtual repositories work. Public modules and providers can be read through a
-[remote repository](#terraform-and-opentofu). Not supported: your own providers, and state storage.
+[remote repository](#terraform-and-opentofu). Not supported: state storage.
+
+### Your own providers
+
+The same repository holds your own providers. The address of a provider is `<host>/<repository>/<type>`:
+
+```hcl
+terraform {
+  required_providers {
+    acme = {
+      source  = "securestor.example.com/infra/acme"
+      version = "~> 1.0"
+    }
+  }
+}
+```
+
+Publish the `.zip` files that [GoReleaser](https://developer.hashicorp.com/terraform/registry/providers/publishing)
+makes, one for each platform. Their names say what they are, so keep them, and end the address with `/`:
+
+```bash
+for f in dist/terraform-provider-*.zip; do
+  curl -f -u 'ci:<key_id>:<secret>' -T "$f" https://securestor.example.com/terraform/infra/
+done
+```
+
+- The file is named `terraform-provider-<type>_<version>_<os>_<arch>.zip`. The program
+  `terraform-provider-<type>...` must be at the top of the archive.
+- In the web interface, upload it with a name such as `acme/linux_amd64`. Each platform is an artifact of
+  its own, with its own scan.
+- **Publish all platforms of a version before anyone uses it.** The lock file gets the checksums of those
+  that are there at the first `init`. For a platform that came later, run `terraform providers lock`.
+- The name of the repository can only have lower-case letters, digits and single hyphens. This is
+  stricter than for modules.
+- A provider made with `terraform-plugin-framework` for protocol 6 needs the header
+  `-H 'X-Terraform-Protocols: 6.0'`. Without it, `5.0` is announced. With it, old clients
+  that do not know protocol 6 say so instead of failing later.
+
+**Signature.** SecureStor signs the list of checksums with a key of the repository, and the client checks
+it. Terraform shows `self-signed` and the key ID. This proves that the file is the one that was published
+here, not who built it: a signature that you made yourself is not kept.
+
+**Scanning.** A provider is scanned as a program: known vulnerabilities in the libraries that it was built
+with, and secrets. If the download policy blocks it, `init` fails with `403` and no reason; the reason is
+on the artifact's page. Update the Go libraries and build a new version.
 
 ## Helm
 

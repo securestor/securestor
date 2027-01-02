@@ -95,10 +95,16 @@ describe('buildSetupInstructions', () => {
     expect(warning('docker', 'https://localhost:8443')).toBeUndefined();
   });
 
+  it('shows how to publish and use a Terraform provider', () => {
+    const code = codeOf(buildSetupInstructions({ name: 'infra', type: 'terraform' }, 'https://registry.example.com:8443'));
+    expect(code).toContain(`-T "$f" https://registry.example.com:8443/terraform/infra/\n`);
+    expect(code).toContain('source  = "registry.example.com:8443/infra/acme"');
+  });
+
   it('shows the module address, the credentials and the upload for Terraform', () => {
     const result = buildSetupInstructions({ name: 'infra', type: 'terraform' }, 'https://registry.example.com:8443');
     expect(result.kind).toBe('native');
-    expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'publish', 'install']);
+    expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'publish', 'install', 'publishProvider', 'installProvider']);
     const code = codeOf(result);
     expect(code).toContain('credentials "registry.example.com:8443" {\n  token = "<API_KEY>"\n}');
     expect(code).toContain("curl -f -u 'ci:<API_KEY>' -T module.tar.gz \\\n  https://registry.example.com:8443/terraform/infra/my-module/aws/1.0.0.tar.gz");

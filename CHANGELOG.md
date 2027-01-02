@@ -12,6 +12,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - **Editing a storage node no longer switches it on or off by accident.** The dialog took "Node is Active"
   from the node's health: saving an unhealthy node switched it off, and saving a healthy one that was switched
   off could switch it on. **Check after the upgrade** that your nodes are active or inactive as you want.
+- **Your own Terraform and OpenTofu providers.** A `terraform` repository now holds providers as well as
+  modules. Publish the `.zip` files of a release with `curl` or in the web interface, and use them with
+  `source = "<host>/<repository>/<type>"`. SecureStor signs the checksums with a key of the repository,
+  which the clients check. Every file is scanned as a program, and the download policy applies. See
+  [Your own providers](docs/NATIVE_REGISTRIES.md#your-own-providers).
 - **No copies on the same disk by default.** SecureStor used to copy every file to three folders next to
   the originals. That took three times the space of each file, and losing the disk lost the copies too.
   New organisations now start without storage nodes. Name folders on another disk in

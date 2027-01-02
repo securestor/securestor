@@ -55,6 +55,12 @@ func (s *TerraformScanner) Scan(ctx context.Context, artifactPath, artifactType 
 		return nil, fmt.Errorf("open module: %w", err)
 	}
 	defer f.Close()
+	if tfmodule.IsZip(f) { // a provider has no configuration
+		return &ScanResult{
+			ScannerName: s.Name(), ScannerVersion: "1.0.0", ArtifactType: artifactType, Vulnerabilities: []Vulnerability{},
+			Summary: calculateSummary(nil), ScanDuration: time.Since(start).Seconds(),
+		}, nil
+	}
 	dir, err := os.MkdirTemp("", "terraform-scan-")
 	if err != nil {
 		return nil, fmt.Errorf("stage module: %w", err)
@@ -92,6 +98,23 @@ func (s *TerraformScanner) Scan(ctx context.Context, artifactPath, artifactType 
 		Vulnerabilities: vulns, Summary: calculateSummary(vulns), ScanDuration: time.Since(start).Seconds(),
 		Metadata: map[string]interface{}{"tool": "trivy", "files": m.files, "external_modules": m.external},
 	}, nil
+}
+
+// terraformScanType is the type to scan a file of a Terraform repository as: a provider, which is a
+// .zip file, is a program and not configuration.
+func terraformScanType(artifactPath, artifactType string) string {
+	if artifactType != "terraform" {
+		return artifactType
+	}
+	f, err := os.Open(artifactPath)
+	if err != nil {
+		return artifactType // the scanners report it
+	}
+	defer f.Close()
+	if tfmodule.IsZip(f) {
+		return "generic"
+	}
+	return artifactType
 }
 
 type stagedTerraform struct {

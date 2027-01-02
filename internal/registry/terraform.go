@@ -42,17 +42,17 @@ const (
 	tfPermission = 5 * time.Minute
 )
 
-// RegisterTerraform mounts the module registry and its discovery document.
+// RegisterTerraform mounts the registry of modules and providers and its discovery document.
 func (s *Service) RegisterTerraform(r gin.IRoutes) {
 	r.GET("/.well-known/terraform.json", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"modules.v1": "/terraform/"})
+		c.JSON(http.StatusOK, gin.H{"modules.v1": "/terraform/", "providers.v1": "/terraform/-/" + tfProviders})
 	})
 	r.Any("/terraform/:repo/*path", s.terraform)
 }
 
 func tfError(c *gin.Context, status int, msg string) {
 	if status == http.StatusUnauthorized {
-		c.Header("WWW-Authenticate", `Basic realm="SecureStor Terraform modules"`)
+		c.Header("WWW-Authenticate", `Basic realm="SecureStor Terraform registry"`)
 	}
 	c.AbortWithStatusJSON(status, gin.H{"errors": []string{msg}})
 }
@@ -62,8 +62,12 @@ func (s *Service) terraform(c *gin.Context) {
 	parts := strings.Split(path, "/")
 	switch c.Request.Method {
 	case http.MethodPut:
+		if len(parts) == 1 && parts[0] != "" {
+			s.tfPublishProvider(c, repoName, parts[0])
+			return
+		}
 		if len(parts) != 3 {
-			tfError(c, http.StatusBadRequest, "publish with PUT <name>/<system>/<version>.tar.gz")
+			tfError(c, http.StatusBadRequest, "publish a module with PUT <name>/<system>/<version>.tar.gz, and a provider with PUT terraform-provider-<type>_<version>_<os>_<arch>.zip")
 			return
 		}
 		s.tfPublish(c, repoName, parts[0]+"/"+parts[1], strings.TrimSuffix(parts[2], ".tar.gz"))
@@ -76,6 +80,14 @@ func (s *Service) terraform(c *gin.Context) {
 			s.tfRemoteFile(c, file)
 			return
 		}
+		if file, ok := strings.CutPrefix(path, tfProviderFiles); ok {
+			s.tfProviderFile(c, file)
+			return
+		}
+		if rest, ok := strings.CutPrefix(path, tfProviders); ok && repoName == "-" {
+			s.tfProvider(c, strings.Split(rest, "/"))
+			return
+		}
 		p, repo, status, msg := s.access(c, repoName, tfFormat, false)
 		public, ok := tfRemotePath(path)
 		switch {
@@ -85,6 +97,8 @@ func (s *Service) terraform(c *gin.Context) {
 			s.tfRemote(c, p, repo, public)
 		case IsRemote(repo):
 			tfError(c, http.StatusNotFound, "this repository reads from a public registry: keep the public address of the module, and set up the host in the CLI configuration as the repository's Set me up tab shows")
+		case len(parts) < 3 || !tfmodule.ValidName(parts[0]+"/"+parts[1]):
+			tfError(c, http.StatusNotFound, "not found")
 		case len(parts) == 3 && parts[2] == "versions":
 			s.tfVersions(c, repo, parts[0]+"/"+parts[1])
 		case len(parts) == 4 && parts[3] == "download":
@@ -153,6 +167,11 @@ func (s *Service) tfDownload(c *gin.Context, name, version string) {
 	if !s.tfPermitted(c, tenant, valid) {
 		return
 	}
+	s.tfServe(c, repo, name, version, tfArchive, "application/gzip")
+}
+
+// tfServe sends the file of a version.
+func (s *Service) tfServe(c *gin.Context, repo *models.Repository, name, version, file, contentType string) {
 	ctx := c.Request.Context()
 	a, ok := s.tfFind(c, repo, name, version)
 	if !ok {
@@ -160,13 +179,13 @@ func (s *Service) tfDownload(c *gin.Context, name, version string) {
 	}
 	blob, err := s.openArtifact(ctx, repo, a)
 	if err != nil {
-		slog.ErrorContext(ctx, "terraform module content not readable", "component", "registry", "repository_id", repo.ID, "module", name, "version", version, "error", err)
-		tfError(c, http.StatusInternalServerError, "failed to read the module")
+		slog.ErrorContext(ctx, "terraform content not readable", "component", "registry", "repository_id", repo.ID, "name", name, "version", version, "error", err)
+		tfError(c, http.StatusInternalServerError, "failed to read the file")
 		return
 	}
 	defer blob.Close()
 	c.Header("Cache-Control", "no-store")
-	serveBlob(c, tfArchive, "application/gzip", blob)
+	serveBlob(c, file, contentType, blob)
 }
 
 // tfFind looks up a version that may be downloaded, or answers the request.
@@ -174,7 +193,7 @@ func (s *Service) tfFind(c *gin.Context, repo *models.Repository, name, version 
 	ctx := c.Request.Context()
 	a, err := s.Backend.FindArtifact(ctx, repo, name, version)
 	if errors.Is(err, ErrNotFound) {
-		tfError(c, http.StatusNotFound, "module "+name+" "+version+" not found")
+		tfError(c, http.StatusNotFound, name+" "+version+" not found")
 		return nil, false
 	}
 	if err != nil {
@@ -209,56 +228,75 @@ func (s *Service) tfPublish(c *gin.Context, repoName, name, version string) {
 		tfError(c, http.StatusBadRequest, "invalid module: "+err.Error())
 		return
 	}
-	ctx := c.Request.Context()
-	exists := "module " + name + " " + version + " already exists; versions are immutable"
-	if existing, err := s.Backend.FindArtifact(ctx, repo, name, version); err == nil && existing != nil {
-		tfError(c, http.StatusConflict, exists)
-		return
+	if s.tfStore(c, p, repo, tfUpload{
+		kind: "module", name: name, version: version, file: strings.ReplaceAll(name, "/", "-") + "-" + version + ".tar.gz",
+		limit: min(s.maxBlob(), tfmodule.MaxArchive),
+		check: func(f io.ReaderAt, size int64) error { return tfmodule.Check(io.NewSectionReader(f, 0, size)) },
+	}) {
+		c.JSON(http.StatusCreated, gin.H{"source": c.Request.Host + "/" + repo.Name + "/" + name, "version": version})
 	}
-	upload, err := tempFile("tf-module-*.tar.gz")
+}
+
+// tfUpload is a module or a provider that is published.
+type tfUpload struct {
+	kind, name, version string
+	file                string // its name when it is downloaded in the UI
+	limit               int64
+	meta                map[string]interface{}
+	check               func(f io.ReaderAt, size int64) error
+}
+
+// tfStore stores the request's body as a new version, or answers the request.
+func (s *Service) tfStore(c *gin.Context, p *Principal, repo *models.Repository, u tfUpload) bool {
+	ctx := c.Request.Context()
+	exists := u.kind + " " + u.name + " " + u.version + " already exists; versions are immutable"
+	if existing, err := s.Backend.FindArtifact(ctx, repo, u.name, u.version); err == nil && existing != nil {
+		tfError(c, http.StatusConflict, exists)
+		return false
+	}
+	upload, err := tempFile("tf-upload-*")
 	if err != nil {
 		tfError(c, http.StatusInternalServerError, "failed to store the upload")
-		return
+		return false
 	}
 	defer removeTemp(upload)
 	h := sha256.New()
-	size, err := io.Copy(io.MultiWriter(upload, h), http.MaxBytesReader(c.Writer, c.Request.Body, min(s.maxBlob(), tfmodule.MaxArchive)))
+	size, err := io.Copy(io.MultiWriter(upload, h), http.MaxBytesReader(c.Writer, c.Request.Body, u.limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			tfError(c, http.StatusRequestEntityTooLarge, "the module is larger than the limit")
-			return
+			tfError(c, http.StatusRequestEntityTooLarge, "the "+u.kind+" is larger than the limit")
+			return false
 		}
 		tfError(c, http.StatusBadRequest, "failed to read the upload")
-		return
+		return false
 	}
-	if err := tfmodule.Check(io.NewSectionReader(upload, 0, size)); err != nil {
-		tfError(c, http.StatusBadRequest, "invalid module: "+err.Error())
-		return
+	if err := u.check(upload, size); err != nil {
+		tfError(c, http.StatusBadRequest, "invalid "+u.kind+": "+err.Error())
+		return false
 	}
 	storageID := "terraform-" + uuid.NewString()
 	if err := s.putStream(ctx, repo, storageID, io.NewSectionReader(upload, 0, size)); err != nil {
-		slog.ErrorContext(ctx, "terraform module store failed", "component", "registry", "repository_id", repo.ID, "module", name, "version", version, "error", err)
-		tfError(c, http.StatusInternalServerError, "failed to store the module")
-		return
+		slog.ErrorContext(ctx, "terraform store failed", "component", "registry", "repository_id", repo.ID, "name", u.name, "version", u.version, "error", err)
+		tfError(c, http.StatusInternalServerError, "failed to store the "+u.kind)
+		return false
 	}
-	a := s.newArtifact(p, repo, name, version, size, "sha256:"+hex.EncodeToString(h.Sum(nil)), storageID, map[string]interface{}{
-		"original_filename": strings.ReplaceAll(name, "/", "-") + "-" + version + ".tar.gz",
-	})
+	a := s.newArtifact(p, repo, u.name, u.version, size, "sha256:"+hex.EncodeToString(h.Sum(nil)), storageID, u.meta)
+	a.Metadata["original_filename"] = u.file
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
 		if errors.Is(err, repository.ErrSameFile) {
 			tfError(c, http.StatusForbidden, err.Error())
-			return
+			return false
 		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			tfError(c, http.StatusConflict, exists)
-			return
+			return false
 		}
-		slog.ErrorContext(ctx, "terraform module save failed", "component", "registry", "repository_id", repo.ID, "module", name, "version", version, "error", err)
-		tfError(c, http.StatusInternalServerError, "failed to record the module")
-		return
+		slog.ErrorContext(ctx, "terraform save failed", "component", "registry", "repository_id", repo.ID, "name", u.name, "version", u.version, "error", err)
+		tfError(c, http.StatusInternalServerError, "failed to record the "+u.kind)
+		return false
 	}
 	s.audit(c, p, "registry.push", tfFormat, repo, a, true, "")
 	s.scan(a)
-	c.JSON(http.StatusCreated, gin.H{"source": c.Request.Host + "/" + repo.Name + "/" + name, "version": version})
+	return true
 }

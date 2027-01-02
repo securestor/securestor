@@ -138,6 +138,7 @@ func (sm *ScannerManager) GetScannersForType(artifactType string) []Scanner {
 // ScanWithAll scans artifact with all available scanners using unified pipeline
 func (sm *ScannerManager) ScanWithAll(ctx context.Context, artifactPath string, artifactType string, metadata ...map[string]interface{}) ([]*ScanResult, error) {
 	slog.DebugContext(ctx, "scan with all scanners starting", "artifact_path", artifactPath, "artifact_type", artifactType)
+	artifactType = terraformScanType(artifactPath, artifactType)
 	if remote != nil {
 		var meta map[string]interface{}
 		if len(metadata) > 0 {
