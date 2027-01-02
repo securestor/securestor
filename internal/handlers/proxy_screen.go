@@ -28,7 +28,8 @@ import (
 // public for the download gate's minimum age. Such versions are also taken out
 // of the version lists of npm, PyPI and NuGet, so that clients choose an older
 // one. Maven's list has published checksums and is left alone; Docker Hub
-// gives no reliable date, so images do not wait.
+// gives no reliable date, so images do not wait. proxy_age.go has the formats
+// whose versions are not simply a list.
 
 const (
 	headerWithheld    = "X-SecureStor-Policy-Withheld"
@@ -98,7 +99,7 @@ func proxiedPackages(format, path string) []packageVersion {
 			return []packageVersion{{strings.Join(p[:n-3], ".") + ":" + p[n-3], p[n-2]}}
 		}
 	}
-	return nil
+	return otherPackages(format, path)
 }
 
 var (
@@ -253,18 +254,11 @@ func (r *releaseDates) put(key string, at map[string]time.Time) {
 // released is when a version was published; zero when the registry does not
 // say. path is the requested file.
 func (h *RemoteProxyHandler) released(ctx context.Context, format string, p packageVersion, path string) (time.Time, error) {
-	key := format + ":" + p.name
-	if format == "maven" {
-		key += ":" + p.version // asked per version
-	}
-	wanted := []string{path, p.version}
-	if format == "pypi" {
-		wanted = wanted[:1] // files of one version can be added later
-	}
+	key, wanted := releaseKey(format, p, path)
 	if at, ok := h.releaseDates.get(key, wanted...); ok {
 		return at, nil
 	}
-	at, err := h.readReleases(ctx, format, p)
+	at, err := h.readReleases(ctx, format, p, path)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -273,7 +267,7 @@ func (h *RemoteProxyHandler) released(ctx context.Context, format string, p pack
 	return got, nil
 }
 
-func (h *RemoteProxyHandler) readReleases(ctx context.Context, format string, p packageVersion) (map[string]time.Time, error) {
+func (h *RemoteProxyHandler) readReleases(ctx context.Context, format string, p packageVersion, path string) (map[string]time.Time, error) {
 	switch format {
 	case "npm":
 		data, err := h.metadata(ctx, h.npmPackumentSpec(p.name, false))
@@ -296,7 +290,7 @@ func (h *RemoteProxyHandler) readReleases(ctx context.Context, format string, p 
 	case "maven":
 		return h.mavenRelease(ctx, p)
 	}
-	return nil, fmt.Errorf("no release dates for %s", format)
+	return h.readOtherReleases(ctx, format, p, path)
 }
 
 // metadata returns an index through the cache, as a client would get it.
@@ -455,8 +449,9 @@ type listed struct {
 
 // withheld returns which entries a list may not offer. It only answers for a
 // gate that blocks: one that warns serves everything. When something cannot be
-// read the entry stays; the download is checked again.
-func (h *RemoteProxyHandler) withheld(c *gin.Context, format, name string, entries []listed) map[string]bool {
+// read the entry stays; the download is checked again. path is where the list
+// is, for formats that have more than one for a package.
+func (h *RemoteProxyHandler) withheld(c *gin.Context, format, name, path string, entries []listed) map[string]bool {
 	if !h.gateEnabled() || len(entries) == 0 {
 		return nil
 	}
@@ -472,10 +467,11 @@ func (h *RemoteProxyHandler) withheld(c *gin.Context, format, name string, entri
 	}
 	var dates map[string]time.Time
 	if policy.MinAge > 0 {
-		if dates, err = h.readReleases(ctx, format, packageVersion{name: name}); err != nil {
+		if dates, err = h.readReleases(ctx, format, packageVersion{name: name}, path); err != nil {
 			slog.WarnContext(ctx, "version list not checked for new versions", "artifact_type", format, "package", name, "error", err)
 		} else {
-			h.releaseDates.put(format+":"+name, dates)
+			key, _ := releaseKey(format, packageVersion{name: name}, path)
+			h.releaseDates.put(key, dates)
 		}
 	}
 	out := map[string]bool{}
@@ -519,7 +515,7 @@ func (h *RemoteProxyHandler) filterNpmPackument(c *gin.Context, name string, dat
 	for v := range versions {
 		entries = append(entries, listed{v, v})
 	}
-	hold := h.withheld(c, "npm", name, entries)
+	hold := h.withheld(c, "npm", name, "", entries)
 	if len(hold) == 0 {
 		return data
 	}
@@ -605,7 +601,7 @@ func (h *RemoteProxyHandler) filterPyPISimple(c *gin.Context, project string, ht
 		}
 		entries = append(entries, e)
 	}
-	hold := h.withheld(c, "pypi", project, entries)
+	hold := h.withheld(c, "pypi", project, "", entries)
 	if len(hold) == 0 {
 		return html
 	}
@@ -657,7 +653,7 @@ func (h *RemoteProxyHandler) filterNuGet(c *gin.Context, id string, data []byte)
 			entries = append(entries, listed{version(v), version(v)})
 		}
 	}
-	hold := h.withheld(c, "nuget", id, entries)
+	hold := h.withheld(c, "nuget", id, "", entries)
 	if len(hold) == 0 {
 		return data
 	}

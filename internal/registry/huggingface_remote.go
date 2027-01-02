@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/securestor/securestor/internal/models"
@@ -31,16 +32,18 @@ type RemoteHFFile struct {
 // RemoteHFCommit is a commit on the Hub.
 type RemoteHFCommit struct {
 	ID       string
-	Gated    bool   // only for accounts that accepted its terms
-	Document []byte // the Hub's description
+	Gated    bool      // only for accounts that accepted its terms
+	Modified time.Time // when the commit was made
+	Document []byte    // the Hub's description
 	files    *hfManifest
 }
 
 // ParseRemoteHFCommit reads the Hub's description of a revision, with blobs=true.
 func ParseRemoteHFCommit(data []byte) (*RemoteHFCommit, error) {
 	var doc struct {
-		SHA      string `json:"sha"`
-		Gated    any    `json:"gated"` // false, or how access is given
+		SHA      string    `json:"sha"`
+		Modified time.Time `json:"lastModified"`
+		Gated    any       `json:"gated"` // false, or how access is given
 		Siblings []struct {
 			Name string `json:"rfilename"`
 			Blob string `json:"blobId"`
@@ -57,7 +60,7 @@ func ParseRemoteHFCommit(data []byte) (*RemoteHFCommit, error) {
 	if !hfCommitRe.MatchString(doc.SHA) {
 		return nil, errors.New("the Hub's answer names no commit")
 	}
-	commit := &RemoteHFCommit{ID: doc.SHA, Gated: doc.Gated != nil && doc.Gated != false, Document: data, files: &hfManifest{}}
+	commit := &RemoteHFCommit{ID: doc.SHA, Gated: doc.Gated != nil && doc.Gated != false, Modified: doc.Modified, Document: data, files: &hfManifest{}}
 	for _, s := range doc.Siblings {
 		f := hfFile{Path: s.Name, Size: s.Size, OID: s.Blob}
 		if s.LFS != nil {
