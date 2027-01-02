@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/securestor/securestor/internal/products"
 	"github.com/securestor/securestor/internal/zones"
 	"io"
 	"log/slog"
@@ -802,6 +803,7 @@ func (s *Server) singletonJobs() map[string]func(context.Context) {
 		jobs["compliance-posture-snapshot"] = func(ctx context.Context) { s.posture.Run(ctx, 6*time.Hour) }
 	}
 	if s.notifyStore != nil {
+		jobs["support-end-messages"] = (&products.SupportMessages{DB: s.db, Deliver: s.notifications.Deliver}).Run
 		jobs["notification-retention"] = func(ctx context.Context) { notify.RunRetention(ctx, s.notifyStore, 6*time.Hour) }
 	}
 	if s.recalls != nil {

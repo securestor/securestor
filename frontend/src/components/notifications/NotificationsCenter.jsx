@@ -7,7 +7,7 @@ import {
 import { NotificationPreferences } from './NotificationPreferences';
 import { CategoryIcon, SeverityBadge, relativeTime, useOpenLink } from './notificationUi';
 
-export const CATEGORIES = ['vulnerabilities', 'exploited', 'signatures', 'downloads', 'promotions', 'releases', 'storage', 'audit', 'account'];
+export const CATEGORIES = ['vulnerabilities', 'exploited', 'signatures', 'downloads', 'promotions', 'releases', 'support', 'storage', 'audit', 'account'];
 const PAGE = 25;
 
 /**

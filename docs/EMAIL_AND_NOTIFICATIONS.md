@@ -113,6 +113,7 @@ The bell in the header shows each user's unread count and newest notifications. 
 | `exploited` | An artifact contains a CVE from the CISA or EU list of exploited vulnerabilities (CRA Art. 14) | admins, security admins, auditors |
 | `signatures` | A signature does not verify or cannot be checked, or is missing where required | admins, security admins, artifact admins, developers |
 | `downloads` | The download gate refuses an artifact (once per artifact and reason) | admins, security admins, artifact admins, developers |
+| `support` | The support of a released product version ends in 90, 30 or 7 days, or today | admins, security admins |
 | `audit` | A tenant's audit log fails its integrity check | admins, security admins, auditors |
 | `account` | The user's own password, two-step verification, sessions, roles or API keys change | that user only; cannot be turned off in the app |
 
