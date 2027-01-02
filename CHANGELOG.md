@@ -7,7 +7,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 - **No copies on the same disk by default.** SecureStor used to copy every file to three folders next to
   the originals. That took three times the space of each file, and losing the disk lost the copies too.
-  New organisations now start without storage nodes; add a bucket or a folder on another disk under
+  New organisations now start without storage nodes. Name folders on another disk in
+  `REPLICATION_BUCKETS`, or, with the Enterprise plan, add buckets or folders under
   **Administration → Replication**. Organisations that have the three nodes keep them, and nothing is
   deleted: the page warns about nodes on the same disk and can stop copying and remove the copies.
   **Check before the upgrade:** to keep the three folders for new organisations as well, set

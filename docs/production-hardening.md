@@ -625,10 +625,17 @@ Requirements:
 ### Copies on storage nodes
 
 SecureStor copies every stored file to the tenant's storage nodes (**Administration →
-Replication**). A new installation has none, so files are only in the main storage. Add a bucket or a
-folder on another disk, or name folders in `REPLICATION_BUCKETS` (separated by `:`), which become nodes of
-every tenant. A copy on the same disk as the original uses space and is lost together with it. Copies do
-not replace a [backup](#backups-and-restore): deleting a file deletes its copies too.
+Replication**). A new installation has none, so files are only in the main storage. There are two ways to
+set up nodes:
+
+- **In every edition:** name folders on other disks in `REPLICATION_BUCKETS`, separated by `:`. They become
+  nodes of every tenant.
+- **With the Enterprise plan:** a platform administrator adds buckets or folders on the Replication page.
+
+If the plan ends, existing nodes stay and still get copies.
+
+A copy on the same disk as the original uses space and is lost together with it. Copies do not replace a
+[backup](#backups-and-restore): deleting a file deletes its copies too.
 
 **Upgrading.** Earlier versions made three nodes by themselves, the folders `/app/storage/node1` to
 `node3`. Tenants that have them keep them, and nothing is deleted. The Replication page warns about nodes
