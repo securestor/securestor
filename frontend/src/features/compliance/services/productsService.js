@@ -4,6 +4,7 @@ import { api } from '../../../services/api';
 //   /products, /products/:id/releases/:releaseId         (security admins change them)
 //   /products/:id/projects                               the projects it is made from
 //   /products/:id/user-information                       what its users have to be told (Annex II)
+//   /products/:id/releases/:releaseId/user-information   the same for a release, as a page or data for the users
 //   /products/:id/vulnerabilities                        status of each vulnerability per release
 //   /products/:id/releases/:releaseId/vex                OpenVEX
 //   /products/:id/advisories/:vuln/csaf                  CSAF 2.0 advisory
@@ -34,6 +35,10 @@ export const productsService = {
   checklist: (productId, releaseId) =>
     api.get(`/products/${enc(productId)}/releases/${enc(releaseId)}/technical-file?format=checklist`),
 
+  userPage: (productId, releaseId, lang) =>
+    api.get(`/products/${enc(productId)}/releases/${enc(releaseId)}/user-information?format=html&lang=${enc(lang)}`),
+  downloadUserPage: (productId, releaseId, format, lang) =>
+    api.download(`/products/${enc(productId)}/releases/${enc(releaseId)}/user-information?download=true&format=${enc(format)}&lang=${enc(lang)}`, `user-information.${format}`),
   downloadReleaseVEX: (productId, releaseId) =>
     api.download(`/products/${enc(productId)}/releases/${enc(releaseId)}/vex?download=true`, 'release.openvex.json'),
   downloadCSAF: (productId, vulnId, status = 'interim') =>

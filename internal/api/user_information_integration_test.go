@@ -51,7 +51,23 @@ func TestIntegrationUserInformation(t *testing.T) {
 	call(http.MethodGet, info, "", http.StatusOK, `"risks":"Do not use it outside."`, `"missing":["manufacturer_address","digital_contact"]`)
 	call(http.MethodGet, "/products/"+uuid.NewString()+"/user-information", "", http.StatusNotFound)
 	call(http.MethodPut, "/products/"+uuid.NewString()+"/user-information", `{}`, http.StatusNotFound)
+
+	// The page for the users of a release
+	r, err := f.products.CreateRelease(f.ctx, f.tenant, p.ID, products.ReleaseInput{Version: "2.0", ReleasedAt: "2026-06-30", SupportUntil: "2031-06-30"}, "me")
+	f.must(err)
+	page := product + "/releases/" + r.ID.String() + "/user-information"
+	call(http.MethodGet, page, "", http.StatusOK, `"product":"Gateway 2"`, `"version":"2.0"`, `"support_until":"2031-06-30"`, `"manufacturer":"ACME"`, `"risks":"Do not use it outside."`)
+	call(http.MethodGet, page+"?format=html&lang=da", "", http.StatusOK, `<html lang="da">`, "30. juni 2031", "Do not use it outside.")
+	call(http.MethodGet, page+"?format=pdf", "", http.StatusBadRequest)
+	call(http.MethodGet, page+"?format=html&lang=xx", "", http.StatusBadRequest)
+	call(http.MethodGet, product+"/releases/"+uuid.NewString()+"/user-information", "", http.StatusNotFound)
+	call(http.MethodPut, product, `{"name": "Gateway 2"}`, http.StatusOK)
+	var organization string
+	f.must(f.db.QueryRow(`SELECT name FROM tenants WHERE tenant_id = $1`, f.tenant).Scan(&organization))
+	call(http.MethodGet, page, "", http.StatusOK, `"manufacturer":"`+organization+`"`)
+
 	tenant = uuid.New() // somebody else's
 	call(http.MethodGet, info, "", http.StatusNotFound)
 	call(http.MethodPut, info, `{}`, http.StatusNotFound)
+	call(http.MethodGet, page, "", http.StatusNotFound)
 }

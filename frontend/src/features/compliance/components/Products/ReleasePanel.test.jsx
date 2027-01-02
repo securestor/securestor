@@ -15,7 +15,7 @@ vi.mock('../../../../context/DashboardContext/useDashboard', () => ({ useDashboa
 vi.mock('../../../access/IfAllowed', () => ({ IfAllowed: ({ children }) => children }));
 vi.mock('../../services/productsService', async () => {
   const actual = await vi.importActual('../../services/productsService');
-  return { ...actual, productsService: { get: vi.fn(), getRelease: vi.fn(), checklist: vi.fn() } };
+  return { ...actual, productsService: { get: vi.fn(), getRelease: vi.fn(), checklist: vi.fn(), userInformation: vi.fn(async () => ({ points: [] })) } };
 });
 vi.mock('../../../../extension', () => ({
   paidPanel: (place) => (place === 'release-technical-files' ? ({ adding }) => <p>panel: {adding || 'nothing'}</p> : place === 'product-risk-assessment' ? ({ productId }) => <p>risks of {productId}</p> : null),

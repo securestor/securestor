@@ -15,6 +15,7 @@ import { ReleaseDialog } from './ReleaseDialog';
 import { ProductProjects } from './ProductProjects';
 import { ProductUserInformation } from './ProductUserInformation';
 import { ReleaseProtection } from './ReleaseProtection';
+import { ReleaseUserPage } from './ReleaseUserPage';
 import { IfAllowed } from '../../../access/IfAllowed';
 import { ACCESS } from '../../../access/screenAccess';
 import { shortLabel } from '../../../../utils/shorten';
@@ -598,6 +599,8 @@ const ReleaseView = ({ productId, releaseId, onBack, onRisks }) => {
           </table>
         </div>
       </section>
+
+      <ReleaseUserPage productId={productId} release={release} />
 
       <section aria-labelledby="release-checklist" className="space-y-2">
         <h2 id="release-checklist" className="text-lg font-semibold text-gray-900">{t('products.checklist.title')}</h2>
