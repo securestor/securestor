@@ -24,6 +24,8 @@ import (
 //	GET    /products/:id                      product with its releases
 //	PUT    /products/:id                      update
 //	DELETE /products/:id                      delete with its releases
+//	GET    /products/:id/user-information     what its users have to be told (CRA Annex II), and what is missing
+//	PUT    /products/:id/user-information     replace it
 //	PUT    /products/:id/projects             {add?, remove?}  the projects whose builds become its releases
 //	POST   /products/:id/releases             add a release (artifact_ids optional)
 //	GET    /products/:id/releases/:releaseId  release with its artifacts and their policy status
@@ -49,6 +51,8 @@ func (h *ProductHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/products/:id", h.Get)
 	rg.PUT("/products/:id", h.Update)
 	rg.DELETE("/products/:id", h.Delete)
+	rg.GET("/products/:id/user-information", h.UserInformation)
+	rg.PUT("/products/:id/user-information", h.SetUserInformation)
 	rg.PUT("/products/:id/projects", h.SetProjects)
 	rg.POST("/products/:id/releases", h.CreateRelease)
 	rg.GET("/products/:id/releases/:releaseId", h.GetRelease)
@@ -111,6 +115,47 @@ func (h *ProductHandler) Get(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"product": p, "releases": releases, "projects": projects})
+}
+
+// UserInformation returns what the users of a product have to be told.
+func (h *ProductHandler) UserInformation(c *gin.Context) {
+	tenantID, id, ok := h.ids(c)
+	if !ok {
+		return
+	}
+	in, err := h.store.UserInformation(c.Request.Context(), tenantID, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	h.respondUserInformation(c, tenantID, id, in)
+}
+
+// SetUserInformation replaces it.
+func (h *ProductHandler) SetUserInformation(c *gin.Context) {
+	tenantID, id, ok := h.ids(c)
+	if !ok {
+		return
+	}
+	var in products.UserInformation
+	if !bindBody(c, &in) {
+		return
+	}
+	saved, err := h.store.SetUserInformation(c.Request.Context(), tenantID, id, in)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	h.respondUserInformation(c, tenantID, id, saved)
+}
+
+func (h *ProductHandler) respondUserInformation(c *gin.Context, tenantID, id uuid.UUID, in *products.UserInformation) {
+	p, err := h.store.GetProduct(c.Request.Context(), tenantID, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"user_information": in, "points": products.InformationPoints(p, *in)})
 }
 
 // SetProjects says which projects a product is made from.

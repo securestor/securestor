@@ -5,6 +5,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **What you have to tell the users of a product.** A new tab of a product has fields for the information
+  that the Cyber Resilience Act asks for in Annex II, and says which points are still missing. See
+  [User information](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#user-information).
 - **The minimum age covers ConanCenter, Hugging Face and the Terraform registries.** With
   `DOWNLOAD_GATE_MIN_AGE_DAYS`, clients of these now get the newest version, revision or commit that is old
   enough, as for npm, PyPI, NuGet and Maven. **If you have set it, newer versions that were served until now
