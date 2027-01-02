@@ -1004,6 +1004,27 @@
         }
       }
     },
+    "/api/v1/storage/report": {
+      "get": {
+        "tags": ["storage zones"],
+        "summary": "Get a report of where files are stored",
+        "description": "Enterprise. Administrators and auditors. By default a DSSE envelope with an in-toto statement, signed with Ed25519, that names every file with its zone and copies, the moves, the exceptions and the results of the latest checks. Check it offline with securestor-cli verify-storage-report. pdf is for reading and has the signed report attached. summary is not signed and does not name the files. The report names no people. One report lists up to 200,000 files.",
+        "operationId": "getStorageReport",
+        "parameters": [
+          {"name": "repository_id", "in": "query", "schema": {"type": "string", "format": "uuid"}, "description": "Only this repository."},
+          {"name": "format", "in": "query", "schema": {"type": "string", "enum": ["json", "pdf", "summary"], "default": "json"}}
+        ],
+        "responses": {
+          "200": {"description": "The report.", "content": {"application/json": {"schema": {"type": "object"}}, "application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"description": "There are too many files for one report. Ask for one repository."},
+          "429": {"description": "Another report is being made on this server."}
+        }
+      }
+    },
     "/api/v1/storage/zones": {
       "get": {
         "tags": ["storage zones"],

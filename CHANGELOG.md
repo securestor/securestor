@@ -31,6 +31,14 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   index. The download policy, the list of known malware and the minimum age apply. In a virtual repository,
   the names of hosted modules and crates are never looked up outside. See
   [Remote repositories](docs/NATIVE_REGISTRIES.md#remote-repositories).
+- **Where are our files?** With the Enterprise plan, **Compliance → Where Our Files Are** shows which storage
+  zone holds the files of an organization or a repository, with moves, exceptions and the results of the latest
+  checks. Download it as a signed report that names every file, or as a PDF. An auditor checks the signed
+  report without SecureStor, with `securestor-cli verify-storage-report`. See
+  [Storage zones](docs/production-hardening.md#storage-zones).
+- **The check of a storage zone finds unknown files.** After reading every file it lists what the zone holds,
+  and names files that the database does not mention as well as those that are damaged or missing. It removes
+  nothing.
 - **What you have to tell the users of a product.** A new tab of a product has fields for the information
   that the Cyber Resilience Act asks for in Annex II, and says which points are still missing. A release
   offers it as a page to print, as an HTML file for your website and as JSON. See

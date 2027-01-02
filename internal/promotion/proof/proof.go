@@ -187,7 +187,12 @@ func Seal(s Signer, statement any) ([]byte, error) {
 // Open checks the signature of an envelope made by Seal and returns the
 // statement and the ID of the key. what names the document in errors.
 func Open(doc []byte, keys []ed25519.PublicKey, what string) (body []byte, keyID string, err error) {
-	if len(doc) > MaxBytes {
+	return OpenUpTo(MaxBytes, doc, keys, what)
+}
+
+// OpenUpTo is Open for documents that can be larger than a proof.
+func OpenUpTo(limit int, doc []byte, keys []ed25519.PublicKey, what string) (body []byte, keyID string, err error) {
+	if len(doc) > limit {
 		return nil, "", fmt.Errorf("not a %s: too large", what)
 	}
 	var env attestation.Envelope

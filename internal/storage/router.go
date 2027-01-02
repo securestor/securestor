@@ -131,6 +131,20 @@ func (o Own) Walk(ctx context.Context, tenantID, repositoryID uuid.UUID, fn func
 	return nil
 }
 
+// WalkAll calls fn for every blob in the store.
+func (o Own) WalkAll(ctx context.Context, fn func(BlobKey) error) error {
+	if o.bs.objects == nil {
+		return o.bs.mounted(func() error { return o.bs.WalkLocal(ctx, fn) })
+	}
+	return o.bs.objects.List(ctx, "blobs/", func(key string, _ int64) error {
+		id, ok := strings.CutSuffix(strings.TrimPrefix(key, "blobs/"), "/meta.json")
+		if k := strings.SplitN(id, "/", 3); ok && len(k) == 3 {
+			return fn(BlobKey{k[0], k[1], k[2]})
+		}
+		return nil
+	})
+}
+
 // Store is the object store behind it, nil for local disk.
 func (o Own) Store() ObjectStore { return o.bs.objects }
 

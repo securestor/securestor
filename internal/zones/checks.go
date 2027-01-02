@@ -19,14 +19,20 @@ import (
 
 // A check reads every file in a zone. Files that are damaged or missing, for
 // example after a drive was restored, are written again from a copy, and
-// copies from the file.
+// copies from the file. Then it lists what is in the zone, and reports what no
+// row mentions (contents.go).
 
 // ZoneCheck is the latest check of a zone.
 type ZoneCheck struct {
-	State      string     `json:"state"` // open, done, stopped
-	Checked    int64      `json:"files_checked"`
-	Repaired   int64      `json:"files_repaired"`
-	Lost       int64      `json:"files_lost"` // damaged or missing, and there is no good copy
+	State    string `json:"state"` // open, done, stopped
+	Checked  int64  `json:"files_checked"`
+	Repaired int64  `json:"files_repaired"`
+	Lost     int64  `json:"files_lost"` // damaged or missing, and there is no good copy
+	// Unknown files are in the zone, and nothing says why. Listed is false if
+	// the check did not get that far, or is from before it looked for them
+	Unknown    int64      `json:"files_unknown"`
+	Listed     bool       `json:"listed"`
+	Findings   []Finding  `json:"findings,omitempty"` // the first ones
 	LastError  string     `json:"last_error,omitempty"`
 	StartedBy  string     `json:"started_by,omitempty"`
 	StartedAt  time.Time  `json:"started_at"`
@@ -45,17 +51,20 @@ func (m *Manager) StartCheck(ctx context.Context, zone uuid.UUID, by string) err
 	}
 	m.zonesDown.works(zone)
 	m.targetsDown.works(zone)
-	done, err := m.DB.ExecContext(ctx, `INSERT INTO zone_checks (zone_id, started_by) VALUES ($1, $2)
-		ON CONFLICT (zone_id) DO UPDATE SET state = 'open', phase = 'files', after_file = '', files_checked = 0,
-			files_repaired = 0, files_lost = 0, last_error = '', attempts = 0, next_attempt_at = now(), started_by = $2, started_at = now(), finished_at = NULL
-		WHERE zone_checks.state <> 'open'`, zone, by)
-	if err != nil {
+	return m.inTx(ctx, func(tx *sql.Tx) error {
+		done, err := tx.ExecContext(ctx, `INSERT INTO zone_checks (zone_id, started_by) VALUES ($1, $2)
+			ON CONFLICT (zone_id) DO UPDATE SET state = 'open', phase = 'files', after_file = '', files_checked = 0, files_unknown = 0, listed = false,
+				files_repaired = 0, files_lost = 0, last_error = '', attempts = 0, next_attempt_at = now(), started_by = $2, started_at = now(), finished_at = NULL
+			WHERE zone_checks.state <> 'open'`, zone, by)
+		if err != nil {
+			return err
+		}
+		if n, err := done.RowsAffected(); err == nil && n == 0 {
+			return refuse("The zone is being checked already.")
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM zone_check_findings WHERE zone_id = $1`, zone)
 		return err
-	}
-	if n, err := done.RowsAffected(); err == nil && n == 0 {
-		return refuse("The zone is being checked already.")
-	}
-	return nil
+	})
 }
 
 // StopCheck ends a check early.
@@ -71,7 +80,7 @@ func (m *Manager) StopCheck(ctx context.Context, zone uuid.UUID) error {
 }
 
 func (m *Manager) checks(ctx context.Context) (map[uuid.UUID]*ZoneCheck, error) {
-	rows, err := m.DB.QueryContext(ctx, `SELECT zone_id, state, files_checked, files_repaired, files_lost, last_error, started_by, started_at, finished_at FROM zone_checks`)
+	rows, err := m.DB.QueryContext(ctx, `SELECT zone_id, state, files_checked, files_repaired, files_lost, files_unknown, listed, last_error, started_by, started_at, finished_at FROM zone_checks`)
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +89,23 @@ func (m *Manager) checks(ctx context.Context) (map[uuid.UUID]*ZoneCheck, error) 
 	for rows.Next() {
 		var id uuid.UUID
 		var c ZoneCheck
-		if err := rows.Scan(&id, &c.State, &c.Checked, &c.Repaired, &c.Lost, &c.LastError, &c.StartedBy, &c.StartedAt, &c.FinishedAt); err != nil {
+		if err := rows.Scan(&id, &c.State, &c.Checked, &c.Repaired, &c.Lost, &c.Unknown, &c.Listed, &c.LastError, &c.StartedBy, &c.StartedAt, &c.FinishedAt); err != nil {
 			return nil, err
 		}
 		out[id] = &c
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for id, c := range out {
+		if c.Lost+c.Unknown > 0 {
+			if c.Findings, err = m.findings(ctx, id); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
 }
 
 // RunChecks goes on with the checks that are open.
@@ -123,6 +143,12 @@ func (m *Manager) runCheck(ctx context.Context, zone uuid.UUID) error {
 		if err != nil {
 			return err
 		}
+		if phase == "listing" {
+			if err := m.listZone(ctx, zone); err != nil {
+				return err
+			}
+			continue
+		}
 		var at file
 		if k := strings.SplitN(last, "/", 3); len(k) == 3 {
 			if at, err = parse(storage.BlobKey{TenantID: k[0], RepositoryID: k[1], ArtifactID: k[2]}); err != nil {
@@ -140,31 +166,29 @@ func (m *Manager) runCheck(ctx context.Context, zone uuid.UUID) error {
 			return err
 		}
 		if len(files) == 0 {
-			if phase == "files" {
-				_, err = m.DB.ExecContext(ctx, `UPDATE zone_checks SET phase = 'copies', after_file = '' WHERE zone_id = $1`, zone)
-			} else {
-				_, err = m.DB.ExecContext(ctx, `UPDATE zone_checks SET state = 'done', last_error = '', finished_at = now() WHERE zone_id = $1 AND state = 'open'`, zone)
+			next := "copies"
+			if phase == "copies" {
+				next = "listing"
 			}
-			if err != nil {
+			if _, err := m.DB.ExecContext(ctx, `UPDATE zone_checks SET phase = $2, after_file = '' WHERE zone_id = $1`, zone, next); err != nil {
 				return err
 			}
 			continue
 		}
-		var repaired, lost atomic.Int64
+		var repaired atomic.Int64
+		gone := make([]bool, len(files))
 		g, gctx := errgroup.WithContext(ctx)
 		g.SetLimit(moveWorkers)
-		for _, f := range files {
+		for i, f := range files {
 			g.Go(func() error {
-				fixed, gone, err := m.checkFile(gctx, f, zone, phase == "copies")
+				fixed, lost, err := m.checkFile(gctx, f, zone, phase == "copies")
 				if errors.Is(err, errChanged) || errors.Is(err, errZoneChanged) || errors.Is(err, ErrNoRepository) {
 					return nil // written again or deleted just now
 				}
 				if fixed {
 					repaired.Add(1)
 				}
-				if gone {
-					lost.Add(1)
-				}
+				gone[i] = lost
 				return err
 			})
 		}
@@ -172,9 +196,29 @@ func (m *Manager) runCheck(ctx context.Context, zone uuid.UUID) error {
 			return err // this batch again
 		}
 		at = files[len(files)-1]
-		if _, err := m.DB.ExecContext(ctx, `UPDATE zone_checks SET after_file = $2, files_checked = files_checked + $3,
-			files_repaired = files_repaired + $4, files_lost = files_lost + $5, attempts = 0, last_error = '' WHERE zone_id = $1 AND state = 'open'`,
-			zone, at.TenantID+"/"+at.RepositoryID+"/"+at.ArtifactID, len(files), repaired.Load(), lost.Load()); err != nil {
+		if err := m.inTx(ctx, func(tx *sql.Tx) error {
+			var lost int64
+			for i, f := range files {
+				if !gone[i] {
+					continue
+				}
+				done, err := tx.ExecContext(ctx, `INSERT INTO zone_check_findings (zone_id, problem, tenant_id, repository_id, storage_id, generation, object_key)
+					SELECT zone_id, 'lost', tenant_id, repository_id, storage_id, generation, object_key FROM blob_locations
+					WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4`, f.tenant, f.repo, f.ArtifactID, zone)
+				if err != nil {
+					return err
+				}
+				n, err := done.RowsAffected()
+				if err != nil {
+					return err
+				}
+				lost += n // 0: deleted or moved just now
+			}
+			_, err := tx.ExecContext(ctx, `UPDATE zone_checks SET after_file = $2, files_checked = files_checked + $3,
+				files_repaired = files_repaired + $4, files_lost = files_lost + $5, attempts = 0, last_error = '' WHERE zone_id = $1 AND state = 'open'`,
+				zone, at.TenantID+"/"+at.RepositoryID+"/"+at.ArtifactID, len(files), repaired.Load(), lost)
+			return err
+		}); err != nil {
 			return err
 		}
 	}

@@ -422,7 +422,27 @@ It does not cover:
 
 **If a zone with copies fails,** files are read from a copy, and a running download goes on from it. Only a copy of the present version is used. A file without one gives an error. **Uploads to the zone fail** until it is back: SecureStor does not put them elsewhere. The page and the alert `StorageZoneReadFromCopies` say so. If the zone will not be back soon, choose **Change the main zone**. The page first lists the files that have no copy. Nothing switches by itself.
 
-**When a zone is back,** for example with a new drive, choose **Check the files**. Every file in the zone is read, and damaged or missing ones are restored from a copy. At a cloud provider, reading everything can cost money. The page counts files that have no good copy, and the server's log names them: restore those from a backup.
+**When a zone is back,** for example with a new drive, choose **Check the files**. Every file in the zone is read, and damaged or missing ones are restored from a copy. At a cloud provider, reading everything can cost money. The page counts and names files that have no good copy: restore those from a backup.
+
+**The check also finds strangers.** After reading the files it lists what the zone really holds, and reports files that the database does not mention. It removes nothing. They can be left from an older version or a restored backup, or somebody put them there. In a bucket it looks only below `files/`, where SecureStor writes, so other objects of yours are not reported. No check runs by itself: start one regularly, for example before you make a report.
+
+**A signed report of where files are** (Enterprise plan). **Compliance → Where Our Files Are** shows administrators and auditors the zones of an organization or a repository, with their rules, moves, exceptions and the results of the latest checks. Two downloads are offered:
+
+- **Signed report (JSON)**: names every file with its version, SHA-256, zone, since when it is there, and its copies. It is an in-toto statement in a DSSE envelope, signed with the key of the audit log, and names no people. The reasons given for moves and exceptions are in it as they were entered.
+- **PDF**: for reading, with the first 1,000 files. It is not signed; the signed report is attached to it.
+
+An auditor checks the signed report without SecureStor:
+
+```bash
+securestor-cli promotion-keys -o securestor-keys.pem    # once, from your server
+securestor-cli verify-storage-report securestor-storage.json --key securestor-keys.pem --csv files.csv
+```
+
+Any changed byte is found, so do not reformat the file. `--csv` writes the list of files to a table. The command prints problems and what is incomplete, but exits with 0 if the report is genuine.
+
+- **A report is marked incomplete** while files are being recorded or moved, while old files are not removed yet, or if the audit log does not verify. SecureStor begins to record the place of each file only when there is a second zone. Until then every report is incomplete.
+- One report lists up to 200,000 files. Above that, make one for each repository. One report is made at a time on each server. A large one needs several hundred megabytes of memory for a short time.
+- **What it cannot say** is part of it: it does not show that nobody copied a disk, a snapshot or a bucket. Where network drives and backups are is repeated as the administrator stated it.
 
 **Going back to an older version** is possible only while no file is outside Default and no zone has copies. Turn the copies off, move the repositories back and delete zones in folders first; the down migration refuses otherwise.
 

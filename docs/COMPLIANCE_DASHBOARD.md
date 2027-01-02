@@ -97,6 +97,11 @@ replaced by signed evidence bundles (below). With them,
 `internal/repository/compliance_reporting_repository.go` and
 `internal/models/compliance_reporting.go` are deleted.
 
+## Storage report
+
+*Compliance → Where Our Files Are* answers where the files of an organization or a repository are, with a
+signed report for auditors. See [Storage zones](production-hardening.md#storage-zones).
+
 ## Evidence bundles
 
 *Compliance → Evidence Export* downloads a ZIP of the records an auditor or a

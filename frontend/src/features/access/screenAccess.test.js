@@ -30,7 +30,7 @@ describe('screen access by role', () => {
 
   it('gives auditors the compliance records and audit logs, read-only', () => {
     const ids = navIds('auditor');
-    expect(ids).toEqual(expect.arrayContaining(['governance', 'compliance-dashboard', 'legal-holds', 'compliance-audit', 'audit-logs']));
+    expect(ids).toEqual(expect.arrayContaining(['governance', 'compliance-dashboard', 'legal-holds', 'compliance-audit', 'audit-logs', 'storage-report']));
     expect(ids).not.toContain('automation-scheduler');
     expect(ids).not.toContain('policy-editor');
     expect(ids).not.toContain('cache');

@@ -82,6 +82,18 @@ test('checks the files of a zone after a question, and says what is lost', async
   await waitFor(() => expect(platformApi.checkZoneFiles).toHaveBeenCalledWith('a'));
 });
 
+test('names what a check found', async () => {
+  const check = { state: 'done', listed: true, files_checked: 50, files_repaired: 0, files_lost: 1, files_unknown: 1, finished_at: '2027-01-02T08:00:00Z', findings: [
+    { problem: 'lost', storage_id: 'app', key: 'files/ab/1', repository_id: 'r1' }, { problem: 'unknown', key: 'files/cd/2' }] };
+  platformApi.zones.mockResolvedValue(answer([zone('a', 'Main', { check }), zone('b', 'Old', { check: { ...check, listed: false, files_lost: 0, files_unknown: 0, findings: undefined } })]));
+  render(<StorageZones />);
+  expect(await screen.findByText(/1 file that nothing mentions/)).toBeInTheDocument();
+  expect(screen.getByText('files/cd/2')).toBeInTheDocument();
+  expect(screen.getByText(/Damaged or missing: app/)).toBeInTheDocument();
+  expect(screen.getByText(/Nothing was removed/)).toBeInTheDocument();
+  expect(screen.getAllByText(/did not look for unknown files/)).toHaveLength(1);
+});
+
 test('replaces a storage node by a zone, or says why not', async () => {
   const node = { id: 'n1', name: 'nas', tenant: 'Acme', location: '/mnt/nas', active: true };
   platformApi.zones.mockResolvedValue(answer([zone('a', 'Main')], { nodes: [node, { ...node, id: 'n2', name: 'old', problem: 'Approve the folder first.' }, { ...node, id: 'n3', name: 'busy', zone_id: 'a', converting_since: '2027-01-02T08:00:00Z', files_left: 7 }] }));

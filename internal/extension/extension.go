@@ -28,6 +28,7 @@ import (
 	"github.com/securestor/securestor/internal/promotion"
 	"github.com/securestor/securestor/internal/service"
 	"github.com/securestor/securestor/internal/zones"
+	"github.com/securestor/securestor/internal/zones/report"
 )
 
 // Access says who may call a route. The zero value is not valid: every route
@@ -159,6 +160,10 @@ type Core struct {
 	// zones, and otherwise an error whose text is for the person who asked
 	// (*zones.Refused). Ask before each export of files.
 	MayLeave func(ctx context.Context, l zones.Leaving) error
+	// WhereFiles says where the files of a tenant are, or those of one
+	// repository. With list it names each file. A *zones.Refused is for the
+	// person who asked.
+	WhereFiles func(ctx context.Context, tenantID uuid.UUID, repositoryID *uuid.UUID, list bool) (*report.Report, error)
 	// Audit writes to the tenant's audit log.
 	Audit func(ctx context.Context, e AuditEvent)
 	// Remind tells one user (event.UserID) about a duty with a deadline, in the
@@ -252,6 +257,7 @@ func PaidAreas() []Area {
 		{Feature: license.FeatureAirGapped, Prefix: "/enterprise/air-gapped"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/cra"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/compliance/export"},
+		{Feature: license.FeatureComplianceReports, Prefix: "/storage/report"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/products/:id/advisories"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/advisories/publication"},
 		{Feature: license.FeatureComplianceReports, Prefix: "/csaf", Protocol: true},

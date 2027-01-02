@@ -13,11 +13,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/securestor/securestor/internal/artifactdata"
+	"github.com/securestor/securestor/internal/auditchain"
 	"github.com/securestor/securestor/internal/extension"
 	"github.com/securestor/securestor/internal/handlers"
 	"github.com/securestor/securestor/internal/middleware"
 	"github.com/securestor/securestor/internal/registry"
 	"github.com/securestor/securestor/internal/service"
+	"github.com/securestor/securestor/internal/zones/report"
 )
 
 // wireModules builds the features that plug in as modules, checks that each
@@ -49,6 +51,7 @@ func (s *Server) wireModules(p *platformStage, sc *scanningStage, g *governanceS
 		TenantStatus:   s.tenantService.GetTenantStatus,
 		CallerIsAdmin:  middleware.CallerIsAdmin,
 		MayLeave:       s.zones.MayLeave,
+		WhereFiles:     s.whereFiles,
 		Audit:          s.auditModule,
 		Remind:         sc.notifications.Remind,
 		Mail:           s.emailService,
@@ -99,6 +102,29 @@ func (s *Server) licensed(feature string) error {
 		return errors.New(r.Reason)
 	}
 	return errors.New("not included in this license")
+}
+
+// whereFiles implements extension.Core.WhereFiles. A report with the list is
+// one to keep, so the audit log is signed for it as it is now.
+func (s *Server) whereFiles(ctx context.Context, tenantID uuid.UUID, repositoryID *uuid.UUID, list bool) (*report.Report, error) {
+	var damaged bool
+	if list && s.auditChain != nil {
+		_, err := s.auditChain.Checkpoint(ctx, tenantID)
+		if damaged = errors.Is(err, auditchain.ErrChainBroken); damaged {
+			slog.ErrorContext(ctx, "a storage report is marked incomplete, because the audit log does not verify", "component", "audit", "tenant_id", tenantID, "error", err)
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	r, err := s.zones.Where(ctx, tenantID, repositoryID, list, s.config.EncryptionEnabled)
+	if err != nil {
+		return nil, err
+	}
+	if damaged {
+		r.Complete, r.Incomplete = false, append(r.Incomplete, report.AuditLogDamaged)
+	}
+	r.MasterKey = strings.ToLower(s.config.EncryptionMode)
+	return r, nil
 }
 
 // auditModule implements extension.Core.Audit.
