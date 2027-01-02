@@ -202,3 +202,80 @@ func TestRunsOneAtATime(t *testing.T) {
 		t.Fatalf("damaged: %+v, last backup %+v", c, st.LastBackup)
 	}
 }
+
+// The lock is also held for a moment when nothing runs: after a run was recorded as finished, and
+// while the schedule looks whether a backup is due.
+func TestRequestWaitsForLock(t *testing.T) {
+	source, _, db := testDatabases(t)
+	ctx := context.Background()
+	mustExec(t, db, `DELETE FROM backup_runs`)
+	s := NewScheduler(pgEngine(t, source), db, time.Hour)
+	unlock, err := s.lock(s.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, unlock)
+	free, err := s.lockForRequest(ctx)
+	if err != nil {
+		t.Fatalf("nothing runs: %v", err)
+	}
+	defer free()
+
+	// With a recorded run, the answer comes at once
+	if _, err := s.begin(ctx, KindBackup, nil); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := s.StartBackup(ctx); !errors.Is(err, ErrBusy) || time.Since(start) > lockWait/2 {
+		t.Errorf("while one runs: %v after %s", err, time.Since(start))
+	}
+}
+
+// Whoever reads the state while runs start and end sees no run as stopped, and no finished backup
+// without the time of the last success.
+func TestStateWhileRunsChange(t *testing.T) {
+	source, _, db := testDatabases(t)
+	ctx := context.Background()
+	mustExec(t, db, `DELETE FROM backup_runs`)
+	s := NewScheduler(pgEngine(t, source), db, time.Hour)
+	done := make(chan error, 1)
+	go func() {
+		done <- func() error {
+			for range 150 {
+				unlock, err := s.lockForRequest(ctx)
+				if err != nil {
+					return err
+				}
+				run, err := s.begin(ctx, KindBackup, nil)
+				if err == nil {
+					err = s.finish(ctx, run, nil, 0, &VerifyReport{}, nil)
+				}
+				if err == nil { // so that the next one is the first success again
+					_, err = db.Exec(`DELETE FROM backup_runs`)
+				}
+				unlock()
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}()
+	}()
+	for reads := 0; ; reads++ {
+		select {
+		case err := <-done:
+			if err != nil || reads == 0 {
+				t.Fatalf("%d reads, %v", reads, err)
+			}
+			return
+		default:
+		}
+		st, err := s.State(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := st.LastBackup; b != nil && (b.Status != RunSucceeded || st.LastSuccess == nil) {
+			t.Fatalf("read %d: %+v, last success %v", reads, b, st.LastSuccess)
+		}
+	}
+}

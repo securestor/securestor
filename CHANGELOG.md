@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **The backup status is no longer wrong for a moment.** A backup that had just started could
+  appear as failed with "The server stopped before this finished", and one that had just finished could
+  appear without the time of the last success. A new backup or check was sometimes refused with "already
+  running" right after the previous one ended.
 - **New vulnerabilities are found without a new scan.** When there is newer vulnerability data, usually
   once a day, SecureStor matches the stored SBOM of each artifact, or the components in its package
   manifest, against it and adds what is new to the findings. Before, this waited for the weekly

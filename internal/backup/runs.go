@@ -57,6 +57,9 @@ type Scheduler struct {
 
 const scheduleLockKey = 0x5ec0b4c7 // arbitrary, fixed
 
+// lockWait is how long a request waits for a lock that no recorded run explains.
+const lockWait = 3 * time.Second
+
 // NewScheduler creates a scheduler.
 func NewScheduler(e *Engine, db *sql.DB, interval time.Duration) *Scheduler {
 	ctx, cancel := context.WithCancel(database.WithSystemScope(context.Background()))
@@ -129,8 +132,7 @@ func (s *Scheduler) StartCheck(ctx context.Context, backupID uuid.UUID) (uuid.UU
 }
 
 func (s *Scheduler) start(ctx context.Context, kind string, backupID *uuid.UUID, work func(context.Context, uuid.UUID) error) (uuid.UUID, error) {
-	// The lock's connection must outlive the request
-	unlock, err := s.lock(s.ctx)
+	unlock, err := s.lockForRequest(ctx)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -146,6 +148,30 @@ func (s *Scheduler) start(ctx context.Context, kind string, backupID *uuid.UUID,
 		}
 	}()
 	return run, nil
+}
+
+// lockForRequest takes the lock, whose connection must outlive the request. A run is recorded as
+// finished a moment before its lock is free, and the schedule takes the lock to see whether a backup
+// is due. Neither is a reason to refuse: only a recorded run is.
+func (s *Scheduler) lockForRequest(ctx context.Context) (func(), error) {
+	for deadline := time.Now().Add(lockWait); ; {
+		unlock, err := s.lock(s.ctx)
+		if !errors.Is(err, ErrBusy) || time.Now().After(deadline) {
+			return unlock, err
+		}
+		var running bool
+		if err := s.DB.QueryRowContext(database.WithSystemScope(ctx), `SELECT EXISTS (SELECT 1 FROM backup_runs WHERE status = 'running')`).Scan(&running); err != nil {
+			return nil, err
+		}
+		if running {
+			return nil, ErrBusy
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // lock takes the lock that lets one run happen at a time, or returns ErrBusy.
@@ -221,34 +247,44 @@ type State struct {
 // State reads the runs of every replica.
 func (s *Scheduler) State(ctx context.Context) (*State, error) {
 	ctx = database.WithSystemScope(ctx)
+	// The lock and the runs are read one after the other, and a run can start in between. Its server
+	// has stopped only if the same run is found without a lock twice: a run that goes on has held
+	// the lock all the time.
+	var before uuid.UUID
+	for {
+		out, stopped, err := s.readState(ctx)
+		if err != nil || stopped == uuid.Nil || stopped == before {
+			return out, err
+		}
+		before = stopped
+	}
+}
+
+// readState reads the state once. stopped is the newest run that is recorded as running although
+// nothing held the lock.
+func (s *Scheduler) readState(ctx context.Context) (out *State, stopped uuid.UUID, err error) {
 	var held bool
 	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 AND objid = $1::bigint::oid
 		AND objsubid = 1 AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`, int64(scheduleLockKey)).Scan(&held); err != nil {
-		return nil, err
+		return nil, uuid.Nil, err
 	}
-	out := &State{Checks: map[uuid.UUID]*Run{}}
-	var last sql.NullTime
-	if err := s.DB.QueryRowContext(ctx, `SELECT max(finished_at) FROM backup_runs WHERE kind = 'backup' AND status = 'succeeded'`).Scan(&last); err != nil {
-		return nil, err
-	}
-	if last.Valid {
-		out.LastSuccess = &last.Time
-	}
-	// The newest backup, and the newest check of each backup, newest first
-	rows, err := s.DB.QueryContext(ctx, `SELECT * FROM (
+	out = &State{Checks: map[uuid.UUID]*Run{}}
+	// The newest backup, and the newest check of each backup, newest first. The last success comes
+	// with them: on its own it could miss a backup that is finished in the list.
+	rows, err := s.DB.QueryContext(ctx, `SELECT r.*, (SELECT max(finished_at) FROM backup_runs WHERE kind = 'backup' AND status = 'succeeded') FROM (
 			SELECT DISTINCT ON (kind, status = 'running', CASE WHEN kind = 'check' THEN backup_id END)
 				run_id, kind, status, started_at, finished_at, backup_id, COALESCE(db_objects, 0), COALESCE(blob_files, 0), COALESCE(error, '')
 			FROM backup_runs
 			ORDER BY kind, status = 'running', CASE WHEN kind = 'check' THEN backup_id END, started_at DESC) r
 		ORDER BY started_at DESC`)
 	if err != nil {
-		return nil, err
+		return nil, uuid.Nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var r Run
-		if err := rows.Scan(&r.ID, &r.Kind, &r.Status, &r.StartedAt, &r.FinishedAt, &r.BackupID, &r.DBObjects, &r.BlobFiles, &r.Error); err != nil {
-			return nil, err
+		if err := rows.Scan(&r.ID, &r.Kind, &r.Status, &r.StartedAt, &r.FinishedAt, &r.BackupID, &r.DBObjects, &r.BlobFiles, &r.Error, &out.LastSuccess); err != nil {
+			return nil, uuid.Nil, err
 		}
 		if r.Status == RunRunning {
 			if held {
@@ -256,6 +292,9 @@ func (s *Scheduler) State(ctx context.Context) (*State, error) {
 					out.Running = &r
 				}
 				continue
+			}
+			if stopped == uuid.Nil {
+				stopped = r.ID
 			}
 			r.Status, r.Error = RunFailed, interrupted
 		}
@@ -266,5 +305,5 @@ func (s *Scheduler) State(ctx context.Context) (*State, error) {
 			out.Checks[*r.BackupID] = &r
 		}
 	}
-	return out, rows.Err()
+	return out, stopped, rows.Err()
 }
