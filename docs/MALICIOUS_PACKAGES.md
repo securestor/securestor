@@ -29,7 +29,7 @@ Exceptions:
 | Example | Lets through |
 |---|---|
 | `@acme/*` | Every package of the scope, without waiting |
-| `npm:react` | `react` from npm only. Formats: `npm`, `pypi`, `nuget`, `maven` |
+| `npm:react` | `react` from npm only. Formats: `npm`, `pypi`, `nuget`, `maven`, `go`, `cargo` |
 | `org.acme:*` | Maven artifacts of a group |
 | `conan:zlib`, `model:Qwen/*` | The same for `conan`, `model`, `dataset` and `terraform`, such as `terraform:hashicorp/*` |
 | `left-pad@1.3.0` | Exactly this version, **also when it is listed as malware** |
@@ -42,6 +42,8 @@ is wrong.
 - **npm, pip and dotnet** do not see withheld versions, so `npm install express`
   gets the newest version that is old enough. If the `latest` tag points to a
   withheld version, it moves to the newest stable version before it.
+- **Go and Cargo** do not see withheld versions either. `go get <module>@latest` and `cargo add` get the
+  newest one that is old enough.
 - **Terraform and OpenTofu** do not see withheld versions of modules and providers either, so `~> 5.0`
   gets the newest one that is old enough.
 - **Conan** gets the newest revision of a recipe or binary that is old enough. A lockfile that names a
@@ -69,6 +71,8 @@ is wrong.
 | PyPI | Upload time of each file |
 | NuGet | `published`. For unlisted versions, the last change |
 | Maven | Date of the version's POM file on Maven Central |
+| Go | When proxy.golang.org first had the version. The time that the go command shows is that of the commit, which its author can set |
+| Cargo | Publication in the index of crates.io |
 | Conan | Date of each recipe and binary revision on ConanCenter |
 | Terraform | Publication on registry.terraform.io. For OpenTofu, when its registry first saw the version |
 | Hugging Face | Date of the commit |
@@ -86,6 +90,9 @@ is wrong.
 - **Known malware** is not listed for ConanCenter, Hugging Face and Terraform, so only the minimum age and
   the scan apply to them. Text and pictures of a model, such as `config.json`, do not wait when a commit
   is asked for by its ID.
+- **Go**: dates are read for the highest 10 to 50 versions of a module. A new version further down, such as
+  a fix for an old release, stays in the list and is refused with the reason. A commit that nobody asked
+  proxy.golang.org for before counts as new.
 - **Conan version ranges** choose the newest version before its age is known. If all of its revisions are
   too new, the install fails with the reason. Name an older version then.
 - **Maven**: refused versions stay in `maven-metadata.xml`, because its checksums

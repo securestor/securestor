@@ -103,6 +103,9 @@ type proxyUpstreams struct {
 	// terraform and openTofu are module and provider registries; the modules themselves
 	// come from githubArchive.
 	terraform, openTofu, githubArchive string
+	// goSum is the checksum database of the modules in goProxy.
+	goProxy, goSum                      string
+	cratesIndex, cratesFiles, cratesAPI string
 }
 
 func defaultProxyUpstreams() proxyUpstreams {
@@ -121,12 +124,19 @@ func defaultProxyUpstreams() proxyUpstreams {
 		openTofu:    "https://registry.opentofu.org",
 
 		githubArchive: "https://codeload.github.com",
+
+		goProxy:     "https://proxy.golang.org",
+		goSum:       "https://sum.golang.org",
+		cratesIndex: "https://index.crates.io",
+		cratesFiles: "https://static.crates.io",
+		cratesAPI:   "https://crates.io",
 	}
 }
 
 func (u proxyUpstreams) all() []string {
 	return []string{u.maven, u.pypiIndex, u.pypiFiles, u.helm, u.docker, u.npm, u.nugetAPI, u.nugetSearch,
-		u.conan, u.huggingFace, u.terraform, u.openTofu, u.githubArchive}
+		u.conan, u.huggingFace, u.terraform, u.openTofu, u.githubArchive,
+		u.goProxy, u.goSum, u.cratesIndex, u.cratesFiles, u.cratesAPI}
 }
 
 type proxyConfig struct {
@@ -489,6 +499,7 @@ func buildProxyHostRules(up proxyUpstreams) []proxyHostRule {
 		proxyHostRule{exact: "github.com"},                                                // Terraform providers
 		proxyHostRule{exact: "release-assets.githubusercontent.com"},                      // files of GitHub releases
 		proxyHostRule{exact: "objects.githubusercontent.com"},                             // files of GitHub releases
+		proxyHostRule{exact: "storage.googleapis.com"},                                    // large Go modules
 		proxyHostRule{suffix: ".hf.co"},                                                   // Hugging Face file storage
 		proxyHostRule{exact: "auth.docker.io"},                                            // Docker Hub token service
 		proxyHostRule{suffix: ".cloudflare.docker.com"},                                   // Docker Hub blob CDN
@@ -504,6 +515,7 @@ func proxySSRFDomains(up proxyUpstreams) []string {
 		"registry-1.docker.io", "registry.npmjs.org", "docker.io", "gcr.io", "quay.io",
 		"auth.docker.io", "cloudflare.docker.com", "cloudfront.docker.com", "r2.cloudflarestorage.com",
 		"releases.hashicorp.com", "github.com", "githubusercontent.com", "hf.co",
+		"storage.googleapis.com",
 	}
 	for _, base := range up.all() {
 		if u, err := url.Parse(base); err == nil && u.Hostname() != "" {
@@ -716,11 +728,12 @@ type proxySpec struct {
 	checks  []integrityCheck // always-on integrity checks
 	hintKey string           // integrity recorded from upstream metadata, if any
 
-	checksumHeader string                      // response header with the file's SHA-256
-	bodyHeader     string                      // response header to store instead of the body, when there is one
-	convert        func(src, dst string) error // repackages the download before it is stored
-	etag           string                      // instead of one made from the stored file
-	moves          bool                        // the URL names something else later, though the file never changes
+	checksumHeader string                                                  // response header with the file's SHA-256
+	bodyHeader     string                                                  // response header to store instead of the body, when there is one
+	verify         func(ctx context.Context, file, sha256Hex string) error // checks the download before it is stored
+	convert        func(src, dst string) error                             // repackages the download before it is stored
+	etag           string                                                  // instead of one made from the stored file
+	moves          bool                                                    // the URL names something else later, though the file never changes
 
 	repositoryID uuid.UUID // the remote repository requested, if any (set by proxyArtifact)
 	thisServer   bool      // keep it out of the shared tier: the repository is confined
@@ -1287,6 +1300,11 @@ func (h *RemoteProxyHandler) fetchUpstream(ctx context.Context, spec *proxySpec,
 		return nil, err
 	}
 	defer res.cleanup()
+	if spec.verify != nil {
+		if err := spec.verify(ctx, res.file, res.sha256Hex); err != nil {
+			return nil, err
+		}
+	}
 	if spec.convert != nil {
 		if err := res.convert(spec.convert); err != nil {
 			return nil, fmt.Errorf("repackage %s: %w", cacheKey, err)
@@ -1525,11 +1543,14 @@ func respondProxyError(c *gin.Context, artifactType string, status int, code, me
 		return
 	}
 	switch artifactType {
-	case "conan": // shows the text to its user
+	case "conan", "go": // show the text to their user
 		c.String(status, "%s", message)
 		return
 	case "terraform":
 		c.JSON(status, gin.H{"errors": []string{message}})
+		return
+	case "cargo":
+		c.JSON(status, gin.H{"errors": []gin.H{{"detail": message}}})
 		return
 	case "model", "dataset":
 		registry.HFError(c, status, "", message)
@@ -2744,6 +2765,17 @@ func (h *RemoteProxyHandler) parseArtifactInfo(artifactPath, artifactType string
 				version = parts[n]
 			}
 		}
+	case "go":
+		if f, ok := parseGoFile(artifactPath); ok {
+			name, version = f.path, f.version
+		} else {
+			name, _, _ = strings.Cut(artifactPath, "/@")
+		}
+	case "cargo":
+		var ok bool
+		if name, version, ok = cargoCrate(artifactPath); !ok {
+			name = parts[len(parts)-1]
+		}
 	case "model", "dataset": // <name>/resolve/<commit>/<file>
 		if id, rest, ok := strings.Cut(artifactPath, "/resolve/"); ok {
 			name = id
@@ -2853,6 +2885,10 @@ func (h *RemoteProxyHandler) ServeRemote(c *gin.Context, format, path, mount str
 		h.ProxyConan(c)
 	case "terraform":
 		h.ProxyTerraform(c)
+	case "go":
+		h.ProxyGo(c)
+	case "cargo":
+		h.ProxyCargo(c)
 	case "model", "dataset":
 		h.ProxyHuggingFace(c, strings.ToLower(format))
 	default:

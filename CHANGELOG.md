@@ -5,6 +5,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Remote repositories for Go modules and Rust crates.** SecureStor can now cache proxy.golang.org and
+  crates.io. Modules are checked against Go's checksum database, which is served too, and crates against the
+  index. The download policy, the list of known malware and the minimum age apply. In a virtual repository,
+  the names of hosted modules and crates are never looked up outside. See
+  [Remote repositories](docs/NATIVE_REGISTRIES.md#remote-repositories).
 - **The minimum age covers ConanCenter, Hugging Face and the Terraform registries.** With
   `DOWNLOAD_GATE_MIN_AGE_DAYS`, clients of these now get the newest version, revision or commit that is old
   enough, as for npm, PyPI, NuGet and Maven. **If you have set it, newer versions that were served until now

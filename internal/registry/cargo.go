@@ -78,26 +78,50 @@ func (s *Service) cargo(c *gin.Context) {
 		return
 	}
 
-	_, repo, status, msg := s.access(c, repoName, cargoFormat, false)
+	p, repo, status, msg := s.access(c, repoName, cargoFormat, false)
 	if status != 0 {
 		cargoError(c, status, msg)
 		return
 	}
 	switch {
-	case IsRemote(repo):
-		cargoError(c, http.StatusNotFound, "remote Cargo repositories are not supported")
 	case read && rel == "index/config.json":
 		base := externalBase(c) + "/cargo/" + repoName
 		c.JSON(http.StatusOK, gin.H{"dl": base + "/api/v1/crates", "api": base, "auth-required": true})
 	case read && segs[0] == "index" && len(segs) > 1:
-		s.cargoIndexFile(c, repo, strings.TrimPrefix(rel, "index/"))
+		if !s.cargoFromRemote(c, p, repo, segs[len(segs)-1], rel) {
+			s.cargoIndexFile(c, repo, strings.TrimPrefix(rel, "index/"))
+		}
 	case read && api && len(segs) == 3:
-		s.cargoSearch(c, repo)
+		// In a virtual repository, the hosted crates: the text can be part of a private name
+		if !IsRemote(repo) || !s.cargoFromRemote(c, p, repo, "", rel) {
+			s.cargoSearch(c, repo)
+		}
 	case read && api && len(segs) == 6 && segs[5] == "download":
-		s.cargoDownload(c, repo, segs[3], segs[4])
+		if !s.cargoFromRemote(c, p, repo, segs[3], rel) {
+			s.cargoDownload(c, repo, segs[3], segs[4])
+		}
 	default:
 		cargoError(c, http.StatusNotFound, "this registry does not support the request")
 	}
+}
+
+// cargoFromRemote answers a read from crates.io, if repo is a remote repository, or a virtual one with
+// a remote member and no hosted crate called name. It reports false if hosted crates answer.
+func (s *Service) cargoFromRemote(c *gin.Context, p *Principal, repo *models.Repository, name, rel string) bool {
+	ctx := c.Request.Context()
+	m, err := s.remoteFor(ctx, repo, strings.ToLower(name))
+	if err != nil {
+		slog.ErrorContext(ctx, "crate lookup failed", "component", "registry", "repository_id", repo.ID, "crate", name, "error", err)
+		cargoError(c, http.StatusInternalServerError, "failed to look up the crate")
+		return true
+	}
+	if m == nil {
+		return false
+	}
+	if status, msg := s.serveRemote(c, p, m, rel, "/cargo/"+repo.Name); status != 0 {
+		cargoError(c, status, msg)
+	}
+	return true
 }
 
 // cargoEntry reads the index entry stored with an artifact. A record without one was not
