@@ -10,12 +10,12 @@
 services:
   api:
     build: !reset null
-    image: ghcr.io/securestor/securestor-api:${SECURESTOR_VERSION:-0.2.0}
+    image: ghcr.io/securestor/securestor-api:${SECURESTOR_VERSION:-0.3.0}
 
   scan-worker:
     build: !reset null
-    image: ghcr.io/securestor/securestor-api:${SECURESTOR_VERSION:-0.2.0}
+    image: ghcr.io/securestor/securestor-api:${SECURESTOR_VERSION:-0.3.0}
 
   frontend:
     build: !reset null
-    image: ghcr.io/securestor/securestor-frontend:${SECURESTOR_VERSION:-0.2.0}
+    image: ghcr.io/securestor/securestor-frontend:${SECURESTOR_VERSION:-0.3.0}

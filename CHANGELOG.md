@@ -5,6 +5,53 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+## 0.3.0
+
+SecureStor now does much more for the EU Cyber Resilience Act: a guided risk assessment, technical files that
+are kept unchanged, published security advisories, messages to customers and the information for users. It hosts
+Go, Rust, Debian, RPM, Conan, Terraform and Hugging Face packages, scans images from Docker Hub before they are
+pulled, and can keep each repository in its own storage zone. **Before you upgrade,** make a backup and read
+this list. The database is updated at the first start.
+
+**The server or the upgrade can stop until you have changed these:**
+
+- **`ENVIRONMENT`:** every name except `development`, `dev`, `local` and `test` now has the rules of
+  production. With insecure settings the server refuses to start and lists them.
+- **Redis in production** needs a password in `REDIS_URL`.
+- **Secrets that were published by mistake** are refused. Do not just replace `JWT_SECRET`; follow
+  [Replace a published secret](docs/production-hardening.md#replace-a-published-secret).
+- **Helm:** with `storage.objectStore`, choose where backups go: `backups.volume.enabled=true` or
+  `backups.enabled=false`. In production, scanners now run in separate scan workers: add the key
+  `scan-worker-token` to your Secret, and check that the nodes have Linux 5.13 or later with Landlock. Or set
+  `scanWorkers.enabled=false`.
+- **Separate scan workers** must be updated together with the server.
+- **"Enforce SSO" now works.** If it is on, check that your users can sign in through the provider.
+
+**More downloads can be refused:**
+
+- **Images from Docker Hub** with more critical vulnerabilities than `DOWNLOAD_GATE_MAX_CRITICAL` allows
+  (default 0), also those in the cache.
+- **Artifacts with a newly known vulnerability,** without waiting for the next scan, and those where only
+  OSV-Scanner found a critical or high one: its findings now have their real severity.
+- **New versions from ConanCenter, Hugging Face and the Terraform registries,** if you have set
+  `DOWNLOAD_GATE_MIN_AGE_DAYS`.
+- **Artifacts whose malware scan failed.** Look for the label "Malware scan failed" after the upgrade, and
+  scan them again.
+
+**Also check:**
+
+- **Files of product releases can no longer be deleted** for at least ten years, also those of existing
+  releases.
+- **Copies on storage nodes:** the replication switch now works, so where it is off, new files are no longer
+  copied. New organisations start without storage nodes, unless you set `REPLICATION_BUCKETS`. Check after the
+  upgrade that your nodes are active or inactive as you want.
+- **If you run your own reverse proxy,** send these paths to the API as well: `/apt/`, `/rpm/`, `/go/`,
+  `/cargo/`, `/conan/`, `/terraform/`, `/.well-known/terraform.json`, `/hf/`, `/csaf/` and `/api/notices/`.
+- **If a firewall limits what the server can reach,** allow `production.cloudfront.docker.com` for images from
+  Docker Hub. Without internet access, set `KEV_EU_FEED_URL` to a copy of the EU list, or to `off`.
+
+### All changes
+
 - **A deleted file is gone at once.** While its bytes were still being removed, for example by another
   server, a file could still be read for a moment.
 - **Every environment name except development ones has the rules of production.** `ENVIRONMENT=prod`,
@@ -220,6 +267,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   [Enforce single sign-on](docs/OIDC_INTEGRATION.md#enforce-single-sign-on).
 - **The session timeout of an SSO provider applies.** It was ignored, and sessions lasted up to
   24 hours. The default is 8 hours, so users of single sign-on may have to sign in more often.
+- **The connection tests for SAML and LDAP tell the truth.** They could report success although nothing had
+  been tested.
 - **Security: the server no longer starts with secrets that were published by mistake**
   ([GHSA-96pv-88cr-rmrp](https://github.com/securestor/securestor/security/advisories/GHSA-96pv-88cr-rmrp)).
   This applies to the `JWT_SECRET` and the certificates in the first commit of the public repository, in
@@ -236,20 +285,20 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   You can enter your own CVSS vector instead. For the scores, the vulnerability database is downloaded once in full after the upgrade (about
   320 MB).
 - **Security advisories can be published on a public address.** Each tenant can have a page that everyone
-  can read, with signed CSAF files, a feed and checksums for programs (a CSAF trusted provider). It is
-  off until an administrator switches it on, and shows only what is published from then on. It is in
-  the paid plan with compliance reports. **If you run your own reverse proxy, forward `/csaf/` to the
-  API.** See [Publish advisories on a public address](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#publish-advisories-on-a-public-address).
+  can read, with signed CSAF files, a feed and checksums for programs (a CSAF trusted provider). It is off
+  until an administrator switches it on, and shows only what is published from then on. It is in the paid
+  plan with compliance reports. See [Publish advisories on a public
+  address](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#publish-advisories-on-a-public-address).
 - **Messages to customers about a vulnerability or an incident.** SecureStor writes a first text from a CRA
   report or an advisory. You send it yourself and note when, how and to whom, or why customers have to
   wait. The note goes into the report and the technical file. Closing a report without one, or
   publishing an advisory about an exploited vulnerability that has no fix, shows a warning. It is in the
   paid plan with compliance reports. See [Tell your customers](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#tell-your-customers).
 - **Send messages to customers by email.** Each product can have contacts. A person chooses who gets the
-  message and presses Send; it goes out through the tenant's own mail server only, and SecureStor shows
-  the result for each address and notes that customers were informed. Customers can unsubscribe. Behind
-  your own reverse proxy, forward `/api/notices/`. It is in the paid plan with compliance reports. See
-  [Send it from SecureStor](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#send-it-from-securestor).
+  message and presses Send; it goes out through the tenant's own mail server only, and SecureStor shows the
+  result for each address and notes that customers were informed. Customers can unsubscribe. It is in the
+  paid plan with compliance reports. See [Send it from
+  SecureStor](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#send-it-from-securestor).
 - **A guided cybersecurity risk assessment for each product**, as the CRA asks for (Art. 13). A form asks
   the questions in four steps and says what is open. An approved version never changes and goes into the
   technical file. It is in the paid plan with compliance reports. See
@@ -278,14 +327,12 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - `DOWNLOAD_GATE_REQUIRE_MALWARE_SCAN=true` refuses everything that ClamAV has not checked, also when
   ClamAV is not installed. Off by default. This adds a column to the database, which happens by
   itself at the next start.
-- **Debian and Ubuntu packages.** The new repository type `apt` serves `.deb` packages to `apt`, with
-  an index that SecureStor signs. Publish with `curl`. Caching Debian or Ubuntu mirrors is not
-  supported yet. **If you run your own reverse proxy**, send `/apt/` to the API as well. See
-  [Debian packages](docs/NATIVE_REGISTRIES.md#debian-packages).
-- **Red Hat and Fedora packages.** The new repository type `rpm` serves `.rpm` packages to `dnf` and
-  `yum`, with an index that SecureStor signs. Publish with `curl`. Caching a mirror is not supported
-  yet. **If you run your own reverse proxy**, send `/rpm/` to the API as well. See
-  [RPM packages](docs/NATIVE_REGISTRIES.md#rpm-packages).
+- **Debian and Ubuntu packages.** The new repository type `apt` serves `.deb` packages to `apt`, with an
+  index that SecureStor signs. Publish with `curl`. Caching Debian or Ubuntu mirrors is not supported yet.
+  See [Debian packages](docs/NATIVE_REGISTRIES.md#debian-packages).
+- **Red Hat and Fedora packages.** The new repository type `rpm` serves `.rpm` packages to `dnf` and `yum`,
+  with an index that SecureStor signs. Publish with `curl`. Caching a mirror is not supported yet. See [RPM
+  packages](docs/NATIVE_REGISTRIES.md#rpm-packages).
 - **AI models in Docker repositories are scanned as models.** Models pushed with Docker Model Runner,
   KitOps, ModelPack tools or ORAS were scanned as container images, which found nothing in them.
   Now they get the checks for unsafe pickle files, damaged weights and licenses, and the UI marks
@@ -293,35 +340,26 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   the type `docker`, they no longer apply to these models. See
   [AI models in a Docker repository](docs/NATIVE_REGISTRIES.md#ai-models-in-a-docker-repository).
 - **Model files compressed with zstd are examined.** They passed as unknown files before.
-- **Terraform and OpenTofu modules.** The new repository type `terraform` is a private module
-  registry with version ranges, for `terraform init` and `tofu init`. Every module is checked for
-  insecure settings, secrets and programs it runs, and the download policy applies. Caching the public
-  registry is not supported yet. **If you run your own reverse proxy**, send `/terraform/` and
-  `/.well-known/terraform.json` to the API as well. See
-  [Terraform and OpenTofu modules](docs/NATIVE_REGISTRIES.md#terraform-and-opentofu-modules).
+- **Terraform and OpenTofu modules.** The new repository type `terraform` is a private module registry with
+  version ranges, for `terraform init` and `tofu init`. Every module is checked for insecure settings,
+  secrets and programs it runs, and the download policy applies. See [Terraform and OpenTofu
+  modules](docs/NATIVE_REGISTRIES.md#terraform-and-opentofu-modules).
 - **Hugging Face models and datasets.** `hf upload`, `hf download` and `huggingface_hub` now work with
-  repositories of the types `model` and `dataset`, with branches, tags and history. Every commit is
-  scanned, and the download policy applies. Caching public models is not supported yet. **If you run
-  your own reverse proxy**, send `/hf/` to the API as well. See
-  [Hugging Face models and datasets](docs/NATIVE_REGISTRIES.md#hugging-face-models-and-datasets).
+  repositories of the types `model` and `dataset`, with branches, tags and history. Every commit is scanned,
+  and the download policy applies. See [Hugging Face models and
+  datasets](docs/NATIVE_REGISTRIES.md#hugging-face-models-and-datasets).
 - **Fixed: with encryption on, downloading a package in the web interface or API gave the encrypted
   file**, if a client such as npm or Docker had published it. Package clients were not affected.
-- **C and C++ packages.** The new repository type `conan` is a private remote for Conan 2, with recipe
-  and package revisions. Scans find known vulnerabilities of common libraries also when databases
-  know them by another name (`libcurl` is `curl`). Caching ConanCenter is not supported yet. **If you
-  run your own reverse proxy**, send `/conan/` to the API as well. See
-  [Conan packages](docs/NATIVE_REGISTRIES.md#conan-packages).
-- Scans look into `.deb` and `.rpm` files and `.tar.zst` archives. npm packages in a `.deb` or `.rpm`
-  file are found without a lock file, too. **Scan packages again** that you scanned with a development
-  version before this.
-- **Rust crates.** The new repository type `cargo` is a private registry for `cargo publish`,
-  `cargo build`, `cargo yank` and `cargo search`. Caching crates.io is not supported yet. **If you run
-  your own reverse proxy**, send `/cargo/` to the API as well. See
-  [Rust crates](docs/NATIVE_REGISTRIES.md#rust-crates).
-- **Go modules.** The new repository type `go` stores private modules and serves them to the go
-  command (`GOPROXY`). Modules are uploaded as a zip that git makes. Caching proxy.golang.org is not
-  supported yet. **If you run your own reverse proxy**, send `/go/` to the API as well. See
-  [Go modules](docs/NATIVE_REGISTRIES.md#go-modules).
+- **C and C++ packages.** The new repository type `conan` is a private remote for Conan 2, with recipe and
+  package revisions. Scans find known vulnerabilities of common libraries also when databases know them by
+  another name (`libcurl` is `curl`). See [Conan packages](docs/NATIVE_REGISTRIES.md#conan-packages).
+- Scans look into `.deb` and `.rpm` files and `.tar.zst` archives. npm packages in a `.deb` or `.rpm` file
+  are found without a lock file, too.
+- **Rust crates.** The new repository type `cargo` is a private registry for `cargo publish`, `cargo build`,
+  `cargo yank` and `cargo search`. See [Rust crates](docs/NATIVE_REGISTRIES.md#rust-crates).
+- **Go modules.** The new repository type `go` stores private modules and serves them to the go command
+  (`GOPROXY`). Modules are uploaded as a zip that git makes.
+  See [Go modules](docs/NATIVE_REGISTRIES.md#go-modules).
 - **Released files are protected from deletion.** Artifacts of a product release can no longer be
   deleted or replaced for ten years after the release, or until support ends if that is later, as
   the EU Cyber Resilience Act asks. **This applies to existing releases too.** Retention rules keep
@@ -340,6 +378,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - CRA reports: the text for the EU's reporting platform is prepared in the order of its form, with
   copy buttons, length limits and what is still missing. A recorded step can be corrected. See
   [The text for the EU's platform](docs/POST_RELEASE_MONITORING.md#the-text-for-the-eus-platform).
+- **Reminders for CRA reports.** Administrators get a message in the app and by email before a deadline
+  passes, and once when it is overdue. It is in the paid plan with CRA reports. See
+  [Reminders](docs/POST_RELEASE_MONITORING.md#reminders).
 - **The technical file of a release is kept.** The first version is frozen on its own after the
   release, signed, and never changes. You can add your own documents, such as the risk assessment,
   and freeze a new version. **Existing releases are frozen too.** See
@@ -379,10 +420,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   [Maven](docs/NATIVE_REGISTRIES.md#maven).
 - The quick start uses the ready-made images, so nothing has to be built. To build from source as
   before, run `docker compose --env-file .env.compose up -d`.
-- **Platform administrators can test cloud storage.** Platform Admin has a Storage page that shows where
-  artifacts are stored and tests an S3, Google Cloud Storage or Azure Blob Storage bucket before you
-  switch to it. It says which permission is missing and lists the settings to add to the server. The
-  storage is still set with the `BLOB_*` settings. See [Blob storage](docs/production-hardening.md#running-more-than-one-api-replica).
+- **Platform administrators can test cloud storage.** The Storage page shows where artifacts are stored and
+  tests an S3, Google Cloud Storage or Azure Blob Storage bucket before you use it. It says which
+  permission is missing.
 - **A missing bucket is reported.** The Infrastructure page called S3 and Google Cloud Storage healthy when
   the bucket did not exist. The check lists objects now, so the server's identity needs the list
   permission, which the documentation already asked for.

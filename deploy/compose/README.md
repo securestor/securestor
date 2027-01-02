@@ -37,8 +37,8 @@ names them already, so there is nothing to build. Make the bundle for your serve
 release's tag:
 
 ```bash
-git clone --branch v0.2.0 https://github.com/securestor/securestor.git && cd securestor
-deploy/compose/package.sh 0.2.0   # the bundle: dist/securestor-compose-0.2.0.tar.gz
+git clone --branch v0.3.0 https://github.com/securestor/securestor.git && cd securestor
+deploy/compose/package.sh 0.3.0   # the bundle: dist/securestor-compose-0.3.0.tar.gz
 ```
 
 ### Build the images
@@ -48,11 +48,11 @@ reach. Do this in the folder from above:
 
 ```bash
 REGISTRY=registry.example.com/securestor
-docker build --build-arg VERSION=0.2.0 -t $REGISTRY/securestor-api:0.2.0 .
-docker build -t $REGISTRY/securestor-frontend:0.2.0 frontend
-docker push $REGISTRY/securestor-api:0.2.0
-docker push $REGISTRY/securestor-frontend:0.2.0
-deploy/compose/package.sh 0.2.0 $REGISTRY   # the bundle with your registry preset
+docker build --build-arg VERSION=0.3.0 -t $REGISTRY/securestor-api:0.3.0 .
+docker build -t $REGISTRY/securestor-frontend:0.3.0 frontend
+docker push $REGISTRY/securestor-api:0.3.0
+docker push $REGISTRY/securestor-frontend:0.3.0
+deploy/compose/package.sh 0.3.0 $REGISTRY   # the bundle with your registry preset
 ```
 
 Without a registry, copy the images with `docker save` and `docker load`.
