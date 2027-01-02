@@ -19,6 +19,12 @@ func WithOutageNote(ctx context.Context) (context.Context, func() bool) {
 	return context.WithValue(ctx, outageKey{}, noted), noted.Load
 }
 
+// OutageNoted reports whether NoteOutage left a note in ctx.
+func OutageNoted(ctx context.Context) bool {
+	noted, ok := ctx.Value(outageKey{}).(*atomic.Bool)
+	return ok && noted.Load()
+}
+
 // NoteOutage leaves a note if err means that a store does not answer.
 func NoteOutage(ctx context.Context, err error) {
 	if err == nil {

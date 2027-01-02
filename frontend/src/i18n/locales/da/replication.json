@@ -119,7 +119,7 @@
   },
   "copies": {
     "title": "Kopier af jeres filer",
-    "intro": "SecureStor kopierer hver gemt fil til lagernoderne nedenfor. Slå det fra for kun at gemme filer i hovedlageret. Findes i alle udgaver.",
+    "intro": "SecureStor kopierer hver gemt fil til lagernoderne nedenfor og til andre lagerzoner, hvis platformadministratoren har sat det op. Slå det fra for kun at have filerne i deres eget lager. Findes i alle udgaver.",
     "on": "Kopiér nye filer til lagernoderne",
     "onState": "Nye filer kopieres.",
     "offState": "Nye filer kopieres ikke. Tidligere kopier bliver liggende, indtil I tilbagekalder dem.",
@@ -132,7 +132,7 @@
     "loading": "Indlæser...",
     "never": "Repositories, der aldrig kopieres",
     "repoTitle": "Kopier af dette repository",
-    "repoIntro": "Vælg, om filerne i dette repository kopieres til jeres lagernoder.",
+    "repoIntro": "Vælg, om filerne i dette repository kopieres til jeres lagernoder og til andre lagerzoner.",
     "inherit": "Følg organisationens indstilling",
     "inheritOn": "Kopiering er slået til: nye filer kopieres.",
     "inheritOff": "Kopiering er slået fra: nye filer kopieres ikke.",
@@ -161,6 +161,9 @@
     "noTargets": "Der var ingen lagernoder.",
     "adminRecall": "En administrator i organisationen kan tilbagekalde kopier.",
     "forbidden": "Du har ikke adgang til kopiindstillingerne for dette repository.",
+    "onZones": "Nye filer kopieres. Lagerzoner, der får kopier: {{names}}.",
+    "inheritZones": "Kopiering er slået til: nye filer gemmes også i {{names}}.",
+    "nodesWaiting": "Filer, som en lagernode ikke har fået endnu: {{number}}. SecureStor prøver selv igen.",
     "zoned": "Repositoryets lagerzone tillader ikke kopier, så nye filer kopieres ikke, uanset hvad der vælges her.",
     "noNodes": "Der er ingen lagernode, så intet kopieres. Jeres filer ligger kun i hovedlageret."
   },

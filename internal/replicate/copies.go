@@ -72,24 +72,12 @@ func (c *Copies) RemoveRepositories(ctx context.Context, tenantID uuid.UUID, rep
 	if len(repositories) == 0 {
 		return nil
 	}
+	dirs := make([]string, len(repositories))
+	for i, id := range repositories {
+		dirs[i] = id.String()
+	}
 	return c.onEveryNode(ctx, tenantID, treeRemovalTimeout, func(ctx context.Context, n StorageNode) error {
-		if !n.remote() {
-			dirs := make([]string, len(repositories))
-			for i, id := range repositories {
-				dirs[i] = id.String()
-			}
-			return c.removeLocal(ctx, n, dirs)
-		}
-		for _, id := range repositories {
-			keys, err := n.listObjects(ctx, id.String()+"/")
-			if err != nil {
-				return err
-			}
-			if err := n.deleteObjects(ctx, keys); err != nil {
-				return err
-			}
-		}
-		return nil
+		return c.removeDirs(ctx, n, dirs)
 	})
 }
 

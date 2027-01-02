@@ -293,6 +293,8 @@ func NewServer(cfg *config.Config, db *sql.DB, factories ...extension.Factory) *
 	}
 
 	server.zones.RecallCopies = recallForZone(server.recalls)
+	server.zones.RetireNode = server.recalls.Retire
+	server.recalls.Zones = server.zones
 	server.zones.OnMoved = recordZoneMove(server.auditLogService)
 	server.zones.OnLeft = recordZoneException(server.auditLogService)
 	server.zones.OnSameFile = reportSameFile(server.auditLogService, sc.notifications)
@@ -585,7 +587,9 @@ func (s *Server) setupRoutes() {
 
 	// Whether files are copied, and taking copies back: in every edition, unlike
 	// the settings above, because every edition makes copies
-	handlers.NewCopiesHandler(s.db, s.recalls, s.auditLogService).RegisterRoutes(apiV1)
+	copies := handlers.NewCopiesHandler(s.db, s.recalls, s.auditLogService)
+	copies.Targets = s.zones.CopyTargets
+	copies.RegisterRoutes(apiV1)
 	handlers.NewZonesHandler(s.zones, s.auditLogService).RegisterRoutes(apiV1)
 
 	// Platform administration; the tenant guard admits platform administrators only
@@ -792,6 +796,7 @@ func (s *Server) singletonJobs() map[string]func(context.Context) {
 		"tenant-purge":     s.tenantPurgeLoop,
 		"audit-checkpoint": s.auditCheckpointLoop(),
 		"storage-zones":    s.zones.RunMaintenance,
+		"node-copies":      s.zones.Default.RetryNodeCopies,
 	}
 	if s.complianceScheduler != nil {
 		jobs["compliance"] = s.complianceScheduler.Run
@@ -1175,8 +1180,22 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) b
 	if cfg.LocalKMSKeyFile != "" {
 		bc.Exclude = append(bc.Exclude, cfg.LocalKMSKeyFile)
 	}
+	var skip func(zone uuid.UUID) func(context.Context, time.Time, string) bool
 	if cfg.BackupIncludeBlobs {
+		db, err := database.Open(dbURL) // does not connect yet
+		if err != nil {
+			slog.Error("backups cannot look up copies, so they include them", "component", "backup", "error", err)
+		} else {
+			db.SetMaxOpenConns(1)
+			db.SetConnMaxIdleTime(time.Minute)
+		}
 		folders := ZoneFolders(cfg)
+		skip = func(zone uuid.UUID) func(context.Context, time.Time, string) bool {
+			if err != nil {
+				return nil
+			}
+			return zones.SkipCopies(db, zone)
+		}
 		bc.More = func(ctx context.Context) ([]backup.Root, error) {
 			db, err := sql.Open("postgres", dbURL)
 			if err != nil {
@@ -1186,7 +1205,7 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) b
 			list, err := zones.BackupFolders(ctx, db, folders)
 			var out []backup.Root
 			for _, f := range list {
-				out = append(out, backup.Root{Name: f.Name, Path: f.Path})
+				out = append(out, backup.Root{Name: f.Name, Path: f.Path, Skip: skip(f.Zone)})
 			}
 			return out, err
 		}
@@ -1197,18 +1216,18 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) b
 		// there: bucket versioning, cross-region replication and object lock.
 		// Only a storage zone on the disks is backed up
 		for i, dir := range zones.DiskRoots(append([]string{cfg.StoragePath}, cfg.ErasureShardPaths...)...) {
-			bc.Roots = append(bc.Roots, backup.Root{Name: fmt.Sprintf("diskzone%d", i), Path: dir, Optional: true})
+			bc.Roots = append(bc.Roots, backup.Root{Name: fmt.Sprintf("diskzone%d", i), Path: dir, Optional: true, Skip: skip(uuid.Nil)})
 		}
 		slog.Info("backups hold the database only; blobs live in the object store, so use bucket versioning and replication for them", "component", "backup")
 	} else if cfg.BackupIncludeBlobs {
-		bc.Roots = append(bc.Roots, backup.Root{Name: "storage", Path: cfg.StoragePath})
+		bc.Roots = append(bc.Roots, backup.Root{Name: "storage", Path: cfg.StoragePath, Skip: skip(zones.DefaultID)})
 		base, _ := filepath.Abs(cfg.StoragePath)
 		for i, p := range cfg.ErasureShardPaths {
 			// Shard directories under STORAGE_PATH are archived with it
 			if abs, err := filepath.Abs(p); err == nil && (abs == base || strings.HasPrefix(abs, base+string(filepath.Separator))) {
 				continue
 			}
-			bc.Roots = append(bc.Roots, backup.Root{Name: fmt.Sprintf("shards%d", i), Path: p})
+			bc.Roots = append(bc.Roots, backup.Root{Name: fmt.Sprintf("shards%d", i), Path: p, Skip: skip(zones.DefaultID)})
 		}
 	}
 	return bc

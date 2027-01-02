@@ -53,7 +53,7 @@ func recallForZone(recalls *replicate.Recalls) func(ctx context.Context, tenantI
 		if len(latest) > 0 && (latest[0].State == "open" || !latest[0].CreatedAt.Before(since)) {
 			return latest[0].State == "done", nil
 		}
-		_, err = recalls.Request(ctx, tenantID, repositoryID)
+		_, err = recalls.RequestNodes(ctx, tenantID, repositoryID)
 		if errors.Is(err, replicate.ErrCopiesOn) || errors.Is(err, replicate.ErrNoRepository) {
 			err = nil // moved again, or deleted
 		}

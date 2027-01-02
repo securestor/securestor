@@ -4,7 +4,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import { setConfirmHost } from './confirmAction';
 
 // Actions that take nothing away; all others get a red button.
-const HARMLESS = new Set(['restore', 'freeze', 'publish']);
+const HARMLESS = new Set(['restore', 'freeze', 'publish', 'checkFiles']);
 
 // ConfirmDialogHost shows the questions of confirmAction, one at a time.
 export const ConfirmDialogHost = () => {

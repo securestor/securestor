@@ -63,8 +63,9 @@ export const CopyControl = () => {
             <span className="text-sm font-medium text-gray-700 dark:text-gray-300">{t('copies.on')}</span>
           </label>
           <p id="copies-state" className="mt-1 pl-8 text-sm text-gray-600 dark:text-gray-400">
-            {!state.enabled ? t('copies.offState') : state.nodes === 0 ? t('copies.noNodes') : t('copies.onState')}
+            {!state.enabled ? t('copies.offState') : state.targets?.length > 0 ? t('copies.onZones', { names: state.targets.join(', ') }) : state.nodes === 0 ? t('copies.noNodes') : t('copies.onState')}
           </p>
+          {state.nodes_waiting > 0 && <p className="mt-1 pl-8 text-sm text-amber-800 dark:text-amber-300">{t('copies.nodesWaiting', { number: state.nodes_waiting })}</p>}
           {state.enabled && state.never?.length > 0 && (
             <p className="mt-3 text-sm text-gray-700 dark:text-gray-300">
               {t('copies.never')}:{' '}

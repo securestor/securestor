@@ -921,7 +921,7 @@
       "get": {
         "tags": ["copies"],
         "summary": "Get the copy settings",
-        "description": "Whether new files are copied to the storage nodes, and the repositories that are never copied. Administrators.",
+        "description": "Whether new files are copied to the storage nodes and to other storage zones, and the repositories that are never copied. Administrators.",
         "operationId": "getCopies",
         "responses": {
           "200": {"description": "The settings.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CopySettings"}}}},
@@ -2367,6 +2367,9 @@
         "required": ["enabled", "never"],
         "properties": {
           "enabled": {"type": "boolean"},
+          "nodes": {"type": "integer", "description": "How many storage nodes get copies."},
+          "nodes_waiting": {"type": "integer", "description": "Files that some storage node did not get yet. They are tried again."},
+          "targets": {"type": "array", "items": {"type": "string"}, "description": "Names of the storage zones that get copies."},
           "never": {"type": "array", "items": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}}
         }
       },
@@ -2377,7 +2380,9 @@
           "policy": {"$ref": "#/components/schemas/CopyPolicy"},
           "tenant_enabled": {"type": "boolean"},
           "copied": {"type": "boolean"},
-          "zoned": {"type": "boolean", "description": "The storage zone of the repository does not allow copies."}
+          "zoned": {"type": "boolean", "description": "The storage zone of the repository has no copies."},
+          "nodes": {"type": "integer", "description": "How many storage nodes get copies of its files."},
+          "targets": {"type": "array", "items": {"type": "string"}, "description": "Names of the storage zones that get copies of its files."}
         }
       },
       "CopyRecall": {

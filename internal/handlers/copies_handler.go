@@ -18,18 +18,21 @@ import (
 // CopiesHandler decides whether files are copied to the replication targets,
 // and takes copies back.
 //
-//	GET  /copies                                {enabled, nodes, never: [{id, name}]}; nodes: how many get copies
+//	GET  /copies                                {enabled, nodes, nodes_waiting, targets, never: [{id, name}]}; nodes: how many get copies
 //	PUT  /copies                                {enabled}
 //	GET  /copies/recalls                        ?repository_id=
 //	POST /copies/recalls                        {repository_id} or {all: true}: removes the copies made so far
 //	POST /copies/recalls/:recall_id/cancel
 //	GET  /copies/recalls/:recall_id/receipt     the signed receipt
-//	GET  /repositories/:id/copies               {policy, tenant_enabled, copied, zoned, nodes}
+//	GET  /repositories/:id/copies               {policy, tenant_enabled, copied, zoned, nodes, targets}; targets: names of storage zones
 //	PUT  /repositories/:id/copies               {policy: inherit|never}
 type CopiesHandler struct {
 	db      *sql.DB
 	recalls *replicate.Recalls
 	audit   *service.AuditLogService
+	// Targets lists the storage zones to which the files of a repository, or with
+	// uuid.Nil of the tenant, are copied. Not set: none.
+	Targets func(ctx context.Context, tenantID, repositoryID uuid.UUID) ([]string, error)
 }
 
 // NewCopiesHandler creates the handler.
@@ -81,6 +84,13 @@ func (h *CopiesHandler) record(c *gin.Context, tenantID uuid.UUID, kind string, 
 	}
 }
 
+func (h *CopiesHandler) targets(ctx context.Context, tenantID, repositoryID uuid.UUID) ([]string, error) {
+	if h.Targets == nil {
+		return []string{}, nil
+	}
+	return h.Targets(ctx, tenantID, repositoryID)
+}
+
 func (h *CopiesHandler) get(c *gin.Context) {
 	tenantID, ok := scanCallerTenant(c)
 	if !ok {
@@ -102,7 +112,17 @@ func (h *CopiesHandler) get(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"enabled": s.TenantOn, "nodes": nodes, "never": never})
+	waiting, err := replicate.CountWaiting(ctx, h.db, tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	targets, err := h.targets(ctx, tenantID, uuid.Nil)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"enabled": s.TenantOn, "nodes": nodes, "nodes_waiting": waiting, "targets": targets, "never": never})
 }
 
 func (h *CopiesHandler) set(c *gin.Context) {
@@ -147,7 +167,15 @@ func (h *CopiesHandler) getRepository(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"policy": s.Policy, "tenant_enabled": s.TenantOn, "copied": s.On(), "zoned": s.Zoned, "nodes": nodes})
+	if s.Zoned {
+		nodes = 0 // they serve the zone Default only
+	}
+	targets, err := h.targets(c.Request.Context(), tenantID, id)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"policy": s.Policy, "tenant_enabled": s.TenantOn, "copied": s.On(), "zoned": s.Zoned && s.Targets == 0, "nodes": nodes, "targets": targets})
 }
 
 func (h *CopiesHandler) setRepository(c *gin.Context) {

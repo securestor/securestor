@@ -65,7 +65,7 @@ func entitlementRouter(f *fakeEntitlements, counts map[string]int64) *gin.Engine
 		{"POST", "/enterprise/air-gapped/bundles/create"}, {"GET", "/enterprise/air-gapped/bundles"},
 		{"GET", "/cra/reports"}, {"POST", "/cra/reports"}, {"GET", "/compliance/export/evidence"},
 		{"GET", "/compliance/export/cra-bundle"},
-		{"GET", "/settings/replication"}, {"PUT", "/settings/replication"},
+		{"GET", "/settings/replication"}, {"PUT", "/settings/replication"}, {"POST", "/platform/storage/nodes/:node_id/convert"},
 		{"GET", "/compliance/policies"}, {"POST", "/compliance/policies"}, {"PUT", "/compliance/policies/:id"},
 		{"POST", "/tenants"}, {"POST", "/repositories"}, {"POST", "/artifacts/upload"}, {"POST", "/helm/:repo/api/charts"},
 		{"GET", "/repositories"}, {"POST", "/users"},
@@ -105,6 +105,8 @@ func TestEntitlementGuardFeatures(t *testing.T) {
 		{"enterprise: CRA reports", enterprise, "GET", "/api/v1/cra/reports", 200},
 		{"enterprise: air-gapped", enterprise, "POST", "/api/v1/enterprise/air-gapped/bundles/create", 200},
 		{"enterprise: replication", enterprise, "PUT", "/api/v1/settings/replication", 200},
+		{"team: no zone for a storage node", team, "POST", "/api/v1/platform/storage/nodes/x/convert", 403},
+		{"enterprise: a zone for a storage node", enterprise, "POST", "/api/v1/platform/storage/nodes/x/convert", 200},
 	}
 	for _, c := range cases {
 		if got := do(c.r, c.method, c.path); got != c.want {
