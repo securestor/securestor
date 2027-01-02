@@ -239,6 +239,8 @@ type OSVVulnerability struct {
 	Severity   []OSVSeverity  `json:"severity"`
 	Affected   []OSVAffected  `json:"affected"`
 	References []OSVReference `json:"references"`
+	// Free-form; GitHub states its severity here
+	DatabaseSpecific json.RawMessage `json:"database_specific"`
 }
 
 type OSVSeverity struct {
@@ -283,22 +285,7 @@ func (s *OSVScanner) parseOSVOutput(output []byte) ([]Vulnerability, error) {
 				name = name[strings.LastIndex(name, ":")+1:]
 			}
 			for _, vuln := range pkg.Vulnerabilities {
-				// Extract CVSS score
-				var cvssScore float64
-				var severity string = "MEDIUM" // Default
-
-				for _, sev := range vuln.Severity {
-					if sev.Type == "CVSS_V3" {
-						// Parse CVSS score from string like "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
-						if len(sev.Score) > 10 {
-							// Extract base score - simplified parsing
-							if sev.Score[9:11] == "H/" {
-								cvssScore = 7.5 // High severity approximation
-								severity = "HIGH"
-							}
-						}
-					}
-				}
+				severity, cvssScore := osvRating(vuln)
 
 				// Extract fixed version
 				var fixedVersion string

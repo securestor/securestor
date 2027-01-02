@@ -100,6 +100,7 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 		scanSettings(g.downloadGate.Policy(), sc.vulnDB, scanService, remoteProxyHandler, sc.scanWorkers))
 	if sc.vulnDB.Enabled() {
 		securityToolsHandler.SetVulnerabilityDatabase(sc.vulnDB)
+		g.findingsStore.SetScores(sc.vulnDB.BaseScores)
 	}
 	slog.Debug("security tools handler initialized")
 

@@ -18,11 +18,46 @@ import (
 type VulnerabilityDatabase interface {
 	Compare(ctx context.Context, tenantID, artifactID, scanID uuid.UUID, components []sbom.Component,
 		scanners []vulndb.ScannerFindings, scannerData time.Time) (*vulndb.Comparison, error)
+	BaseScores(ctx context.Context, ids []string) (map[string]float64, error)
 }
 
 // SetVulnerabilityDatabase compares every completed scan with db. The scan's
 // own results stay as they are.
 func (s *ScanService) SetVulnerabilityDatabase(db VulnerabilityDatabase) { s.vulnDB = db }
+
+// AddScores fills in the CVSS scores that the scanners did not report. The scan
+// is complete without them, so a failure is only logged. Nothing is saved.
+func (s *ScanService) AddScores(ctx context.Context, scan *models.SecurityScan) {
+	if s.vulnDB == nil || scan == nil || scan.Results == nil || scan.Results.VulnerabilityResults == nil {
+		return
+	}
+	list := scan.Results.VulnerabilityResults.Vulnerabilities
+	var ids []string
+	for _, v := range list {
+		if v.Score == 0 {
+			for _, id := range []string{v.CVE, v.ID} {
+				if id != "" {
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	known, err := s.vulnDB.BaseScores(ctx, ids)
+	if err != nil {
+		slog.WarnContext(ctx, "missing cvss scores could not be looked up", "component", "scan", "scan_id", scan.ID, "error", err)
+		return
+	}
+	for i := range list {
+		if v := &list[i]; v.Score == 0 {
+			if v.Score = known[v.CVE]; v.Score == 0 {
+				v.Score = known[v.ID]
+			}
+		}
+	}
+}
 
 // compareInBackground runs after the scan is saved: a slow or failing
 // comparison must not hold up or change it.

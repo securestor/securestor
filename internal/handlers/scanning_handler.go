@@ -434,6 +434,7 @@ func (h *ScanningHandler) GetScanByID(c *gin.Context) {
 		return
 	}
 
+	h.scanService.AddScores(c.Request.Context(), scan)
 	c.JSON(http.StatusOK, scan)
 }
 
@@ -613,6 +614,8 @@ func (h *ScanningHandler) GetScanResult(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Scan result not found"})
 		return
 	}
+
+	h.scanService.AddScores(c.Request.Context(), result)
 
 	// Enhance scan result with OPA policy evaluation
 	if result != nil && result.Results != nil {

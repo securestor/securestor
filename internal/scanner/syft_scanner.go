@@ -227,19 +227,17 @@ func runGrype(ctx context.Context, grypePath, sbomFile string) ([]Vulnerability,
 	var grypeOutput struct {
 		Matches []struct {
 			Vulnerability struct {
-				ID          string `json:"id"`
-				Severity    string `json:"severity"`
-				Description string `json:"description"`
+				ID          string      `json:"id"`
+				Severity    string      `json:"severity"`
+				Description string      `json:"description"`
+				CVSS        []grypeCVSS `json:"cvss"`
 			} `json:"vulnerability"`
 			Artifact struct {
 				ID      string `json:"id"`
 				Name    string `json:"name"`
 				Version string `json:"version"`
 			} `json:"artifact"`
-			RelatedVulnerabilities []struct {
-				ID         string `json:"id"`
-				DataSource string `json:"dataSource"`
-			} `json:"relatedVulnerabilities"`
+			RelatedVulnerabilities []grypeRelated `json:"relatedVulnerabilities"`
 		} `json:"matches"`
 	}
 
@@ -274,6 +272,7 @@ func runGrype(ctx context.Context, grypePath, sbomFile string) ([]Vulnerability,
 				vuln.CVE = cve
 			}
 		}
+		vuln.CVSS = grypeScore(match.Vulnerability.CVSS, vuln.CVE, match.RelatedVulnerabilities)
 
 		vulnerabilities = append(vulnerabilities, vuln)
 	}
