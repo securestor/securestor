@@ -29,7 +29,7 @@ type mergeKey struct {
 
 // screened is an artifact whose packages are in merged SBOMs.
 type screened struct {
-	artifact *models.Artifact
+	artifact *models.Artifact // with its owners only
 	scanID   uuid.UUID
 	sha      string
 	places   map[mergeKey][]int
@@ -40,6 +40,11 @@ type screened struct {
 // returns the others, for RecheckSBOM: those with something new, which is only
 // recorded after an exact match, and those that cannot be merged or failed.
 func (s *ScanService) ScreenSBOMs(ctx context.Context, artifactIDs []uuid.UUID, built time.Time) []uuid.UUID {
+	artifacts, err := s.artifactRepo.ArtifactOwners(ctx, artifactIDs)
+	if err != nil {
+		slog.WarnContext(ctx, "sboms not matched together, checking them one by one", "component", "scan", "error", err)
+		return artifactIDs
+	}
 	done := map[uuid.UUID]bool{}
 	var waiting []*screened
 	merged := map[mergeKey]*scanner.MergedSBOM{}
@@ -59,7 +64,11 @@ func (s *ScanService) ScreenSBOMs(ctx context.Context, artifactIDs []uuid.UUID, 
 		if ctx.Err() != nil {
 			break
 		}
-		if a := s.mergeSBOMs(ctx, id, merged); a != nil {
+		artifact := artifacts[id]
+		if artifact == nil {
+			continue // RecheckSBOM reports it
+		}
+		if a := s.mergeSBOMs(ctx, artifact, merged); a != nil {
 			waiting = append(waiting, a)
 		}
 		if packages() >= screenMaxPackages {
@@ -75,12 +84,8 @@ func (s *ScanService) ScreenSBOMs(ctx context.Context, artifactIDs []uuid.UUID, 
 
 // mergeSBOMs adds the artifact's packages to merged, or returns nil if it must be
 // checked alone.
-func (s *ScanService) mergeSBOMs(ctx context.Context, id uuid.UUID, merged map[mergeKey]*scanner.MergedSBOM) *screened {
-	artifact, err := s.artifactRepo.GetByID(id)
-	if err != nil {
-		return nil // RecheckSBOM reports it
-	}
-	ctx, err = s.withZoneLimits(database.WithTenantScope(ctx, artifact.TenantID), artifact)
+func (s *ScanService) mergeSBOMs(ctx context.Context, artifact *models.Artifact, merged map[mergeKey]*scanner.MergedSBOM) *screened {
+	ctx, err := s.withZoneLimits(database.WithTenantScope(ctx, artifact.TenantID), artifact)
 	if err != nil {
 		return nil
 	}
