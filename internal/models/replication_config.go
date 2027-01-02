@@ -6,7 +6,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// TenantReplicationConfig holds global replication settings for a tenant
+// TenantReplicationConfig holds global replication settings for a tenant. Only
+// EnableReplicationDefault changes what is copied. The quorum size, sync
+// frequency, health check interval and failover timeout are kept for clients
+// that send and read them; they have no effect.
 type TenantReplicationConfig struct {
 	ID                       uuid.UUID         `json:"id"`
 	TenantID                 uuid.UUID         `json:"tenant_id"`
@@ -27,7 +30,7 @@ type ReplicationNode struct {
 	NodeName           string     `json:"node_name"`
 	NodePath           string     `json:"node_path"`
 	NodeType           string     `json:"node_type"` // local, s3, minio, gcs, azure
-	Priority           int        `json:"priority"`
+	Priority           int        `json:"priority"`  // has no effect
 	IsActive           bool       `json:"is_active"`
 	LastHealthCheck    *time.Time `json:"last_health_check,omitempty"`
 	IsHealthy          bool       `json:"is_healthy"`
@@ -65,7 +68,8 @@ type ReplicationConfigHistory struct {
 	ChangedAt    time.Time              `json:"changed_at"`
 }
 
-// CreateTenantReplicationConfigRequest is the request body for creating/updating global replication config
+// CreateTenantReplicationConfigRequest is the request body for creating/updating
+// global replication config. See TenantReplicationConfig about what has an effect.
 type CreateTenantReplicationConfigRequest struct {
 	EnableReplicationDefault *bool  `json:"enable_replication_default"` // nil: leave it as it is
 	DefaultQuorumSize        int    `json:"default_quorum_size" validate:"required,min=1,max=5"`

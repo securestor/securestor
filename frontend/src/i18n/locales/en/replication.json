@@ -1,11 +1,10 @@
 {
   "page": {
     "title": "Replication Settings",
-    "description": "Configure global replication defaults and manage storage nodes for high availability"
+    "description": "Decide whether your files are copied to other disks or buckets, and manage the storage nodes that get the copies"
   },
   "buttons": {
     "refresh": "Refresh",
-    "saveConfiguration": "Save Configuration",
     "refreshAll": "Refresh All",
     "addNode": "Add Node",
     "addFirstNode": "Add Your First Node",
@@ -15,32 +14,6 @@
     "checkNow": "Check now"
   },
   "loading": "Loading...",
-  "config": {
-    "title": "Replication Configuration",
-    "description": "Configure global replication settings for your storage nodes. The system requires a quorum of {{quorumSize}} nodes for write operations.",
-    "defaultQuorumSize": {
-      "label": "Default Quorum Size",
-      "help": "Number of nodes required for write quorum (1-5)"
-    },
-    "syncFrequency": {
-      "label": "Sync Frequency",
-      "help": "How often to synchronize data across nodes",
-      "options": {
-        "realtime": "Real-time",
-        "hourly": "Hourly",
-        "daily": "Daily",
-        "weekly": "Weekly"
-      }
-    },
-    "healthCheckInterval": {
-      "label": "Health Check Interval (seconds)",
-      "help": "Interval for node health checks (10-300 seconds)"
-    },
-    "failoverTimeout": {
-      "label": "Failover Timeout (seconds)",
-      "help": "Timeout for node failover (5-300 seconds)"
-    }
-  },
   "nodes": {
     "title": "Storage Nodes",
     "platformOnly": "Only a platform administrator can add, change or delete storage nodes.",
@@ -51,15 +24,8 @@
       "name": "Name",
       "path": "Path",
       "storageUsage": "Storage Usage",
-      "files": "Files",
-      "priority": "Priority",
-      "lastSync": "Last Sync",
+      "lastCheck": "Last check",
       "actions": "Actions"
-    },
-    "priority": {
-      "high": "(High)",
-      "normal": "(Normal)",
-      "low": "(Low)"
     },
     "noData": "No data",
     "noCapacity": "Object store: no fixed capacity",
@@ -129,30 +95,23 @@
       "help": "Optional prefix for objects within the bucket"
     },
     "useSsl": "Use SSL/TLS",
-    "priority": {
-      "label": "Priority",
-      "help": "Priority level (1-100): Higher values = higher priority"
-    },
     "isActive": {
       "label": "Node is Active",
-      "help": "Inactive nodes will not participate in replication"
+      "help": "No new files are copied to an inactive node. Copies already on it stay"
     },
     "required": "*"
   },
   "messages": {
-    "loadError": "Failed to load replication settings",
-    "saveSuccess": "Configuration saved successfully!",
-    "saveFailed": "Failed to save configuration",
     "nodeAddSuccess": "Storage node added successfully!",
     "nodeUpdateSuccess": "Storage node updated successfully!",
     "nodeSaveFailed": "Failed to save storage node",
     "nodeDeleteSuccess": "Storage node \"{{name}}\" deleted",
     "nodeDeleteFailed": "Failed to delete storage node",
-    "syncSuccess": "Node synchronized successfully!",
-    "syncFailed": "Failed to synchronize node",
+    "syncSuccess": "Health check finished",
+    "syncFailed": "The health check failed",
     "refreshed": "Settings reloaded",
-    "planNeeded": "These settings and the storage nodes can only be changed with the Enterprise plan. The copy switch above works in every edition.",
-    "licenseReadOnly": "Your license is read-only at the moment, so these settings cannot be changed."
+    "planNeeded": "The storage nodes can only be changed with the Enterprise plan. The copy switch above works in every edition.",
+    "licenseReadOnly": "Your license is read-only at the moment, so the storage nodes cannot be changed."
   },
   "healthStatus": {
     "pathNotFound": "Storage path does not exist",

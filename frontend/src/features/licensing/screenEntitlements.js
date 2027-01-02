@@ -38,7 +38,7 @@ export const FEATURE_NAMES = {
   external_kms: 'Bring-your-own KMS',
   air_gapped_mode: 'Air-gapped transfer bundles',
   compliance_reports: 'Compliance reports (CRA, SOC 2, EO 14028)',
-  geo_replication: 'Multi-region replication',
+  geo_replication: 'Storage nodes for copies',
   policy_gates: 'Compliance policies',
   saml_sso: 'SAML single sign-on',
   scim_provisioning: 'SCIM provisioning',

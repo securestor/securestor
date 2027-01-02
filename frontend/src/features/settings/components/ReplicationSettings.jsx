@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  Save,
   RefreshCw,
   HardDrive,
   Trash2,
@@ -27,8 +26,8 @@ import { Modal, modalButtonDark, modalPrimary } from '../../../components/modals
 
 const ReplicationSettings = () => {
   const { t } = useTranslation('replication');
-  // Without the plan the server refuses changes to these settings and the nodes;
-  // CopyControl works in every edition
+  // Without the plan the server refuses changes to the nodes; CopyControl works
+  // in every edition
   const { entitlements } = useLicense();
   const plan = evaluateScreen('replication', entitlements);
   const viewOnly = plan.state === 'view-only';
@@ -37,17 +36,11 @@ const ReplicationSettings = () => {
   const { isSuperAdmin, loading: userLoading } = useCurrentUser();
   const nodesLocked = viewOnly || !isSuperAdmin;
   const nodesNote = !viewOnly && !userLoading && !isSuperAdmin;
-  const [config, setConfig] = useState({
-    defaultQuorumSize: 2,
-    syncFrequency: 'daily',
-    healthCheckInterval: 60,
-    failoverTimeout: 20,
-  });
-
+  const lockedBy = viewOnly ? 'replication-plan' : nodesNote ? 'replication-nodes-note' : undefined;
   const [storageNodes, setStorageNodes] = useState([]);
   // Another key loads the copy settings again
   const [copiesKey, setCopiesKey] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
@@ -71,32 +64,8 @@ const ReplicationSettings = () => {
   });
 
   useEffect(() => {
-    loadSettings();
-    loadStorageNodes();
+    loadStorageNodes().finally(() => setLoading(false));
   }, []);
-
-  const loadSettings = async () => {
-    try {
-      setLoading(true);
-      const response = await api.get('/settings/replication/config');
-      
-      if (response) {
-        setConfig({
-          defaultQuorumSize: response.default_quorum_size ?? 2,
-          syncFrequency: response.sync_frequency_default ?? 'daily',
-          healthCheckInterval: response.node_health_check_interval ?? 60,
-          failoverTimeout: response.failover_timeout ?? 20,
-        });
-      }
-      return true;
-    } catch (err) {
-      logger.error('Error loading replication settings:', err);
-      setError(t('messages.loadError'));
-      return false;
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const loadStorageNodes = async () => {
     try {
@@ -151,8 +120,7 @@ const ReplicationSettings = () => {
             capacity: totalGB * 1024 * 1024 * 1024, // Convert GB to bytes
             used: usedGB * 1024 * 1024 * 1024, // Convert GB to bytes
             priority: node.priority || 50,
-            filesCount: node.artifact_count || 0,
-            lastSync: node.last_health_check || node.updated_at || new Date().toISOString(),
+            lastCheck: node.last_health_check,
             isActive: node.is_active !== false,
             sameDisk: node.same_disk === true,
             temporary: node.temporary === true,
@@ -185,8 +153,10 @@ const ReplicationSettings = () => {
 
   const handleRefresh = async () => {
     setError(null);
-    const results = await Promise.all([loadSettings(), loadStorageNodes()]);
-    if (results.every(Boolean)) {
+    setLoading(true); // also loads the parts of the page again
+    const loaded = await loadStorageNodes();
+    setLoading(false);
+    if (loaded) {
       setSuccess(t('messages.refreshed'));
       setTimeout(() => setSuccess(null), 3000);
     }
@@ -220,36 +190,6 @@ const ReplicationSettings = () => {
     }
   };
 
-  const handleSaveConfig = async () => {
-    try {
-      setSaving(true);
-      setError(null);
-      
-      const payload = {
-        default_quorum_size: config.defaultQuorumSize,
-        sync_frequency_default: config.syncFrequency,
-        node_health_check_interval: config.healthCheckInterval,
-        failover_timeout: config.failoverTimeout,
-      };
-      
-      await api.put('/settings/replication/config', payload);
-      setSuccess(t('messages.saveSuccess'));
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err) {
-      logger.error('Error saving replication settings:', err);
-      setError(err.message || t('messages.saveFailed'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleConfigChange = (field, value) => {
-    setConfig((prev) => ({
-      ...prev,
-      [field]: value,
-    }));
-  };
-
   const handleOpenDialog = (node = null) => {
     if (node) {
       setEditingNode(node);
@@ -258,7 +198,7 @@ const ReplicationSettings = () => {
         path: node.path,
         nodeType: node.nodeType || 'local',
         priority: node.priority || 50,
-        isActive: node.status === 'healthy',
+        isActive: node.isActive,
         s3Endpoint: node.s3Endpoint || '',
         s3Region: node.s3Region || 'us-east-1',
         s3Bucket: node.s3Bucket || '',
@@ -323,11 +263,6 @@ const ReplicationSettings = () => {
         return;
       }
       
-      if (nodeForm.priority < 1 || nodeForm.priority > 100) {
-        setError('Priority must be between 1 and 100');
-        return;
-      }
-
       // Validate S3 fields if node type is s3/minio
       if (nodeForm.nodeType === 's3' || nodeForm.nodeType === 'minio') {
         if (!nodeForm.s3Endpoint.trim()) {
@@ -353,7 +288,7 @@ const ReplicationSettings = () => {
         // Update existing node
         const nodeData = {
           node_path: nodePath,
-          priority: parseInt(nodeForm.priority),
+          priority: nodeForm.priority, // has no effect; the API asks for it
           is_active: nodeForm.isActive,
           s3_endpoint: nodeForm.s3Endpoint.trim(),
           s3_region: nodeForm.s3Region.trim(),
@@ -371,7 +306,7 @@ const ReplicationSettings = () => {
           node_name: nodeForm.name.trim(),
           node_path: nodePath,
           node_type: nodeForm.nodeType,
-          priority: parseInt(nodeForm.priority),
+          priority: nodeForm.priority,
           is_active: true,
           s3_endpoint: nodeForm.s3Endpoint.trim(),
           s3_region: nodeForm.s3Region.trim(),
@@ -501,15 +436,6 @@ const ReplicationSettings = () => {
             <RefreshCw className="w-4 h-4" />
             {t('buttons.refresh')}
           </button>
-          <button
-            onClick={handleSaveConfig}
-            disabled={saving || viewOnly}
-            aria-describedby={viewOnly ? 'replication-plan' : undefined}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Save className="w-4 h-4" />
-            {t('buttons.saveConfiguration')}
-          </button>
         </div>
       </div>
 
@@ -542,98 +468,6 @@ const ReplicationSettings = () => {
       <CopyControl key={copiesKey} />
       <NodePlaceWarning nodes={storageNodes} onChanged={() => setCopiesKey((k) => k + 1)} />
 
-      {/* Erasure Coding Configuration */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
-        <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
-          {t('config.title')}
-        </h2>
-        <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
-          {t('config.description', { quorumSize: config.defaultQuorumSize })}
-        </p>
-
-        {viewOnly && (
-          <p id="replication-plan" className="mb-4 text-sm text-amber-800 dark:text-amber-300">
-            {t(plan.readOnlyLicense ? 'messages.licenseReadOnly' : 'messages.planNeeded')}
-          </p>
-        )}
-
-        <fieldset disabled={viewOnly} className="grid grid-cols-1 md:grid-cols-2 gap-6 disabled:opacity-60">
-          {/* Default Quorum Size */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              {t('config.defaultQuorumSize.label')}
-            </label>
-            <input
-              type="number"
-              value={config.defaultQuorumSize}
-              onChange={(e) => handleConfigChange('defaultQuorumSize', parseInt(e.target.value))}
-              min="1"
-              max="5"
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-            />
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              {t('config.defaultQuorumSize.help')}
-            </p>
-          </div>
-
-          {/* Sync Frequency */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              {t('config.syncFrequency.label')}
-            </label>
-            <select
-              value={config.syncFrequency}
-              onChange={(e) => handleConfigChange('syncFrequency', e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-            >
-              <option value="realtime">{t('config.syncFrequency.options.realtime')}</option>
-              <option value="hourly">{t('config.syncFrequency.options.hourly')}</option>
-              <option value="daily">{t('config.syncFrequency.options.daily')}</option>
-              <option value="weekly">{t('config.syncFrequency.options.weekly')}</option>
-            </select>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              {t('config.syncFrequency.help')}
-            </p>
-          </div>
-
-          {/* Health Check Interval */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              {t('config.healthCheckInterval.label')}
-            </label>
-            <input
-              type="number"
-              value={config.healthCheckInterval}
-              onChange={(e) => handleConfigChange('healthCheckInterval', parseInt(e.target.value))}
-              min="10"
-              max="300"
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-            />
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              {t('config.healthCheckInterval.help')}
-            </p>
-          </div>
-
-          {/* Failover Timeout */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              {t('config.failoverTimeout.label')}
-            </label>
-            <input
-              type="number"
-              value={config.failoverTimeout}
-              onChange={(e) => handleConfigChange('failoverTimeout', parseInt(e.target.value))}
-              min="5"
-              max="300"
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-            />
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              {t('config.failoverTimeout.help')}
-            </p>
-          </div>
-        </fieldset>
-      </div>
-
       {/* Storage Nodes */}
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
         <div className="flex justify-between items-center mb-4">
@@ -652,7 +486,7 @@ const ReplicationSettings = () => {
             )}
             <button
               disabled={nodesLocked}
-              aria-describedby={nodesNote ? 'replication-nodes-note' : undefined}
+              aria-describedby={lockedBy}
               onClick={() => handleOpenDialog()}
               className="disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
             >
@@ -662,6 +496,11 @@ const ReplicationSettings = () => {
           </div>
         </div>
 
+        {viewOnly && (
+          <p id="replication-plan" className="mb-4 text-sm text-amber-800 dark:text-amber-300">
+            {t(plan.readOnlyLicense ? 'messages.licenseReadOnly' : 'messages.planNeeded')}
+          </p>
+        )}
         {nodesNote && (
           <p id="replication-nodes-note" className="mb-4 text-sm text-amber-800 dark:text-amber-300">
             {t('nodes.platformOnly')}
@@ -685,13 +524,7 @@ const ReplicationSettings = () => {
                   {t('nodes.table.storageUsage')}
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-                  {t('nodes.table.files')}
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-                  {t('nodes.table.priority')}
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-                  {t('nodes.table.lastSync')}
+                  {t('nodes.table.lastCheck')}
                 </th>
                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider">
                   {t('nodes.table.actions')}
@@ -701,7 +534,7 @@ const ReplicationSettings = () => {
             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
               {storageNodes.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="px-4 py-12 text-center">
+                  <td colSpan="6" className="px-4 py-12 text-center">
                     <HardDrive className="w-12 h-12 text-gray-400 mx-auto mb-3" />
                     <p className="text-gray-500 dark:text-gray-400 font-medium mb-1">
                       {t('nodes.emptyTitle')}
@@ -711,7 +544,7 @@ const ReplicationSettings = () => {
                     </p>
                     <button
                       disabled={nodesLocked}
-                      aria-describedby={nodesNote ? 'replication-nodes-note' : undefined}
+                      aria-describedby={lockedBy}
               onClick={() => handleOpenDialog()}
                       className="disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
                     >
@@ -777,30 +610,8 @@ const ReplicationSettings = () => {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                        {node.filesCount.toLocaleString()}
-                      </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          <div
-                            className={`w-2 h-2 rounded-full ${
-                              node.priority >= 80
-                                ? 'bg-red-500'
-                                : node.priority >= 50
-                                ? 'bg-blue-500'
-                                : 'bg-gray-500'
-                            }`}
-                          ></div>
-                          <span className="text-sm font-medium text-gray-900 dark:text-white">
-                            {node.priority}
-                          </span>
-                          <span className="text-xs text-gray-500">
-                            {node.priority >= 80 ? t('nodes.priority.high') : node.priority >= 50 ? t('nodes.priority.normal') : t('nodes.priority.low')}
-                          </span>
-                        </div>
-                      </td>
                       <td className="px-4 py-4 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">
-                        {new Date(node.lastSync).toLocaleString()}
+                        {node.lastCheck ? new Date(node.lastCheck).toLocaleString() : '–'}
                       </td>
                       <td className="px-4 py-4 whitespace-nowrap text-right text-sm font-medium">
                         <div className="flex justify-end gap-1">
@@ -814,7 +625,7 @@ const ReplicationSettings = () => {
                           </button>
                           <button
                             disabled={nodesLocked}
-                            aria-describedby={nodesNote ? 'replication-nodes-note' : undefined}
+                            aria-describedby={lockedBy}
                             onClick={() => handleOpenDialog(node)}
                             className="disabled:opacity-50 disabled:cursor-not-allowed p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400"
                             title={t('nodes.tooltips.edit')}
@@ -823,7 +634,7 @@ const ReplicationSettings = () => {
                           </button>
                           <button
                             disabled={nodesLocked}
-                            aria-describedby={nodesNote ? 'replication-nodes-note' : undefined}
+                            aria-describedby={lockedBy}
                             onClick={() => handleDeleteNode(node)}
                             className="disabled:opacity-50 disabled:cursor-not-allowed p-2 text-gray-600 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
                             title={t('nodes.tooltips.delete')}
@@ -892,9 +703,7 @@ const ReplicationSettings = () => {
                   saving || 
                   !nodeForm.name || 
                   ((nodeForm.nodeType === 'local' || !nodeForm.nodeType) && !nodeForm.path) ||
-                  ((nodeForm.nodeType === 's3' || nodeForm.nodeType === 'minio') && (!nodeForm.s3Endpoint || !nodeForm.s3Bucket || !nodeForm.s3Region)) ||
-                  nodeForm.priority < 1 || 
-                  nodeForm.priority > 100
+                  ((nodeForm.nodeType === 's3' || nodeForm.nodeType === 'minio') && (!nodeForm.s3Endpoint || !nodeForm.s3Bucket || !nodeForm.s3Region))
                 }
                 className={modalPrimary}
               >
@@ -1079,23 +888,6 @@ const ReplicationSettings = () => {
                 </div>
               </>
             )}
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                {t('dialog.priority.label')} <span className="text-red-500">{t('dialog.required')}</span>
-              </label>
-              <input
-                type="number"
-                value={nodeForm.priority}
-                onChange={(e) => setNodeForm({ ...nodeForm, priority: parseInt(e.target.value) || 1 })}
-                min="1"
-                max="100"
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-              />
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                {t('dialog.priority.help')}
-              </p>
-            </div>
 
             {editingNode && (
               <div>

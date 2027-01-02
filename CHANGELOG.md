@@ -5,6 +5,13 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **The Replication page shows only what works.** Quorum size, sync frequency, health check interval,
+  failover timeout and the priority of a node could be changed, but had no effect, so they are gone from the
+  page. The API still accepts them. The column "Files", which always showed 0, is gone too, and "Last Sync" is
+  now called "Last check", which is what it was.
+- **Editing a storage node no longer switches it on or off by accident.** The dialog took "Node is Active"
+  from the node's health: saving an unhealthy node switched it off, and saving a healthy one that was switched
+  off could switch it on. **Check after the upgrade** that your nodes are active or inactive as you want.
 - **No copies on the same disk by default.** SecureStor used to copy every file to three folders next to
   the originals. That took three times the space of each file, and losing the disk lost the copies too.
   New organisations now start without storage nodes. Name folders on another disk in
