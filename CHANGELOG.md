@@ -5,6 +5,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **A message before support for a product version ends.** Administrators and security administrators are
+  told 90, 30 and 7 days before, and on the day itself. After the upgrade, versions whose support ends
+  within 90 days, or ended in the last 7, get one message each. See
+  [Releases](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#releases).
 - **The Replication page shows only what works.** Quorum size, sync frequency, health check interval,
   failover timeout and the priority of a node could be changed, but had no effect, so they are gone from the
   page. The API still accepts them. The column "Files", which always showed 0, is gone too, and "Last Sync" is

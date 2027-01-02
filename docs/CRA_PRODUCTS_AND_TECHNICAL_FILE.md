@@ -28,6 +28,8 @@ PUT    /api/v1/products/:id/projects        {add, remove}: the projects it is ma
 
 A release has a version, a status (`planned`, `released`, `withdrawn`), a release date, a support end date and the artifacts it is built from. When the support end date is left empty it is the release date plus the product's support period. A release whose support end date has passed shows as *end of support*.
 
+Administrators and security administrators get a [notification](EMAIL_AND_NOTIFICATIONS.md#in-app-notifications) 90, 30 and 7 days before the support of a *released* version ends, and on the day itself. An email as well if they turn it on for the category *End of support*. Versions of a product that end on the same day share one message. Each message comes once; if the date is moved, the messages follow the new date. SecureStor does not tell your users: that is up to you.
+
 Releases can be made for you: list the product's **projects** (build names), and a build of one of them that enters a [lifecycle stage with product releases](CI_CD_INTEGRATION.md#from-a-stage-to-products-and-devices) makes the release of its version, or completes the one you planned.
 
 ```

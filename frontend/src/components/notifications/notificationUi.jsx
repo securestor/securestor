@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { AlertTriangle, Bug, FileSignature, ShieldAlert, ShieldOff, UserCog, Bell, Rocket, Archive, HardDrive } from 'lucide-react';
+import { AlertTriangle, Bug, FileSignature, ShieldAlert, ShieldOff, UserCog, Bell, Rocket, Archive, HardDrive, CalendarClock } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import { parseLink } from '../../services/api/notificationsAPI';
 
@@ -13,6 +13,7 @@ export const CATEGORY_ICONS = {
   promotions: Rocket,
   retention: Archive,
   storage: HardDrive,
+  support: CalendarClock,
 };
 
 // Severity shown as text next to an icon, never by colour alone.

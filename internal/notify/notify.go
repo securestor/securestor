@@ -32,12 +32,13 @@ const (
 	CategoryPromotions      = "promotions"      // a build promotion waits for the recipient's approval
 	CategoryStorage         = "storage"         // a file of a confined storage zone was uploaded elsewhere
 	CategoryReleases        = "releases"        // a build in a stage no longer passes the stage's policy
+	CategorySupport         = "support"         // the support of a released product version ends soon
 )
 
 // Categories lists every category in display order.
 var Categories = []string{
 	CategoryVulnerabilities, CategoryExploited, CategorySignatures,
-	CategoryDownloads, CategoryPromotions, CategoryReleases, CategoryStorage, CategoryRetention, CategoryAudit, CategoryAccount,
+	CategoryDownloads, CategoryPromotions, CategoryReleases, CategorySupport, CategoryStorage, CategoryRetention, CategoryAudit, CategoryAccount,
 }
 
 // Severities, lowest first.
@@ -66,6 +67,7 @@ var audience = map[string][]string{
 	CategoryExploited:       {"admin", "super_admin", "security_admin", "auditor"},
 	CategoryAudit:           {"admin", "super_admin", "security_admin", "auditor"},
 	CategoryStorage:         {"admin", "super_admin", "security_admin"},
+	CategorySupport:         {"admin", "super_admin", "security_admin"},
 	CategoryRetention:       {"admin", "super_admin", "artifact_admin"},
 	CategoryAccount:         nil,
 	// Sent to the approvers of a stage (UserID set); release managers otherwise
