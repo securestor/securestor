@@ -174,3 +174,28 @@ func TestParseTrivyConfig(t *testing.T) {
 		t.Error("a broken report was accepted")
 	}
 }
+
+// A provider is a program: it is scanned like other programs, and has no configuration.
+func TestTerraformProviderIsScannedAsProgram(t *testing.T) {
+	file := func(content []byte) string {
+		path := filepath.Join(t.TempDir(), "upload")
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	provider, module := file([]byte("PK\x03\x04...")), file(tfPackage(t, map[string]string{"main.tf": ""}))
+	if got := terraformScanType(provider, "terraform"); got != "generic" {
+		t.Errorf("provider scanned as %s", got)
+	}
+	if got := terraformScanType(module, "terraform"); got != "terraform" {
+		t.Errorf("module scanned as %s", got)
+	}
+	if got := terraformScanType(provider, "npm"); got != "npm" {
+		t.Errorf("another .zip file scanned as %s", got)
+	}
+	// A workflow of the organisation can name this scanner for the whole type
+	if res, err := NewTerraformScanner().Scan(context.Background(), provider, "terraform"); err != nil || len(res.Vulnerabilities) != 0 {
+		t.Errorf("scan = %+v, %v", res, err)
+	}
+}

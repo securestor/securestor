@@ -56,7 +56,7 @@ func (f *fixture) tfAddress(key, version string) string {
 
 func TestTerraformPublishAndDownload(t *testing.T) {
 	f := tfFixture(t)
-	if got := f.expect(f.do("GET", "/.well-known/terraform.json", "", nil), 200).Body.String(); got != `{"modules.v1":"/terraform/"}` {
+	if got := f.expect(f.do("GET", "/.well-known/terraform.json", "", nil), 200).Body.String(); got != `{"modules.v1":"/terraform/","providers.v1":"/terraform/-/providers/"}` {
 		t.Errorf("discovery = %s", got)
 	}
 	module := tfArchiveOf(t, "main.tf", `variable "a" {}`)

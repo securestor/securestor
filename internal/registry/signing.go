@@ -18,7 +18,7 @@ import (
 )
 
 // Package managers of Linux distributions trust a repository by an OpenPGP key that signs its
-// index. Each repository has a key of its own, made when it is first needed.
+// index, and Terraform checks the signature of a provider's checksums. Each repository has a key of its own, made when it is first needed.
 
 // SigningKeyStore keeps the signing keys of repositories, as sealed by the Service.
 type SigningKeyStore interface {
@@ -131,7 +131,7 @@ func publicKey(e *openpgp.Entity) ([]byte, error) {
 
 func keyFor(repositoryType string) *packet.Config {
 	c := signingAt(time.Now().Add(-time.Hour))
-	if repositoryType == rpmFormat { // Red Hat's systems refuse Ed25519 in FIPS mode
+	if repositoryType == rpmFormat || repositoryType == tfFormat { // Red Hat's systems in FIPS mode and older Terraform versions refuse Ed25519
 		c.Algorithm, c.RSABits = packet.PubKeyAlgoRSA, 3072
 	}
 	return c

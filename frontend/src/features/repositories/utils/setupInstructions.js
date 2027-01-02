@@ -280,6 +280,14 @@ const terraformSteps = (origin, name) => [
     titleKey: 'install',
     code: `module "my_module" {\n  source  = "${hostOf(origin)}/${name}/my-module/aws"\n  version = "~> 1.0"\n}`,
   },
+  {
+    titleKey: 'publishProvider',
+    code: `for f in dist/terraform-provider-*.zip; do\n  curl -f -u 'ci:${API_KEY_PLACEHOLDER}' -T "$f" ${origin}/terraform/${name}/\ndone`,
+  },
+  {
+    titleKey: 'installProvider',
+    code: `terraform {\n  required_providers {\n    acme = {\n      source  = "${hostOf(origin)}/${name}/acme"\n      version = "~> 1.0"\n    }\n  }\n}`,
+  },
 ];
 
 const NATIVE = { docker: dockerSteps, npm: npmSteps, pypi: pypiSteps, nuget: nugetSteps, helm: helmSteps, maven: mavenSteps, go: goSteps, cargo: cargoSteps, apt: aptSteps, rpm: rpmSteps, conan: conanSteps, model: hfSteps(''), dataset: hfSteps('dataset'), terraform: terraformSteps };

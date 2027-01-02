@@ -292,6 +292,18 @@ func TestUploadedTerraformModuleIsChecked(t *testing.T) {
 	if w := e.upload(repo, "vpc/aws", "1.0.0", module); w.Code != http.StatusConflict {
 		t.Errorf("replacing a version: %d %s", w.Code, w.Body)
 	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	_, _ = zw.Create("terraform-provider-acme_v1.0.0")
+	zw.Close()
+	for _, c := range [][3]string{{"acme/linux_amd64", "1.0.0", module}, {"acme/linux_amd64", "latest", buf.String()}, {"other/linux_amd64", "1.0.0", buf.String()}, {"vpc/aws", "2.0.0", buf.String()}} {
+		if w := e.upload(repo, c[0], c[1], c[2]); w.Code != http.StatusBadRequest {
+			t.Errorf("%s %s: %d %s", c[0], c[1], w.Code, w.Body)
+		}
+	}
+	if got := e.download(uploadedID(t, e.upload(repo, "acme/linux_amd64", "1.0.0", buf.String()))); got != buf.String() {
+		t.Error("the stored provider differs")
+	}
 }
 
 func TestUploadRefusesDistributionPackages(t *testing.T) {

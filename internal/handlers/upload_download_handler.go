@@ -400,12 +400,17 @@ func (h *UploadDownloadHandler) UploadArtifact(c *gin.Context) {
 	}
 
 	if repo.Type == "terraform" { // the same checks as for one sent to /terraform/
-		err := tfmodule.CheckID(name, version)
-		if err == nil {
+		what, err := "module", error(nil)
+		if kind, platform, ok := tfmodule.SplitProvider(name); ok {
+			what = "provider"
+			if _, _, _, err = tfmodule.ParseProviderFile(tfmodule.ProviderFile(kind, version, platform)); err == nil {
+				err = tfmodule.CheckProvider(file, header.Size, kind)
+			}
+		} else if err = tfmodule.CheckID(name, version); err == nil {
 			err = tfmodule.Check(file)
 		}
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Terraform module: " + err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Terraform " + what + ": " + err.Error()})
 			return
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
