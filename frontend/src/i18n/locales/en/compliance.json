@@ -531,7 +531,7 @@
       "title": "Frozen technical files",
       "help": "A frozen file is signed and never changes. SecureStor freezes the first one on its own after the release, once its artifacts are scanned. Freeze a new version after a change.",
       "empty": "Not frozen yet.",
-      "outdated": "Documents, artifacts or the risk assessment have changed since the last frozen file.",
+      "outdated": "Documents, artifacts, the risk assessment or the information for users have changed since the last frozen file.",
       "freeze": "Freeze now",
       "freezing": "Freezing…",
       "note": "Note (optional)",
