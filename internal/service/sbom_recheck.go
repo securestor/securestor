@@ -43,28 +43,9 @@ func (s *ScanService) RecheckSBOM(ctx context.Context, artifactID uuid.UUID, bui
 
 func (s *ScanService) recheckSBOM(ctx context.Context, artifact *models.Artifact, built time.Time) (int, error) {
 	started := time.Now()
-	base, err := s.scanRepo.LatestCompleted(artifact.ID, true)
-	if err != nil {
+	base, documents, sha, err := s.sbomDocuments(ctx, artifact)
+	if err != nil || base == nil {
 		return 0, err
-	}
-	if base == nil || s.sbomStore == nil {
-		return 0, nil // the scan is gone meanwhile
-	}
-	summary, document, err := s.sbomStore.GetSBOMDocument(ctx, artifact.TenantID, artifact.ID)
-	var documents [][]byte
-	var sha string
-	switch {
-	case err == nil:
-		documents, sha = append(documents, document), summary.SHA256
-	case !errors.Is(err, embedded.ErrNotFound):
-		return 0, fmt.Errorf("load the SBOM: %w", err)
-	}
-	// What the scan read in the package's own manifest is not in the SBOM
-	if declared, _ := base.Metadata[scanner.DeclaredSBOMKey].(string); declared != "" {
-		documents = append(documents, []byte(declared))
-	}
-	if len(documents) == 0 {
-		return 0, nil
 	}
 	last, err := s.scanRepo.GetSBOMCheck(ctx, artifact.TenantID, artifact.ID)
 	if err != nil {
@@ -150,6 +131,30 @@ func (s *ScanService) recheckSBOM(ctx context.Context, artifact *models.Artifact
 	slog.InfoContext(ctx, "new vulnerabilities found in stored sbom", "component", "scan",
 		"artifact_id", artifact.ID, "scan_id", scan.ID, "new_findings", len(changed))
 	return len(changed), nil
+}
+
+// sbomDocuments returns the artifact's latest scan and what to match: its SBOM,
+// with its checksum, and what the scan read in the package's own manifest, which
+// is not in the SBOM. The scan is nil if there is nothing to match.
+func (s *ScanService) sbomDocuments(ctx context.Context, artifact *models.Artifact) (base *models.SecurityScan, documents [][]byte, sha string, err error) {
+	base, err = s.scanRepo.LatestCompleted(artifact.ID, true)
+	if err != nil || base == nil || s.sbomStore == nil {
+		return nil, nil, "", err // without a scan, it is gone meanwhile
+	}
+	summary, document, err := s.sbomStore.GetSBOMDocument(ctx, artifact.TenantID, artifact.ID)
+	switch {
+	case err == nil:
+		documents, sha = append(documents, document), summary.SHA256
+	case !errors.Is(err, embedded.ErrNotFound):
+		return nil, nil, "", fmt.Errorf("load the SBOM: %w", err)
+	}
+	if declared, _ := base.Metadata[scanner.DeclaredSBOMKey].(string); declared != "" {
+		documents = append(documents, []byte(declared))
+	}
+	if len(documents) == 0 {
+		return nil, nil, "", nil
+	}
+	return base, documents, sha, nil
 }
 
 func matchedWithGrype(v *models.VulnerabilityResults) bool {

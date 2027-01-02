@@ -114,6 +114,18 @@ func TestRecheckSBOMs(t *testing.T) {
 		t.Errorf("tried %v, %v; want all", got, err)
 	}
 
+	// Many at once: only those with news are checked alone
+	fail = nil
+	var screened int
+	m.SetSBOMScreener(func(_ context.Context, ids []uuid.UUID, _ time.Time) []uuid.UUID {
+		screened = len(ids)
+		return slices.DeleteFunc(slices.Clone(ids), func(a uuid.UUID) bool { return a != released })
+	})
+	got = nil
+	if n, err := m.RecheckSBOMs(context.Background()); err != nil || n != screened || screened < 3 || len(got) != 1 || got[0] != "released" {
+		t.Errorf("checked %d, %v; %d at once, alone: %v", n, err, screened, got)
+	}
+
 	// A re-check is no reason to put off the next full scan
 	scan(released, "completed", "sbom_recheck", 0)
 	st, err := m.store.StaleArtifacts(context.Background(), time.Now().Add(-m.cfg.RefreshAfter), 1)

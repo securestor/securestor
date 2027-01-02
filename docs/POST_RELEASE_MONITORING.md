@@ -41,10 +41,14 @@ workflow does not use Grype, and packages cached from remote repositories. Full 
 and also find what an SBOM cannot show: malware, secrets and the findings of other scanners. An SBOM that
 leaves components out gives incomplete results.
 
-SBOMs are checked one after the other, each time there is new data. Grype needs a few seconds for a small one
-and can need minutes for one with thousands of components. npm, Python, Rust, NuGet and Conan packages without
-an SBOM take part after their first full scan with this version. With separate scan workers, update
-the workers too: older ones cannot do this.
+SBOMs are checked each time there is new data. First, the packages of up to 1,000 artifacts are matched in one
+Grype run, each package once, with separate runs for each Linux distribution and for storage zones with
+different rules. Artifacts without news are then done. Only those with something new, and those that cannot be
+merged, are checked one after the other with their own SBOM, and only that check adds findings. It needs a few
+seconds for a small SBOM and can need minutes for one with thousands of components.
+
+npm, Python, Rust, NuGet and Conan packages without an SBOM take part after their first full scan with this
+version. With separate scan workers, update the workers too: older ones cannot do this.
 
 An SBOM of an artifact in a [storage zone that files may not leave](production-hardening.md#storage-zones) goes
 only to scan workers [inside the zones](SCAN_WORKERS.md#storage-zones). Without one, these SBOMs are tried

@@ -232,6 +232,7 @@ func runGrype(ctx context.Context, grypePath, sbomFile string) ([]Vulnerability,
 				Description string `json:"description"`
 			} `json:"vulnerability"`
 			Artifact struct {
+				ID      string `json:"id"`
 				Name    string `json:"name"`
 				Version string `json:"version"`
 			} `json:"artifact"`
@@ -256,6 +257,7 @@ func runGrype(ctx context.Context, grypePath, sbomFile string) ([]Vulnerability,
 			Description: match.Vulnerability.Description,
 			Package:     match.Artifact.Name,
 			Version:     match.Artifact.Version,
+			PackageRef:  match.Artifact.ID,
 		}
 
 		// Add references, and the CVE of a finding reported under another ID

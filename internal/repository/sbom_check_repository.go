@@ -160,3 +160,22 @@ func (r *ScanRepository) SBOMCheckFailed(ctx context.Context, tenantID, artifact
 		artifactID, tenantID, reason)
 	return err
 }
+
+// ArtifactOwners returns the artifacts with their tenant and repository only,
+// which takes one query however many there are. Missing ones are left out.
+func (r *ArtifactRepository) ArtifactOwners(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*models.Artifact, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT artifact_id, tenant_id, repository_id FROM artifacts WHERE artifact_id = ANY($1)`, pq.Array(ids))
+	if err != nil {
+		return nil, fmt.Errorf("find the artifacts' tenants: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[uuid.UUID]*models.Artifact, len(ids))
+	for rows.Next() {
+		a := &models.Artifact{}
+		if err := rows.Scan(&a.ID, &a.TenantID, &a.RepositoryID); err != nil {
+			return nil, fmt.Errorf("find the artifacts' tenants: %w", err)
+		}
+		out[a.ID] = a
+	}
+	return out, rows.Err()
+}

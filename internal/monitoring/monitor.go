@@ -48,6 +48,7 @@ type Monitor struct {
 	rescan  Rescanner
 	recheck SBOMRechecker
 	built   func() (time.Time, bool)
+	screen  SBOMScreener
 	alert   Alerter
 	now     func() time.Time
 	refresh time.Duration // per-artifact scan timeout
@@ -79,6 +80,9 @@ func (m *Monitor) Config() Config { return m.cfg }
 
 // SetRescanner enables re-scanning of stale artifacts.
 func (m *Monitor) SetRescanner(fn Rescanner) { m.rescan = fn }
+
+// SetSBOMScreener makes re-checks faster: only what fn returns is checked alone.
+func (m *Monitor) SetSBOMScreener(fn SBOMScreener) { m.screen = fn }
 
 // SetSBOMRechecker enables matching stored SBOMs against new vulnerability data.
 // built says when the installed data was built.

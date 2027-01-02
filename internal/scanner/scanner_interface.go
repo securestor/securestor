@@ -49,6 +49,7 @@ type Vulnerability struct {
 	FixedIn     string   `json:"fixed_in,omitempty"`
 	References  []string `json:"references,omitempty"`
 	CVSS        float64  `json:"cvss,omitempty"`
+	PackageRef  string   `json:"package_ref,omitempty"` // the package in the SBOM Grype was given
 }
 
 // VulnerabilitySummary provides a count of vulnerabilities by severity
