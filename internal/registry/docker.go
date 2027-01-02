@@ -468,6 +468,7 @@ func (s *Service) finishBlob(c *gin.Context, repo *models.Repository, d dockerPa
 }
 
 // storeContent stores content under its digest, which the caller has checked, unless it is there.
+// If the push ends without an artifact that uses it, it is removed later.
 func (s *Service) storeContent(ctx context.Context, repo *models.Repository, digest string, open func() (io.ReadCloser, error)) error {
 	// Stored again if it was to be removed: the removal spares newer content
 	held, err := s.Backend.HoldBlobs(ctx, repo, []string{blobID(digest)}, true)
@@ -475,14 +476,17 @@ func (s *Service) storeContent(ctx context.Context, repo *models.Repository, dig
 		return fmt.Errorf("hold: %w", err)
 	}
 	if _, err := s.blobSize(ctx, repo, blobID(digest)); err == nil && len(held) == 0 {
-		return nil
+		return s.Backend.RemoveIfUnused(ctx, repo, blobID(digest)) // an earlier attempt may have ended before it
 	}
 	f, err := open()
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	return s.putStream(ctx, repo, blobID(digest), f)
+	if err := s.putStream(ctx, repo, blobID(digest), f); err != nil {
+		return err
+	}
+	return s.Backend.RemoveIfUnused(ctx, repo, blobID(digest))
 }
 
 // --- manifests -------------------------------------------------------------
@@ -603,6 +607,9 @@ func (s *Service) dockerPutManifest(c *gin.Context, p *Principal, repo *models.R
 	_, err = s.Backend.HoldBlobs(ctx, repo, []string{manifestID(digest)}, true)
 	if err == nil {
 		err = s.putBlob(ctx, repo, manifestID(digest), body)
+	}
+	if err == nil { // recording the image may be refused below
+		err = s.Backend.RemoveIfUnused(ctx, repo, manifestID(digest))
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "docker manifest store failed", "component", "registry", "repository_id", repo.ID, "digest", digest, "error", err)

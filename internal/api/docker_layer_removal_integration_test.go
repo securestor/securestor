@@ -208,13 +208,12 @@ func TestErasedImageTakesLayers(t *testing.T) {
 	}
 }
 
-// Images sharing their layers are pushed and deleted while removals run all
-// the time: an image whose push succeeded can always be pulled.
-func TestPushesDuringRemovals(t *testing.T) {
-	f := newRemovalFixture(t)
-	t.Setenv("REPLICATION_BUCKETS", "")
+// dockerClient returns a Docker repository and a function that sends requests to it.
+func (f *removalFixture) dockerClient() (repo uuid.UUID, do func(method, path, body string) int) {
+	f.t.Helper()
+	f.t.Setenv("REPLICATION_BUCKETS", "")
 	f.blobs.SetDatabase(nil) // no copies: they are not the point here
-	repo := f.repo()
+	repo = f.repo()
 	var name string
 	f.scan(&name, `UPDATE repositories SET type = 'docker' WHERE repository_id = $1 RETURNING name`, repo)
 	svc := &registry.Service{
@@ -226,18 +225,25 @@ func TestPushesDuringRemovals(t *testing.T) {
 			}
 			return &registry.Principal{UserID: f.user, TenantID: f.tenant, IsAdmin: true, RoleMayWrite: true}, nil
 		}},
-		MaxBlobBytes: 1 << 20, UploadDir: t.TempDir(),
+		MaxBlobBytes: 1 << 20, UploadDir: f.t.TempDir(),
 	}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	svc.RegisterDocker(router)
-	do := func(method, path string, body string) int {
+	return repo, func(method, path, body string) int {
 		req := httptest.NewRequest(method, "/v2/"+name+path, strings.NewReader(body)).WithContext(database.WithTenantScope(context.Background(), f.tenant))
 		req.SetBasicAuth("ci", "k:s")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		return w.Code
 	}
+}
+
+// Images sharing their layers are pushed and deleted while removals run all
+// the time: an image whose push succeeded can always be pulled.
+func TestPushesDuringRemovals(t *testing.T) {
+	f := newRemovalFixture(t)
+	repo, do := f.dockerClient()
 	layers := []string{"config", "base", "tools"}
 	push := func(image string) int {
 		refs := make([]string, len(layers))
@@ -314,6 +320,67 @@ func TestPushesDuringRemovals(t *testing.T) {
 	f.run()
 	if n := f.on(f.base, repo.String()); n != 0 || f.queued() != 0 {
 		t.Errorf("%d files left, %d queued", n, f.queued())
+	}
+}
+
+// A push that is refused or given up leaves layers that no image uses.
+func TestUnusedLayersAreRemoved(t *testing.T) {
+	f := newRemovalFixture(t)
+	repo, do := f.dockerClient()
+	blob := func(name string) string { return repo.String() + "/docker-blob-" + digestOf(name) }
+	upload := func(name string) {
+		t.Helper()
+		if code := do(http.MethodPost, "/app/blobs/uploads/?digest=sha256:"+digestOf(name), name); code != http.StatusCreated {
+			t.Fatalf("upload of %s: %d", name, code)
+		}
+	}
+	for _, l := range []string{"alone", "config", "base"} {
+		upload(l)
+	}
+	due := func(name string) (days float64) {
+		f.scan(&days, `SELECT extract(epoch FROM next_attempt_at - now()) / 86400 FROM content_deletions WHERE tenant_id = $1 AND storage_id = $2`,
+			f.tenant, "docker-blob-"+digestOf(name))
+		return days
+	}
+	// An attempt that ended between storing the layer and queueing it
+	f.exec(`DELETE FROM content_deletions WHERE tenant_id = $1 AND storage_id = $2`, f.tenant, "docker-blob-"+digestOf("alone"))
+	upload("alone")
+
+	// A client that finds the layer does not bring its end nearer
+	if code := do(http.MethodHead, "/app/blobs/sha256:"+digestOf("alone"), ""); code != http.StatusOK || due("alone") < 6.9 {
+		t.Fatalf("found: %d, due in %.2f days", code, due("alone"))
+	}
+	f.run()
+	if f.on(f.base, blob("alone")) == 0 {
+		t.Fatal("a layer was removed before the push could end")
+	}
+	// A push that starts when the time is over gets its layer
+	f.exec(`UPDATE content_deletions SET next_attempt_at = NOW() WHERE tenant_id = $1`, f.tenant)
+	if code := do(http.MethodHead, "/app/blobs/sha256:"+digestOf("alone"), ""); code != http.StatusOK || due("alone") <= 0 {
+		t.Fatalf("found again: %d, due in %.2f days", code, due("alone"))
+	}
+
+	manifest := fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"digest":"sha256:%s","size":6},"layers":[{"digest":"sha256:%s","size":4}]}`,
+		digestOf("config"), digestOf("base"))
+	if code := do(http.MethodPut, "/app/manifests/v1", manifest); code != http.StatusCreated {
+		t.Fatalf("push: %d", code)
+	}
+	f.again()
+	if got := f.left(blob("alone")); got != nothingLeft || f.queued() != 0 {
+		t.Errorf("unused layer: %s, %d queued", got, f.queued())
+	}
+	for _, path := range []string{"/app/blobs/sha256:" + digestOf("config"), "/app/blobs/sha256:" + digestOf("base"), "/app/manifests/v1"} {
+		if code := do(http.MethodGet, path, ""); code != http.StatusOK {
+			t.Errorf("the image lost %s: %d", path, code)
+		}
+	}
+
+	// Pushing the same content while an erasure waits for it does not delay the erasure
+	layer := "docker-blob-" + digestOf("erased")
+	f.exec(`INSERT INTO content_deletions (tenant_id, repository_id, storage_id, erasure_request_id) VALUES ($1, $2, $3, $4)`, f.tenant, repo, layer, uuid.New())
+	upload("erased")
+	if d := due("erased"); d > 0.1 {
+		t.Errorf("the erasure waits %.2f days", d)
 	}
 }
 

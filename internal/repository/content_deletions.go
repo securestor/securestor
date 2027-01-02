@@ -150,6 +150,31 @@ func (r *ContentDeletionRepository) RemoveUnused(ctx context.Context, d ContentD
 // recording the image that uses it.
 const holdTime = time.Hour
 
+const (
+	// unusedTime is how long uploaded content may wait for the image that uses it. Large models
+	// are uploaded over days.
+	unusedTime = 7 * 24 * time.Hour
+	// clockSkew is how far the clocks of the server and the database may differ. A removal spares
+	// content that was stored after it was queued.
+	clockSkew = 5 * time.Minute
+)
+
+// RemoveIfUnused queues content that was just stored for removal after unusedTime. By then an
+// artifact points at it, and it stays, or the push was refused or given up. An erasure that waits
+// for the same content is not delayed.
+func (r *ContentDeletionRepository) RemoveIfUnused(ctx context.Context, tenantID, repositoryID uuid.UUID, storageID string) error {
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO content_deletions (tenant_id, repository_id, storage_id, next_attempt_at, created_at)
+		VALUES ($1, $2, $3, NOW() + $4 * INTERVAL '1 second', NOW() + $5 * INTERVAL '1 second')
+		ON CONFLICT (tenant_id, repository_id, storage_id) DO UPDATE SET
+			next_attempt_at = EXCLUDED.next_attempt_at, created_at = EXCLUDED.created_at, attempts = 0, last_error = NULL
+		WHERE content_deletions.erasure_request_id IS NULL`,
+		tenantID, repositoryID, storageID, int(unusedTime.Seconds()), int(clockSkew.Seconds())); err != nil {
+		return fmt.Errorf("queue stored content for removal if unused: %w", err)
+	}
+	return nil
+}
+
 // Hold postpones the queued removal of content a push wants to use, waiting
 // for one that is under way, and returns the storage IDs it postponed. Look
 // afterwards whether the content is there. Content of an erasure request is
@@ -188,7 +213,7 @@ func (r *ContentDeletionRepository) Hold(ctx context.Context, tenantID, reposito
 		return nil, nil
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE content_deletions SET next_attempt_at = NOW() + $4 * INTERVAL '1 second'
+		UPDATE content_deletions SET next_attempt_at = GREATEST(next_attempt_at, NOW() + $4 * INTERVAL '1 second')
 		WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = ANY($3)`,
 		tenantID, repositoryID, pq.Array(held), int(holdTime.Seconds())); err != nil {
 		return fail(err)
