@@ -13,6 +13,7 @@ import {
 import { ProductDialog } from './ProductDialog';
 import { ReleaseDialog } from './ReleaseDialog';
 import { ProductProjects } from './ProductProjects';
+import { ProductUserInformation } from './ProductUserInformation';
 import { ReleaseProtection } from './ReleaseProtection';
 import { IfAllowed } from '../../../access/IfAllowed';
 import { ACCESS } from '../../../access/screenAccess';
@@ -194,7 +195,7 @@ const ProductView = ({ productId, advisory, risks, onBack, onOpenRelease, onAdvi
   const [error, setError] = useState(null);
   const [chosen, setTab] = useState('releases');
   const tab = advisory ? 'advisories' : risks ? 'risks' : chosen;
-  const unsaved = useRef(false); // text in an advisory or the risk assessment
+  const unsaved = useRef(false); // text in an advisory, the risk assessment or the user information
   const [editing, setEditing] = useState(false);
   const [releaseDialog, setReleaseDialog] = useState(false);
 
@@ -214,7 +215,7 @@ const ProductView = ({ productId, advisory, risks, onBack, onOpenRelease, onAdvi
   const setUnsaved = useCallback((value) => { unsaved.current = value; }, []);
   // leave asks before unsaved text is lost
   const leave = async (next) => {
-    if (unsaved.current && !(await confirmAction({ action: 'discard', title: t('products.unsaved'), message: t(tab === 'risks' ? 'products.unsavedRisks' : 'products.unsavedNote') }))) return;
+    if (unsaved.current && !(await confirmAction({ action: 'discard', title: t('products.unsaved'), message: t({ risks: 'products.unsavedRisks', userInfo: 'products.unsavedUserInfo' }[tab] || 'products.unsavedNote') }))) return;
     unsaved.current = false;
     next();
   };
@@ -289,13 +290,13 @@ const ProductView = ({ productId, advisory, risks, onBack, onOpenRelease, onAdvi
       <ProductProjects productId={product.id} projects={projects} onChange={(next) => setData((d) => ({ ...d, projects: next }))} />
 
       <div className="flex gap-1 border-b border-gray-200" role="tablist" aria-label={product.name}>
-        {['releases', 'vulnerabilities', ...(Advisories ? ['advisories'] : []), ...(RiskAssessment ? ['risks'] : [])].map((id) => (
+        {['releases', 'vulnerabilities', 'userInfo', ...(Advisories ? ['advisories'] : []), ...(RiskAssessment ? ['risks'] : [])].map((id) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={tab === id}
-            onClick={() => (id === 'risks' && risks) || leave(() => { if (id === 'risks') { onRisks(); return; } setTab(id); if (advisory || risks) onAdvisory(null); })}
+            onClick={() => (id === tab && (id === 'risks' || id === 'userInfo')) || leave(() => { if (id === 'risks') { onRisks(); return; } setTab(id); if (advisory || risks) onAdvisory(null); })}
             className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${tab === id ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-600 hover:text-gray-900'}`}
           >
             {t(`products.tabs.${id}`)}
@@ -313,6 +314,7 @@ const ProductView = ({ productId, advisory, risks, onBack, onOpenRelease, onAdvi
           <RiskAssessment productId={product.id} onUnsaved={setUnsaved} />
         </Suspense>
       )}
+      {tab === 'userInfo' && <ProductUserInformation productId={product.id} updatedAt={product.updated_at} onUnsaved={setUnsaved} />}
       {tab === 'vulnerabilities' && <ProductVulnerabilities product={product} onAdvisory={Advisories && openAdvisory} />}
       {tab === 'releases' && (
         <section className="space-y-3">

@@ -417,6 +417,7 @@ Records EU Cyber Resilience Act (Art. 14) reports for actively exploited vulnera
 | PUT | `/api/v1/cra/reports/{id}/notices/{noticeId}/informed` | Record that customers were informed, or correct that (`informed_at`, `channel`, `audience`), see [Tell your customers](CRA_PRODUCTS_AND_TECHNICAL_FILE.md#tell-your-customers) |
 | GET | `/api/v1/cra/reports/{id}/notices/{noticeId}/sending` | Who can get the message by email, and the result for each address |
 | POST | `/api/v1/cra/reports/{id}/notices/{noticeId}/sending` | Send the message (`title`, `body`, `contacts`), see [Send it from SecureStor](CRA_PRODUCTS_AND_TECHNICAL_FILE.md#send-it-from-securestor) |
+| GET, PUT | `/api/v1/products/{id}/user-information` | What the users of a product have to be told, and which [points](CRA_PRODUCTS_AND_TECHNICAL_FILE.md#user-information) are missing |
 | GET, POST | `/api/v1/products/{id}/contacts` | List the contacts for security messages, or add some |
 | DELETE | `/api/v1/products/{id}/contacts/{contactId}` | Delete a contact |
 | GET | `/api/v1/products/{id}/risk-assessment` | The versions of the [risk assessment](CRA_PRODUCTS_AND_TECHNICAL_FILE.md#risk-assessment), the newest content and what is open in it |

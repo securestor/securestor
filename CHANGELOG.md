@@ -5,6 +5,9 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **What you have to tell the users of a product.** A new tab of a product has fields for the information
+  that the Cyber Resilience Act asks for in Annex II, and says which points are still missing. See
+  [User information](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#user-information).
 - **A message before support for a product version ends.** Administrators and security administrators are
   told 90, 30 and 7 days before, and on the day itself. After the upgrade, versions whose support ends
   within 90 days, or ended in the last 7, get one message each. See

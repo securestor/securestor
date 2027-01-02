@@ -367,7 +367,8 @@
       "releases": "Releases",
       "vulnerabilities": "Vulnerabilities",
       "advisories": "Advisories",
-      "risks": "Risk assessment"
+      "risks": "Risk assessment",
+      "userInfo": "User information"
     },
     "dialog": {
       "createTitle": "New product",
@@ -542,7 +543,56 @@
       "download": "Download version {{version}}"
     },
     "unsaved": "Discard your unsaved text?",
-    "unsavedNote": "The advisory has changes that are not saved."
+    "unsavedNote": "The advisory has changes that are not saved.",
+    "unsavedUserInfo": "The user information has changes that are not saved.",
+    "userInfo": {
+      "help": "What you have to tell the users of this product (CRA, Annex II). The version and the end of its support are recorded with each release.",
+      "open_one": "{{count}} point is still missing: {{points}}",
+      "open_other": "{{count}} points are still missing: {{points}}",
+      "allComplete": "Everything that every product needs is filled in.",
+      "missingCount_one": "{{count}} point missing",
+      "missingCount_other": "{{count}} points missing",
+      "complete": "Complete",
+      "ifApplies": "Only if it applies",
+      "optional": "If it applies",
+      "stillMissing": "Still missing: {{fields}}",
+      "underEdit": "Change this with the Edit button at the top: {{fields}}",
+      "saved": "User information saved",
+      "groups": {
+        "identity": "1–3 Manufacturer and product",
+        "purpose": "4–5 Purpose and risks",
+        "support": "6–7 Declaration and support",
+        "instructions": "8 Instructions",
+        "sbom": "9 Software bill of materials"
+      },
+      "groupHelp": {
+        "identity": "How users can reach you, and how they recognise the product. Web addresses start with https://.",
+        "purpose": "What the product does, what you assume about the place where it is used, and what can go wrong.",
+        "support": "Name the address of the EU declaration of conformity if it is on the internet. Say which help users get with security problems.",
+        "instructions": "One address with all the instructions is enough. Otherwise write a text for each topic.",
+        "sbom": "Only if you let users have the software bill of materials."
+      },
+      "fields": {
+        "digital_contact": "Email address or other digital contact",
+        "website": "Website",
+        "disclosure_policy_url": "Address of your vulnerability disclosure policy",
+        "product_type": "Type, model or other identification",
+        "main_functions": "Main functions",
+        "security_environment": "Security environment",
+        "security_properties": "Security properties",
+        "risks": "Known or foreseeable risks, also from misuse",
+        "declaration_url": "Address of the EU declaration of conformity",
+        "support_kind": "Kind of security support",
+        "instructions_url": "Address of the instructions",
+        "secure_use": "Secure setup and use",
+        "data_effects": "How changes to the product can affect the security of data",
+        "installing_updates": "Installing security updates",
+        "decommissioning": "Taking it out of use and removing user data",
+        "auto_updates_off": "Turning off automatic security updates",
+        "integration": "Notes for manufacturers who build it into their product",
+        "sbom_location": "Where users find it"
+      }
+    }
   },
   "dashboard": {
     "title": "Compliance Dashboard",
