@@ -15,7 +15,9 @@
 //     them, so a server that stops leaves nothing behind.
 //   - All changes to the rows of one file hold a lock on that file (lockFile).
 //   - A file without a row was stored before zones. It is in Default.
-//   - If a zone cannot be used, its files cannot be used. There is no fallback.
+//   - If a zone cannot be used, its files cannot be used, except for reading them
+//     from a copy that the administrator has set up (copies.go). Nothing is
+//     written elsewhere.
 //
 // Until the first zone is added nothing is recorded and files are written as
 // before.
@@ -81,6 +83,9 @@ type Manager struct {
 	// RecallCopies removes the copies of a repository from the replication
 	// nodes and reports whether they are gone. It is called again until then.
 	RecallCopies func(ctx context.Context, tenantID, repositoryID uuid.UUID, since time.Time) (bool, error)
+	// RetireNode removes the copies on a storage node, and then the node. It is
+	// called again until it says that this is done.
+	RetireNode func(ctx context.Context, tenantID uuid.UUID, nodeID string) (bool, error)
 	// OnMoved, if set, is told about each finished move.
 	OnMoved func(ctx context.Context, m *Move)
 	// OnLeft records that files may leave their zone as an exception. Without
@@ -91,7 +96,11 @@ type Manager struct {
 	OnSameFile func(ctx context.Context, s SameFile)
 
 	// Intervals; zero: the defaults.
-	PollEvery, MoveEvery, SweepEvery, WriteLease, ReadGrace, ServerGone time.Duration
+	PollEvery, MoveEvery, CopyEvery, SweepEvery, WriteLease, ReadGrace, ServerGone time.Duration
+
+	zonesDown, targetsDown pauses   // zones that could not be read just now, and targets that could not be written
+	copying                sync.Map // targets that RunCopies works on
+	copyUse                sync.Map // zones whose files were read from a copy, and when that was noted
 
 	mu   sync.Mutex
 	open map[uuid.UUID]*place
@@ -252,8 +261,8 @@ func (m *Manager) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.DB.ExecContext(ctx, `INSERT INTO storage_servers (node_id, hostname, zones, folders, unseen_zones) VALUES ($1, $2, true, $3, $4::uuid[])
-		ON CONFLICT (node_id) DO UPDATE SET hostname = $2, zones = true, folders = $3, unseen_zones = $4::uuid[], seen_at = now()`,
+	_, err = m.DB.ExecContext(ctx, `INSERT INTO storage_servers (node_id, hostname, zones, copies, folders, unseen_zones) VALUES ($1, $2, true, true, $3, $4::uuid[])
+		ON CONFLICT (node_id) DO UPDATE SET hostname = $2, zones = true, copies = true, folders = $3, unseen_zones = $4::uuid[], seen_at = now()`,
 		m.NodeID, host, pq.Array(m.folderNames()), pq.Array(unseen))
 	return err
 }
@@ -284,11 +293,21 @@ func every(ctx context.Context, interval time.Duration, what string, fn func(con
 	}
 }
 
-// Run moves files between zones until ctx ends. Every server runs it: each
-// move is worked on by one server at a time, and another goes on if it stops.
+// Run moves and copies files between zones until ctx ends. Every server runs
+// it: each move and copy is worked on by one server at a time, and another goes
+// on if it stops.
 func (m *Manager) Run(ctx context.Context) {
 	ctx = database.WithSystemScope(ctx)
 	go every(ctx, or(m.PollEvery, time.Minute), "storage server registration", m.register)
+	// A target that hangs holds up only its own copies: the others go on
+	go every(ctx, or(m.CopyEvery, 3*time.Second), "copying between storage zones", func(ctx context.Context) error {
+		go func() {
+			if err := m.RunCopies(ctx); err != nil && ctx.Err() == nil {
+				slog.ErrorContext(ctx, "copying between storage zones failed", "component", "storage", "error", err)
+			}
+		}()
+		return nil
+	})
 	every(ctx, or(m.MoveEvery, 5*time.Second), "move between storage zones", m.RunMoves)
 }
 
@@ -297,5 +316,9 @@ func (m *Manager) RunMaintenance(ctx context.Context) {
 	ctx = database.WithSystemScope(ctx)
 	go every(ctx, time.Minute, "taking over the connected object store", m.ConvertConnection)
 	go every(ctx, or(m.MoveEvery, 30*time.Second), "recording of stored files", m.RecordOldFiles)
+	go every(ctx, or(m.CopyEvery, 15*time.Second), "comparing copies", m.SyncCopies)
+	go every(ctx, or(m.CopyEvery, 30*time.Second), "replacing storage nodes by zones", m.FinishNodes)
+	go every(ctx, time.Minute, "counting of copies", m.measureCopies)
+	go every(ctx, or(m.CopyEvery, 15*time.Second), "check of stored files", m.RunChecks)
 	every(ctx, or(m.SweepEvery, 30*time.Second), "removal of replaced files", m.Sweep)
 }

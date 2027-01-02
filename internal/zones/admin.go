@@ -47,9 +47,16 @@ type Zone struct {
 	Tenants      int64       `json:"tenants"` // that have files or repositories in it
 	Counting     bool        `json:"counting"`
 	State        string      `json:"state"` // ok, unavailable
-	Message      string      `json:"message,omitempty"`
-	CreatedBy    string      `json:"created_by,omitempty"`
-	CreatedAt    time.Time   `json:"created_at"`
+	// Copies describes the zones that get copies of its files
+	Copies []CopyProgress `json:"copies"`
+	// CopyFiles counts the copies in it of files of other zones
+	CopyFiles  int64      `json:"copy_files"`
+	CopyBytes  int64      `json:"copy_bytes"`
+	FromCopies *time.Time `json:"read_from_copies_at,omitempty"` // files were read from copies, because the zone failed
+	Check      *ZoneCheck `json:"check,omitempty"`
+	Message    string     `json:"message,omitempty"`
+	CreatedBy  string     `json:"created_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 // record is a row of storage_zones.
@@ -109,6 +116,17 @@ func (m *Manager) List(ctx context.Context) ([]*Zone, error) {
 	if err := m.count(ctx, byID); err != nil {
 		return nil, err
 	}
+	copies, err := m.progress(ctx, uuid.Nil)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := m.checks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, z := range all {
+		z.Copies, z.Check = append([]CopyProgress{}, copies[z.ID]...), checks[z.ID]
+	}
 	for _, z := range all {
 		if z.Kind == KindFolder {
 			hosts, err := m.serversNotSeeing(ctx, z.ID)
@@ -151,6 +169,9 @@ func explain(err error) string {
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return "This server does not see the disk of the zone."
+	}
+	if errors.Is(err, storage.ErrUnavailable) {
+		return "The zone did not answer in time."
 	}
 	return storage.ExplainStoreError(err)
 }
@@ -214,6 +235,30 @@ func (m *Manager) count(ctx context.Context, zones map[uuid.UUID]*record) error 
 		}
 		if z := zones[id]; z != nil {
 			z.Repositories, z.Tenants = n, tenants
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := each(`SELECT zone_id, count(*), COALESCE(sum(size), 0) FROM blob_copies WHERE object_key <> '' GROUP BY zone_id`, func(r *sql.Rows) error {
+		var n, size int64
+		if err := r.Scan(&id, &n, &size); err != nil {
+			return err
+		}
+		if z := zones[id]; z != nil {
+			z.CopyFiles, z.CopyBytes = n, size
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := each(`SELECT zone_id, read_from_copies_at FROM storage_zones WHERE read_from_copies_at > now() - interval '1 day'`, func(r *sql.Rows) error {
+		var at time.Time
+		if err := r.Scan(&id, &at); err != nil {
+			return err
+		}
+		if z := zones[id]; z != nil {
+			z.FromCopies = &at
 		}
 		return nil
 	}); err != nil {
@@ -523,8 +568,11 @@ func (m *Manager) Update(ctx context.Context, id uuid.UUID, in Input) (*Change, 
 		return nil, nil, err
 	}
 	err = m.inTx(ctx, func(tx *sql.Tx) error {
+		if err := rulesLock(ctx, tx); err != nil {
+			return err
+		}
 		done, err := tx.ExecContext(ctx, `UPDATE storage_zones SET name = $2, description = $3, confined = $4, all_tenants = $5, settings = $6, secrets = $7,
-			revision = revision + $8, online_lookups = $10, same_file = $11, in_backup = $12, updated_at = now() WHERE zone_id = $1 AND revision = $9`,
+			revision = revision + $8, online_lookups = $10, same_file = $11, in_backup = $12, updated_at = now(), copies_checked_at = NULL WHERE zone_id = $1 AND revision = $9`,
 			id, z.Name, z.Description, z.Confined, z.AllTenants, raw, z.secrets, btoi(in.Connection != nil), z.revision, z.Online, z.SameFile, z.InBackup)
 		if err != nil {
 			return err
@@ -537,6 +585,24 @@ func (m *Manager) Update(ctx context.Context, id uuid.UUID, in Input) (*Change, 
 		if in.TenantIDs != nil {
 			if err := setTenants(ctx, tx, id, *in.TenantIDs); err != nil {
 				return err
+			}
+		}
+		if err := confinedTargets(ctx, tx); err != nil {
+			return err
+		}
+		if z.Confined && !was.Confined {
+			// Of targets that it does not have any more
+			var left bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blob_copies c JOIN storage_zones z ON z.zone_id = c.zone_id AND NOT z.confined
+					JOIN blob_locations l ON l.tenant_id = c.tenant_id AND l.repository_id = c.repository_id AND l.storage_id = c.storage_id
+					WHERE l.zone_id = $1 AND c.object_key <> '')
+				OR EXISTS (SELECT 1 FROM blob_pending p JOIN storage_zones z ON z.zone_id = p.zone_id AND NOT z.confined
+					JOIN repositories r ON r.tenant_id = p.tenant_id AND r.repository_id = p.repository_id
+					WHERE p.is_copy AND p.zone_id <> $1 AND COALESCE(r.zone_id, $2) = $1)`, id, DefaultID).Scan(&left); err != nil {
+				return err
+			}
+			if left {
+				return refuse("There are still copies of its files in other zones. They are being removed; try again when they are gone.")
 			}
 		}
 		if z.Kind == KindDefault && z.Confined && !was.Confined {
@@ -569,6 +635,20 @@ func (m *Manager) DeleteZone(ctx context.Context, id uuid.UUID) (*Zone, error) {
 	z, err := loadZone(ctx, m.DB, id)
 	if err != nil {
 		return nil, err
+	}
+	var sources sql.NullString
+	if err := m.DB.QueryRowContext(ctx, `SELECT string_agg(z.name, ', ' ORDER BY z.name) FROM storage_zone_targets t JOIN storage_zones z ON z.zone_id = t.zone_id WHERE t.target_id = $1`, id).Scan(&sources); err != nil {
+		return nil, err
+	}
+	if sources.Valid {
+		return nil, refuse("Other zones copy to this zone: %s. Turn that off first.", sources.String)
+	}
+	var copies int64
+	if err := m.DB.QueryRowContext(ctx, `SELECT count(*) FROM blob_copies WHERE zone_id = $1`, id).Scan(&copies); err != nil {
+		return nil, err
+	}
+	if copies > 0 {
+		return nil, refuse("There are still %d copies in the zone. They are being removed; try again when they are gone.", copies)
 	}
 	var repos, files, rest, tenants int64
 	if err := m.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM repositories WHERE zone_id = $1), (SELECT count(*) FROM blob_locations WHERE zone_id = $1),
@@ -779,9 +859,15 @@ func (m *Manager) MoveRepository(ctx context.Context, tenantID, repositoryID, zo
 				return refuse("Give the reason why the files may leave the zone %q.", was.Name)
 			}
 		}
-		if is.Kind == KindDefault && !is.Confined {
+		copied := is.Kind == KindDefault && !is.Confined
+		if !copied {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM storage_zone_targets WHERE zone_id = $1)`, zoneID).Scan(&copied); err != nil {
+				return err
+			}
+		}
+		if copied {
 			var recall bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM copy_recalls WHERE tenant_id = $1 AND repository_id = $2 AND state = 'open')`, tenantID, repositoryID).Scan(&recall); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM copy_recalls WHERE tenant_id = $1 AND repository_id = $2 AND state = 'open' AND NOT (nodes_only AND $3))`, tenantID, repositoryID, is.Kind != KindDefault || is.Confined).Scan(&recall); err != nil {
 				return err
 			}
 			if recall {
@@ -790,6 +876,12 @@ func (m *Manager) MoveRepository(ctx context.Context, tenantID, repositoryID, zo
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE repositories SET zone_id = NULLIF($3, $4::uuid), updated_at = now() WHERE tenant_id = $1 AND repository_id = $2`,
 			tenantID, repositoryID, zoneID, DefaultID); err != nil {
+			return err
+		}
+		// Files that are there already may have no copies, because the repository
+		// was in another zone
+		if _, err := tx.ExecContext(ctx, `UPDATE storage_zones SET copies_checked_at = NULL
+			WHERE zone_id = $1 AND EXISTS (SELECT 1 FROM storage_zone_targets WHERE zone_id = $1)`, zoneID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE zone_moves SET state = 'replaced', finished_at = now() WHERE tenant_id = $1 AND repository_id = $2 AND state = 'open'`, tenantID, repositoryID); err != nil {

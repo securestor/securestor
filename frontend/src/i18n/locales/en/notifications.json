@@ -17,7 +17,8 @@
     "retention": "Data retention",
     "promotions": "Promotions to approve",
     "releases": "Releases at risk",
-    "storage": "Storage zones"
+    "storage": "Storage zones",
+    "support": "End of support"
   },
   "categoryHints": {
     "vulnerabilities": "A scan found critical or high vulnerabilities in an artifact.",
@@ -28,7 +29,8 @@
     "account": "Changes to your own account, such as a new password or API key.",
     "retention": "A scheduled retention rule deleted versions, or did not work.",
     "releases": "A build in a stage of a lifecycle no longer passes the policy of that stage, for example because of a new vulnerability.",
-    "storage": "A file that may not leave its storage zone was also uploaded to a repository in another zone."
+    "storage": "A file that may not leave its storage zone was also uploaded to a repository in another zone.",
+    "support": "The support of a released product version ends in 90, 30 or 7 days, or today."
   },
   "severities": {
     "info": "Info",

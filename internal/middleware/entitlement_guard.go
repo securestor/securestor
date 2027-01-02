@@ -48,8 +48,9 @@ func entitlementRuleFor(method, fullPath string) entitlementRule {
 	under := func(prefix string) bool { return p == prefix || strings.HasPrefix(p, prefix+"/") }
 
 	switch {
-	// Enterprise
-	case under("/settings/replication") && write:
+	// Enterprise. The handler checks new targets of storage zones, because
+	// taking one away needs no plan
+	case under("/settings/replication") && write, p == "/platform/storage/nodes/:node_id/convert":
 		return entitlementRule{feature: license.FeatureGeoReplication}
 
 	// Licensed limits

@@ -1,6 +1,6 @@
 # Storage zones: confidential files at home, the rest in the cloud
 
-Status: stages 0, 1 and 2 are built (January 2027); 1b and 3 are proposed. See [Stage 1](#stage-1-as-built) and [Stage 2 as built](#stage-2-as-built).
+Status: stages 0, 1, 1b and 2 are built (January 2027); 3 is proposed. See [Stage 1](#stage-1-as-built), [Stage 2](#stage-2-as-built) and [Stage 1b as built](#stage-1b-as-built).
 
 ## The question
 
@@ -448,6 +448,21 @@ while any file is outside Default, and says to move the repositories back first.
 - **Backups fail** if the drive of a zone in them is missing. A restore checks all folders before it replaces anything.
 - **Not covered**, and said on the screen: downloads, the database and its copies, temporary copies during scans, the proxy cache on the servers' disks.
 - **Tested with** folders that are renamed during uploads, not with a real NFS or SMB drive.
+
+## Stage 1b as built
+
+- **Two states instead of four**, `waiting` and `stored`. A server that copies holds a lease, and `blob_pending` names bytes that are being written or removed, as for files. A row keeps the old copy until the new one is there.
+- **A copy counts only with the generation of the file.** A move gives the file a new generation but not new bytes, so its copies are taken over instead of being made again.
+- **The settings are read after the claim for a copy is written down.** So a recall that looks at claims and copies misses none.
+- **Each target has workers of its own,** so one that hangs does not hold up the others.
+- **Switching to a copy** is a move that takes over the copies in the new zone, after reading them once. It works while the old zone is down. Files without a copy wait for that zone.
+- **Copies go only to zones that the organization may use.** Otherwise the files of all organizations in Default would go to a zone that was meant for one.
+- **New nodes can still be added,** unlike proposed above. Since then, new installations start without nodes, and warnings on the Replication page cover the usual mistakes. The page for zones offers to replace each node.
+- **Nodes get retries** for uploaded files, not for packages fetched from public registries.
+- **Converting a node** covers all organizations with a node in the same place, as a folder can have only one zone.
+- **Backups leave copies out.** Each folder is looked up in the database, not recognized by its name, because a file and its copy can change places. A folder that became a copy during the backup is kept.
+- **After a restore every copy is read again** before it counts. Good ones stay, the others are made again.
+- **Tested against** the S3 emulator, with a connection that is cut, not with a real provider's outage.
 
 ## Decisions needed
 

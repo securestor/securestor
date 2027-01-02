@@ -177,6 +177,7 @@
     "publish": "Offentliggør",
     "switchOff": "Slå fra",
     "recall": "Tilbagekald kopier",
-    "approve": "Godkend"
+    "approve": "Godkend",
+    "checkFiles": "Kontrollér filerne"
   }
 }

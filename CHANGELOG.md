@@ -10,6 +10,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   enough, as for npm, PyPI, NuGet and Maven. **If you have set it, newer versions that were served until now
   are refused.** Exceptions such as `terraform:hashicorp/*` let packages through. See
   [Malicious and brand-new packages](docs/MALICIOUS_PACKAGES.md).
+- **A message before support for a product version ends.** Administrators and security administrators are
+  told 90, 30 and 7 days before, and on the day itself. After the upgrade, versions whose support ends
+  within 90 days, or ended in the last 7, get one message each. See
+  [Releases](docs/CRA_PRODUCTS_AND_TECHNICAL_FILE.md#releases).
 - **The Replication page shows only what works.** Quorum size, sync frequency, health check interval,
   failover timeout and the priority of a node could be changed, but had no effect, so they are gone from the
   page. The API still accepts them. The column "Files", which always showed 0, is gone too, and "Last Sync" is
@@ -138,6 +142,15 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - **A network drive can be a storage zone.** The server's administrator approves the folder with
   `STORAGE_ZONE_DIRS`. While the drive is not mounted, its files are unavailable, but nothing is written to
   the wrong disk and nothing looks deleted.
+- **Copies in another storage zone, with the Enterprise plan.** A zone can copy its files to others, such as a
+  second drive or a bucket at another provider. Failed copies are tried again, and the page shows how
+  many files are copied. If the zone fails, downloads are served from a copy, also those that are running, and a platform
+  administrator can make the copies the main place. Uploads are never put elsewhere without that
+  decision. A check reads every file of a zone and restores damaged ones from a copy. Zones that
+  files may not leave copy only to zones with the same rule.
+  See [Storage zones](docs/production-hardening.md#storage-zones).
+- **Storage nodes can be replaced by storage zones**, in **Platform Admin → Storage**. Copies to a node that could not
+  be reached are now tried again; before, they were missing for good.
 - **"Files may not leave this zone" now also covers scans, backups and the same file elsewhere.** Scan workers
   get such files only with `SCAN_WORKER_ZONE_TOKEN`; **if you use scan workers, set it up, or scans of
   these repositories fail.** A copy of a file that is uploaded to another zone is reported or refused. Scanners can be

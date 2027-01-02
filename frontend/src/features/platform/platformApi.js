@@ -40,6 +40,13 @@ export const platformApi = {
   updateZone: (id, zone) => send('PATCH', `/platform/storage/zones/${id}`, zone),
   stateBackupPlace: (statement) => send('PUT', '/platform/storage/backup-place', { statement }),
   deleteZone: (id) => send('DELETE', `/platform/storage/zones/${id}`),
+  setZoneTargets: (id, targets) => send('PUT', `/platform/storage/zones/${id}/targets`, { targets }),
+  // What would happen if the zone id became the one of the repositories in from
+  zoneSwitch: (id, from) => get(`/platform/storage/zones/${id}/make-main?from=${from}`),
+  makeZoneMain: (id, body) => send('POST', `/platform/storage/zones/${id}/make-main`, body),
+  checkZoneFiles: (id) => send('POST', `/platform/storage/zones/${id}/check-files`),
+  stopZoneCheck: (id) => send('DELETE', `/platform/storage/zones/${id}/check-files`),
+  convertNode: (id) => send('POST', `/platform/storage/nodes/${id}/convert`, {}),
   security: () => get('/platform/security'),
   auditIntegrity: () => get('/platform/audit-integrity'),
   users: (search) => get(`/platform/users${query({ search })}`),

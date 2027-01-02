@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -408,7 +409,7 @@ func (bs *BlobStorage) triggerReplication(tenantID, repositoryID, artifactID str
 	if bs.replicationCallback != nil {
 		go bs.replicationCallback(tenantID, repositoryID, artifactID)
 	} else if bs.db != nil {
-		go bs.replicateArtifact(tenantID, repositoryID, artifactID)
+		go bs.replicateArtifact(tenantID, repositoryID, artifactID, nil)
 	}
 }
 
@@ -416,11 +417,14 @@ func (bs *BlobStorage) triggerReplication(tenantID, repositoryID, artifactID str
 // of an unfinished upload ("<upload>/chunk-<n>") are not: the finished file is.
 func replicated(artifactID string) bool { return !strings.Contains(artifactID, "/") }
 
-func (bs *BlobStorage) replicateArtifact(tenantID, repositoryID, artifactID string) {
+// replicateArtifact copies a blob to the replication nodes, or to some of them.
+// What fails is tried again by RetryNodeCopies.
+func (bs *BlobStorage) replicateArtifact(tenantID, repositoryID, artifactID string, nodes []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
 	rs := replicate.InitReplicationServiceWithDB(bs.db, tenantID)
+	rs.Only = nodes
 	bucketName := fmt.Sprintf("%s/%s", repositoryID, artifactID)
 	open := func() (io.ReadSeekCloser, error) {
 		return bs.Open(ctx, tenantID, repositoryID, artifactID)
@@ -431,7 +435,22 @@ func (bs *BlobStorage) replicateArtifact(tenantID, repositoryID, artifactID stri
 		return
 	}
 	result, err := rs.ReplicateStream(ctx, repository, bucketName, artifactID, open)
+	note := func(failed []string) {
+		if bs.db == nil {
+			return
+		}
+		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		tenant, perr := uuid.Parse(tenantID)
+		if perr == nil {
+			perr = replicate.NoteResult(nctx, bs.db, replicate.Waiting{TenantID: tenant, RepositoryID: repository, StorageID: artifactID}, failed)
+		}
+		if perr != nil {
+			slog.ErrorContext(nctx, "copies that failed could not be recorded", "component", "storage", "artifact_id", artifactID, "error", perr)
+		}
+	}
 	if errors.Is(err, replicate.ErrCopiesOff) {
+		note(nil)
 		return
 	}
 	if err != nil {
@@ -444,7 +463,54 @@ func (bs *BlobStorage) replicateArtifact(tenantID, repositoryID, artifactID stri
 	if _, err := bs.GetMetadata(ctx, tenantID, repositoryID, artifactID); errors.Is(err, fs.ErrNotExist) ||
 		errors.Is(err, ErrBlobNotFound) || errors.Is(err, ErrObjectNotFound) {
 		bs.removeCopies(tenantID, repositoryID, artifactID)
+		note(nil)
+		return
 	}
+	switch {
+	case result != nil:
+		if len(result.FailedNodes) == 0 && err != nil {
+			result.FailedNodes = append(result.FailedNodes, nodes...) // the file could not be read
+		}
+		note(result.FailedNodes)
+	case len(nodes) > 0:
+		note(nodes)
+	}
+}
+
+// RetryNodeCopies copies files to the nodes that did not get them, until ctx
+// ends. One server at a time runs it.
+func (bs *BlobStorage) RetryNodeCopies(ctx context.Context) {
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	for {
+		if err := bs.retryNodeCopies(ctx); err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "copying to storage nodes again failed", "component", "storage", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (bs *BlobStorage) retryNodeCopies(ctx context.Context) error {
+	for ctx.Err() == nil {
+		due, err := replicate.Due(ctx, bs.db, 20)
+		if err != nil || len(due) == 0 {
+			return err
+		}
+		var g errgroup.Group
+		g.SetLimit(4)
+		for _, w := range due {
+			g.Go(func() error {
+				bs.replicateArtifact(w.TenantID.String(), w.RepositoryID.String(), w.StorageID, w.Nodes)
+				return nil
+			})
+		}
+		_ = g.Wait()
+	}
+	return ctx.Err()
 }
 
 // DownloadArtifact returns a whole artifact in memory. Prefer Open, which

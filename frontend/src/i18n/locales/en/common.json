@@ -183,6 +183,7 @@
     "publish": "Publish",
     "switchOff": "Switch off",
     "recall": "Recall copies",
-    "approve": "Approve"
+    "approve": "Approve",
+    "checkFiles": "Check the files"
   }
 }

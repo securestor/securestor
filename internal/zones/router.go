@@ -60,15 +60,18 @@ type location struct {
 	size       int64
 	sha256     string
 	storedAt   time.Time
+	copied     bool // there is a copy of this version in another zone
+	isCopy     bool // this is one
 }
 
 func locate(ctx context.Context, q execer, f file) (*location, error) {
 	var l location
 	err := q.QueryRowContext(ctx, `
-		SELECT l.zone_id, z.revision, l.object_key, l.generation, l.size, l.sha256, l.stored_at
+		SELECT l.zone_id, z.revision, l.object_key, l.generation, l.size, l.sha256, l.stored_at,
+			EXISTS (SELECT 1 FROM blob_copies c WHERE c.tenant_id = $1 AND c.repository_id = $2 AND c.storage_id = $3 AND c.state = 'stored' AND c.generation = l.generation)
 		FROM blob_locations l JOIN storage_zones z ON z.zone_id = l.zone_id
 		WHERE l.tenant_id = $1 AND l.repository_id = $2 AND l.storage_id = $3`, f.tenant, f.repo, f.ArtifactID).
-		Scan(&l.zone, &l.revision, &l.key, &l.generation, &l.size, &l.sha256, &l.storedAt)
+		Scan(&l.zone, &l.revision, &l.key, &l.generation, &l.size, &l.sha256, &l.storedAt, &l.copied)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -133,6 +136,7 @@ type pending struct {
 	f    file
 	zone uuid.UUID
 	key  string
+	copy bool // of a file in another zone
 }
 
 // spareKey names a file in a store of the installation itself while its usual
@@ -170,6 +174,8 @@ func (m *Manager) claim(ctx context.Context, f file, p *place, expect *location)
 			// which these stores do in one step
 			var taken bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blob_pending
+				WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $3)
+				OR EXISTS (SELECT 1 FROM blob_copies
 				WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $3)`,
 				f.tenant, f.repo, f.ArtifactID, p.id).Scan(&taken); err != nil {
 				return err
@@ -184,9 +190,9 @@ func (m *Manager) claim(ctx context.Context, f file, p *place, expect *location)
 
 func insertPending(ctx context.Context, tx *sql.Tx, p *pending, state string, due time.Duration) error {
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO blob_pending (pending_id, tenant_id, repository_id, storage_id, zone_id, object_key, state, due_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8 * interval '1 second')`,
-		p.id, p.f.tenant, p.f.repo, p.f.ArtifactID, p.zone, p.key, state, due.Seconds())
+		INSERT INTO blob_pending (pending_id, tenant_id, repository_id, storage_id, zone_id, object_key, state, due_at, is_copy)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8 * interval '1 second', $9)`,
+		p.id, p.f.tenant, p.f.repo, p.f.ArtifactID, p.zone, p.key, state, due.Seconds(), p.copy)
 	return err
 }
 
@@ -294,13 +300,8 @@ func (m *Manager) commit(ctx context.Context, p *pending, res storage.PutResult,
 			}
 			storedAt = cur.storedAt
 		}
-		if cur != nil && (cur.zone != p.zone || cur.key != p.key) {
-			old = &pending{id: uuid.New(), f: p.f, zone: cur.zone, key: cur.key}
-			if err := m.displace(ctx, tx, old); err != nil {
-				return err
-			}
-		}
-		return upsert(ctx, tx, p.f, location{zone: p.zone, key: p.key, generation: uuid.New(), size: res.Size, sha256: res.SHA256, storedAt: storedAt})
+		old, err = m.setLocation(ctx, tx, p.f, cur, location{zone: p.zone, key: p.key, generation: uuid.New(), size: res.Size, sha256: res.SHA256, storedAt: storedAt}, expect != nil)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("record a stored file: %w", err)
@@ -309,13 +310,14 @@ func (m *Manager) commit(ctx context.Context, p *pending, res storage.PutResult,
 }
 
 // unchanged returns errChanged unless the file is still the version expect and
-// nobody is writing it. The caller holds the lock of the file.
+// nobody is writing it; somebody who copies it does not matter. The caller
+// holds the lock of the file.
 func unchanged(ctx context.Context, tx *sql.Tx, f file, expect *location) error {
 	var same bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blob_locations
 			WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND generation = $4)
 		AND NOT EXISTS (SELECT 1 FROM blob_pending
-			WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND state = 'writing')`,
+			WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND state = 'writing' AND NOT is_copy)`,
 		f.tenant, f.repo, f.ArtifactID, expect.generation).Scan(&same)
 	if err == nil && !same {
 		return errChanged
@@ -481,8 +483,9 @@ func (m *Manager) removeQuietly(db context.Context, p *pending) {
 // open files and their descriptions
 
 // find calls fn with the place of a file, again if the file was moved or
-// replaced while fn looked for it.
-func (m *Manager) find(ctx context.Context, k storage.BlobKey, fn func(f file, p *place, l *location) error) (err error) {
+// replaced while fn looked for it. With copies, fn gets the places of copies
+// if it fails for the file itself.
+func (m *Manager) find(ctx context.Context, k storage.BlobKey, copies bool, fn func(f file, p *place, l *location) error) (err error) {
 	defer func() { storage.NoteOutage(ctx, err) }()
 	f, err := parse(k)
 	if err != nil {
@@ -496,23 +499,39 @@ func (m *Manager) find(ctx context.Context, k storage.BlobKey, fn func(f file, p
 		if err != nil {
 			return err
 		}
+		// orCopy is for a failure that is not because the file has changed
+		orCopy := func(err error) error {
+			if err == nil || !copies || l == nil || !l.copied || ctx.Err() != nil {
+				return err
+			}
+			if unreachable(err) {
+				m.zonesDown.failed(l.zone, readPause, readPause)
+			}
+			if m.fromCopies(ctx, db, f, l, err, fn) {
+				return nil
+			}
+			return err
+		}
 		if try > 0 && (l == nil) == (last == nil) && (l == nil || l.generation == last.generation) {
 			if missing(failed) {
-				return fmt.Errorf("%w: %s", storage.ErrBlobNotFound, k.ArtifactID)
+				failed = fmt.Errorf("%w: %s", storage.ErrBlobNotFound, k.ArtifactID)
 			}
-			return failed
+			return orCopy(failed)
+		}
+		if try == 0 && l != nil && m.zonesDown.paused(l.zone) && orCopy(errZonePaused) == nil {
+			return nil
 		}
 		last = l
 		at, p := l, m.defaultPlace()
 		if l == nil {
 			at = &location{zone: DefaultID, key: f.ArtifactID} // from before zones
 		} else if p, err = m.zone(db, l.zone, l.revision); err != nil {
-			return err
+			return orCopy(err)
 		}
 		// Old bytes are removed part by part, so any failure can mean that the
 		// file is somewhere else by now
 		if failed = fn(f, p, at); failed == nil || ctx.Err() != nil || storage.StoreUnavailable(failed) || try > 3 {
-			return failed
+			return orCopy(failed)
 		}
 	}
 }
@@ -523,8 +542,12 @@ func missing(err error) bool {
 
 // Open implements storage.Router.
 func (m *Manager) Open(ctx context.Context, k storage.BlobKey) (obj *storage.Object, err error) {
-	err = m.find(ctx, k, func(f file, p *place, l *location) (err error) {
-		obj, err = p.read(ctx, f, l)
+	err = m.find(ctx, k, true, func(f file, p *place, l *location) (err error) {
+		if !l.copied && !l.isCopy {
+			obj, err = p.read(ctx, f, l)
+			return err
+		}
+		obj, err = m.openGuarded(ctx, f, p, l)
 		return err
 	})
 	return obj, err
@@ -532,10 +555,13 @@ func (m *Manager) Open(ctx context.Context, k storage.BlobKey) (obj *storage.Obj
 
 // Stat implements storage.Router.
 func (m *Manager) Stat(ctx context.Context, k storage.BlobKey) (meta *storage.BlobMetadata, err error) {
-	err = m.find(ctx, k, func(f file, p *place, l *location) (err error) {
-		if p.own == nil {
+	err = m.find(ctx, k, true, func(f file, p *place, l *location) (err error) {
+		if p.own == nil || l.isCopy {
 			meta = &storage.BlobMetadata{OriginalSize: int(l.size), Checksum: l.sha256, UploadedAt: l.storedAt, Format: storage.FormatObject}
-		} else if meta, err = p.own.Stat(ctx, f.at(l.key)); err != nil {
+		} else if err = limited(ctx, l.copied && p.remote(), openLimit, func() (err error) {
+			meta, err = p.own.Stat(ctx, f.at(l.key))
+			return err
+		}); err != nil {
 			return err
 		}
 		meta.ArtifactID = k.ArtifactID
@@ -546,7 +572,7 @@ func (m *Manager) Stat(ctx context.Context, k storage.BlobKey) (meta *storage.Bl
 
 // Verify implements storage.Router.
 func (m *Manager) Verify(ctx context.Context, k storage.BlobKey) (ok bool, bad []int, err error) {
-	err = m.find(ctx, k, func(f file, p *place, l *location) (err error) {
+	err = m.find(ctx, k, false, func(f file, p *place, l *location) (err error) {
 		if p.own != nil {
 			ok, bad, err = p.own.Verify(ctx, f.at(l.key))
 			return err
@@ -627,16 +653,12 @@ func (m *Manager) recordFile(db context.Context, f file, replace bool) error {
 			if busy {
 				return errChanged
 			}
-			if cur != nil && (cur.zone != l.zone || cur.key != l.key) {
-				if err := m.displace(db, tx, &pending{id: uuid.New(), f: f, zone: cur.zone, key: cur.key}); err != nil {
-					return err
-				}
-			}
 		} else if cur != nil || busy {
 			return nil
 		}
 		written = true
-		return upsert(db, tx, f, l)
+		_, err = m.setLocation(db, tx, f, cur, l, true)
+		return err
 	})
 	if err != nil || !written {
 		return err
@@ -645,6 +667,9 @@ func (m *Manager) recordFile(db context.Context, f file, replace bool) error {
 	if _, err := own.Stat(db, f.BlobKey); missing(err) {
 		if _, err := m.DB.ExecContext(db, `DELETE FROM blob_locations WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND generation = $4`,
 			f.tenant, f.repo, f.ArtifactID, l.generation); err != nil {
+			return err
+		}
+		if err := m.settle(db, f); err != nil {
 			return err
 		}
 		if replace {

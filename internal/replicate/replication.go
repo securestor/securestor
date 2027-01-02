@@ -32,6 +32,9 @@ type ReplicationService struct {
 	healthStatus map[string]NodeHealth
 	db           *sql.DB
 	tenantID     string // Current tenant context
+	// Only, if set, are the IDs of the nodes that files are copied to: for a
+	// second attempt.
+	Only []string
 }
 
 // StorageNode represents a single storage node
@@ -263,6 +266,9 @@ func (rs *ReplicationService) ReplicateStream(ctx context.Context, repositoryID 
 		rs.autoRegisterNodesFromEnv()
 		if err := rs.loadNodesFromDB(); err != nil {
 			return nil, fmt.Errorf("load storage nodes: %w", err)
+		}
+		if len(rs.Only) > 0 {
+			rs.storageNodes = slices.DeleteFunc(rs.storageNodes, func(n StorageNode) bool { return !slices.Contains(rs.Only, n.ID) })
 		}
 	}
 	if len(rs.storageNodes) == 0 {

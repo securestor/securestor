@@ -116,3 +116,24 @@ var ProxySharedCacheBytes = promauto.NewGauge(prometheus.GaugeOpts{
 	Name: "securestor_proxy_shared_cache_bytes",
 	Help: "Bytes of content in the proxy's shared object-storage cache tier, as last measured by its janitor.",
 })
+
+// StorageZoneCopyReads counts files and parts of files that were read from a
+// copy, because their own storage zone failed.
+var StorageZoneCopyReads = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "securestor_storage_zone_copy_reads_total",
+	Help: "Files read from a copy in another storage zone because their own zone failed.",
+})
+
+// StorageZoneCopiesWaiting and StorageZoneCopyOldestSeconds describe the copies
+// that one target still has to get. The server that maintains the zones sets
+// them; on the others they stay unset.
+var (
+	StorageZoneCopiesWaiting = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "securestor_storage_zone_copies_waiting",
+		Help: "Files that still have to be copied to a storage zone.",
+	}, []string{"target"})
+	StorageZoneCopyOldestSeconds = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "securestor_storage_zone_copy_oldest_waiting_seconds",
+		Help: "How long the oldest file has waited to be copied to a storage zone.",
+	}, []string{"target"})
+)
