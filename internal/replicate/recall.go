@@ -40,6 +40,8 @@ var ErrNoRecall = errors.New("no such recall, or it has finished")
 const proxyDir = "proxy"
 
 const (
+	temporaryNote = "This folder is in the temporary storage of a server and was not checked. It is deleted with the server, " +
+		"and every server has one of its own."
 	commonFolderNote = "The folder proxy/ on this target was left. It holds packages fetched from remote registries that are not assigned to a repository, " +
 		"and may include some that an earlier version fetched for this one. A recall for the whole tenant removes them."
 	sharedFolderNote = "The folder proxy/ on this target was left, because another tenant uses this target too. " +
@@ -375,6 +377,10 @@ func (m *Recalls) work(ctx context.Context, r *Recall) error {
 			nctx, cancel := context.WithTimeout(ctx, treeRemovalTimeout)
 			defer cancel()
 			t := &targets[i]
+			if n.Temporary() {
+				t.Note, t.Done, t.CheckedAt = temporaryNote, true, time.Now().UTC()
+				return
+			}
 			var err error
 			if n.remote() {
 				err = n.recallBucket(nctx, folders[i], &t.Target)

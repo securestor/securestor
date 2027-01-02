@@ -87,7 +87,7 @@ storage:
       kmsKeyId: ""
     azure:
       accountUrl: ""       # https://<account>.blob.core.windows.net
-    tempSize: 50Gi         # emptyDir for uploads being received and scans
+    tempSize: 50Gi         # emptyDir for uploads being received and scans; no copies of files are kept there
   # Reed-Solomon layout, e.g. 6+3, 8+4 or 16+8 (data + parity <= 256)
   erasureDataShards: 6
   erasureParityShards: 3

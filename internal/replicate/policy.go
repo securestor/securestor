@@ -20,7 +20,7 @@ const (
 )
 
 // ErrCopiesOff says that a file was not copied because the tenant or its
-// repository does not want copies. It is not a failure.
+// repository does not want copies, or has no storage nodes. It is not a failure.
 var ErrCopiesOff = errors.New("copies are turned off")
 
 // ErrRecallOpen refuses to turn copying on while copies are being removed: new

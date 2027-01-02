@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -70,7 +71,7 @@ type ReplicationResult struct {
 }
 
 // NewNodeMonitor returns a replication service over the storage nodes named
-// in REPLICATION_BUCKETS (or the three default node paths). It holds node
+// in REPLICATION_BUCKETS. It holds node
 // health for the health checker; call RunHealthChecks to keep it current.
 func NewNodeMonitor() *ReplicationService {
 	config.LoadEnvOnce()
@@ -96,23 +97,17 @@ func InitReplicationServiceWithDB(db *sql.DB, tenantID string) *ReplicationServi
 	}
 
 	// Load nodes from database
-	rs.loadNodesFromDB()
+	if err := rs.loadNodesFromDB(); err != nil {
+		slog.Error("replication nodes load failed", "component", "replication", "error", err)
+	}
 
 	return rs
 }
 
-// parseStorageNodes parses storage nodes from environment
+// parseStorageNodes returns the nodes named in REPLICATION_BUCKETS. Without it
+// there are none: folders next to the files would cost space and be lost with them.
 func parseStorageNodes() []StorageNode {
 	bucketsEnv := config.GetEnvWithFallback("REPLICATION_BUCKETS", "")
-	if bucketsEnv == "" {
-		// Default to 3-way replication
-		return []StorageNode{
-			{ID: "node1", Path: "/app/storage/node1", Priority: 1},
-			{ID: "node2", Path: "/app/storage/node2", Priority: 2},
-			{ID: "node3", Path: "/app/storage/node3", Priority: 3},
-		}
-	}
-
 	paths := filepath.SplitList(bucketsEnv)
 	nodes := make([]StorageNode, 0, len(paths))
 
@@ -127,29 +122,22 @@ func parseStorageNodes() []StorageNode {
 	return nodes
 }
 
-// loadNodesFromDB loads replication nodes from database
-func (rs *ReplicationService) loadNodesFromDB() {
+// loadNodesFromDB loads the tenant's active nodes. None is a valid choice.
+func (rs *ReplicationService) loadNodesFromDB() error {
+	rs.storageNodes = nil
 	if rs.db == nil {
-		slog.Warn("no database connection, using default local replication nodes", "component", "replication")
 		rs.storageNodes = parseStorageNodes()
-		return
+		return nil
 	}
 
 	nodes, err := queryNodes(context.Background(), rs.db, rs.tenantID, true)
 	if err != nil {
-		slog.Error("replication nodes load failed", "component", "replication", "error", err)
-		rs.storageNodes = parseStorageNodes()
-		return
+		return err
 	}
-
-	if len(nodes) == 0 {
-		slog.Warn("no replication nodes in database, using default local nodes", "component", "replication")
-		rs.storageNodes = parseStorageNodes()
-		return
-	}
+	nodes = slices.DeleteFunc(nodes, StorageNode.Temporary)
 
 	rs.storageNodes = nodes
-	slog.Info("replication nodes loaded", "component", "replication", "node_count", len(nodes))
+	slog.Debug("replication nodes loaded", "component", "replication", "node_count", len(nodes))
 
 	// Initialize health status
 	for _, node := range nodes {
@@ -159,6 +147,7 @@ func (rs *ReplicationService) loadNodesFromDB() {
 			FailureCount: 0,
 		}
 	}
+	return nil
 }
 
 // queryNodes returns a tenant's storage nodes, best priority first.
@@ -253,7 +242,7 @@ func (nopSeekCloser) Close() error { return nil }
 // repositoryID is the repository the file belongs to, uuid.Nil for a file
 // without one. This is the only way files get to the nodes, so the settings of
 // the tenant and the repository are checked here: ErrCopiesOff means that they
-// want no copy.
+// want no copy, or that there is no node to copy to.
 func (rs *ReplicationService) ReplicateStream(ctx context.Context, repositoryID uuid.UUID, bucketName, filename string, open func() (io.ReadSeekCloser, error)) (*ReplicationResult, error) {
 	if rs.db != nil {
 		tenantID, err := uuid.Parse(rs.tenantID)
@@ -272,13 +261,18 @@ func (rs *ReplicationService) ReplicateStream(ctx context.Context, repositoryID 
 	// Auto-register nodes from environment if DB is available
 	if rs.db != nil {
 		rs.autoRegisterNodesFromEnv()
-		rs.loadNodesFromDB()
+		if err := rs.loadNodesFromDB(); err != nil {
+			return nil, fmt.Errorf("load storage nodes: %w", err)
+		}
+	}
+	if len(rs.storageNodes) == 0 {
+		return nil, ErrCopiesOff
 	}
 	start := time.Now()
 	result := &ReplicationResult{
 		ReplicatedNodes:  []string{},
 		FailedNodes:      []string{},
-		RequiredReplicas: 2, // Need at least 2/3 replicas
+		RequiredReplicas: min(2, len(rs.storageNodes)), // one node is a valid choice
 	}
 
 	src, err := open()

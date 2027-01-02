@@ -45,7 +45,7 @@
     "title": "Lagernoder",
     "platformOnly": "Kun en platformadministrator kan tilføje, ændre eller slette lagernoder.",
     "emptyTitle": "Ingen lagernoder konfigureret",
-    "emptyDescription": "Klik på \"Tilføj node\" for at konfigurere din første lagernode",
+    "emptyDescription": "Jeres filer ligger kun i hovedlageret. Tilføj en bucket eller en mappe på en anden disk for at få en kopi et andet sted.",
     "table": {
       "status": "Status",
       "name": "Navn",
@@ -98,8 +98,8 @@
     },
     "storagePath": {
       "label": "Lagersti",
-      "placeholder": "f.eks., /app/storage/node1",
-      "help": "Absolut sti til lagermappe"
+      "placeholder": "f.eks. /mnt/copies",
+      "help": "Absolut sti til en mappe på en anden disk, som denne server ser den"
     },
     "s3Endpoint": {
       "label": "S3-endepunkt",
@@ -202,6 +202,15 @@
     "noTargets": "Der var ingen lagernoder.",
     "adminRecall": "En administrator i organisationen kan tilbagekalde kopier.",
     "forbidden": "Du har ikke adgang til kopiindstillingerne for dette repository.",
-    "zoned": "Repositoryets lagerzone tillader ikke kopier, så nye filer kopieres ikke, uanset hvad der vælges her."
+    "zoned": "Repositoryets lagerzone tillader ikke kopier, så nye filer kopieres ikke, uanset hvad der vælges her.",
+    "noNodes": "Der er ingen lagernode, så intet kopieres. Jeres filer ligger kun i hovedlageret."
+  },
+  "place": {
+    "sameDisk": "{{names}}: på samme disk som de originale filer. Kopierne bruger plads, men går disken tabt, går de også tabt. Brug en bucket eller en mappe på en anden disk.",
+    "temporary": "{{names}}: i en servers midlertidige lager. Der laves ingen kopier der, fordi de ville blive slettet sammen med serveren. Brug en bucket.",
+    "stop": "Stop kopiering, og fjern disse kopier",
+    "stopTitle": "Stop kopiering, og fjern alle kopier?",
+    "stopMessage": "Der laves ingen nye kopier, og alle kopier på lagernoderne slettes permanent. Jeres originale filer bliver. Sørg for, at I har en sikkerhedskopi på en anden disk.",
+    "stopped": "Kopiering er slået fra, og kopierne fjernes"
   }
 }

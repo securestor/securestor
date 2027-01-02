@@ -45,7 +45,7 @@
     "title": "Storage Nodes",
     "platformOnly": "Only a platform administrator can add, change or delete storage nodes.",
     "emptyTitle": "No storage nodes configured",
-    "emptyDescription": "Click \"Add Node\" to configure your first storage node",
+    "emptyDescription": "Your files are only in the main storage. For a copy elsewhere, add a bucket or a folder on another disk.",
     "table": {
       "status": "Status",
       "name": "Name",
@@ -98,8 +98,8 @@
     },
     "storagePath": {
       "label": "Storage Path",
-      "placeholder": "e.g., /app/storage/node1",
-      "help": "Absolute path to storage directory"
+      "placeholder": "e.g., /mnt/copies",
+      "help": "Absolute path to a folder on another disk, as this server sees it"
     },
     "s3Endpoint": {
       "label": "S3 Endpoint",
@@ -202,6 +202,15 @@
     "noTargets": "There were no storage nodes.",
     "adminRecall": "An administrator of the organisation can recall copies.",
     "forbidden": "You are not allowed to see the copy settings of this repository.",
-    "zoned": "The storage zone of this repository does not allow copies, so new files are not copied whatever is chosen here."
+    "zoned": "The storage zone of this repository does not allow copies, so new files are not copied whatever is chosen here.",
+    "noNodes": "There is no storage node, so nothing is copied. Your files are only in the main storage."
+  },
+  "place": {
+    "sameDisk": "{{names}}: on the same disk as the original files. These copies use space, but if the disk is lost, they are lost with it. Use a bucket or a folder on another disk.",
+    "temporary": "{{names}}: in the temporary storage of a server. No copies are made there, because they would be deleted with the server. Use a bucket.",
+    "stop": "Stop copying and remove these copies",
+    "stopTitle": "Stop copying and remove all copies?",
+    "stopMessage": "No new copies are made, and all copies on the storage nodes are deleted for good. Your original files stay. Make sure that you have a backup on another disk.",
+    "stopped": "Copying is off, and the copies are being removed"
   }
 }

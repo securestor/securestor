@@ -625,8 +625,28 @@ Requirements:
 ### Copies on storage nodes
 
 SecureStor copies every stored file to the tenant's storage nodes (**Administration →
-Replication**). Without other settings these are the folders `/app/storage/node1` to `node3` or those in
-`REPLICATION_BUCKETS`. You decide whether that happens, in every edition:
+Replication**). A new installation has none, so files are only in the main storage. There are two ways to
+set up nodes:
+
+- **In every edition:** name folders on other disks in `REPLICATION_BUCKETS`, separated by `:`. They become
+  nodes of every tenant.
+- **With the Enterprise plan:** a platform administrator adds buckets or folders on the Replication page.
+
+If the plan ends, existing nodes stay and still get copies.
+
+A copy on the same disk as the original uses space and is lost together with it. Copies do not replace a
+[backup](#backups-and-restore): deleting a file deletes its copies too.
+
+**Upgrading.** Earlier versions made three nodes by themselves, the folders `/app/storage/node1` to
+`node3`. Tenants that have them keep them, and nothing is deleted. The Replication page warns about nodes
+on the same disk as the files and can stop copying and remove the copies. Make a backup on another disk
+first. A node that you delete no longer comes back, unless it is in `REPLICATION_BUCKETS`.
+
+**Temporary storage.** `STORAGE_TEMPORARY=true` says that `STORAGE_PATH` is deleted with the server. The
+Helm chart sets it when `storage.objectStore.backend` is set. Nodes below `STORAGE_PATH` then get no
+copies, and removals do not wait for them. Use a bucket as the node.
+
+You decide whether files are copied, in every edition:
 
 - **For the organisation:** the switch on the Replication page, or
   `PUT /api/v1/copies {"enabled": false}`. For administrators.
@@ -831,7 +851,7 @@ scans running at once; the rest wait.
 
 `/api/v1/health/live` and `/api/v1/health/ready` back the Kubernetes probes.
 Readiness requires the database. It requires two healthy replication nodes
-only when `REPLICATION_BUCKETS` is set; without it, readiness does not depend
+(one, if only one is named) only when `REPLICATION_BUCKETS` is set; without it, readiness does not depend
 on node directories that nobody created. The health checker and the node
 monitor run from server start to shutdown and stop with it.
 

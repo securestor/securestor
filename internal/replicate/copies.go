@@ -106,6 +106,9 @@ func (c *Copies) onEveryNode(ctx context.Context, tenantID uuid.UUID, timeout ti
 		if n.NodeType == "gcs" || n.NodeType == "azure" {
 			continue // never received a copy: replicateToNode refuses them
 		}
+		if n.Temporary() {
+			continue // its copies went away with the pod
+		}
 		if c.isPaused(n.ID) {
 			errs[i] = fmt.Errorf("node %s: not reachable a moment ago", n.NodeName)
 			continue

@@ -305,7 +305,7 @@ func (hc *HealthChecker) checkReplication(ctx context.Context) (ComponentHealth,
 
 	// Determine replication health
 	totalNodes := len(nodeStatus)
-	requiredHealthyNodes := 2
+	requiredHealthyNodes := min(2, totalNodes) // one node is a valid choice
 
 	if healthyCount < requiredHealthyNodes {
 		health.Status = "unhealthy"
@@ -423,13 +423,13 @@ func (hc *HealthChecker) VerifyReadiness() map[string]bool {
 
 	// Check replication, when replication nodes are configured
 	if hc.replication != nil {
-		healthyNodes := 0
-		for _, status := range hc.replication.GetHealthStatus() {
+		healthyNodes, nodes := 0, hc.replication.GetHealthStatus()
+		for _, status := range nodes {
 			if status.IsHealthy {
 				healthyNodes++
 			}
 		}
-		checks["replication_ready"] = healthyNodes >= 2
+		checks["replication_ready"] = healthyNodes >= min(2, len(nodes))
 	}
 
 	// Check config

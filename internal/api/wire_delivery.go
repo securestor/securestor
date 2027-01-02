@@ -122,6 +122,9 @@ func wireDelivery(cfg *config.Config, db *sql.DB, p *platformStage, sc *scanning
 
 	// Initialize replication settings handler for replication configuration
 	replicationConfigService := service.NewReplicationConfigService(db)
+	if blobStorage.ObjectStore() == nil {
+		replicationConfigService.Originals = append([]string{cfg.StoragePath}, cfg.ErasureShardPaths...)
+	}
 	replicationSettingsHandler := NewReplicationSettingsHandler(replicationConfigService, tenantManagementService)
 	slog.Debug("replication settings handler initialized")
 

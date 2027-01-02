@@ -5,6 +5,19 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **No copies on the same disk by default.** SecureStor used to copy every file to three folders next to
+  the originals. That took three times the space of each file, and losing the disk lost the copies too.
+  New organisations now start without storage nodes. Name folders on another disk in
+  `REPLICATION_BUCKETS`, or, with the Enterprise plan, add buckets or folders under
+  **Administration → Replication**. Organisations that have the three nodes keep them, and nothing is
+  deleted: the page warns about nodes on the same disk and can stop copying and remove the copies.
+  **Check before the upgrade:** to keep the three folders for new organisations as well, set
+  `REPLICATION_BUCKETS=/app/storage/node1:/app/storage/node2:/app/storage/node3`.
+  See [Copies on storage nodes](docs/production-hardening.md#copies-on-storage-nodes).
+- **Kubernetes with an object store no longer copies to temporary storage.** The copies filled the pod's
+  temporary volume and were deleted with the pod. After that, deleted files could stay at "removal
+  pending". The Helm chart now sets `STORAGE_TEMPORARY=true`, which stops these copies and lets waiting
+  removals finish.
 - **The backup status is no longer wrong for a moment.** A backup that had just started could
   appear as failed with "The server stopped before this finished", and one that had just finished could
   appear without the time of the last success. A new backup or check was sometimes refused with "already
