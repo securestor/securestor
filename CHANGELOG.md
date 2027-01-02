@@ -9,6 +9,13 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   appear as failed with "The server stopped before this finished", and one that had just finished could
   appear without the time of the last success. A new backup or check was sometimes refused with "already
   running" right after the previous one ended.
+- **Findings of OSV-Scanner have their real severity.** Every one was rated medium, also critical ones.
+  They now have the severity that the advisory states, or the one of its CVSS score. **Check before the
+  upgrade:** with the download gate on, an artifact can be blocked after its next scan if OSV-Scanner was
+  the only one to find a critical or high vulnerability in it. Separate scan workers must be updated too.
+- **Most vulnerabilities show their CVSS score.** The scores of Grype and OSV-Scanner were lost, and
+  Trivy's were used only if they came from NVD. Scores that are still missing, also in older scans, come
+  from SecureStor's [vulnerability database](docs/VULNERABILITY_DATABASE.md). CVSS 3 comes first, then 4, then 2.
 - **New vulnerabilities are found without a new scan.** When there is newer vulnerability data, usually
   once a day, SecureStor matches the stored SBOM of each artifact, or the components in its package
   manifest, against it and adds what is new to the findings. Before, this waited for the weekly

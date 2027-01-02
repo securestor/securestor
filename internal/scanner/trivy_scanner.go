@@ -164,16 +164,16 @@ type TrivyTarget struct {
 }
 
 type TrivyVulnerability struct {
-	VulnerabilityID  string                 `json:"VulnerabilityID"`
-	PkgName          string                 `json:"PkgName"`
-	PkgPath          string                 `json:"PkgPath"`
-	InstalledVersion string                 `json:"InstalledVersion"`
-	FixedVersion     string                 `json:"FixedVersion"`
-	Severity         string                 `json:"Severity"`
-	Title            string                 `json:"Title"`
-	Description      string                 `json:"Description"`
-	References       []string               `json:"References"`
-	CVSS             map[string]interface{} `json:"CVSS"`
+	VulnerabilityID  string               `json:"VulnerabilityID"`
+	PkgName          string               `json:"PkgName"`
+	PkgPath          string               `json:"PkgPath"`
+	InstalledVersion string               `json:"InstalledVersion"`
+	FixedVersion     string               `json:"FixedVersion"`
+	Severity         string               `json:"Severity"`
+	Title            string               `json:"Title"`
+	Description      string               `json:"Description"`
+	References       []string             `json:"References"`
+	CVSS             map[string]trivyCVSS `json:"CVSS"`
 }
 
 func (s *TrivyScanner) parseTrivyOutput(output []byte) ([]Vulnerability, error) {
@@ -186,18 +186,6 @@ func (s *TrivyScanner) parseTrivyOutput(output []byte) ([]Vulnerability, error) 
 
 	for _, target := range result.Results {
 		for _, vuln := range target.Vulnerabilities {
-			// Extract CVSS score
-			var cvssScore float64
-			if vuln.CVSS != nil {
-				if nvd, ok := vuln.CVSS["nvd"].(map[string]interface{}); ok {
-					if v3, ok := nvd["V3Score"].(float64); ok {
-						cvssScore = v3
-					} else if v2, ok := nvd["V2Score"].(float64); ok {
-						cvssScore = v2
-					}
-				}
-			}
-
 			vulnerability := Vulnerability{
 				ID:          vuln.VulnerabilityID,
 				CVE:         ExtractCVE(vuln.VulnerabilityID),
@@ -207,7 +195,7 @@ func (s *TrivyScanner) parseTrivyOutput(output []byte) ([]Vulnerability, error) 
 				Package:     vuln.PkgName,
 				Version:     vuln.InstalledVersion,
 				FixedIn:     vuln.FixedVersion,
-				CVSS:        cvssScore,
+				CVSS:        trivyScore(vuln.CVSS),
 				References:  vuln.References,
 			}
 

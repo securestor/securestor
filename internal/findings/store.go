@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -21,9 +22,17 @@ var (
 // Store reads findings and reads and writes waivers. Every query is scoped
 // to the caller's tenant.
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db     *sql.DB
+	now    func() time.Time
+	scores Scores
 }
+
+// Scores returns the CVSS scores that are known for vulnerabilities, by the ID
+// asked for (vulndb.DB.BaseScores).
+type Scores func(ctx context.Context, ids []string) (map[string]float64, error)
+
+// SetScores fills in the scores that the scanners did not report.
+func (s *Store) SetScores(scores Scores) { s.scores = scores }
 
 // NewStore creates a Store.
 func NewStore(db *sql.DB) *Store {
@@ -66,7 +75,36 @@ func (s *Store) Findings(ctx context.Context, tenantID uuid.UUID, hidden ...uuid
 	if err != nil {
 		return nil, err
 	}
-	return Group(list, waivers, s.now()), nil
+	out := Group(list, waivers, s.now())
+	s.addScores(ctx, out)
+	return out, nil
+}
+
+// addScores fills in missing scores. The list is complete without them, so a
+// failure is only logged.
+func (s *Store) addScores(ctx context.Context, list []Finding) {
+	if s.scores == nil {
+		return
+	}
+	var ids []string
+	for _, f := range list {
+		if f.Score == 0 {
+			ids = append(ids, f.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	known, err := s.scores(ctx, ids)
+	if err != nil {
+		slog.WarnContext(ctx, "missing cvss scores could not be looked up", "component", "findings", "error", err)
+		return
+	}
+	for i := range list {
+		if list[i].Score == 0 {
+			list[i].Score = known[list[i].ID]
+		}
+	}
 }
 
 // ArtifactRows returns the findings of the latest completed scan of each of

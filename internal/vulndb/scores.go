@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+
+	"github.com/securestor/securestor/internal/cvss"
 )
 
 // Score is how severe an advisory database says a vulnerability is. A vector
@@ -61,6 +63,22 @@ func (d *DB) Scores(ctx context.Context, ids []string) (map[string]Score, error)
 		}
 	}
 	return out, rows.Err()
+}
+
+// BaseScores returns the CVSS scores of vulnerabilities, by the ID asked for:
+// version 3, or else 4. An ID without a score is left out.
+func (d *DB) BaseScores(ctx context.Context, ids []string) (map[string]float64, error) {
+	scores, err := d.Scores(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]float64, len(scores))
+	for id, s := range scores {
+		if score := cvss.Best(s.V3, s.V4); score > 0 {
+			out[id] = score
+		}
+	}
+	return out, nil
 }
 
 // before orders the advisories about one vulnerability, so that the answer is

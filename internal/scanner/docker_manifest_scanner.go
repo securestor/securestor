@@ -349,12 +349,14 @@ func (s *DockerManifestScanner) parseGrypeOutput(output []byte) ([]Vulnerability
 	var grypeResult struct {
 		Matches []struct {
 			Vulnerability struct {
-				ID             string `json:"id"`
-				Severity       string `json:"severity"`
-				Description    string `json:"description"`
-				FixedInVersion string `json:"fixedInVersion"`
+				ID             string      `json:"id"`
+				Severity       string      `json:"severity"`
+				Description    string      `json:"description"`
+				FixedInVersion string      `json:"fixedInVersion"`
+				CVSS           []grypeCVSS `json:"cvss"`
 			} `json:"vulnerability"`
-			Artifact struct {
+			RelatedVulnerabilities []grypeRelated `json:"relatedVulnerabilities"`
+			Artifact               struct {
 				Name    string `json:"name"`
 				Version string `json:"version"`
 				Type    string `json:"type"`
@@ -378,6 +380,7 @@ func (s *DockerManifestScanner) parseGrypeOutput(output []byte) ([]Vulnerability
 			Package:     match.Artifact.Name,
 			Version:     match.Artifact.Version,
 		}
+		vuln.CVSS = grypeScore(match.Vulnerability.CVSS, vuln.CVE, match.RelatedVulnerabilities)
 		vulnerabilities = append(vulnerabilities, vuln)
 	}
 
