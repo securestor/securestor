@@ -27,6 +27,8 @@ var byFormat = map[string]upstream{
 	"docker": {"https://registry-1.docker.io", []string{"registry-1.docker.io", "docker.io", "index.docker.io", "hub.docker.com"}},
 	"nuget":  {"https://api.nuget.org/v3/index.json", []string{"api.nuget.org", "www.nuget.org", "nuget.org"}},
 	"conan":  {"https://center2.conan.io", []string{"center2.conan.io"}},
+	"go":     {"https://proxy.golang.org", []string{"proxy.golang.org"}},
+	"cargo":  {"https://index.crates.io", []string{"index.crates.io", "crates.io"}},
 	// Hugging Face
 	"model":   {"https://huggingface.co", []string{"huggingface.co"}},
 	"dataset": {"https://huggingface.co", []string{"huggingface.co"}},

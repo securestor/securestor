@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -20,7 +22,7 @@ import (
 	"golang.org/x/mod/module"
 )
 
-// Go modules on /go/<repository>/: the GOPROXY protocol, and an upload for module zips,
+// Go modules on /go/<repository>/, hosted or from proxy.golang.org: the GOPROXY protocol, and an upload for module zips,
 // since the go command cannot publish.
 //
 //	~/.netrc: machine <host[:port]> login ci password <key_id>:<secret>
@@ -82,13 +84,12 @@ func parseGoPath(rel string) (modPath, version, ext string, ok bool) {
 }
 
 func (s *Service) goRead(c *gin.Context, repoName, rel string) {
-	_, repo, status, msg := s.access(c, repoName, goFormat, false)
+	p, repo, status, msg := s.access(c, repoName, goFormat, false)
 	if status != 0 {
 		goError(c, status, msg)
 		return
 	}
-	if IsRemote(repo) {
-		goError(c, http.StatusNotFound, "remote Go repositories are not supported")
+	if s.goFromRemote(c, p, repo, rel) {
 		return
 	}
 	if esc, ok := strings.CutSuffix(rel, "/@v/list"); ok {
@@ -128,6 +129,47 @@ func (s *Service) goRead(c *gin.Context, repoName, rel string) {
 		c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(goMod))
 	case ".zip":
 		s.goZip(c, repo, a)
+	}
+}
+
+// goFromRemote answers a read from proxy.golang.org, if repo is a remote repository, or a virtual one
+// with a remote member that does not host the module. It reports false if hosted modules answer.
+func (s *Service) goFromRemote(c *gin.Context, p *Principal, repo *models.Repository, rel string) bool {
+	ctx := c.Request.Context()
+	esc, _, _ := strings.Cut(rel, "/@")
+	if rest, ok := strings.CutPrefix(rel, "sumdb/"); ok {
+		// Only for public modules: a question about another one would tell its name
+		_, lookup, _ := strings.Cut(rest, "/lookup/")
+		esc, _, _ = strings.Cut(lookup, "@")
+	}
+	m := remoteMember(ctx, repo)
+	if IsRemote(repo) {
+		m = repo
+	} else if modPath, err := module.UnescapePath(esc); m != nil && err == nil {
+		if m, err = s.goRemoteFor(ctx, repo, modPath); err != nil {
+			slog.ErrorContext(ctx, "go module lookup failed", "component", "registry", "repository_id", repo.ID, "module", modPath, "error", err)
+			goError(c, http.StatusInternalServerError, "failed to look up the module")
+			return true
+		}
+	}
+	if m == nil {
+		return false
+	}
+	if status, msg := s.serveRemote(c, p, m, rel, "/go/"+repo.Name); status != 0 {
+		goError(c, status, msg)
+	}
+	return true
+}
+
+// goRemoteFor is remoteFor for a module. A hosted module also keeps out public ones below its path: the
+// go command asks for every folder of an import path, and a name such as example.com/ours/secret
+// must not be sent out because only example.com/ours is hosted.
+func (s *Service) goRemoteFor(ctx context.Context, repo *models.Repository, modPath string) (*models.Repository, error) {
+	for name := modPath; ; name = path.Dir(name) {
+		m, err := s.remoteFor(ctx, repo, name)
+		if err != nil || m == nil || !strings.Contains(name, "/") {
+			return m, err
+		}
 	}
 }
 

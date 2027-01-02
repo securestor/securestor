@@ -109,3 +109,19 @@ func TestRealPackages(t *testing.T) {
 		})
 	}
 }
+
+// A crate from crates.io keeps its file name, under which Syft finds nothing in it.
+func TestStageCrateAsArchive(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "lib-1.0.0.crate")
+	if err := os.WriteFile(file, []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staged, cleanup, err := stageForSyft(file, "", "cargo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if lowerExt(staged) != ".tar.gz" {
+		t.Errorf("staged as %s", filepath.Base(staged))
+	}
+}

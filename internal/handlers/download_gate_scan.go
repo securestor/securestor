@@ -424,7 +424,7 @@ func hostedImageLookup(repo *repository.DownloadGateRepository) func(ctx context
 // for warn-mode violations. It reports whether the request was handled.
 func (h *RemoteProxyHandler) respondIfBlocked(c *gin.Context, artifactType string, v downloadgate.Verdict) bool {
 	switch artifactType {
-	case "docker", "conan", "terraform", "model", "dataset": // in the form in which the client shows the reason
+	case "docker", "conan", "terraform", "go", "cargo", "model", "dataset": // in the form in which the client shows the reason
 	default:
 		return respondToVerdict(c, v)
 	}

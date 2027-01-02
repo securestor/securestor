@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -420,18 +419,7 @@ func nugetLeafVersion(id string) string {
 // never change once published.
 func (h *RemoteProxyHandler) mavenRelease(ctx context.Context, p packageVersion) (map[string]time.Time, error) {
 	group, artifact, _ := strings.Cut(p.name, ":")
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	resp, err := h.doUpstream(ctx, fetchRequest{method: http.MethodHead,
-		url: fmt.Sprintf("%s/%s/%s/%s/%s-%s.pom", h.cfg.upstreams.maven, strings.ReplaceAll(group, ".", "/"), artifact, p.version, artifact, p.version)})
-	if err != nil {
-		return nil, err
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, &upstreamStatusError{status: resp.StatusCode}
-	}
-	at, err := http.ParseTime(resp.Header.Get("Last-Modified"))
+	at, err := h.lastModified(ctx, fmt.Sprintf("%s/%s/%s/%s/%s-%s.pom", h.cfg.upstreams.maven, strings.ReplaceAll(group, ".", "/"), artifact, p.version, artifact, p.version))
 	if err != nil {
 		return nil, err
 	}

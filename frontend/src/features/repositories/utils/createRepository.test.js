@@ -64,6 +64,8 @@ describe('validateStep', () => {
     expect(remote('npm', 'https://pypi.org')).toBe('remoteUrlUnsupported');
     expect(remote('terraform', 'https://registry.opentofu.org')).toBeUndefined();
     expect(remote('model', 'https://huggingface.co')).toBeUndefined();
+    expect(remote('cargo', 'https://crates.io')).toBeUndefined();
+    expect(remote('go', 'https://goproxy.io')).toBe('remoteUrlUnsupported');
   });
 
   it('suggests each format’s public registry and offers no remote Helm', () => {
@@ -71,7 +73,7 @@ describe('validateStep', () => {
     expect(suggestedRemoteURL('maven')).toBe('https://repo1.maven.org/maven2');
     expect(suggestedRemoteURL('helm')).toBe('');
     expect(storageKindsFor('helm')).toEqual(['local']);
-    expect(REMOTE_FORMATS.sort()).toEqual(['conan', 'dataset', 'docker', 'maven', 'model', 'npm', 'nuget', 'pypi', 'terraform']);
+    expect(REMOTE_FORMATS.sort()).toEqual(['cargo', 'conan', 'dataset', 'docker', 'go', 'maven', 'model', 'npm', 'nuget', 'pypi', 'terraform']);
   });
 
   it('refuses a remote repository for a format the proxy does not serve', () => {

@@ -191,6 +191,22 @@ describe('buildSetupInstructions', () => {
       expect(code).toContain('<server><id>securestor-central</id>');
     });
 
+    it('sends the go command here only', () => {
+      const result = remote('go', 'go-public');
+      expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'install']);
+      expect(codeOf(result)).toContain("go env -w GOPROXY='https://registry.example.com/go/go-public'");
+      expect(codeOf(result)).toContain('machine registry.example.com login ci');
+      expect(codeOf(result)).not.toContain('GONOSUMDB');
+    });
+
+    it('replaces crates.io for Cargo', () => {
+      const result = remote('cargo', 'crates-public');
+      expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'login', 'install']);
+      expect(codeOf(result)).toContain('index = "sparse+https://registry.example.com/cargo/crates-public/index/"');
+      expect(codeOf(result)).toContain('[source.crates-io]\nreplace-with = "crates-public"');
+      expect(codeOf(result)).not.toContain('cargo publish');
+    });
+
     it('sets up Conan without ConanCenter', () => {
       const result = remote('conan', 'cpp-public');
       expect(result.steps.map(s => s.titleKey)).toEqual(['configure', 'install']);

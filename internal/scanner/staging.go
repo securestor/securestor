@@ -38,7 +38,7 @@ func noCleanup() {}
 // recognises: without one, Syft finds no packages in a JAR, wheel or npm tarball. A path
 // that already has an extension (a generated SBOM, a POM) is used as it is.
 func stageForSyft(path, original, artifactType string) (string, func(), error) {
-	if filepath.Ext(path) != "" {
+	if ext := filepath.Ext(path); ext != "" && ext != ".crate" { // Syft does not know that a crate is a tar.gz
 		return path, noCleanup, nil
 	}
 	head, err := readHead(path, 512)

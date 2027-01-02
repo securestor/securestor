@@ -341,6 +341,25 @@ const remoteNugetSteps = (origin, name) => [
   { titleKey: 'install', code: `dotnet add package Newtonsoft.Json -s securestor-${name}` },
 ];
 
+// Without other addresses: the go command would fetch there what this repository refuses
+const remoteGoSteps = (origin, name) => [
+  {
+    titleKey: 'configure',
+    code: [...goSteps(origin, name)[0].code.split('\n').slice(0, 2), `go env -w GOPROXY='${origin}/go/${name}'`].join('\n'),
+  },
+  { titleKey: 'install', code: 'go get github.com/spf13/cobra@latest' },
+];
+
+const remoteCargoSteps = (origin, name) => [
+  {
+    titleKey: 'configure',
+    // Projects stay as they are: what they take from crates.io comes from here
+    code: `${cargoSteps(origin, name)[0].code}\n\n[source.crates-io]\nreplace-with = "${name}"`,
+  },
+  { titleKey: 'login', code: `cargo login --registry ${name}` },
+  { titleKey: 'install', code: 'cargo add serde' },
+];
+
 const remoteConanSteps = (origin, name) => [
   {
     titleKey: 'configure',
@@ -382,6 +401,8 @@ const remoteTerraformSteps = (origin, name, source) => {
 };
 
 const REMOTE = {
+  go: remoteGoSteps,
+  cargo: remoteCargoSteps,
   conan: remoteConanSteps,
   terraform: remoteTerraformSteps,
   model: remoteHfSteps('', 'openai-community/gpt2'),
