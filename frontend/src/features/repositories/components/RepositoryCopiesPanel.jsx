@@ -48,7 +48,7 @@ export const RepositoryCopiesPanel = ({ repository }) => {
   if (!state) return <p className="p-6 text-sm text-gray-600">{t('copies.loading')}</p>;
 
   const options = [
-    { policy: 'inherit', label: t('copies.inherit'), hint: state.tenant_enabled ? t('copies.inheritOn') : t('copies.inheritOff') },
+    { policy: 'inherit', label: t('copies.inherit'), hint: !state.tenant_enabled ? t('copies.inheritOff') : state.nodes === 0 ? t('copies.noNodes') : t('copies.inheritOn') },
     { policy: 'never', label: t('copies.neverPolicy'), hint: t('copies.neverHint') },
   ];
   return (

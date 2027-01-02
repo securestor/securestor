@@ -86,6 +86,8 @@ spec:
             - { name: TMPDIR, value: /app/storage/temp }
             {{- if $objects }}
             {{- $os := .Values.storage.objectStore }}
+            # The volume below is an emptyDir: no copies of files are kept there
+            - { name: STORAGE_TEMPORARY, value: "true" }
             - { name: BLOB_BACKEND, value: {{ $objects | quote }} }
             - { name: BLOB_BUCKET, value: {{ required "storage.objectStore.bucket is required with an object store" $os.bucket | quote }} }
             - { name: BLOB_PREFIX, value: {{ $os.prefix | quote }} }

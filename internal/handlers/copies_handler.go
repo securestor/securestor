@@ -18,13 +18,13 @@ import (
 // CopiesHandler decides whether files are copied to the replication targets,
 // and takes copies back.
 //
-//	GET  /copies                                {enabled, never: [{id, name}]}
+//	GET  /copies                                {enabled, nodes, never: [{id, name}]}; nodes: how many get copies
 //	PUT  /copies                                {enabled}
 //	GET  /copies/recalls                        ?repository_id=
 //	POST /copies/recalls                        {repository_id} or {all: true}: removes the copies made so far
 //	POST /copies/recalls/:recall_id/cancel
 //	GET  /copies/recalls/:recall_id/receipt     the signed receipt
-//	GET  /repositories/:id/copies               {policy, tenant_enabled, copied, zoned}
+//	GET  /repositories/:id/copies               {policy, tenant_enabled, copied, zoned, nodes}
 //	PUT  /repositories/:id/copies               {policy: inherit|never}
 type CopiesHandler struct {
 	db      *sql.DB
@@ -97,7 +97,12 @@ func (h *CopiesHandler) get(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"enabled": s.TenantOn, "never": never})
+	nodes, err := replicate.CountTargets(ctx, h.db, tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"enabled": s.TenantOn, "nodes": nodes, "never": never})
 }
 
 func (h *CopiesHandler) set(c *gin.Context) {
@@ -137,7 +142,12 @@ func (h *CopiesHandler) getRepository(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"policy": s.Policy, "tenant_enabled": s.TenantOn, "copied": s.On(), "zoned": s.Zoned})
+	nodes, err := replicate.CountTargets(c.Request.Context(), h.db, tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"policy": s.Policy, "tenant_enabled": s.TenantOn, "copied": s.On(), "zoned": s.Zoned, "nodes": nodes})
 }
 
 func (h *CopiesHandler) setRepository(c *gin.Context) {

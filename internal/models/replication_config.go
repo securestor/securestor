@@ -45,6 +45,8 @@ type ReplicationNode struct {
 	HasS3Secret  bool      `json:"has_s3_secret_key"`
 	S3UseSSL     bool      `json:"s3_use_ssl"`
 	S3PathPrefix string    `json:"s3_path_prefix,omitempty"`
+	SameDisk     bool      `json:"same_disk"` // as the original files, so both are lost together
+	Temporary    bool      `json:"temporary"` // in storage that is deleted with the server; gets no copies
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }

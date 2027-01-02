@@ -21,6 +21,7 @@ import { useLicense } from '../../../context/LicenseContext';
 import { evaluateScreen } from '../../licensing/screenEntitlements';
 import CopyControl from './CopyControl';
 import DefaultZone from './DefaultZone';
+import NodePlaceWarning from './NodePlaceWarning';
 import { Modal, modalButtonDark, modalPrimary } from '../../../components/modals/Modal';
 
 const ReplicationSettings = () => {
@@ -38,6 +39,8 @@ const ReplicationSettings = () => {
   });
 
   const [storageNodes, setStorageNodes] = useState([]);
+  // Another key loads the copy settings again
+  const [copiesKey, setCopiesKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -145,6 +148,8 @@ const ReplicationSettings = () => {
             filesCount: node.artifact_count || 0,
             lastSync: node.last_health_check || node.updated_at || new Date().toISOString(),
             isActive: node.is_active !== false,
+            sameDisk: node.same_disk === true,
+            temporary: node.temporary === true,
             // S3 fields
             s3Endpoint: node.s3_endpoint || '',
             s3Region: node.s3_region || '',
@@ -528,7 +533,8 @@ const ReplicationSettings = () => {
       )}
 
       <DefaultZone />
-      <CopyControl />
+      <CopyControl key={copiesKey} />
+      <NodePlaceWarning nodes={storageNodes} onChanged={() => setCopiesKey((k) => k + 1)} />
 
       {/* Erasure Coding Configuration */}
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">

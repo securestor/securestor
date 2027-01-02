@@ -21,6 +21,8 @@ import (
 // ReplicationConfigService manages global replication configuration
 type ReplicationConfigService struct {
 	db *sql.DB
+	// Originals are the folders with the stored files; none with an object store.
+	Originals []string
 }
 
 // NewReplicationConfigService creates a new service instance
@@ -180,6 +182,10 @@ func (s *ReplicationConfigService) GetReplicationNodes(tenantID uuid.UUID) ([]mo
 		if s3PathPrefix.Valid {
 			node.S3PathPrefix = s3PathPrefix.String
 		}
+
+		local := replicate.StorageNode{Path: node.NodePath, NodeType: node.NodeType}
+		node.Temporary = local.Temporary()
+		node.SameDisk = node.NodeType == "local" && !node.Temporary && replicate.SameDisk(node.NodePath, s.Originals)
 
 		nodes = append(nodes, node)
 	}

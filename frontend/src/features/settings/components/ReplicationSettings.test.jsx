@@ -12,6 +12,9 @@ vi.mock('../../../context/LicenseContext', () => ({ useLicense: () => ({ entitle
 vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn() }) }));
 vi.mock('./CopyControl', () => ({ default: () => <div>copy control</div> }));
 vi.mock('./DefaultZone', () => ({ default: () => null }));
+vi.mock('./NodePlaceWarning', () => ({
+  default: ({ nodes }) => <div>{nodes.map((n) => `${n.name} ${n.sameDisk} ${n.temporary}`).join()}</div>,
+}));
 vi.mock('../../../services/api', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const plan = (available) => ({ features: { geo_replication: { available, licensed: available, required_plan: 'Enterprise' } } });
@@ -28,6 +31,15 @@ describe('ReplicationSettings', () => {
     expect(screen.getByRole('button', { name: 'buttons.saveConfiguration' })).toBeDisabled();
     expect(screen.getByRole('combobox')).toBeDisabled();
     expect(screen.getByText('copy control')).toBeInTheDocument();
+  });
+
+  it('tells the warning where the nodes are', async () => {
+    mockEntitlements = plan(true);
+    api.get.mockImplementation((path) => Promise.resolve(path.endsWith('/nodes')
+      ? [{ id: 'n1', node_name: 'node1', node_path: '/app/storage/node1', node_type: 'local', is_active: true, is_healthy: true, same_disk: true, temporary: false }]
+      : { default_quorum_size: 2 }));
+    render(<ReplicationSettings />);
+    expect(await screen.findByText('node1 true false')).toBeInTheDocument();
   });
 
   it('shows the reason when saving is refused, and leaves the copy switch alone', async () => {
