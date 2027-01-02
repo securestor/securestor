@@ -70,6 +70,9 @@ type Backend interface {
 	// returns those that were to be removed. With erasures also the ones an
 	// erasure request waits for.
 	HoldBlobs(ctx context.Context, repo *models.Repository, ids []string, erasures bool) ([]string, error)
+	// RemoveIfUnused has a blob that was just stored removed in some days, unless an artifact uses
+	// it by then.
+	RemoveIfUnused(ctx context.Context, repo *models.Repository, id string) error
 }
 
 // Blob is an open stored blob.
@@ -596,6 +599,11 @@ func (b *SQLBackend) SetModelFormat(ctx context.Context, a *models.Artifact, for
 // HoldBlobs implements Backend.
 func (b *SQLBackend) HoldBlobs(ctx context.Context, repo *models.Repository, ids []string, erasures bool) ([]string, error) {
 	return repository.NewContentDeletionRepository(b.DB).Hold(ctx, repo.TenantID, repo.ID, ids, erasures)
+}
+
+// RemoveIfUnused implements Backend.
+func (b *SQLBackend) RemoveIfUnused(ctx context.Context, repo *models.Repository, id string) error {
+	return repository.NewContentDeletionRepository(b.DB).RemoveIfUnused(ctx, repo.TenantID, repo.ID, id)
 }
 
 // Lock takes a lock that all replicas share, for Service.Lock.

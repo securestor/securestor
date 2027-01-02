@@ -690,6 +690,9 @@ the same way. Automatic retention rules also keep untagged OCI referrers while t
 subject manifest exists in the same repository and image. Once the last subject
 record is gone, those referrers return to normal retention evaluation.
 
+Layers that no image uses, because a push was refused or given up, are removed seven days after they
+were uploaded. The same holds for files of a Hugging Face upload without a commit.
+
 The delete queues the files (table `content_deletions`), and a job on one
 replica removes them within seconds. If storage or a node cannot be reached, the
 job tries again after 1 minute, then less often, at least once an hour. Look for
