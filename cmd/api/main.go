@@ -134,7 +134,7 @@ func checkRuntimeRole(cfg *config.Config, db *sql.DB) {
 	msg := fmt.Sprintf("the application connects to the database as %q, which is a superuser, bypasses row-level security or owns the schema: "+
 		"a compromise of the application could rewrite the audit log and read every tenant. Set DATABASE_MIGRATION_URL to the owner and "+
 		"DATABASE_URL to a separate application user (see docs/production-hardening.md)", role.Name)
-	if strings.EqualFold(strings.TrimSpace(cfg.Environment), "production") &&
+	if cfg.IsProduction() &&
 		!strings.EqualFold(os.Getenv("DATABASE_ALLOW_PRIVILEGED_ROLE"), "true") {
 		slog.Error("refusing to start with a privileged database role; to accept this risk set DATABASE_ALLOW_PRIVILEGED_ROLE=true", "db_role", role.Name, "detail", msg)
 		os.Exit(1)

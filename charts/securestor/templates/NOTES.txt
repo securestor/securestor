@@ -17,8 +17,8 @@ Watch the rollout:
   kubectl rollout status deployment/{{ include "securestor.fullname" . }}-api -n {{ .Release.Namespace }}
 
 For SSO, register {{ .Values.publicUrl }}/api/v1/auth/sso/callback as the redirect URI in your IdP.
-{{- if and (eq .Values.environment "production") .Values.postgresql.enabled }}
+{{- if and (include "securestor.production" .) .Values.postgresql.enabled }}
 
-WARNING: environment=production requires Postgres TLS (sslmode=verify-full), which the
+WARNING: environment={{ .Values.environment }} requires Postgres TLS (sslmode=verify-full), which the
 bundled evaluation database does not provide. Set environment=development to evaluate.
 {{- end }}

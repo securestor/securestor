@@ -23,6 +23,17 @@ for name in admin_password super_admin_password; do
   chmod 644 "$f"
 done
 
+# Master key of the ha profile (ENCRYPTION_MODE=local). Never replace it once
+# there is data: what it encrypted could not be read any more.
+kms_key="secrets/kms_master_key.txt"
+if [ -s "$kms_key" ]; then
+  echo "keep   $kms_key (already exists)"
+else
+  openssl rand -hex 32 > "$kms_key"
+  echo "create $kms_key"
+fi
+chmod 644 "$kms_key"
+
 compose_env=".env.compose"
 if [ -s "$compose_env" ]; then
   echo "keep   $compose_env (already exists)"
@@ -55,7 +66,8 @@ KEYCLOAK_ADMIN_PASSWORD=$keycloak_admin_password
 KEYCLOAK_DB_USER=$keycloak_db_user
 KEYCLOAK_DB_PASSWORD=$keycloak_db_password
 ENVIRONMENT=development
-HA_ENVIRONMENT=ha
+HA_ENVIRONMENT=development
+HA_ENCRYPTION_MODE=local
 EOF
   chmod 600 "$compose_env"
   echo "create $compose_env"

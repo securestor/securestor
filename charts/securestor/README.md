@@ -13,10 +13,22 @@ helm install securestor ./charts/securestor \
   --set bootstrap.adminEmail=jane@example.com
 ```
 
-The Secret needs `database-url`, `redis-url` and `jwt-secret` (and
-`aws-kms-key-id` unless set in values). Optionally add `admin-password` for the
+The Secret needs these keys. `helm install` names those that are missing.
+
+| Key | |
+|---|---|
+| `database-url` | The application's own database user |
+| `database-migration-url` | The owner of the database. Production refuses to serve requests as the owner |
+| `redis-url` | With a password |
+| `jwt-secret` | `openssl rand -hex 48` |
+| `audit-chain-signing-key` | `openssl rand -base64 32` |
+| `smtp-encryption-key` | `openssl rand -base64 32`, unless `SMTP_ENCRYPTION_KEY` is in `api.extraEnv` |
+| `scan-worker-token` | `openssl rand -hex 32`, for the scan workers |
+| `aws-kms-key-id` | With `encryption.mode: aws`, unless set in values |
+
+Optionally add `admin-password` for the
 first admin; without it a one-time password is printed in the api log at first
-start (`kubectl logs deploy/securestor-api`) and must be changed at sign-in. With `environment: production` the API
+start (`kubectl logs deploy/securestor-api`) and must be changed at sign-in. Unless `environment` is `development`, `dev`, `local` or `test`, the API
 refuses to start without a 32+ character JWT secret, a real KMS and Postgres TLS
 (`sslmode=verify-full&sslrootcert=/etc/ssl/postgres/ca.crt`, CA from
 `database.caSecret`).
@@ -43,9 +55,12 @@ The bundled PostgreSQL and Redis are single instances for evaluation only.
   shards but does not survive losing that volume. The API logs at startup how
   many volume failures the layout survives.
 
-- `scanWorkers.enabled=true` runs scanners in pods of their own, sandboxed and
-  without the API's keys, database and storage (`docs/SCAN_WORKERS.md`). With
-  `secrets.existingSecret`, add the key `scan-worker-token` first.
+- Scanners run in pods of their own, sandboxed and without the API's keys, database and
+  storage (`docs/SCAN_WORKERS.md`), except in a development environment. The nodes need Linux 5.13 or
+  later with Landlock. `scanWorkers.enabled=false` runs them in the API pods.
+- With `storage.objectStore`, pods keep only temporary files. Set `backups.volume.enabled=true` to
+  keep SecureStor's backups and its copy of the audit checkpoints on a volume, or
+  `backups.enabled=false` if you back up in another way. The chart refuses to guess.
 - Grype's vulnerability database is kept on its own volume
   (`scanners.grypeDB.persistence`, 5Gi), so a new pod does not download it
   again. With `enabled: auto` it is a volume unless artifacts are in an object

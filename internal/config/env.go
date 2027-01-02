@@ -94,8 +94,7 @@ func isContainerEnvironment() bool {
 
 // isDevelopment checks if we're in development mode
 func isDevelopment() bool {
-	env := os.Getenv("ENVIRONMENT")
-	return env == "" || env == "development" || env == "dev"
+	return !IsProduction(os.Getenv("ENVIRONMENT"))
 }
 
 // GetEnvWithFallback gets an environment variable with a fallback value

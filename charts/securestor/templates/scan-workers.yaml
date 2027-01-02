@@ -1,4 +1,4 @@
-{{- if .Values.scanWorkers.enabled }}
+{{- if include "securestor.scanWorkers" . }}
 {{- $fullname := include "securestor.fullname" . -}}
 {{- $w := .Values.scanWorkers }}
 apiVersion: apps/v1

@@ -32,7 +32,7 @@ This guide covers security hardening and production best practices for SecureSto
 - [ ] Set up vulnerability scanning
 - [ ] Document security procedures
 
-With `ENVIRONMENT=production` the API refuses to start if `JWT_SECRET` is shorter than 32 characters or still a sample placeholder, or if `ENCRYPTION_MODE=mock`. Outside development, sample placeholders are refused too. A [published secret](#replace-a-published-secret) is refused in every environment.
+Every `ENVIRONMENT` except `development`, `dev`, `local` and `test` has the rules of production, also `staging` or a name with a typing error. Without the setting, the server runs as development. In production the API refuses to start if `JWT_SECRET` is shorter than 32 characters or still a sample placeholder, or if `ENCRYPTION_MODE=mock`. A [published secret](#replace-a-published-secret) is refused in every environment.
 
 ## Authentication & Authorization
 
@@ -44,7 +44,7 @@ Password sign-in supports a second step with an authenticator app
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MFA_MINIMUM_POLICY` | `admins` when `ENVIRONMENT=production`, else `off` | Platform floor: `off`, `admins` or `all`. Tenants can be stricter, never laxer. |
+| `MFA_MINIMUM_POLICY` | `admins` in production, `off` in development | Platform floor: `off`, `admins` or `all`. Tenants can be stricter, never laxer. |
 | `MFA_SECRET_KEY` | derived from `JWT_SECRET` (logged as a warning) | At least 32 bytes. Encrypts authenticator secrets (AES-256-GCM) and signs the sign-in challenge. Set it, and keep it apart from `JWT_SECRET`. |
 | `MFA_ISSUER` | `SecureStor` | Name shown in authenticator apps. |
 
@@ -793,7 +793,7 @@ Unfinished uploads and scans' working files are left out.
 | `BACKUP_ENABLED` | `true`, except with `ENCRYPTION_MODE=mock` | Scheduled backups. The key of the mock KMS is public, so its backups would not be protected. |
 | `BACKUP_INTERVAL_HOURS` | `24` | How often |
 | `BACKUP_RETENTION_DAYS` | `30` | Older backups are deleted. The newest 3 are always kept. |
-| `BACKUP_DIR` | `<STORAGE_PATH>/backups` | Put it on another volume, or sync it to object storage with versioning or object lock. |
+| `BACKUP_DIR` | `<STORAGE_PATH>/backups` | Put it on another volume, or sync it to object storage with versioning or object lock. With Helm: `backups.volume`. On temporary storage (`STORAGE_TEMPORARY=true`) the backups are lost with the server, and it warns at the start. |
 | `BACKUP_DATABASE_URL` | `DATABASE_MIGRATION_URL`, then `DATABASE_URL` | The schema owner, or a `BYPASSRLS` role that may read every table. An owner without superuser rights (managed PostgreSQL) works too. |
 | `BACKUP_KEK_ID` | `AWS_KMS_KEY_ID` with AWS KMS, else `backup-kek-v1` | KMS key that wraps backup data keys. With AWS KMS, a key ARN or alias. |
 | `BACKUP_INCLUDE_BLOBS` | `true` | `false` when blobs live on storage with its own replication |
@@ -855,9 +855,9 @@ Issuers mapped with `SSO_OIDC_INTERNAL_URL_MAP` are trusted already.
 | Setting | Requirement |
 |---|---|
 | `JWT_SECRET` | 32+ random characters. Sample values are refused in every environment except development, dev, local and test. |
-| `SMTP_ENCRYPTION_KEY` | 32+ random characters (`openssl rand -base64 32`). Required when `ENVIRONMENT=production`; it encrypts tenant SMTP passwords. |
+| `SMTP_ENCRYPTION_KEY` | 32+ random characters (`openssl rand -base64 32`). Required in production; it encrypts tenant SMTP passwords. |
 | `ENCRYPTION_MODE` | `local` or `aws`; `mock` is refused in production and logged as a warning elsewhere. |
-| `AUDIT_CHAIN_SIGNING_KEY` | Base64 32-byte Ed25519 seed (`openssl rand -base64 32`) from your secret store, or `AUDIT_CHAIN_KEY_FILE` on a mounted secret outside `STORAGE_PATH`. Required when `ENVIRONMENT=production`: it signs the audit checkpoints, and a key on the storage volume sits next to the data it protects. Upgrading: inject the existing `<STORAGE_PATH>/keys/audit-chain-ed25519.key` (see [AUDIT_LOG_INTEGRITY.md](AUDIT_LOG_INTEGRITY.md)). |
+| `AUDIT_CHAIN_SIGNING_KEY` | Base64 32-byte Ed25519 seed (`openssl rand -base64 32`) from your secret store, or `AUDIT_CHAIN_KEY_FILE` on a mounted secret outside `STORAGE_PATH`. Required in production: it signs the audit checkpoints, and a key on the storage volume sits next to the data it protects. Upgrading: inject the existing `<STORAGE_PATH>/keys/audit-chain-ed25519.key` (see [AUDIT_LOG_INTEGRITY.md](AUDIT_LOG_INTEGRITY.md)). |
 | `REDIS_URL` | Unset or empty in production, the server runs without Redis: several API replicas then do not share rate limits or real-time events. When set, it must be a `redis://` or `rediss://` URL with a password. Without TLS (`redis://`) it logs a warning instead of refusing startup, so Redis inside the Compose and Helm networks keeps working. With Sentinel (`REDIS_SENTINEL_URL`), `REDIS_URL` is required, as the Redis password comes from it, and `rediss://` needs TLS on the Sentinels as well as on Redis, with certificates valid for the host in `REDIS_URL`; an unset `REDIS_SENTINEL_PASSWORD` logs a warning. |
 
 ### Scanning Limits

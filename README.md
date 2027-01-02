@@ -63,14 +63,14 @@ flowchart LR
 - **Fails safely**: if a worker crashes, its jobs go to another one. A scan that cannot run fails; it never counts as clean
 - **Scales on its own**: add workers to scan more, without adding API servers
 
-Workers are **optional and off by default**; without them, scanners run in the API container. They need Linux 5.13 or later with Landlock. To turn them on in the [Compose bundle](deploy/compose/README.md), run `./init.sh`, set these in `.env`, and start it again:
+Workers need Linux 5.13 or later with Landlock. In production they are the default: the Helm chart uses them, and so does a new [Compose bundle](deploy/compose/README.md) if `./init.sh` finds Landlock. The quick start below and existing Compose installations run scanners in the API container. To turn workers on in the Compose bundle, run `./init.sh`, set these in `.env`, and start it again:
 
 ```bash
 SCAN_EXECUTION=worker
 COMPOSE_PROFILES=scan-workers
 ```
 
-With Helm, set `scanWorkers.enabled=true`. See the [scan worker guide](docs/SCAN_WORKERS.md) for requirements and limits.
+See the [scan worker guide](docs/SCAN_WORKERS.md) for requirements and limits.
 
 ## Features
 
@@ -150,7 +150,7 @@ Log in, then change the password (a generated password is flagged as "must chang
 | Variable | Purpose | Default |
 |---|---|---|
 | `BOOTSTRAP_TENANT_NAME` / `BOOTSTRAP_TENANT_SLUG` | First tenant | `Default Organization` / `admin` (must match the frontend `REACT_APP_DEFAULT_TENANT`, default `admin`) |
-| `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_EMAIL` | Tenant admin identity. **Required when `ENVIRONMENT=production`**: first-run bootstrap fails unless both are set and the email is not the default `admin@securestor.io`. Existing installs are not affected. | `admin` / `admin@securestor.io` (non-production only) |
+| `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_EMAIL` | Tenant admin identity. **Required outside development**: first-run bootstrap fails unless both are set and the email is not the default `admin@securestor.io`. Existing installs are not affected. | `admin` / `admin@securestor.io` (non-production only) |
 | `BOOTSTRAP_ADMIN_PASSWORD` or `_FILE` | Admin password (policy enforced; weak and default values rejected). Unset = generate | generated |
 | `BOOTSTRAP_SUPER_ADMIN_USERNAME` / `_EMAIL` / `_PASSWORD[_FILE]` | Optional **platform operator** (see below) | none |
 | `BOOTSTRAP_ENABLED` | `false` skips bootstrap on `serve` | `true` |
@@ -189,7 +189,7 @@ Run bootstrap once as a Job (`./main bootstrap` = migrate + bootstrap, then exit
 | One server | The [Compose bundle](deploy/compose/README.md): TLS, generated secrets, backups |
 | Kubernetes | The Helm chart in `charts/securestor` ([guide](docs/CUSTOMER_DEPLOYMENT.md)) |
 
-Read [production hardening](docs/production-hardening.md) first. With `ENVIRONMENT=production` the server refuses to start with a weak `JWT_SECRET`, an unverified database connection or the mock key service. For high availability, run several API replicas with shared or object storage (`BLOB_BACKEND=s3`, `gcs` or `azure`), a PostgreSQL cluster and Redis Sentinel (`REDIS_SENTINEL_URL`).
+Read [production hardening](docs/production-hardening.md) first. Unless `ENVIRONMENT` is `development`, `dev`, `local` or `test`, the server refuses to start with a weak `JWT_SECRET`, an unverified database connection or the mock key service. For high availability, run several API replicas with shared or object storage (`BLOB_BACKEND=s3`, `gcs` or `azure`), a PostgreSQL cluster and Redis Sentinel (`REDIS_SENTINEL_URL`).
 
 These settings are often changed:
 

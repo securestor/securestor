@@ -48,9 +48,28 @@ if [ ! -f .env ]; then
 	# Audit checkpoint signing key (Ed25519 seed). Production refuses a key on
 	# the storage volume, so it lives here with the other secrets.
 	set_var AUDIT_CHAIN_SIGNING_KEY "$(openssl rand -base64 32)"
+	# Scanners run in a sandboxed container of their own if this computer can do
+	# it: the sandbox needs Landlock (Linux 5.13 or later)
+	if grep -qw landlock /sys/kernel/security/lsm 2>/dev/null; then
+		sed -i.bak -e 's/^SCAN_EXECUTION=embedded$/SCAN_EXECUTION=worker/' -e 's/^# COMPOSE_PROFILES=scan-workers$/COMPOSE_PROFILES=scan-workers/' .env && rm -f .env.bak
+		echo "Scanners will run in separate, sandboxed scan workers (see README.md)."
+	else
+		echo "Landlock was not found here, so scanners will run in the API container, next to its keys." >&2
+		echo "If the server has Linux 5.13 or later with Landlock, turn on scan workers in .env (see README.md)." >&2
+	fi
 	echo "Created .env with generated secrets. Now edit the domain, TLS, KMS and image settings."
 else
 	echo ".env exists; not changed."
+	# Not switched on here: workers need more memory and disk
+	if ! grep -q '^SCAN_EXECUTION=worker' .env && grep -qw landlock /sys/kernel/security/lsm 2>/dev/null; then
+		cat <<'MSG'
+Scanners run in the API container, next to its keys and database. This server can
+run them in a sandboxed container of their own instead (about 8 GB of memory and
+15 GB of disk). Recommended: set these in .env, then run docker compose up -d:
+  SCAN_EXECUTION=worker
+  COMPOSE_PROFILES=scan-workers
+MSG
+	fi
 fi
 chmod 600 .env
 

@@ -158,7 +158,7 @@ func redisURL(environment string) string {
 	if raw := strings.TrimSpace(GetEnvWithFallback("REDIS_URL", "")); raw != "" {
 		return raw
 	}
-	if isProduction(environment) {
+	if IsProduction(environment) {
 		return ""
 	}
 	return "redis://localhost:6379/0"
@@ -219,7 +219,7 @@ func Load() (*Config, error) {
 	}
 	environment := GetEnvWithFallback("ENVIRONMENT", "development")
 	mfaFloor := "off"
-	if environment == "production" {
+	if IsProduction(environment) {
 		mfaFloor = "admins"
 	}
 	mfaFloor = strings.ToLower(strings.TrimSpace(GetEnvWithFallback("MFA_MINIMUM_POLICY", mfaFloor)))

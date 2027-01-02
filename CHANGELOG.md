@@ -5,6 +5,27 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **Every environment name except development ones has the rules of production.** `ENVIRONMENT=prod`,
+  `staging` or `ha` turned most security checks off, such as those for the key service and for verified
+  database connections. Now only `development`, `dev`, `local` and `test` do. **Check before the upgrade** if you use
+  another name than `production`: the server refuses to start with insecure settings and lists them
+  all. The `ha` profile of `docker-compose.yml` is for evaluation: for an existing one, set
+  `HA_ENVIRONMENT=development` in `.env.compose`, and run `./scripts/init-secrets.sh` once. New ones get a real master key instead
+  of the public one.
+- **Helm: backups are no longer lost with the pod.** With `storage.objectStore`, SecureStor's backups and
+  its copy of the audit checkpoints were on temporary storage, while the backups were listed as succeeded.
+  **Before the upgrade**, set `backups.volume.enabled=true` to keep them on a volume, or
+  `backups.enabled=false` if you back up in another way; without either, the chart refuses.
+- **Helm: scanners run in separate, sandboxed scan workers in production.** They were in the API pods,
+  where a file that exploits a scanner could reach the keys and the database. **Before the upgrade**, add
+  the key `scan-worker-token` to your Secret (`openssl rand -hex 32`) and check that the nodes have Linux 5.13 or
+  later with Landlock. If you use storage zones with "Files may not leave this zone", set
+  `scanWorkers.insideZones=true` if the workers may have these files; otherwise their scans fail. `scanWorkers.enabled=false` keeps the
+  scanners in the API pods. New installations of the Compose bundle use workers too if the server has Landlock. Existing ones are not changed: run
+  `./init.sh`, which says how to turn them on. See [Scan workers](docs/SCAN_WORKERS.md).
+- **Helm: an installation as in the guide starts.** The chart now supplies `SMTP_ENCRYPTION_KEY`, from the
+  key `smtp-encryption-key` of your Secret or generated, and names the keys that a Secret lacks.
+  A `SMTP_ENCRYPTION_KEY` in `api.extraEnv` is used as before.
 - **Remote repositories for Go modules and Rust crates.** SecureStor can now cache proxy.golang.org and
   crates.io. Modules are checked against Go's checksum database, which is served too, and crates against the
   index. The download policy, the list of known malware and the minimum age apply. In a virtual repository,
