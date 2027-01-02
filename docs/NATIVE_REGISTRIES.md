@@ -318,8 +318,8 @@ curl -f -u 'ci:<key_id>:<secret>' -T module.zip \
 requires, and TruffleHog looks for secrets. Whether your code calls the vulnerable
 function is not checked; `govulncheck` does that.
 
-Not supported: remote repositories that cache proxy.golang.org, branch names and commits
-as a version (`@main`), and serving the checksum database.
+Public modules can be read through a [remote repository](#go-modules-from-proxygolangorg). Not supported
+for hosted modules: branch names and commits as a version (`@main`).
 
 ## Rust crates
 
@@ -365,8 +365,8 @@ cannot go to crates.io by mistake.
 TruffleHog looks for secrets. Projects that use a library choose their own versions, so scan
 the final program too. A crate without a `Cargo.lock` shows no other dependencies.
 
-Not supported: remote repositories that cache crates.io, `cargo owner` (use the repository's
-access settings), and the older Git index.
+crates.io can be read through a [remote repository](#cratesio). Not supported: `cargo owner` (use the
+repository's access settings), and the older Git index.
 
 ## Debian packages
 
@@ -816,6 +816,8 @@ applies. The repository's Set me up tab shows the commands.
 | PyPI | `https://pypi.org` | `https://<host>/pypi/<repository>/simple/` |
 | Maven | `https://repo1.maven.org/maven2` | `https://<host>/maven/<repository>/` (a `settings.xml` mirror) |
 | NuGet | `https://api.nuget.org/v3/index.json` | `https://<host>/nuget/<repository>/v3/index.json` |
+| Go | `https://proxy.golang.org` | `https://<host>/go/<repository>`, see [Go modules](#go-modules-from-proxygolangorg) |
+| Cargo | `https://index.crates.io` | `https://<host>/cargo/<repository>/index/`, see [crates.io](#cratesio) |
 | Conan | `https://center2.conan.io` | `https://<host>/conan/<repository>`, see [ConanCenter](#conancenter) |
 | Terraform | `https://registry.terraform.io` or `https://registry.opentofu.org` | `https://<host>/terraform/<repository>/`, see [Terraform and OpenTofu](#terraform-and-opentofu) |
 | Models, datasets | `https://huggingface.co` | `https://<host>/hf/<repository>`, see [Hugging Face](#hugging-face) |
@@ -881,6 +883,54 @@ shows the reason. With the gate off, the image is served at once and scanned in 
   does not apply to images.
 - During the scan, the server needs free space for the image twice: in `PROXY_CACHE_DIR` and in the
   temporary directory.
+
+### Go modules from proxy.golang.org
+
+```bash
+echo 'machine securestor.example.com login ci password <key_id>:<secret>' >> ~/.netrc
+chmod 600 ~/.netrc
+go env -w GOPROXY='https://securestor.example.com/go/go-public'
+
+go get github.com/spf13/cobra@latest
+```
+
+- **Name SecureStor alone in `GOPROXY`.** With `,direct` behind it, the go command fetches from Git
+  what SecureStor does not find.
+- **Checksums.** SecureStor compares each module with Go's public checksum database before it caches it.
+  The go command does the same, and reads that database through SecureStor too, so builds need no other
+  access to the internet.
+- Branches and commits (`@main`) work, and so do the toolchains that Go downloads by itself.
+- **Scanning.** A module is judged by its own known vulnerabilities and secrets, not by the old versions
+  that its `go.mod` names. Each module that a build uses comes through SecureStor and is scanned itself.
+- A refused module answers `403`, and the go command shows the reason.
+- **With your own modules in a virtual repository**, a hosted module is answered from there only. Names
+  below its path are not sent to proxy.golang.org either: with `example.com/team/app` hosted, nothing asks
+  for `example.com/team/app/secret` outside. A public module below a hosted path is therefore not
+  found. Set `GONOSUMDB` for your own modules, as [above](#go-modules).
+
+### crates.io
+
+```toml
+# ~/.cargo/config.toml
+[registries.crates-public]
+index = "sparse+https://securestor.example.com/cargo/crates-public/index/"
+credential-provider = "cargo:token"
+
+[source.crates-io]
+replace-with = "crates-public"
+```
+
+Run `cargo login --registry crates-public` and paste the API key. After that, every project gets its
+crates.io dependencies from SecureStor. `Cargo.toml` and `Cargo.lock` stay as they are, so others can
+build the project without SecureStor.
+
+- Crates are compared with the checksum in the index before they are cached.
+- **Scanning.** A crate is judged by its own known vulnerabilities and secrets, not by its `Cargo.lock`.
+  Each crate that a build uses is scanned itself.
+- A refused crate answers `403`, and Cargo shows the reason.
+- `cargo search --registry crates-public <text>` searches crates.io. In a virtual repository it lists
+  the hosted crates only, so that the names of private crates are not sent out.
+- In a virtual repository, a hosted crate keeps the public one of the same name out.
 
 ### ConanCenter
 
@@ -964,8 +1014,8 @@ come through SecureStor as well.
 - In a virtual repository, your own modules (`<host>/<repository>/<name>/<system>`) and the public
   ones both work, and cannot be confused.
 
-The [minimum age](MALICIOUS_PACKAGES.md) for new versions applies to these formats too. There is no list of
-known malware for them.
+The [minimum age](MALICIOUS_PACKAGES.md) for new versions applies to Conan, Terraform and Hugging Face too.
+There is no list of known malware for them.
 
 ## Limits and configuration
 

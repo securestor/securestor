@@ -25,6 +25,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - **Helm: an installation as in the guide starts.** The chart now supplies `SMTP_ENCRYPTION_KEY`, from the
   key `smtp-encryption-key` of your Secret or generated, and names the keys that a Secret lacks.
   A `SMTP_ENCRYPTION_KEY` in `api.extraEnv` is used as before.
+- **Remote repositories for Go modules and Rust crates.** SecureStor can now cache proxy.golang.org and
+  crates.io. Modules are checked against Go's checksum database, which is served too, and crates against the
+  index. The download policy, the list of known malware and the minimum age apply. In a virtual repository,
+  the names of hosted modules and crates are never looked up outside. See
+  [Remote repositories](docs/NATIVE_REGISTRIES.md#remote-repositories).
 - **What you have to tell the users of a product.** A new tab of a product has fields for the information
   that the Cyber Resilience Act asks for in Annex II, and says which points are still missing. A release
   offers it as a page to print, as an HTML file for your website and as JSON. See

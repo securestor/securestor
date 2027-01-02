@@ -265,7 +265,7 @@
     "proxyBody": "தொகுப்புகள் {{source}} இலிருந்து SecureStor வழியாக வருகின்றன. முதல் பதிவிறக்கம் ஒவ்வொரு கோப்பையும் பெற்று cache செய்கிறது, பின்னர் cache இலிருந்து வழங்கப்படுகிறது, ஒவ்வொரு கோப்பின் ஒருமைப்பாடும் சரிபார்க்கப்படுகிறது, உங்கள் பதிவிறக்கக் கொள்கை பொருந்தும். இங்கே எதையும் push செய்ய முடியாது.",
     "proxyIntro": "இந்தக் கட்டளைகள் நிலையான {{type}} கிளையண்டை இந்தக் களஞ்சியத்திற்குத் திருப்புகின்றன. API விசைக்கு artifacts:read கொடுக்கவும்.",
     "proxyUnsupportedTitle": "பதிவிறக்கங்கள் கிடைக்கவில்லை",
-    "proxyUnsupportedBody": "இந்த {{type}} களஞ்சியம் {{source}} ஐச் சுட்டுகிறது, ஆனால் SecureStor Docker, Maven, npm, PyPI, NuGet, Conan, Terraform, Hugging Face தொகுப்புகளை மட்டுமே அவற்றின் பொது registry களிலிருந்து படிக்கிறது. கிளையண்டுகள் இதன் வழியாக pull செய்ய முடியாது."
+    "proxyUnsupportedBody": "இந்த {{type}} களஞ்சியம் {{source}} ஐச் சுட்டுகிறது, ஆனால் SecureStor Docker, Maven, npm, PyPI, NuGet, Go, Cargo, Conan, Terraform, Hugging Face தொகுப்புகளை மட்டுமே அவற்றின் பொது registry களிலிருந்து படிக்கிறது. கிளையண்டுகள் இதன் வழியாக pull செய்ய முடியாது."
   },
   "validation": {
     "formatRequired": "ஒரு வடிவத்தைத் தேர்ந்தெடு",

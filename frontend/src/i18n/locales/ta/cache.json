@@ -25,6 +25,8 @@
     "nuget": "NuGet",
     "helm": "Helm",
     "docker": "Docker",
+    "go": "Go",
+    "cargo": "Cargo",
     "conan": "Conan",
     "terraform": "Terraform",
     "model": "AI மாதிரிகள்",

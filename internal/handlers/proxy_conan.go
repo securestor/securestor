@@ -94,9 +94,10 @@ func (h *RemoteProxyHandler) ProxyConan(c *gin.Context) {
 
 // proxyScanInput is the file to scan for a cached one, and as which type.
 func proxyScanInput(artifactType, artifactPath, file string) (scanType, input string, cleanup func(), err error) {
+	prepare := map[string]func(artifactPath, file string) (string, error){"conan": conanScanInput, "go": goScanInput, "cargo": cargoScanInput}[artifactType]
 	switch {
-	case artifactType == "conan":
-		input, err = conanScanInput(artifactPath, file)
+	case prepare != nil:
+		input, err = prepare(artifactPath, file)
 		if err != nil {
 			return "", "", nil, err
 		}

@@ -21,7 +21,7 @@ import (
 	"github.com/securestor/securestor/internal/vulndb"
 )
 
-// The minimum age for ConanCenter, Hugging Face and the Terraform registries.
+// The minimum age for ConanCenter, Hugging Face, the Terraform registries, Go modules and crates.
 //
 //   - A Conan version gets new revisions later. Each has its own date.
 //   - A model has commits. A branch is served at its newest commit that is old enough.
@@ -47,6 +47,14 @@ func otherPackages(format, path string) []packageVersion {
 		if m := hfResolveRe.FindStringSubmatch(path); m != nil {
 			return []packageVersion{{m[1], m[2]}}
 		}
+	case "go":
+		if f, ok := parseGoFile(path); ok && f.ext == ".zip" {
+			return []packageVersion{{f.path, f.version}}
+		}
+	case "cargo":
+		if name, version, ok := cargoCrate(path); ok {
+			return []packageVersion{{name, version}}
+		}
 	case "terraform":
 		p := strings.Split(path, "/")
 		switch {
@@ -63,7 +71,7 @@ func otherPackages(format, path string) []packageVersion {
 func releaseKey(format string, p packageVersion, path string) (key string, wanted []string) {
 	key = format + ":" + p.name
 	switch format {
-	case "maven", "model", "dataset":
+	case "maven", "model", "dataset", "go": // a list of Go versions has an entry without a version
 		return key + ":" + p.version, []string{path, p.version} // asked per version
 	case "pypi":
 		return key, []string{path} // files of one version can be added later
@@ -96,6 +104,13 @@ func (h *RemoteProxyHandler) readOtherReleases(ctx context.Context, format strin
 			return nil, err
 		}
 		return map[string]time.Time{p.version: commit.Modified}, nil
+	case "go":
+		if f, ok := parseGoFile(path); ok {
+			return h.goRelease(ctx, f)
+		}
+		return h.goListReleases(ctx, p.name, path)
+	case "cargo":
+		return h.cargoReleases(ctx, p.name)
 	case "terraform":
 		host, _, _ := strings.Cut(path, "/")
 		return h.tfReleases(ctx, host, p.name)

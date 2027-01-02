@@ -24,6 +24,10 @@ func TestCheck(t *testing.T) {
 		{"dataset", "https://huggingface.co/datasets", true},
 		{"terraform", "https://registry.opentofu.org", true},
 		{"terraform", "https://app.terraform.io", false},
+		{"go", "https://proxy.golang.org", true},
+		{"go", "https://goproxy.io", false},
+		{"cargo", "https://index.crates.io", true},
+		{"cargo", "https://crates.io", true},
 		{"pypi", "http://pypi.org", false},
 		{"pypi", "https://nexus.example.com/repository/pypi", false},
 		{"npm", "https://registry.npmjs.org.evil.com", false},
@@ -35,7 +39,7 @@ func TestCheck(t *testing.T) {
 			t.Errorf("%s %s: %v", tc.format, tc.url, err)
 		}
 	}
-	if err := Check("helm", "https://x"); err == nil || !strings.Contains(err.Error(), "conan, dataset, docker, maven, model, npm, nuget, pypi, terraform") {
+	if err := Check("helm", "https://x"); err == nil || !strings.Contains(err.Error(), "cargo, conan, dataset, docker, go, maven, model, npm, nuget, pypi, terraform") {
 		t.Errorf("unsupported format message: %v", err)
 	}
 	for _, f := range Formats() {

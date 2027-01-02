@@ -53,6 +53,8 @@ reachable: the database, Redis and OPA have no published ports.
 | `kms.<region>.amazonaws.com` | AWS KMS, which encrypts artifact keys (**required**) |
 | Vulnerability databases: `ghcr.io` / `mirror.gcr.io` (Trivy), `ghcr.io` (dep-scan; without it, set `DEPSCAN_DB=off`), `grype.anchore.io` (Grype), `api.osv.dev` (OSV), `storage.googleapis.com` (SecureStor's own database; without it, set `VULNDB_ENABLED=false`), `database.clamav.net` (ClamAV) | Scanner updates |
 | `registry-1.docker.io`, `registry.npmjs.org`, `pypi.org`, `repo1.maven.org` | Only if you configure remote (proxy) repositories |
+| `proxy.golang.org`, `sum.golang.org`, `storage.googleapis.com` | Only for remote Go repositories |
+| `index.crates.io`, `static.crates.io`, `crates.io` | Only for remote Cargo repositories |
 | `center2.conan.io` | Only for remote Conan repositories |
 | `huggingface.co`, `*.hf.co` | Only for remote model and dataset repositories |
 | `registry.terraform.io` or `registry.opentofu.org`, `codeload.github.com`, `github.com`, `*.githubusercontent.com`, `releases.hashicorp.com` | Only for remote Terraform repositories |
