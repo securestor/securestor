@@ -45,7 +45,7 @@ func testDB(t *testing.T) *sql.DB {
 	db.SetMaxOpenConns(40)
 	t.Cleanup(func() { db.Close() })
 	must(t, database.RunMigrations(db))
-	for _, q := range []string{"DELETE FROM tenants WHERE slug LIKE 'zt-%'", "DELETE FROM zone_moves", "DELETE FROM blob_pending", "DELETE FROM blob_locations",
+	for _, q := range []string{"DELETE FROM tenants WHERE slug LIKE 'zt-%'", "DELETE FROM zone_copy_targets", "DELETE FROM blob_copies", "DELETE FROM zone_moves", "DELETE FROM blob_pending", "DELETE FROM blob_locations",
 		"UPDATE repositories SET zone_id = NULL", "UPDATE tenants SET default_zone_id = NULL", "DELETE FROM storage_zones WHERE kind <> 'default'",
 		"DELETE FROM storage_statements",
 		"UPDATE storage_zones SET confined = false, all_tenants = true", "DELETE FROM storage_servers", "DELETE FROM cluster_nodes"} {

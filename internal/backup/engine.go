@@ -43,6 +43,8 @@ type Root struct {
 	Path string
 	// Optional: the folder may not exist (yet).
 	Optional bool
+	// Skip, if set, reports what is not archived, by its path in the folder.
+	Skip func(rel string) bool
 }
 
 // Config describes what to back up and where.
@@ -409,12 +411,18 @@ func (e *Engine) archiveBlobs(ctx context.Context, w io.Writer, more []Root) (in
 				}
 				return nil
 			}
-			if !d.Type().IsRegular() {
-				return nil // directories are implied; links and devices are not archived
-			}
 			rel, err := filepath.Rel(root.Path, path)
 			if err != nil {
 				return err
+			}
+			if root.Skip != nil && root.Skip(filepath.ToSlash(rel)) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return nil // directories are implied; links and devices are not archived
 			}
 			f, err := os.Open(path)
 			if errors.Is(err, fs.ErrNotExist) {

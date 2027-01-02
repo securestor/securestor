@@ -539,6 +539,16 @@ func (m *Manager) Update(ctx context.Context, id uuid.UUID, in Input) (*Change, 
 				return err
 			}
 		}
+		if z.Confined != was.Confined {
+			if err := stillMayCopy(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		if in.Connection != nil { // it may work again
+			if _, err := tx.ExecContext(ctx, `UPDATE zone_copying SET paused_until = NULL WHERE zone_id = $1`, id); err != nil {
+				return err
+			}
+		}
 		if z.Kind == KindDefault && z.Confined && !was.Confined {
 			// Copies on the replication nodes are not allowed any more
 			_, err = tx.ExecContext(ctx, `
@@ -570,9 +580,13 @@ func (m *Manager) DeleteZone(ctx context.Context, id uuid.UUID) (*Zone, error) {
 	if err != nil {
 		return nil, err
 	}
-	var repos, files, rest, tenants int64
+	var repos, files, rest, tenants, copies int64
+	var copiedBy sql.NullString
 	if err := m.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM repositories WHERE zone_id = $1), (SELECT count(*) FROM blob_locations WHERE zone_id = $1),
-		(SELECT count(*) FROM blob_pending WHERE zone_id = $1), (SELECT count(*) FROM tenants WHERE default_zone_id = $1)`, id).Scan(&repos, &files, &rest, &tenants); err != nil {
+		(SELECT count(*) FROM blob_pending WHERE zone_id = $1), (SELECT count(*) FROM tenants WHERE default_zone_id = $1),
+		(SELECT count(*) FROM blob_copies WHERE zone_id = $1),
+		(SELECT min(s.name) FROM zone_copy_targets t JOIN storage_zones s ON s.zone_id = t.zone_id WHERE t.target_zone_id = $1)`, id).
+		Scan(&repos, &files, &rest, &tenants, &copies, &copiedBy); err != nil {
 		return nil, err
 	}
 	switch {
@@ -580,6 +594,10 @@ func (m *Manager) DeleteZone(ctx context.Context, id uuid.UUID) (*Zone, error) {
 		return nil, refuse("The zone is used by %d repositories. Move or delete them first.", repos)
 	case files > 0:
 		return nil, refuse("There are %d files in the zone. Wait until they have been moved or deleted.", files)
+	case copiedBy.Valid:
+		return nil, refuse("The zone %q copies its files to this one. Stop that first.", copiedBy.String)
+	case copies > 0:
+		return nil, refuse("There are %d copies in the zone. Wait until they have been removed.", copies)
 	case rest > 0:
 		return nil, refuse("The zone still has %d old files that are kept for running downloads or uploads, or could not be removed. Try again in an hour.", rest)
 	case tenants > 0:
@@ -797,7 +815,10 @@ func (m *Manager) MoveRepository(ctx context.Context, tenantID, repositoryID, zo
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO zone_moves (tenant_id, repository_id, repository_name, from_zone, to_zone, from_name, to_name, reason, created_by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, tenantID, repositoryID, name, cur, zoneID, was.Name, is.Name, by.Reason, by.Name)
-		return err
+		if err != nil {
+			return err
+		}
+		return checkSoon(ctx, tx, `zone_id IN (SELECT target_zone_id FROM zone_copy_targets WHERE zone_id = $1)`, zoneID)
 	})
 	return from, to, err
 }

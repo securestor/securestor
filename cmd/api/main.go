@@ -400,6 +400,16 @@ func runBackup(args []string) {
 			}
 		}
 		exitOn(engine.Restore(ctx, backupID, opt))
+		if opt.DatabaseURL != "" {
+			// A plain connection: the schema may be that of an older version
+			db, err := sql.Open("postgres", opt.DatabaseURL)
+			exitOn(err)
+			err = zones.AfterRestore(ctx, db)
+			db.Close()
+			if err != nil {
+				exitOn(fmt.Errorf("the backup is restored, but the copies in other storage zones could not be marked to be checked: %w", err))
+			}
+		}
 		fmt.Printf("backup %s restored; start the application to run migrations\n", backupID)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown backup command %q\n\n%s", sub, usage)

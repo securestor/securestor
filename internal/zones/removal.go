@@ -59,6 +59,7 @@ func (m *Manager) remove(db context.Context, p *pending) error {
 		// cleans up when that fails
 		if err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS (SELECT 1 FROM blob_locations WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $5)
+			    OR EXISTS (SELECT 1 FROM blob_copies WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $5)
 			    OR EXISTS (SELECT 1 FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $5
 				AND pending_id <> $6),
 				(SELECT revision FROM storage_zones WHERE zone_id = $4)`,
@@ -128,7 +129,10 @@ func (m *Manager) Delete(ctx context.Context, k storage.BlobKey) (err error) {
 				return err
 			}
 		}
-		// Also older versions that wait for their removal
+		if err := dropCopies(db, tx, ofFile, f.tenant, f.repo, f.ArtifactID); err != nil {
+			return err
+		}
+		// Also copies, and older versions that wait for their removal
 		var there bool
 		if all, there, err = removals(db, tx, f, gone); err != nil || there {
 			return err
@@ -178,7 +182,10 @@ func (m *Manager) DeleteAll(ctx context.Context, tenantID, repositoryID uuid.UUI
 			WITH gone AS (DELETE FROM blob_locations WHERE`+which+` RETURNING tenant_id, repository_id, storage_id, zone_id, object_key)
 			INSERT INTO blob_pending (pending_id, tenant_id, repository_id, storage_id, zone_id, object_key, state, due_at)
 			SELECT gen_random_uuid(), tenant_id, repository_id, storage_id, zone_id, object_key, 'removing', now() FROM gone`, tenantID, repositoryID)
-		return err
+		if err != nil {
+			return err
+		}
+		return dropCopies(db, tx, `b.tenant_id = $1 AND ($2 = '00000000-0000-0000-0000-000000000000'::uuid OR b.repository_id = $2)`, tenantID, repositoryID)
 	})
 	if err != nil {
 		return fmt.Errorf("delete content: %w", err)

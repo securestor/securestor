@@ -17,6 +17,8 @@
 //   - A file without a row was stored before zones. It is in Default.
 //   - If a zone cannot be used, its files cannot be used. There is no fallback.
 //
+// A zone may copy its files to other zones, see copies.go.
+//
 // Until the first zone is added nothing is recorded and files are written as
 // before.
 package zones
@@ -91,10 +93,11 @@ type Manager struct {
 	OnSameFile func(ctx context.Context, s SameFile)
 
 	// Intervals; zero: the defaults.
-	PollEvery, MoveEvery, SweepEvery, WriteLease, ReadGrace, ServerGone time.Duration
+	PollEvery, MoveEvery, SweepEvery, CheckEvery, WriteLease, ReadGrace, ServerGone time.Duration
 
-	mu   sync.Mutex
-	open map[uuid.UUID]*place
+	mu      sync.Mutex
+	open    map[uuid.UUID]*place
+	copying map[uuid.UUID]int // workers for each target of copies
 }
 
 func or(d, def time.Duration) time.Duration {
@@ -252,8 +255,8 @@ func (m *Manager) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.DB.ExecContext(ctx, `INSERT INTO storage_servers (node_id, hostname, zones, folders, unseen_zones) VALUES ($1, $2, true, $3, $4::uuid[])
-		ON CONFLICT (node_id) DO UPDATE SET hostname = $2, zones = true, folders = $3, unseen_zones = $4::uuid[], seen_at = now()`,
+	_, err = m.DB.ExecContext(ctx, `INSERT INTO storage_servers (node_id, hostname, zones, copies, folders, unseen_zones) VALUES ($1, $2, true, true, $3, $4::uuid[])
+		ON CONFLICT (node_id) DO UPDATE SET hostname = $2, zones = true, copies = true, folders = $3, unseen_zones = $4::uuid[], seen_at = now()`,
 		m.NodeID, host, pq.Array(m.folderNames()), pq.Array(unseen))
 	return err
 }
@@ -284,11 +287,16 @@ func every(ctx context.Context, interval time.Duration, what string, fn func(con
 	}
 }
 
-// Run moves files between zones until ctx ends. Every server runs it: each
-// move is worked on by one server at a time, and another goes on if it stops.
+// Run moves and copies files between zones until ctx ends. Every server runs
+// it: each move, and each copy of a file, is worked on by one server at a time,
+// and another goes on if it stops.
 func (m *Manager) Run(ctx context.Context) {
 	ctx = database.WithSystemScope(ctx)
 	go every(ctx, or(m.PollEvery, time.Minute), "storage server registration", m.register)
+	go every(ctx, or(m.MoveEvery, 5*time.Second), "copying between storage zones", func(ctx context.Context) error {
+		_, err := m.startCopies(ctx)
+		return err
+	})
 	every(ctx, or(m.MoveEvery, 5*time.Second), "move between storage zones", m.RunMoves)
 }
 
@@ -297,5 +305,6 @@ func (m *Manager) RunMaintenance(ctx context.Context) {
 	ctx = database.WithSystemScope(ctx)
 	go every(ctx, time.Minute, "taking over the connected object store", m.ConvertConnection)
 	go every(ctx, or(m.MoveEvery, 30*time.Second), "recording of stored files", m.RecordOldFiles)
+	go every(ctx, or(m.SweepEvery, 30*time.Second), "comparing files and their copies", m.CheckCopies)
 	every(ctx, or(m.SweepEvery, 30*time.Second), "removal of replaced files", m.Sweep)
 }

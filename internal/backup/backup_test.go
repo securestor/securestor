@@ -327,3 +327,28 @@ func TestFailedDumpLeavesNoBackup(t *testing.T) {
 		t.Fatalf("partial backup left behind in %s", dir)
 	}
 }
+
+// What a root skips is not archived, and nothing else is missing.
+func TestRootSkips(t *testing.T) {
+	e, _, data := newTestEngine(t)
+	zone := t.TempDir()
+	for _, name := range []string{"a/file/part", "a/copy-1/part", "a/copy-1/deep/part", "b/copy-2"} {
+		path := filepath.Join(zone, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.cfg.More = func(context.Context) ([]Root, error) {
+		return []Root{{Name: "zone", Path: zone, Skip: func(rel string) bool { return strings.HasPrefix(filepath.Base(rel), "copy-") }}}, nil
+	}
+	m, err := e.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Parts[1].Files != 3 { // two of the storage in data
+		t.Fatalf("%d files of %s and %s archived, want 3", m.Parts[1].Files, data, zone)
+	}
+}

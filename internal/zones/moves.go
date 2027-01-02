@@ -209,11 +209,17 @@ func (m *Manager) work(ctx context.Context, v *Move) (string, error) {
 		return "", err
 	}
 
+	// Copies in zones to which this one does not copy. Those in its targets may
+	// stay, and come and go while files are written
+	if err := dropCopies(ctx, m.DB, `b.tenant_id = $1 AND b.repository_id = $2 AND `+unwanted, v.TenantID, v.RepositoryID); err != nil {
+		return "", err
+	}
+	const allowed = ` AND NOT (copy AND zone_id IN (SELECT target_zone_id FROM zone_copy_targets WHERE zone_id = $3))`
 	var files, writing, old int64
 	if err := m.DB.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM blob_locations WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3),
-		(SELECT count(*) FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND state = 'writing'),
-		(SELECT count(*) FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND state <> 'writing')`,
+		(SELECT count(*) FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND state = 'writing'`+allowed+`),
+		(SELECT count(*) FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND state <> 'writing'`+allowed+`)`,
 		v.TenantID, v.RepositoryID, v.To).Scan(&files, &writing, &old); err != nil {
 		return "", err
 	}
@@ -341,23 +347,12 @@ func (m *Manager) moveFile(ctx context.Context, f file, to *place) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	broken := func(err error) error {
-		if ctx.Err() != nil || storage.StoreUnavailable(err) {
-			return err
-		}
-		if now, lerr := locate(ctx, m.DB, f); lerr != nil {
-			return lerr
-		} else if now == nil || now.generation != l.generation {
-			return errChanged
-		}
-		return &unreadable{err}
-	}
 	obj, err := from.read(ctx, f, l)
 	if err != nil {
 		if from.own == nil && !errors.Is(err, errNotSealed) && !missing(err) {
 			return 0, err
 		}
-		return 0, broken(err)
+		return 0, m.whyUnread(ctx, f, l, err)
 	}
 	defer obj.Close()
 	src := &sourceReader{r: obj}
@@ -376,7 +371,7 @@ func (m *Manager) moveFile(ctx context.Context, f file, to *place) (int64, error
 		return nil
 	})
 	if src.err != nil {
-		return 0, broken(src.err)
+		return 0, m.whyUnread(ctx, f, l, src.err)
 	}
 	if err != nil {
 		return 0, err
@@ -453,13 +448,18 @@ func (m *Manager) RecordOldFiles(ctx context.Context) error {
 			return err
 		}
 	}
+	if len(repos) > 0 {
+		if err := checkSoon(ctx, m.DB, `true`); err != nil {
+			return err
+		}
+	}
 	return m.usualKeys(ctx)
 }
 
 func (m *Manager) usualKeys(ctx context.Context) error {
 	rows, err := m.DB.QueryContext(ctx, `SELECT l.tenant_id, l.repository_id, l.storage_id FROM blob_locations l
 		WHERE l.zone_id = '`+DefaultID.String()+`' AND l.object_key <> l.storage_id AND NOT EXISTS (SELECT 1 FROM blob_pending p
-			WHERE p.tenant_id = l.tenant_id AND p.repository_id = l.repository_id AND p.storage_id = l.storage_id) LIMIT 200`)
+			WHERE p.tenant_id = l.tenant_id AND p.repository_id = l.repository_id AND p.storage_id = l.storage_id AND NOT p.copy) LIMIT 200`)
 	if err != nil {
 		return err
 	}

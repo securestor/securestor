@@ -1,6 +1,6 @@
 # Storage zones: confidential files at home, the rest in the cloud
 
-Status: stages 0, 1 and 2 are built (January 2027); 1b and 3 are proposed. See [Stage 1](#stage-1-as-built) and [Stage 2 as built](#stage-2-as-built).
+Status: stages 0, 1 and 2 are built (January 2027); of 1b the copying is built, without a screen yet; 3 is proposed. See [Stage 1](#stage-1-as-built), [Stage 2](#stage-2-as-built) and [Copies as built](#copies-as-built).
 
 ## The question
 
@@ -225,16 +225,20 @@ certificates, check, encryption and place in the report as any other. Two exampl
 ```
 blob_copies
   tenant_id, repository_id, storage_id, zone_id   -- the key
-  generation     -- of the file that was copied
-  object_key
-  state          -- waiting | copying | stored | removing
-  attempts, next_attempt_at, last_error, stored_at
+  object_key, size, sha256   -- of the copy that is there; empty: none yet
+  state          -- waiting | stored
+  backfill       -- a file from before the target; new files go first
+  waiting_since, attempts, next_attempt_at, lease_until, last_error, stored_at
 ```
 
-- The `waiting` rows are written in the transaction that sets a file to `stored`. A
+- The `waiting` rows are written in the transaction that stores the file. A
   crash therefore loses no copy. An upload does not wait for its copies.
-- Any server takes waiting rows, copies, and checks the SHA-256. After a failure it
+- A copy belongs to the present file if size and SHA-256 are the same. A file that
+  only moves to another zone is therefore not copied again.
+- Any server takes waiting rows, copies, and reads the copy back. After a failure it
   tries again, at growing intervals up to an hour, for as long as the target exists.
+- If the target itself cannot be reached, it is left alone for 10 seconds, then longer,
+  up to 5 minutes. The files do not wait longer for that.
 - An overwritten file is copied again; its old copy goes when the new one is there.
 - Adding a target queues the files that exist already, behind new ones.
 - A number of simultaneous copies limits the load.
@@ -251,7 +255,7 @@ target is a valid choice. A target that is down does not affect readiness.
 ### Reading from a copy
 
 If a file's zone cannot be reached, or the file is missing or damaged there, the
-router reads a complete copy of the **same generation**, and verifies its checksum.
+router reads a complete copy of the **same content**, and verifies its checksum.
 A failure in the middle of a download continues from the copy at the same position.
 Platform Admin and the metrics show that copies are in use.
 
@@ -423,7 +427,7 @@ Tests for copies, in stage 1b:
 
 Tests for reading from a copy, in stage 1b: take the main zone away during downloads;
 they finish with the right checksum, uploads are refused with a clear message, and a
-copy of an older generation is never served.
+copy of an older version is never served.
 
 **Going back:** an older version does not know zones. The down migration refuses
 while any file is outside Default, and says to move the repositories back first.
@@ -448,6 +452,36 @@ while any file is outside Default, and says to move the repositories back first.
 - **Backups fail** if the drive of a zone in them is missing. A restore checks all folders before it replaces anything.
 - **Not covered**, and said on the screen: downloads, the database and its copies, temporary copies during scans, the proxy cache on the servers' disks.
 - **Tested with** folders that are renamed during uploads, not with a real NFS or SMB drive.
+
+## Copies as built
+
+The copying between zones, without a screen or a request to turn it on: that comes next,
+with progress, the alert and recalls. Until then no zone has a target, and nothing changes.
+
+- **Compared as well as queued.** Every 10 minutes one server compares the files with their
+  copies for each target. This finds the files from before the target, copies whatever was
+  missed, and removes copies that should not be there.
+- **What is copied** follows the zone that the repository has now, the tenant's switch and
+  "never copy". Turning copies off makes no new ones and keeps those that exist, until the
+  file changes or the copies are recalled. Taking a target away removes its copies.
+- **Default cannot hold copies.** Its files have their usual names, which an older version
+  looks for. It can copy to other zones.
+- **A file counts as deleted only when its copies are gone**, as with storage nodes. While a
+  target is down, deletions wait for it.
+- **A move into a confined zone** is finished when the copies in zones that the new zone does
+  not copy to are gone. Copies in its own targets may stay.
+- **A zone with a target cannot break the rule later:** neither can the copying zone be
+  confined while its target is not, nor can the target of a confined zone be opened.
+- **Backups leave copies out.** In a folder they are called `copy-…`. Making a copy the main
+  file, in a later stage, must give it another name, or it would be missing in the backup.
+- **After a restore of the database** with `backup restore` every copy is read again before it
+  counts. Somebody who restores with other tools has to do the same:
+  `UPDATE blob_copies SET state = 'waiting', lease_until = NULL`.
+- **At most three copies at a time** for each target on each server. A slow target does not
+  hold up another.
+- **Not copied:** unfinished uploads, and files of a product that are not in a repository,
+  such as its technical documentation. Storage nodes do not get these either.
+- **Going back** to an older version is refused while there are targets or copies.
 
 ## Decisions needed
 

@@ -133,6 +133,7 @@ type pending struct {
 	f    file
 	zone uuid.UUID
 	key  string
+	copy bool // of a file that is in another zone
 }
 
 // spareKey names a file in a store of the installation itself while its usual
@@ -184,9 +185,9 @@ func (m *Manager) claim(ctx context.Context, f file, p *place, expect *location)
 
 func insertPending(ctx context.Context, tx *sql.Tx, p *pending, state string, due time.Duration) error {
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO blob_pending (pending_id, tenant_id, repository_id, storage_id, zone_id, object_key, state, due_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8 * interval '1 second')`,
-		p.id, p.f.tenant, p.f.repo, p.f.ArtifactID, p.zone, p.key, state, due.Seconds())
+		INSERT INTO blob_pending (pending_id, tenant_id, repository_id, storage_id, zone_id, object_key, state, due_at, copy)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8 * interval '1 second', $9)`,
+		p.id, p.f.tenant, p.f.repo, p.f.ArtifactID, p.zone, p.key, state, due.Seconds(), p.copy)
 	return err
 }
 
@@ -300,7 +301,10 @@ func (m *Manager) commit(ctx context.Context, p *pending, res storage.PutResult,
 				return err
 			}
 		}
-		return upsert(ctx, tx, p.f, location{zone: p.zone, key: p.key, generation: uuid.New(), size: res.Size, sha256: res.SHA256, storedAt: storedAt})
+		if err := upsert(ctx, tx, p.f, location{zone: p.zone, key: p.key, generation: uuid.New(), size: res.Size, sha256: res.SHA256, storedAt: storedAt}); err != nil || expect != nil {
+			return err // a move does not change the content
+		}
+		return m.queueFile(ctx, tx, p.f)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("record a stored file: %w", err)
@@ -315,7 +319,7 @@ func unchanged(ctx context.Context, tx *sql.Tx, f file, expect *location) error 
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blob_locations
 			WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND generation = $4)
 		AND NOT EXISTS (SELECT 1 FROM blob_pending
-			WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND state = 'writing')`,
+			WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND state = 'writing' AND NOT copy)`,
 		f.tenant, f.repo, f.ArtifactID, expect.generation).Scan(&same)
 	if err == nil && !same {
 		return errChanged

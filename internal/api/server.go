@@ -1184,7 +1184,7 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) b
 			list, err := zones.BackupFolders(ctx, db, folders)
 			var out []backup.Root
 			for _, f := range list {
-				out = append(out, backup.Root{Name: f.Name, Path: f.Path})
+				out = append(out, backup.Root{Name: f.Name, Path: f.Path, Skip: zones.IsCopy})
 			}
 			return out, err
 		}
@@ -1195,7 +1195,7 @@ func BackupConfig(cfg *config.Config, kms encrypt.KMSClient, objectStore bool) b
 		// there: bucket versioning, cross-region replication and object lock.
 		// Only a storage zone on the disks is backed up
 		for i, dir := range zones.DiskRoots(append([]string{cfg.StoragePath}, cfg.ErasureShardPaths...)...) {
-			bc.Roots = append(bc.Roots, backup.Root{Name: fmt.Sprintf("diskzone%d", i), Path: dir, Optional: true})
+			bc.Roots = append(bc.Roots, backup.Root{Name: fmt.Sprintf("diskzone%d", i), Path: dir, Optional: true, Skip: zones.IsCopy})
 		}
 		slog.Info("backups hold the database only; blobs live in the object store, so use bucket versioning and replication for them", "component", "backup")
 	} else if cfg.BackupIncludeBlobs {
