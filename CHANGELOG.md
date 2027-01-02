@@ -5,6 +5,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **A deleted file is gone at once.** While its bytes were still being removed, for example by another
+  server, a file could still be read for a moment.
 - **Every environment name except development ones has the rules of production.** `ENVIRONMENT=prod`,
   `staging` or `ha` turned most security checks off, such as those for the key service and for verified
   database connections. Now only `development`, `dev`, `local` and `test` do. **Check before the upgrade** if you use

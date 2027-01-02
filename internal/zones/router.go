@@ -81,6 +81,18 @@ func locate(ctx context.Context, q execer, f file) (*location, error) {
 	return &l, nil
 }
 
+// usualKeyClaimed reports whether the bytes in Default under the usual key of a
+// file are being written or removed. Without a row in blob_locations they are
+// then not a file.
+func usualKeyClaimed(ctx context.Context, q execer, f file) (claimed bool, err error) {
+	if err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blob_pending
+		WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $3)`,
+		f.tenant, f.repo, f.ArtifactID, DefaultID).Scan(&claimed); err != nil {
+		return false, fmt.Errorf("look up a stored file: %w", err)
+	}
+	return claimed, nil
+}
+
 // target is where a new file of a repository goes.
 type target struct {
 	zone       uuid.UUID
@@ -525,7 +537,15 @@ func (m *Manager) find(ctx context.Context, k storage.BlobKey, copies bool, fn f
 		last = l
 		at, p := l, m.defaultPlace()
 		if l == nil {
-			at = &location{zone: DefaultID, key: f.ArtifactID} // from before zones
+			// From before zones, unless these bytes are on their way out or an
+			// upload that is not finished. remove deletes the bytes first and the
+			// row last, so this cannot miss them
+			if claimed, err := usualKeyClaimed(db, m.DB, f); err != nil {
+				return err
+			} else if claimed {
+				return fmt.Errorf("%w: %s", storage.ErrBlobNotFound, k.ArtifactID)
+			}
+			at = &location{zone: DefaultID, key: f.ArtifactID}
 		} else if p, err = m.zone(db, l.zone, l.revision); err != nil {
 			return orCopy(err)
 		}
@@ -645,9 +665,8 @@ func (m *Manager) recordFile(db context.Context, f file, replace bool) error {
 		if err != nil {
 			return err
 		}
-		var busy bool
-		if err := tx.QueryRowContext(db, `SELECT EXISTS (SELECT 1 FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3
-			AND zone_id = $4 AND object_key = $3)`, f.tenant, f.repo, f.ArtifactID, DefaultID).Scan(&busy); err != nil {
+		busy, err := usualKeyClaimed(db, tx, f)
+		if err != nil {
 			return err
 		}
 		if replace {
