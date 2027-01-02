@@ -193,9 +193,15 @@ func (m *Manager) work(ctx context.Context, v *Move) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Files that are recorded do not wait for the others: the zone that the
+	// others are in may be down, and these may have copies
+	var later error
 	if unrecorded {
 		if done, err := m.recordRepository(ctx, v.TenantID, v.RepositoryID); err != nil {
-			return "", err
+			if ctx.Err() != nil {
+				return "", err
+			}
+			later = err
 		} else if !done {
 			return waitServers, nil
 		}
@@ -205,15 +211,19 @@ func (m *Manager) work(ctx context.Context, v *Move) (string, error) {
 		return "", err
 	}
 	failed, err := m.moveFiles(ctx, v, to)
-	if err != nil {
+	if err = errors.Join(err, later); err != nil {
 		return "", err
 	}
 
+	// Copies may stay in the targets of the new zone, but nowhere else
 	var files, writing, old int64
 	if err := m.DB.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM blob_locations WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3),
-		(SELECT count(*) FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND state = 'writing'),
-		(SELECT count(*) FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND state <> 'writing')`,
+		(SELECT count(*) FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND state = 'writing' AND NOT is_copy),
+		(SELECT count(*) FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND (state <> 'writing' OR is_copy)
+			AND zone_id NOT IN (SELECT target_id FROM storage_zone_targets WHERE zone_id = $3))
+		+ (SELECT count(*) FROM blob_copies WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND object_key <> ''
+			AND zone_id NOT IN (SELECT target_id FROM storage_zone_targets WHERE zone_id = $3))`,
 		v.TenantID, v.RepositoryID, v.To).Scan(&files, &writing, &old); err != nil {
 		return "", err
 	}
@@ -242,9 +252,27 @@ func (m *Manager) work(ctx context.Context, v *Move) (string, error) {
 // moveFiles copies every file of the repository that is elsewhere to the zone,
 // and returns how many cannot be read.
 func (m *Manager) moveFiles(ctx context.Context, v *Move, to *place) (failed int64, err error) {
+	// Files with a copy in the zone first. They need nothing from the other zone,
+	// which may be down
+	if _, err := m.moveSome(ctx, v, to, ` AND EXISTS (SELECT 1 FROM blob_copies c WHERE c.tenant_id = l.tenant_id AND c.repository_id = l.repository_id
+		AND c.storage_id = l.storage_id AND c.zone_id = $3 AND c.state = 'stored' AND c.generation = l.generation)`, func(ctx context.Context, f file) (int64, error) {
+		n, err := m.adoptCopy(ctx, f, to)
+		if err != nil && ctx.Err() == nil && !unreachable(err) && !errors.Is(err, errChanged) && !errors.Is(err, errZoneChanged) {
+			slog.WarnContext(ctx, "a copy cannot be used, the file is copied again", "component", "storage", "zone_id", to.id, "storage_id", f.ArtifactID, "error", err)
+			err = errChanged
+		}
+		return n, err
+	}); err != nil {
+		return 0, err
+	}
+	return m.moveSome(ctx, v, to, "", func(ctx context.Context, f file) (int64, error) { return m.moveFile(ctx, f, to) })
+}
+
+// moveSome calls move for the files that are elsewhere and match where.
+func (m *Manager) moveSome(ctx context.Context, v *Move, to *place, where string, move func(context.Context, file) (int64, error)) (failed int64, err error) {
 	after := ""
 	for {
-		rows, err := m.DB.QueryContext(ctx, `SELECT storage_id FROM blob_locations WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND storage_id > $4
+		rows, err := m.DB.QueryContext(ctx, `SELECT storage_id FROM blob_locations l WHERE tenant_id = $1 AND repository_id = $2 AND zone_id <> $3 AND storage_id > $4`+where+`
 			ORDER BY storage_id LIMIT $5`, v.TenantID, v.RepositoryID, v.To, after, moveBatch)
 		if err != nil {
 			return failed, err
@@ -272,7 +300,7 @@ func (m *Manager) moveFiles(ctx context.Context, v *Move, to *place) (failed int
 		for _, id := range ids {
 			g.Go(func() error {
 				f := file{BlobKey: storage.BlobKey{TenantID: v.TenantID.String(), RepositoryID: v.RepositoryID.String(), ArtifactID: id}, tenant: v.TenantID, repo: v.RepositoryID}
-				n, err := m.moveFile(gctx, f, to)
+				n, err := move(gctx, f)
 				var bad *unreadable
 				switch {
 				case errors.Is(err, errChanged), errors.Is(err, errZoneChanged), errors.Is(err, ErrNoRepository):

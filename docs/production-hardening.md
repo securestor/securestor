@@ -405,13 +405,26 @@ It does not cover:
 
 **Encryption and recovery.** Files in object store zones are encrypted with AES-256-GCM before they are sent. Their names in the bucket are random. To read them you need three things: the bucket, a backup of the **database**, and the **master key** (`LOCAL_KMS_KEY_FILE` or the AWS KMS key). Without the last two, nobody can recover them.
 
-**Backups.** SecureStor's own backups contain the files on the servers' disks and in folder zones, but not those in object store zones. Turn on versioning or replication at the provider. A folder zone can be left out if its drive has a backup of its own. To restore one, mount the drive and approve the folder under the same name first. On a new, empty drive, also create the folder that the error message names.
+**Backups.** SecureStor's own backups contain the files on the servers' disks and in folder zones, but not those in object store zones. Turn on versioning or replication at the provider. A folder zone can be left out if its drive has a backup of its own. To restore one, mount the drive and approve the folder under the same name first. On a new, empty drive, also create the folder that the error message names. **Copies of files from other zones are left out**, because they are made again from the files. So a copy in a folder zone does not bring the files of an object store zone into the backup. Copies less than an hour old can be included. After `backup restore`, SecureStor reads every copy again before it counts, and makes missing ones again. At a cloud provider, this reading can cost money. If you restore the database with other tools, run `UPDATE blob_copies SET state = 'waiting', lease_until = NULL` as a role that row level security does not limit.
 
 **If a bucket does not answer,** only its repositories fail, with `503`. The servers stay ready, and other repositories work as usual. SecureStor never stores a file in another zone instead.
 
 **A copy of the production database**, for staging for example, points at the production buckets. Do not start it with access to the master key or the network of the buckets.
 
-**Going back to an older version** is possible only while no file is outside Default. Move the repositories back and delete zones in folders first; the down migration refuses otherwise.
+**Copies in another zone** (Enterprise plan). A zone can copy its files to others: choose **Copies** at the zone in **Platform Admin → Storage**. For example, a zone on your disks copies to a second drive, or a cloud zone to a bucket at another provider.
+
+- An upload does not wait for its copies. If a target is down, SecureStor tries again until it has all of them. Files that were there before are copied after new ones. Update every API server first.
+- The page shows how many files are copied, since when the oldest waits, and the last error. The alert `StorageZoneCopiesWaiting` reports files that wait for more than an hour. A target that is down does not affect readiness.
+- **A zone that files may not leave copies only to zones with the same rule.**
+- Only files of organizations that may use the target are copied. The organization's switch for copies and **Never copy** of a repository count here, too, and recalling copies covers zones.
+- **Copies are not a backup.** Deleting or overwriting a file does the same to its copies. And without the database and the master key, nobody can read copies in an object store.
+- If the plan ends, existing targets go on and stay readable. Only new ones need the plan.
+
+**If a zone with copies fails,** files are read from a copy, and a running download goes on from it. Only a copy of the present version is used. A file without one gives an error. **Uploads to the zone fail** until it is back: SecureStor does not put them elsewhere. The page and the alert `StorageZoneReadFromCopies` say so. If the zone will not be back soon, choose **Change the main zone**. The page first lists the files that have no copy. Nothing switches by itself.
+
+**When a zone is back,** for example with a new drive, choose **Check the files**. Every file in the zone is read, and damaged or missing ones are restored from a copy. At a cloud provider, reading everything can cost money. The page counts files that have no good copy, and the server's log names them: restore those from a backup.
+
+**Going back to an older version** is possible only while no file is outside Default and no zone has copies. Turn the copies off, move the repositories back and delete zones in folders first; the down migration refuses otherwise.
 
 **Background jobs.** The compliance scheduler, tenant purge, audit-chain checkpoints and replication-node health checks each run on one replica at a time. Each job's leader holds a PostgreSQL session advisory lock, and another replica takes over within about 15 seconds of the leader's database session ending. The `securestor_leader{job}` metric shows which replica leads which job. Session-level locks need a direct or session-pooled database connection, not a transaction-mode PgBouncer.
 
@@ -632,7 +645,16 @@ set up nodes:
   nodes of every tenant.
 - **With the Enterprise plan:** a platform administrator adds buckets or folders on the Replication page.
 
-If the plan ends, existing nodes stay and still get copies.
+If the plan ends, existing nodes stay and still get copies. If a node cannot be reached, its copies are tried
+again. This covers uploads, but not packages fetched from public registries: those are copied when they are
+fetched again.
+
+**For new installations, [copies in another zone](#storage-zones) are the better choice.** Files are never
+read from a node, and nodes get copies of the zone Default only. To turn a node into a zone, choose **Replace by a zone**
+in **Platform Admin → Storage**. The zone is in the same bucket or folder. When it has all files, the old copies
+are deleted, and the node with them. Until then it can need the space twice. A folder has to be approved first with
+`STORAGE_ZONE_DIRS`. Nodes of other organisations in the same place are replaced with it. A node from
+`REPLICATION_BUCKETS` stays in the list, switched off; take it out of that setting too.
 
 A copy on the same disk as the original uses space and is lost together with it. Copies do not replace a
 [backup](#backups-and-restore): deleting a file deletes its copies too.

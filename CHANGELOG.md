@@ -128,6 +128,15 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - **A network drive can be a storage zone.** The server's administrator approves the folder with
   `STORAGE_ZONE_DIRS`. While the drive is not mounted, its files are unavailable, but nothing is written to
   the wrong disk and nothing looks deleted.
+- **Copies in another storage zone, with the Enterprise plan.** A zone can copy its files to others, such as a
+  second drive or a bucket at another provider. Failed copies are tried again, and the page shows how
+  many files are copied. If the zone fails, downloads are served from a copy, also those that are running, and a platform
+  administrator can make the copies the main place. Uploads are never put elsewhere without that
+  decision. A check reads every file of a zone and restores damaged ones from a copy. Zones that
+  files may not leave copy only to zones with the same rule.
+  See [Storage zones](docs/production-hardening.md#storage-zones).
+- **Storage nodes can be replaced by storage zones**, in **Platform Admin → Storage**. Copies to a node that could not
+  be reached are now tried again; before, they were missing for good.
 - **"Files may not leave this zone" now also covers scans, backups and the same file elsewhere.** Scan workers
   get such files only with `SCAN_WORKER_ZONE_TOKEN`; **if you use scan workers, set it up, or scans of
   these repositories fail.** A copy of a file that is uploaded to another zone is reported or refused. Scanners can be

@@ -119,7 +119,7 @@
   },
   "copies": {
     "title": "Copies of your files",
-    "intro": "SecureStor copies every stored file to the storage nodes below. Turn this off to keep files in the main storage only. Available in every edition.",
+    "intro": "SecureStor copies every stored file to the storage nodes below, and to other storage zones if the platform administrator has set that up. Turn this off to keep files in their own storage only. Available in every edition.",
     "on": "Copy new files to the storage nodes",
     "onState": "New files are copied.",
     "offState": "New files are not copied. Copies made before stay until you recall them.",
@@ -132,7 +132,7 @@
     "loading": "Loading...",
     "never": "Repositories that are never copied",
     "repoTitle": "Copies of this repository",
-    "repoIntro": "Decide whether the files of this repository are copied to your storage nodes.",
+    "repoIntro": "Decide whether the files of this repository are copied to your storage nodes and to other storage zones.",
     "inherit": "Follow the organisation's setting",
     "inheritOn": "Copying is on: new files are copied.",
     "inheritOff": "Copying is off: new files are not copied.",
@@ -161,6 +161,9 @@
     "noTargets": "There were no storage nodes.",
     "adminRecall": "An administrator of the organisation can recall copies.",
     "forbidden": "You are not allowed to see the copy settings of this repository.",
+    "onZones": "New files are copied. Storage zones that get copies: {{names}}.",
+    "inheritZones": "Copying is on: new files are also kept in {{names}}.",
+    "nodesWaiting": "Files that a storage node did not get yet: {{number}}. SecureStor tries again on its own.",
     "zoned": "The storage zone of this repository does not allow copies, so new files are not copied whatever is chosen here.",
     "noNodes": "There is no storage node, so nothing is copied. Your files are only in the main storage."
   },

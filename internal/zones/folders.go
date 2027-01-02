@@ -282,7 +282,10 @@ func (m *Manager) removeFolder(ctx context.Context, z *record) {
 }
 
 // BackupFolder is the folder of a zone, for the backup.
-type BackupFolder struct{ Name, Path string }
+type BackupFolder struct {
+	Name, Path string
+	Zone       uuid.UUID
+}
 
 // BackupFolders lists the folders of the zones that belong in the backup. It is
 // an error if one is not there: the backup would be incomplete without a word.
@@ -311,7 +314,7 @@ func BackupFolders(ctx context.Context, db *sql.DB, folders []Folder) ([]BackupF
 		if err != nil {
 			return nil, fmt.Errorf("the storage zone %q cannot be backed up from this server: %w. Mount its drive, or leave the zone out of the backup in Platform Admin > Storage", name, err)
 		}
-		out = append(out, BackupFolder{"folder-" + folder + "-" + id.String(), dir})
+		out = append(out, BackupFolder{"folder-" + folder + "-" + id.String(), dir, id})
 	}
 	return out, rows.Err()
 }

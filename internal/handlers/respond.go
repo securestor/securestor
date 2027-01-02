@@ -9,6 +9,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/securestor/securestor/internal/repository"
+	"github.com/securestor/securestor/internal/storage"
 )
 
 // RespondInternal is respondInternal for the modules in ee/.
@@ -50,6 +51,10 @@ func respondInternal(c *gin.Context, err error, message string) {
 	_ = c.Error(err)
 	slog.ErrorContext(c.Request.Context(), "internal server error",
 		"method", c.Request.Method, "route", c.FullPath(), "response_message", message, "error", err)
+	if storage.OutageNoted(c.Request.Context()) { // the middleware StorageOutage makes it a 503
+		c.JSON(http.StatusInternalServerError, gin.H{"error": message + ": the storage of these files does not answer now. Try again later", "code": "storage_unavailable"})
+		return
+	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": message})
 }
 

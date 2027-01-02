@@ -70,6 +70,9 @@ type Recall struct {
 	CreatedAt      time.Time      `json:"created_at"`
 	FinishedAt     *time.Time     `json:"finished_at,omitempty"`
 	HasReceipt     bool           `json:"has_receipt"`
+	// NodesOnly: the repository has moved to another storage zone. Copies in
+	// zones are not part of it.
+	NodesOnly bool `json:"-"`
 }
 
 func (r *Recall) repository() uuid.UUID {
@@ -80,7 +83,7 @@ func (r *Recall) repository() uuid.UUID {
 }
 
 const recallColumns = `recall_id, tenant_id, repository_id, repository_name, state, attempts, next_attempt_at, targets, waiting_for,
-	created_at, finished_at, receipt IS NOT NULL`
+	created_at, finished_at, receipt IS NOT NULL, nodes_only`
 
 func scanRecall(row interface{ Scan(...any) error }) (*Recall, error) {
 	var r Recall
@@ -88,7 +91,7 @@ func scanRecall(row interface{ Scan(...any) error }) (*Recall, error) {
 	var repo uuid.NullUUID
 	var finished sql.NullTime
 	if err := row.Scan(&r.ID, &r.TenantID, &repo, &r.RepositoryName, &r.State, &r.Attempts, &r.NextAttemptAt, &targets, &r.WaitingFor,
-		&r.CreatedAt, &finished, &r.HasReceipt); err != nil {
+		&r.CreatedAt, &finished, &r.HasReceipt, &r.NodesOnly); err != nil {
 		return nil, err
 	}
 	if repo.Valid {
@@ -100,11 +103,21 @@ func scanRecall(row interface{ Scan(...any) error }) (*Recall, error) {
 	return &r, json.Unmarshal(targets, &r.Targets)
 }
 
+// ZoneCopies are the copies in storage zones, see package zones.
+type ZoneCopies interface {
+	// CopyZones lists the zones with copies of a tenant, or of one repository.
+	CopyZones(ctx context.Context, tenantID, repositoryID uuid.UUID) ([]RecallTarget, error)
+	// RemoveCopies removes them from one zone and says how many are left.
+	RemoveCopies(ctx context.Context, tenantID, repositoryID, zoneID uuid.UUID) (removed, left int, err error)
+}
+
 // Recalls removes copies in the background until none is left on any target,
 // and signs a receipt for it.
 type Recalls struct {
 	DB     *sql.DB
 	Copies *Copies
+	// Zones removes copies in storage zones; nil: there are none.
+	Zones  ZoneCopies
 	Signer proof.Signer // nil: no receipts
 	// OnDone, if set, is told about each finished recall.
 	OnDone func(ctx context.Context, r *Recall)
@@ -113,6 +126,16 @@ type Recalls struct {
 // Request starts a recall for the tenant, or with a repositoryID for one
 // repository. Copying must be off. A recall that is open already is returned.
 func (m *Recalls) Request(ctx context.Context, tenantID, repositoryID uuid.UUID) (*Recall, error) {
+	return m.request(ctx, tenantID, repositoryID, false)
+}
+
+// RequestNodes is Request for the storage nodes alone, for a repository whose
+// storage zone does not use them.
+func (m *Recalls) RequestNodes(ctx context.Context, tenantID, repositoryID uuid.UUID) (*Recall, error) {
+	return m.request(ctx, tenantID, repositoryID, true)
+}
+
+func (m *Recalls) request(ctx context.Context, tenantID, repositoryID uuid.UUID, nodesOnly bool) (*Recall, error) {
 	ctx = database.WithTenantScope(ctx, tenantID)
 	// Written down now: a target that is taken out of the settings later still has copies
 	nodes, err := m.nodes(ctx, tenantID)
@@ -122,6 +145,13 @@ func (m *Recalls) Request(ctx context.Context, tenantID, repositoryID uuid.UUID)
 	targets := []RecallTarget{}
 	for _, n := range nodes {
 		targets = append(targets, newRecallTarget(n))
+	}
+	if m.Zones != nil && !nodesOnly {
+		places, err := m.Zones.CopyZones(ctx, tenantID, repositoryID)
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, places...)
 	}
 	first, err := json.Marshal(targets)
 	if err != nil {
@@ -136,14 +166,21 @@ func (m *Recalls) Request(ctx context.Context, tenantID, repositoryID uuid.UUID)
 		if err != nil {
 			return err
 		}
-		if s.On() {
+		if nodesOnly && s.nodesOn() || !nodesOnly && s.On() {
 			return ErrCopiesOn
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO copy_recalls (tenant_id, repository_id, repository_name, targets)
-			VALUES ($1, NULLIF($2, $3::uuid), COALESCE((SELECT name FROM repositories WHERE tenant_id = $1 AND repository_id = $2), ''), $4)
-			ON CONFLICT DO NOTHING`, tenantID, repositoryID, uuid.Nil, first); err != nil {
+			INSERT INTO copy_recalls (tenant_id, repository_id, repository_name, targets, nodes_only)
+			VALUES ($1, NULLIF($2, $3::uuid), COALESCE((SELECT name FROM repositories WHERE tenant_id = $1 AND repository_id = $2), ''), $4, $5)
+			ON CONFLICT DO NOTHING`, tenantID, repositoryID, uuid.Nil, first, nodesOnly); err != nil {
 			return err
+		}
+		if !nodesOnly {
+			// One for the nodes alone may be open already
+			if _, err := tx.ExecContext(ctx, `UPDATE copy_recalls SET nodes_only = false, next_attempt_at = now()
+				WHERE tenant_id = $1 AND COALESCE(repository_id, $3::uuid) = $2 AND state = 'open' AND nodes_only`, tenantID, repositoryID, uuid.Nil); err != nil {
+				return err
+			}
 		}
 		r, err = scanRecall(tx.QueryRowContext(ctx, `SELECT `+recallColumns+` FROM copy_recalls
 			WHERE tenant_id = $1 AND COALESCE(repository_id, $3::uuid) = $2 AND state = 'open'`, tenantID, repositoryID, uuid.Nil))
@@ -320,7 +357,7 @@ func (m *Recalls) work(ctx context.Context, r *Recall) error {
 	if err != nil && !errors.Is(err, ErrNoRepository) { // a deleted repository gets no copies
 		return err
 	}
-	if err == nil && s.On() {
+	if err == nil && (r.NodesOnly && s.nodesOn() || !r.NodesOnly && s.On()) {
 		return errors.New("copying is on")
 	}
 	var making bool
@@ -408,6 +445,13 @@ func (m *Recalls) work(ctx context.Context, r *Recall) error {
 		}()
 	}
 	wg.Wait()
+	if m.Zones != nil && !r.NodesOnly {
+		places, err := m.recallZones(ctx, r, before)
+		if err != nil {
+			return err
+		}
+		targets = append(targets, places...)
+	}
 	// Taking a target out of the settings does not remove the copies on it
 	for _, old := range r.Targets {
 		if !old.Done && !slices.ContainsFunc(targets, func(t RecallTarget) bool { return t.NodeID == old.NodeID && t.Location == old.Location }) {
@@ -424,6 +468,48 @@ func (m *Recalls) work(ctx context.Context, r *Recall) error {
 	}
 	r.WaitingFor = strings.Join(open, ", ")
 	return nil
+}
+
+// zoneNote is on the receipt for copies in a bucket.
+const zoneNote = "Every copy in this storage zone was encrypted with the key of the zone. If the bucket keeps older versions, " +
+	"those are unreadable without that key."
+
+// recallZones removes the copies in storage zones, also those that earlier
+// attempts have found.
+func (m *Recalls) recallZones(ctx context.Context, r *Recall, before map[string]RecallTarget) ([]RecallTarget, error) {
+	places, err := m.Zones.CopyZones(ctx, r.TenantID, r.repository())
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range r.Targets {
+		if strings.HasPrefix(t.Location, "storage zone ") && !slices.ContainsFunc(places, func(p RecallTarget) bool { return p.NodeID == t.NodeID }) {
+			places = append(places, t)
+		}
+	}
+	for i := range places {
+		t := &places[i]
+		t.FilesRemoved, t.Done, t.Error = before[t.NodeID].FilesRemoved, false, ""
+		id, err := uuid.Parse(t.NodeID)
+		if err != nil {
+			return nil, err
+		}
+		zctx, cancel := context.WithTimeout(ctx, treeRemovalTimeout)
+		removed, left, err := m.Zones.RemoveCopies(zctx, r.TenantID, r.repository(), id)
+		cancel()
+		t.FilesRemoved += removed
+		switch {
+		case err != nil:
+			t.Error = err.Error()
+		case left > 0:
+			t.Error = fmt.Sprintf("%d copies are not removed yet", left)
+		default:
+			t.Done, t.CheckedAt = true, time.Now().UTC()
+			if t.Kind == "bucket" {
+				t.Note = zoneNote
+			}
+		}
+	}
+	return places, nil
 }
 
 // nodes lists the tenant's nodes that can hold copies, also switched-off ones.

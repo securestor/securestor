@@ -32,6 +32,27 @@ groups:
           summary: "High API response time"
           description: "95th percentile response time is {{ $value }}s"
 
+  - name: storage
+    interval: 1m
+    rules:
+      # Copies between storage zones. A target that is down does not stop the
+      # servers, so nothing else reports it
+      - alert: StorageZoneCopiesWaiting
+        expr: max by (target) (securestor_storage_zone_copy_oldest_waiting_seconds) > 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Files have waited over an hour to be copied to the storage zone {{ $labels.target }}"
+
+      - alert: StorageZoneReadFromCopies
+        expr: sum(increase(securestor_storage_zone_copy_reads_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A storage zone fails: files are read from copies, and uploads to it do not work"
+
   - name: database
     interval: 1m
     rules:

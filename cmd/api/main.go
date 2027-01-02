@@ -400,6 +400,15 @@ func runBackup(args []string) {
 			}
 		}
 		exitOn(engine.Restore(ctx, backupID, opt))
+		if opt.DatabaseURL != "" {
+			db, err := database.Open(opt.DatabaseURL)
+			exitOn(err)
+			err = zones.AfterRestore(ctx, db)
+			db.Close()
+			if err != nil {
+				exitOn(fmt.Errorf("the backup is restored, but its copies in other storage zones are not checked: %w", err))
+			}
+		}
 		fmt.Printf("backup %s restored; start the application to run migrations\n", backupID)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown backup command %q\n\n%s", sub, usage)

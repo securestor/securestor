@@ -122,6 +122,12 @@ func (h *PlatformHandler) RegisterRoutes(rg *gin.RouterGroup) {
 		g.PUT("/storage/backup-place", h.StateBackupPlace)
 		g.PATCH("/storage/zones/:zone_id", h.UpdateZone)
 		g.DELETE("/storage/zones/:zone_id", h.DeleteZone)
+		g.PUT("/storage/zones/:zone_id/targets", h.SetZoneTargets)
+		g.GET("/storage/zones/:zone_id/make-main", h.PlanZoneSwitch)
+		g.POST("/storage/zones/:zone_id/make-main", h.MakeZoneMain)
+		g.POST("/storage/zones/:zone_id/check-files", h.CheckZoneFiles)
+		g.DELETE("/storage/zones/:zone_id/check-files", h.StopZoneCheck)
+		g.POST("/storage/nodes/:node_id/convert", h.ConvertNode)
 	}
 	g.GET("/security", h.Security)
 	g.GET("/audit-integrity", h.AuditIntegrity)

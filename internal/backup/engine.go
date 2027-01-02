@@ -43,6 +43,9 @@ type Root struct {
 	Path string
 	// Optional: the folder may not exist (yet).
 	Optional bool
+	// Skip, if set, reports whether a folder, by its path in the root, can be
+	// left out of a backup that was begun at since.
+	Skip func(ctx context.Context, since time.Time, rel string) bool
 }
 
 // Config describes what to back up and where.
@@ -241,7 +244,7 @@ func (e *Engine) Create(ctx context.Context) (*Manifest, error) {
 	if e.hasBlobs() || len(more) > 0 {
 		var files int
 		p, err := e.writePart(ctx, work, m.ID, "blobs", "blobs.tar.enc", func(ctx context.Context, w io.Writer) error {
-			n, err := e.archiveBlobs(ctx, w, more)
+			n, err := e.archiveBlobs(ctx, w, more, m.CreatedAt)
 			files = n
 			return err
 		})
@@ -375,7 +378,7 @@ func (e *Engine) excluded(path string) bool {
 	return false
 }
 
-func (e *Engine) archiveBlobs(ctx context.Context, w io.Writer, more []Root) (int, error) {
+func (e *Engine) archiveBlobs(ctx context.Context, w io.Writer, more []Root, since time.Time) (int, error) {
 	tw := tar.NewWriter(w)
 	files := 0
 	for i, root := range slices.Concat(e.cfg.Roots, more) {
@@ -409,12 +412,15 @@ func (e *Engine) archiveBlobs(ctx context.Context, w io.Writer, more []Root) (in
 				}
 				return nil
 			}
-			if !d.Type().IsRegular() {
-				return nil // directories are implied; links and devices are not archived
-			}
 			rel, err := filepath.Rel(root.Path, path)
 			if err != nil {
 				return err
+			}
+			if d.IsDir() && root.Skip != nil && root.Skip(ctx, since, filepath.ToSlash(rel)) {
+				return filepath.SkipDir
+			}
+			if !d.Type().IsRegular() {
+				return nil // directories are implied; links and devices are not archived
 			}
 			f, err := os.Open(path)
 			if errors.Is(err, fs.ErrNotExist) {

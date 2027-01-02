@@ -34,12 +34,20 @@ var ErrNoRepository = errors.New("repository not found")
 type State struct {
 	TenantOn bool
 	Policy   string // of the repository
-	// Zoned: the repository is in a storage zone whose files are not copied.
+	// Zoned: the repository is in a storage zone whose files are not copied to
+	// the storage nodes.
 	Zoned bool
+	// Targets is to how many zones the repository's zone copies.
+	Targets int
 }
 
 // On reports whether files are copied.
-func (s State) On() bool { return s.TenantOn && s.Policy != PolicyNever && !s.Zoned }
+func (s State) On() bool {
+	return s.TenantOn && s.Policy != PolicyNever && (!s.Zoned || s.Targets > 0)
+}
+
+// nodesOn reports whether files are copied to the storage nodes.
+func (s State) nodesOn() bool { return s.TenantOn && s.Policy != PolicyNever && !s.Zoned }
 
 type rowQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
@@ -55,8 +63,13 @@ func ReadState(ctx context.Context, q rowQueryer, tenantID, repositoryID uuid.UU
 		       (SELECT copy_policy FROM repositories WHERE tenant_id = $1 AND repository_id = $2),
 		       COALESCE((SELECT z.kind <> 'default' OR z.confined FROM repositories r
 		                 JOIN storage_zones z ON z.zone_id = COALESCE(r.zone_id, '00000000-0000-0000-0000-000000000001')
-		                 WHERE r.tenant_id = $1 AND r.repository_id = $2), false)`,
-		tenantID, repositoryID).Scan(&s.TenantOn, &policy, &s.Zoned)
+		                 WHERE r.tenant_id = $1 AND r.repository_id = $2), false),
+		       (SELECT count(*) FROM repositories r
+		        JOIN storage_zone_targets t ON t.zone_id = COALESCE(r.zone_id, '00000000-0000-0000-0000-000000000001')
+		        JOIN storage_zones z ON z.zone_id = t.target_id
+		        WHERE r.tenant_id = $1 AND r.repository_id = $2
+		          AND (z.all_tenants OR EXISTS (SELECT 1 FROM storage_zone_tenants a WHERE a.zone_id = z.zone_id AND a.tenant_id = $1)))`,
+		tenantID, repositoryID).Scan(&s.TenantOn, &policy, &s.Zoned, &s.Targets)
 	if err != nil {
 		return State{}, fmt.Errorf("read the copy settings: %w", err)
 	}
@@ -122,7 +135,7 @@ func (rs *ReplicationService) begin(ctx context.Context, tenantID, repositoryID 
 		}
 	}
 	s, err := ReadState(ctx, rs.db, tenantID, repositoryID)
-	if err == nil && !s.On() || errors.Is(err, ErrNoRepository) { // deleted meanwhile
+	if err == nil && !s.nodesOn() || errors.Is(err, ErrNoRepository) { // deleted meanwhile
 		err = ErrCopiesOff
 	}
 	if err != nil {
@@ -192,6 +205,9 @@ func SetTenant(ctx context.Context, db *sql.DB, tenantID uuid.UUID, on bool) (wa
 			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE tenant_replication_config SET enable_replication_default = $2, updated_at = now() WHERE tenant_id = $1`, tenantID, on)
+		if err == nil && on {
+			err = compareZones(ctx, tx)
+		}
 		return err
 	})
 	return was, err
@@ -220,9 +236,20 @@ func SetRepository(ctx context.Context, db *sql.DB, tenantID, repositoryID uuid.
 			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE repositories SET copy_policy = $3, updated_at = now() WHERE tenant_id = $1 AND repository_id = $2`, tenantID, repositoryID, policy)
+		if err == nil && policy == PolicyInherit {
+			err = compareZones(ctx, tx)
+		}
 		return err
 	})
 	return was, err
+}
+
+// compareZones has the copies between storage zones compared with the settings
+// soon: files that are there already get copies, too.
+func compareZones(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `UPDATE storage_zones z SET copies_checked_at = NULL
+		WHERE copies_checked_at IS NOT NULL AND EXISTS (SELECT 1 FROM storage_zone_targets t WHERE t.zone_id = z.zone_id)`)
+	return err
 }
 
 func inTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {

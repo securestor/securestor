@@ -226,7 +226,12 @@ func (h *PlatformHandler) ListZones(c *gin.Context) {
 		zoneFailed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"zones": list, "moves": moves, "master_key": h.sources.MasterKey, "no_object_stores": m.NoObjectStores,
+	nodes, err := m.Nodes(ctx)
+	if err != nil {
+		zoneFailed(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"nodes": nodes, "copies_allowed": h.copiesAllowed(), "zones": list, "moves": moves, "master_key": h.sources.MasterKey, "no_object_stores": m.NoObjectStores,
 		"disk_available": m.Disk != nil, "servers_not_ready": hosts, "folders": folders, "backups": h.sources.BlobBackups, "backup_place": place})
 }
 

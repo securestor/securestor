@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/securestor/securestor/internal/database"
@@ -19,6 +21,8 @@ const (
 	deleteTimeout = 5 * time.Minute
 	deleteLease   = 2 * deleteTimeout // no other server deletes the same bytes meanwhile
 	deleteWorkers = 8
+
+	copyDeleteTimeout = 20 * time.Second // while somebody waits
 )
 
 // errBusy: another server is removing the bytes, or an upload is still running.
@@ -27,7 +31,11 @@ var errBusy = errors.New("the stored bytes are in use or are being removed; try 
 // remove deletes the bytes that a row in blob_pending names, unless a file
 // uses them. The row goes last, so that nobody reuses the key before.
 func (m *Manager) remove(db context.Context, p *pending) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(db), deleteTimeout)
+	return m.removeWithin(db, p, deleteTimeout)
+}
+
+func (m *Manager) removeWithin(db context.Context, p *pending, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(db), limit)
 	defer cancel()
 	needed := false
 	var revision int64
@@ -60,7 +68,8 @@ func (m *Manager) remove(db context.Context, p *pending) error {
 		if err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS (SELECT 1 FROM blob_locations WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $5)
 			    OR EXISTS (SELECT 1 FROM blob_pending WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $5
-				AND pending_id <> $6),
+				AND pending_id <> $6)
+			    OR EXISTS (SELECT 1 FROM blob_copies WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND zone_id = $4 AND object_key = $5),
 				(SELECT revision FROM storage_zones WHERE zone_id = $4)`,
 			p.f.tenant, p.f.repo, p.f.ArtifactID, p.zone, p.key, p.id).Scan(&needed, &revision); err != nil {
 			return err
@@ -75,7 +84,7 @@ func (m *Manager) remove(db context.Context, p *pending) error {
 	}
 	at, err := m.zone(ctx, p.zone, revision)
 	if err == nil {
-		err = at.remove(ctx, p.f, p.key)
+		err = limited(ctx, limit < deleteTimeout && at.remote(), limit, func() error { return at.remove(ctx, p.f, p.key) })
 	}
 	if err != nil {
 		// With its own time limit: the one above may be what has ended
@@ -113,6 +122,7 @@ func (m *Manager) Delete(ctx context.Context, k storage.BlobKey) (err error) {
 		// Recorded meanwhile? Then go on
 	}
 	var all []*pending
+	copying := 0
 	err = m.inTx(db, func(tx *sql.Tx) error {
 		if err := lockFile(db, tx, f); err != nil {
 			return err
@@ -128,7 +138,17 @@ func (m *Manager) Delete(ctx context.Context, k storage.BlobKey) (err error) {
 				return err
 			}
 		}
-		// Also older versions that wait for their removal
+		if _, err := m.planCopies(db, tx, f, cur, nil, false); err != nil {
+			return err
+		}
+		// A copy that is being made cannot be recorded any more, and is removed by
+		// the server that makes it
+		if err := tx.QueryRowContext(db, `WITH s AS (UPDATE blob_pending SET state = 'removing', attempts = 1
+			WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND state = 'writing' AND is_copy RETURNING 1) SELECT count(*) FROM s`,
+			f.tenant, f.repo, f.ArtifactID).Scan(&copying); err != nil {
+			return err
+		}
+		// Also older versions that wait for their removal, and copies
 		var there bool
 		if all, there, err = removals(db, tx, f, gone); err != nil || there {
 			return err
@@ -139,23 +159,48 @@ func (m *Manager) Delete(ctx context.Context, k storage.BlobKey) (err error) {
 	if err != nil {
 		return fmt.Errorf("delete a stored file: %w", err)
 	}
+	// The file itself, and then its copies
 	for _, p := range all {
-		err = errors.Join(err, m.remove(db, p))
+		if !p.copy {
+			err = errors.Join(err, m.remove(db, p))
+		}
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for _, p := range all {
+		if p.copy {
+			wg.Go(func() {
+				// Nobody should wait long for a target that is down: Sweep tries again
+				cerr := error(errBusy)
+				if !m.targetsDown.paused(p.zone) {
+					if cerr = m.removeWithin(db, p, copyDeleteTimeout); unreachable(cerr) {
+						m.targetsDown.failed(p.zone, 10*time.Second, copyPause)
+					}
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				err = errors.Join(err, cerr)
+			})
+		}
+	}
+	wg.Wait()
+	if copying > 0 {
+		err = errors.Join(err, errBusy)
 	}
 	return err
 }
 
 // removals lists what waits for removal, and whether that includes one.
 func removals(ctx context.Context, tx *sql.Tx, f file, one *pending) (out []*pending, there bool, err error) {
-	rows, err := tx.QueryContext(ctx, `SELECT pending_id, zone_id, object_key FROM blob_pending
-		WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND state <> 'writing'`, f.tenant, f.repo, f.ArtifactID)
+	rows, err := tx.QueryContext(ctx, `SELECT pending_id, zone_id, object_key, is_copy FROM blob_pending
+		WHERE tenant_id = $1 AND repository_id = $2 AND storage_id = $3 AND state <> 'writing' AND NOT (is_copy AND attempts > 0 AND last_error = '')`, f.tenant, f.repo, f.ArtifactID)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		p := &pending{f: f}
-		if err := rows.Scan(&p.id, &p.zone, &p.key); err != nil {
+		if err := rows.Scan(&p.id, &p.zone, &p.key, &p.copy); err != nil {
 			return nil, false, err
 		}
 		there = there || p.zone == one.zone && p.key == one.key
@@ -164,22 +209,35 @@ func removals(ctx context.Context, tx *sql.Tx, f file, one *pending) (out []*pen
 	return out, there, rows.Err()
 }
 
+func deadlocked(err error) bool {
+	var e *pq.Error
+	return errors.As(err, &e) && e.Code == "40P01"
+}
+
 // DeleteAll implements storage.Router.
 func (m *Manager) DeleteAll(ctx context.Context, tenantID, repositoryID uuid.UUID) error {
 	db := database.WithTenantScope(ctx, tenantID)
 	const which = ` tenant_id = $1 AND ($2 = '00000000-0000-0000-0000-000000000000'::uuid OR repository_id = $2)`
-	err := m.inTx(db, func(tx *sql.Tx) error {
+	remove := func(tx *sql.Tx) error {
 		// Running uploads cannot finish any more. Their bytes are removed by
 		// the server that writes them, or later
 		if _, err := tx.ExecContext(db, `UPDATE blob_pending SET state = 'removing', attempts = 1 WHERE state = 'writing' AND`+which, tenantID, repositoryID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(db, `
-			WITH gone AS (DELETE FROM blob_locations WHERE`+which+` RETURNING tenant_id, repository_id, storage_id, zone_id, object_key)
-			INSERT INTO blob_pending (pending_id, tenant_id, repository_id, storage_id, zone_id, object_key, state, due_at)
-			SELECT gen_random_uuid(), tenant_id, repository_id, storage_id, zone_id, object_key, 'removing', now() FROM gone`, tenantID, repositoryID)
+			WITH gone AS (DELETE FROM blob_locations WHERE`+which+` RETURNING tenant_id, repository_id, storage_id, zone_id, object_key),
+			copies AS (DELETE FROM blob_copies WHERE`+which+` RETURNING tenant_id, repository_id, storage_id, zone_id, object_key)
+			INSERT INTO blob_pending (pending_id, tenant_id, repository_id, storage_id, zone_id, object_key, state, due_at, is_copy)
+			SELECT gen_random_uuid(), tenant_id, repository_id, storage_id, zone_id, object_key, 'removing', now(), false FROM gone
+			UNION ALL SELECT gen_random_uuid(), tenant_id, repository_id, storage_id, zone_id, object_key, 'removing', now(), true FROM copies WHERE object_key <> ''`, tenantID, repositoryID)
 		return err
-	})
+	}
+	// This locks the rows of many files, in no fixed order, while moves and
+	// copies may be changing some of them
+	err := m.inTx(db, remove)
+	for tries := 1; tries < 5 && deadlocked(err); tries++ {
+		err = m.inTx(db, remove)
+	}
 	if err != nil {
 		return fmt.Errorf("delete content: %w", err)
 	}
@@ -284,16 +342,20 @@ func (m *Manager) removeBatch(ctx context.Context, where string, args ...any) (i
 	}
 	rows.Close()
 	done := make(chan struct{}, len(batch))
+	var down sync.Map // zones that do not answer: nobody waits for each of their files
 	var g errgroup.Group
 	g.SetLimit(deleteWorkers)
 	for _, p := range batch {
 		g.Go(func() error {
-			if ctx.Err() != nil {
+			if _, skip := down.Load(p.zone); skip || ctx.Err() != nil {
 				return nil
 			}
 			if err := m.remove(ctx, p); err == nil {
 				done <- struct{}{}
 			} else if !errors.Is(err, errBusy) {
+				if unreachable(err) {
+					down.Store(p.zone, true)
+				}
 				slog.WarnContext(ctx, "stored bytes not removed yet, will try again", "component", "storage", "zone_id", p.zone, "error", err)
 			}
 			return nil

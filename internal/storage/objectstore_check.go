@@ -562,6 +562,16 @@ func StoreUnavailable(err error) bool {
 	return errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
+// StoreAnswered reports whether the error is an answer of a store, for example
+// that access is denied, rather than about the content of an object.
+func StoreAnswered(err error) bool {
+	if err == nil {
+		return false
+	}
+	status, _ := storeAnswer(err)
+	return status != 0
+}
+
 // explain turns a store's error into a code, a sentence and the store's own
 // error code. Other text from the store is not passed on.
 func explain(err error) (code, message, detail string) {

@@ -3,6 +3,7 @@ import { useToast } from '../../context/ToastContext';
 import { confirmAction } from '../../components/common/ConfirmDialog/confirmAction';
 import { TestResult } from './StorageTest';
 import { platformApi } from './platformApi';
+import { CopyState, MakeMainDrawer, Nodes, TargetsDrawer, copiesInUse } from './ZoneCopies';
 import { NO_KEYS, PROVIDERS, WAITING, connectionFor, preset, providerLabel, withRegion } from './zoneSettings';
 import { Badge, Drawer, Facts, Field, Loaded, Panel, Table, button, count, input, primary, size, td, useLoad, when } from './ui';
 
@@ -231,7 +232,7 @@ const ZoneDrawer = ({ zone, info, onClose, onSaved }) => {
             </div>
           )}
           <Check checked={form.confined} onChange={(v) => change({ confined: v })} label="Files may not leave this zone"
-            hint="They are not copied to storage nodes or sent to scan workers outside the zone. Moving a repository out or exporting its files needs a platform administrator and a reason." />
+            hint="They are not copied to storage nodes or to zones without this rule, or sent to scan workers outside the zone. Moving a repository out or exporting its files needs a platform administrator and a reason." />
           {form.confined && (
             <Field label="If the same file is uploaded to another zone" hint="The person who uploads it is not told where else it is.">
               <select className={input} value={form.same_file} onChange={(e) => change({ same_file: e.target.value })}>
@@ -328,12 +329,27 @@ const StorageZones = () => {
   const state = useLoad(platformApi.zones);
   const { data, reload } = state;
   const [editing, setEditing] = useState(null); // a zone, or 'new'
-  const moving = data?.moves?.some((m) => m.state === 'open');
+  const [copies, setCopies] = useState(null); // { zone, view: 'targets' or 'main' }
+  const moving = data?.moves?.some((m) => m.state === 'open') || data?.nodes?.some((n) => n.converting_since)
+    || data?.zones?.some((z) => z.check?.state === 'open' || copiesInUse(z) || z.copies?.some((c) => c.waiting > 0 || c.counting));
   useEffect(() => {
     if (!moving) return undefined;
     const t = setInterval(reload, 5000);
     return () => clearInterval(t);
   }, [moving, reload]);
+
+  const check = async (z, on) => {
+    const message = 'Every file in the zone is read, which can take long and may cost money at a cloud provider. Damaged or missing files are restored from a copy.';
+    if (on && !(await confirmAction({ action: 'checkFiles', title: `Check the files in ${z.name}?`, message }))) return;
+    try {
+      await (on ? platformApi.checkZoneFiles(z.id) : platformApi.stopZoneCheck(z.id));
+      showSuccess(on ? 'The files are being checked' : 'The check was stopped');
+    } catch (e) {
+      showError(e.message);
+    }
+    reload();
+  };
+  const changed = (message) => { setCopies(null); showSuccess(message); reload(); };
 
   const remove = async (z) => {
     const message = z.kind === 'object_store' ? 'SecureStor forgets the connection. The bucket itself stays.' : 'Nothing is stored in it any more.';
@@ -380,9 +396,16 @@ const StorageZones = () => {
                       <Facts rows={[['Bucket', z.settings.bucket && `${z.settings.bucket}${z.settings.prefix ? `/${z.settings.prefix}` : ''}`], ['Endpoint', z.settings.endpoint],
                         ['Same file in another zone', z.confined ? SAME_FILE[z.same_file] : undefined], ['Backup', z.kind !== 'folder' ? undefined : z.in_backup ? "In SecureStor's backups" : 'Left out of the backups'],
                         ['Repositories', count(z.repositories)], ['Stored', z.counting ? 'Files are being counted' : `${files(z.files)}, ${size(z.bytes)}`],
+                        ['Copies of other zones', z.copy_files > 0 ? `${files(z.copy_files)}, ${size(z.copy_bytes)}` : undefined],
                         ['Used by', z.all_tenants ? 'All organizations' : `${count(z.tenant_ids?.length)} chosen organizations`]]} />
+                      <CopyState zone={z} />
                       <div className="flex flex-wrap gap-2">
                         <button type="button" className={button} onClick={() => setEditing(z)} aria-label={`Change ${z.name}`}>Change</button>
+                        {(d.zones.length > 1 || z.copies?.length > 0) && <button type="button" className={button} onClick={() => setCopies({ zone: z, view: 'targets' })} aria-label={`Copies of ${z.name}`}>Copies</button>}
+                        {z.copies?.length > 0 && z.repositories > 0 && <button type="button" className={button} onClick={() => setCopies({ zone: z, view: 'main' })} aria-label={`Change the main zone of ${z.name}`}>Change the main zone</button>}
+                        {(z.files > 0 || z.copy_files > 0) && (z.check?.state === 'open'
+                          ? <button type="button" className={button} onClick={() => check(z, false)} aria-label={`Stop the check of ${z.name}`}>Stop the check</button>
+                          : z.state === 'ok' && <button type="button" className={button} onClick={() => check(z, true)} aria-label={`Check the files in ${z.name}`}>Check the files</button>)}
                         {z.kind !== 'default' && <button type="button" className={button} onClick={() => remove(z)} aria-label={`Delete ${z.name}`}>Delete</button>}
                       </div>
                     </li>
@@ -391,7 +414,10 @@ const StorageZones = () => {
               </div>
             </Panel>
             {(inBackup || d.backup_place) && <BackupPlace place={d.backup_place} needed={inBackup} onSaved={reload} />}
+            {d.nodes?.length > 0 && <Nodes nodes={d.nodes} zones={d.zones} allowed={d.copies_allowed} onChanged={reload} />}
             {d.moves.length > 0 && <Moves moves={d.moves} />}
+            {copies?.view === 'targets' && <TargetsDrawer zone={copies.zone} info={d} onClose={() => setCopies(null)} onSaved={changed} />}
+            {copies?.view === 'main' && <MakeMainDrawer zone={copies.zone} info={d} onClose={() => setCopies(null)} onSaved={changed} />}
             {editing && (
               <ZoneDrawer zone={editing === 'new' ? null : editing} info={d} onClose={() => setEditing(null)}
                 onSaved={() => { setEditing(null); showSuccess('Zone saved'); reload(); }} />
