@@ -592,6 +592,21 @@
         "integration": "Notes for manufacturers who build it into their product",
         "sbom_location": "Where users find it"
       }
+    },
+    "userPage": {
+      "title": "Information for users",
+      "help": "What the users of this release have to be told (CRA, Annex II), as one page. Print it or save it as PDF in your browser, or put the HTML file on your website.",
+      "missing": "Not on the page yet: point {{points}} of Annex II. Fill them in on the page of the product, under User information. The end of support belongs to the release.",
+      "language": "Headings in",
+      "languages": {
+        "en": "English",
+        "da": "Danish"
+      },
+      "open": "Open the page",
+      "html": "HTML file",
+      "json": "JSON file",
+      "failed": "The page could not be made. Try again.",
+      "blocked": "Your browser blocked the new window. Allow it for this site, or download the HTML file."
     }
   },
   "dashboard": {

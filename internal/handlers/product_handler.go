@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -32,6 +33,7 @@ import (
 //	PUT    /products/:id/releases/:releaseId  update (artifact_ids, when present, replaces the list)
 //	DELETE /products/:id/releases/:releaseId  delete
 //	PUT    /products/:id/releases/:releaseId/protection  {lifted, reason}  let its artifacts be deleted, or not
+//	GET    /products/:id/releases/:releaseId/user-information  the page for its users: format=json|html, lang=en|da, download=true
 //	GET    /artifacts/:id/releases            the releases an artifact belongs to
 type ProductHandler struct {
 	store    *products.Store
@@ -59,6 +61,7 @@ func (h *ProductHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.PUT("/products/:id/releases/:releaseId", h.UpdateRelease)
 	rg.DELETE("/products/:id/releases/:releaseId", h.DeleteRelease)
 	rg.PUT("/products/:id/releases/:releaseId/protection", h.SetReleaseProtection)
+	rg.GET("/products/:id/releases/:releaseId/user-information", h.UserPage)
 	rg.GET("/artifacts/:id/releases", h.ArtifactReleases)
 }
 
@@ -156,6 +159,47 @@ func (h *ProductHandler) respondUserInformation(c *gin.Context, tenantID, id uui
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"user_information": in, "points": products.InformationPoints(p, *in)})
+}
+
+// UserPage returns what the users of a release are told, as data or as a page.
+func (h *ProductHandler) UserPage(c *gin.Context) {
+	tenantID, id, ok := h.ids(c)
+	if !ok {
+		return
+	}
+	releaseID, ok := pathID(c, "releaseId", "Release not found")
+	if !ok {
+		return
+	}
+	format, lang := c.DefaultQuery("format", "json"), c.DefaultQuery("lang", "en")
+	if format != "json" && format != "html" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "format must be json or html"})
+		return
+	}
+	if !products.PageLanguage(lang) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lang must be en or da"})
+		return
+	}
+	page, err := h.store.UserPage(c.Request.Context(), tenantID, id, releaseID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	if c.Query("download") == "true" {
+		name := fileName(page.Product, page.Version, "user-information") + "." + format
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	}
+	if format == "json" {
+		c.JSON(http.StatusOK, page)
+		return
+	}
+	html, err := page.HTML(lang)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", html)
 }
 
 // SetProjects says which projects a product is made from.

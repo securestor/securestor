@@ -48,6 +48,7 @@ vi.mock('../../services/productsService', async () => {
       searchArtifacts: vi.fn(),
       setProjects: vi.fn(),
       projectNames: vi.fn(),
+      userInformation: vi.fn(async () => ({ points: [] })),
     },
   };
 });

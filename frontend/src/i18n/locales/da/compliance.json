@@ -597,6 +597,21 @@
         "integration": "Oplysninger til fabrikanter, der indbygger det i deres produkt",
         "sbom_location": "Hvor brugerne finder den"
       }
+    },
+    "userPage": {
+      "title": "Information til brugerne",
+      "help": "Det, som brugerne af denne udgivelse skal have at vide (CRA, bilag II), på én side. Udskriv den eller gem den som PDF i din browser, eller læg HTML-filen på dit websted.",
+      "missing": "Mangler stadig på siden: punkt {{points}} i bilag II. Udfyld dem på produktets side under Brugerinformation. Slutdatoen for support hører til udgivelsen.",
+      "language": "Overskrifter på",
+      "languages": {
+        "en": "Engelsk",
+        "da": "Dansk"
+      },
+      "open": "Åbn siden",
+      "html": "HTML-fil",
+      "json": "JSON-fil",
+      "failed": "Siden kunne ikke laves. Prøv igen.",
+      "blocked": "Din browser blokerede det nye vindue. Tillad det for dette websted, eller download HTML-filen."
     }
   },
   "dashboard": {

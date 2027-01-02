@@ -46,6 +46,14 @@ Fields with * are only needed if they apply to the product, and are never report
 
 `PUT` replaces all fields: one that is left out becomes empty. Changing the product with `PUT /api/v1/products/:id` leaves them alone.
 
+**The page for your users.** The page of a release has a section **Information for users**. It puts all nine points on one page, with the version and the end of its support. Open it to print it or to save it as PDF, or download it as one HTML file for your website, or as JSON. The headings are in English or Danish, and the texts are as you wrote them. Points that are not filled in are left out of the page, and named in SecureStor.
+
+```
+GET /api/v1/products/:id/releases/:releaseId/user-information?format=html&lang=da&download=true
+```
+
+`format` is `json` (the default) or `html`, and `lang`, for the HTML page, is `en` (the default) or `da`. The page is made from what is recorded now. The information has to stay available for at least ten years, or until support ends if that is later (Art. 13(18)), so keep the file that you gave to your users. SecureStor does not publish it for you.
+
 ## Releases
 
 A release has a version, a status (`planned`, `released`, `withdrawn`), a release date, a support end date and the artifacts it is built from. When the support end date is left empty it is the release date plus the product's support period. A release whose support end date has passed shows as *end of support*.
