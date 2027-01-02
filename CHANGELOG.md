@@ -5,6 +5,18 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **New vulnerabilities are found without a new scan.** When there is newer vulnerability data, usually
+  once a day, SecureStor matches the stored SBOM of each artifact, or the components in its package
+  manifest, against it and adds what is new to the findings. Before, this waited for the weekly
+  re-scan. The artifact's page shows how current the data is.
+  See [New vulnerabilities between scans](docs/POST_RELEASE_MONITORING.md#new-vulnerabilities-between-scans).
+  **Check before the upgrade:** with the download gate on, an artifact can now be blocked as soon as a
+  new critical vulnerability in it is known. Separate scan workers must be updated too.
+  `SBOM_RECHECK_ENABLED=false` turns it off.
+- **Alerts and notifications name what is new.** A re-scan sent the same Slack, webhook and email alert
+  every time, and stayed silent in the app when a new vulnerability replaced a fixed one. Now
+  people are told about each new critical or high finding, and not again about known ones. Webhooks have
+  the new field `new`.
 - **Production checks the address of Redis.** With `ENVIRONMENT=production`, the server refuses to start if
   `REDIS_URL` has no password, and logs a warning if it does not use TLS. **Check before the upgrade:** a
   managed Redis without a password, such as ElastiCache without an AUTH token, needs one now. Without

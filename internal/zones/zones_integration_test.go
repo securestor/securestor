@@ -102,10 +102,21 @@ func newServer(t *testing.T, db *sql.DB, dir string, objects storage.ObjectStore
 	return m
 }
 
-// down goes back to the version before zones.
+// down goes back to the version before zones (migration 0060), whatever was
+// added after them.
 func down(db *sql.DB) error {
-	_, err := database.NewMigrator(db).Down(context.Background(), 2)
+	m := database.NewMigrator(db)
+	status, err := m.Status(context.Background())
 	if err != nil {
+		return err
+	}
+	steps := 0
+	for _, v := range status {
+		if v.Version >= 60 && v.Applied {
+			steps++
+		}
+	}
+	if _, err = m.Down(context.Background(), steps); err != nil {
 		err = errors.Join(err, database.RunMigrations(db))
 	}
 	return err

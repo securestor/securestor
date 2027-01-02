@@ -99,6 +99,19 @@ beforeEach(() => {
 });
 
 describe('ArtifactVersionPage', () => {
+  it('shows how current the vulnerability data is, and names SBOM checks in the history', async () => {
+    api.get.mockResolvedValue({
+      scans: [{ ...scans[0], id: 's3', scan_type: 'sbom_recheck' }, ...scans], total: 3,
+      sbom_check: { checked_at: '2026-12-03T00:00:00Z', vulnerability_data_built_at: '2026-12-02T00:00:00Z' },
+    });
+    renderAt('/repositories/docker-prod/artifacts/a1?tab=history');
+
+    expect(await screen.findByText('versionPage.sbomRecheck')).toBeInTheDocument();
+    const status = screen.getByText(/versionPage\.sbomChecked /);
+    expect(status).toHaveTextContent(new Date('2026-12-02T00:00:00Z').toLocaleString());
+    expect(status.title).toContain(new Date('2026-12-03T00:00:00Z').toLocaleString());
+  });
+
   it('opens from a deep link on the findings tab, loading only this artifact’s scans', async () => {
     renderAt('/repositories/docker-prod/artifacts/a1?tab=findings');
 

@@ -18,12 +18,14 @@ const (
 	JobEUSync      = "kev_sync_eu" // the EU list
 	JobKEVMatch    = "kev_match"
 	JobScanRefresh = "scan_refresh"
+	JobSBOMRecheck = "sbom_recheck"
 )
 
 // Advisory lock keys: one replica runs each loop at a time.
 const (
 	lockKEV     int64 = 0x5EC0_0001
 	lockRefresh int64 = 0x5EC0_0002
+	lockSBOM    int64 = 0x5EC0_0003
 )
 
 // Rescanner scans an artifact again on the system's behalf.
@@ -44,6 +46,8 @@ type Monitor struct {
 	fetch   FeedFetcher
 	fetchEU FeedFetcher // nil: the EU list is off
 	rescan  Rescanner
+	recheck SBOMRechecker
+	built   func() (time.Time, bool)
 	alert   Alerter
 	now     func() time.Time
 	refresh time.Duration // per-artifact scan timeout
@@ -76,6 +80,12 @@ func (m *Monitor) Config() Config { return m.cfg }
 // SetRescanner enables re-scanning of stale artifacts.
 func (m *Monitor) SetRescanner(fn Rescanner) { m.rescan = fn }
 
+// SetSBOMRechecker enables matching stored SBOMs against new vulnerability data.
+// built says when the installed data was built.
+func (m *Monitor) SetSBOMRechecker(built func() (time.Time, bool), fn SBOMRechecker) {
+	m.built, m.recheck = built, fn
+}
+
 // SetAlerter receives new exposures.
 func (m *Monitor) SetAlerter(fn Alerter) { m.alert = fn }
 
@@ -90,6 +100,9 @@ func (m *Monitor) Run(ctx context.Context) {
 	go m.loop(ctx, m.cfg.MatchInterval, lockKEV, m.kevCycle)
 	if m.cfg.RefreshAfter > 0 && m.rescan != nil {
 		go m.loop(ctx, m.cfg.RefreshInterval, lockRefresh, m.refreshCycle)
+	}
+	if m.cfg.SBOMRecheck && m.recheck != nil {
+		go m.loop(ctx, sbomRecheckEvery, lockSBOM, m.sbomCycle)
 	}
 	<-ctx.Done()
 }

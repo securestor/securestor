@@ -69,6 +69,7 @@ export const ArtifactVersionPage = ({ artifactId }) => {
   const [scansLoading, setScansLoading] = useState(true);
   const [scansError, setScansError] = useState(null);
   const [latestDetails, setLatestDetails] = useState(null);
+  const [sbomCheck, setSbomCheck] = useState(null);
   const [reportScanId, setReportScanId] = useState(null);
   const [severityFilter, setSeverityFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -99,6 +100,7 @@ export const ArtifactVersionPage = ({ artifactId }) => {
       const history = await api.get(`/artifacts/${encodeURIComponent(artifactId)}/scan/history?limit=20`);
       const list = history?.scans || [];
       setScans(list);
+      setSbomCheck(history?.sbom_check || null);
       const latest = latestCompletedScan(list);
       setLatestDetails(latest ? await securityScanService.getScanDetails(latest.id) : null);
     } catch (err) {
@@ -340,7 +342,7 @@ export const ArtifactVersionPage = ({ artifactId }) => {
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-gray-100 pt-4">
-          <ScanStatus scan={latestScan} running={runningScan} loading={scansLoading} t={t} />
+          <ScanStatus scan={latestScan} sbomCheck={sbomCheck} running={runningScan} loading={scansLoading} t={t} />
           {counts && SEVERITIES.map(severity => (
             <button
               key={severity}
@@ -492,7 +494,7 @@ const PolicyVerdict = ({ decision, t }) => {
   );
 };
 
-const ScanStatus = ({ scan, running, loading, t }) => {
+const ScanStatus = ({ scan, sbomCheck, running, loading, t }) => {
   if (loading) {
     return <span className="text-sm text-gray-500">{t('versionPage.loadingScans')}</span>;
   }
@@ -516,6 +518,11 @@ const ScanStatus = ({ scan, running, loading, t }) => {
     <span className="inline-flex items-center gap-1 text-sm text-gray-700">
       <CheckCircle className="h-4 w-4 text-green-600" aria-hidden="true" />
       {t('versionPage.lastScanned', { date: formatDateTime(scan.completed_at || scan.started_at) })}
+      {sbomCheck && (
+        <span className="text-gray-500" title={t('versionPage.sbomCheckedHint', { date: formatDateTime(sbomCheck.checked_at) })}>
+          · {t('versionPage.sbomChecked', { date: formatDateTime(sbomCheck.vulnerability_data_built_at) })}
+        </span>
+      )}
     </span>
   );
 };
@@ -698,7 +705,9 @@ const ScanHistoryPanel = ({ t, scans, loading, error, onOpenReport }) => {
                 </span>
                 {scan.error_message && <div className="mt-1 text-xs text-red-700">{scan.error_message}</div>}
               </td>
-              <td className="px-4 py-3 text-gray-700">{scan.scan_type}</td>
+              <td className="px-4 py-3 text-gray-700">
+                {scan.scan_type === 'sbom_recheck' ? t('versionPage.sbomRecheck') : scan.scan_type}
+              </td>
               <td className="px-4 py-3 text-gray-700">{scan.duration != null ? `${scan.duration}s` : '—'}</td>
               <td className="px-4 py-3 text-right">
                 {scan.status === 'completed' && (

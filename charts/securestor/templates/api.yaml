@@ -143,6 +143,7 @@ spec:
             - { name: DOWNLOAD_GATE_MIN_AGE_DAYS, value: {{ .Values.downloadGate.minAgeDays | quote }} }
             - { name: DOWNLOAD_GATE_EXCEPTIONS, value: {{ join "," .Values.downloadGate.exceptions | quote }} }
             - { name: MONITORING_ENABLED, value: {{ .Values.monitoring.enabled | quote }} }
+            - { name: SBOM_RECHECK_ENABLED, value: {{ .Values.monitoring.sbomRecheck | quote }} }
             - { name: SCAN_REFRESH_AFTER, value: {{ .Values.monitoring.scanRefreshAfter | quote }} }
             - { name: SCAN_REFRESH_BATCH, value: {{ .Values.monitoring.scanRefreshBatch | quote }} }
             {{- with .Values.monitoring.kevFeedURL }}

@@ -78,6 +78,13 @@ func scanSettings(policy downloadgate.Policy, vulnDB *vulndb.DB, scans *service.
 			rescan = "After " + duration(monitor.RefreshAfter)
 			perRun = strconv.Itoa(monitor.RefreshBatch) + " every " + strings.TrimPrefix(duration(monitor.RefreshInterval), "1 ")
 		}
+		sbomChecks := "Off"
+		if monitor.Enabled && monitor.SBOMRecheck {
+			sbomChecks = "When there is new data"
+			if _, ok := scanner.SBOMDataBuilt(); !ok {
+				sbomChecks = "Not possible: no vulnerability data, or Grype is missing"
+			}
+		}
 		sbomValue := "Off"
 		if sbomConfig.Enabled {
 			sbomValue = "On, up to " + duration(sbomConfig.Timeout) + " each"
@@ -92,6 +99,8 @@ func scanSettings(policy downloadgate.Policy, vulnDB *vulndb.DB, scans *service.
 		}
 		checks := handlers.SettingGroup{Title: "Checks and data", Items: []handlers.Setting{
 			{Label: "Watch released artifacts for new vulnerabilities", Value: yesNo(monitor.Enabled), Key: "MONITORING_ENABLED"},
+			{Label: "Check stored SBOMs for new vulnerabilities", Value: sbomChecks, Key: "SBOM_RECHECK_ENABLED",
+				Help: "Finds vulnerabilities published after an artifact was scanned, without scanning its files again."},
 			{Label: "Scan artifacts again", Value: rescan, Key: "SCAN_REFRESH_AFTER",
 				Help: "Artifacts of released products that are still supported come first."},
 			{Label: "Artifacts scanned again per run", Value: perRun, Key: "SCAN_REFRESH_BATCH",

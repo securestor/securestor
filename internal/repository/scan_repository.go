@@ -302,6 +302,12 @@ var ErrScanDeleted = errors.New("the scan was deleted")
 // SaveResults saves scan results. It returns ErrScanDeleted if the artifact was
 // deleted while it was scanned; the lock keeps the scan until the results are in.
 func (r *ScanRepository) SaveResults(results *models.ScanResults) error {
+	return saveResults(r.db, results)
+}
+
+func saveResults(db interface {
+	QueryRow(query string, args ...any) *sql.Row
+}, results *models.ScanResults) error {
 	query := `
 		INSERT INTO scan_results (
 			scan_id, tenant_id, overall_score, risk_level, summary, recommendations,
@@ -319,7 +325,7 @@ func (r *ScanRepository) SaveResults(results *models.ScanResults) error {
 	depResultsJSON, _ := json.Marshal(results.DependencyResults)
 	recommendationsJSON, _ := json.Marshal(results.Recommendations)
 
-	err := r.db.QueryRow(
+	err := db.QueryRow(
 		query,
 		results.ScanID,
 		results.TenantID,
