@@ -1,11 +1,10 @@
 {
   "page": {
     "title": "Replikeringsindstillinger",
-    "description": "Konfigurer globale replikeringsstandarder og administrer lagernoder for høj tilgængelighed"
+    "description": "Bestem, om jeres filer kopieres til andre diske eller buckets, og administrer de lagernoder, der får kopierne"
   },
   "buttons": {
     "refresh": "Opdater",
-    "saveConfiguration": "Gem konfiguration",
     "refreshAll": "Opdater alle",
     "addNode": "Tilføj node",
     "addFirstNode": "Tilføj din første node",
@@ -15,32 +14,6 @@
     "checkNow": "Tjek nu"
   },
   "loading": "Indlæser...",
-  "config": {
-    "title": "Replikeringskonfiguration",
-    "description": "Konfigurer globale replikeringsindstillinger for dine lagernoder. Systemet kræver et kvorum på {{quorumSize}} noder til skriveoperationer.",
-    "defaultQuorumSize": {
-      "label": "Standard kvorumstørrelse",
-      "help": "Antal noder krævet til skrive-kvorum (1-5)"
-    },
-    "syncFrequency": {
-      "label": "Synkroniseringsfrekvens",
-      "help": "Hvor ofte data skal synkroniseres på tværs af noder",
-      "options": {
-        "realtime": "Realtid",
-        "hourly": "Hver time",
-        "daily": "Dagligt",
-        "weekly": "Ugentligt"
-      }
-    },
-    "healthCheckInterval": {
-      "label": "Sundhedstjekinterval (sekunder)",
-      "help": "Interval for nodesundhedstjek (10-300 sekunder)"
-    },
-    "failoverTimeout": {
-      "label": "Failover timeout (sekunder)",
-      "help": "Timeout for node-failover (5-300 sekunder)"
-    }
-  },
   "nodes": {
     "title": "Lagernoder",
     "platformOnly": "Kun en platformadministrator kan tilføje, ændre eller slette lagernoder.",
@@ -51,15 +24,8 @@
       "name": "Navn",
       "path": "Sti",
       "storageUsage": "Lagerforbrug",
-      "files": "Filer",
-      "priority": "Prioritet",
-      "lastSync": "Sidste synkronisering",
+      "lastCheck": "Sidste kontrol",
       "actions": "Handlinger"
-    },
-    "priority": {
-      "high": "(Høj)",
-      "normal": "(Normal)",
-      "low": "(Lav)"
     },
     "noData": "Ingen data",
     "noCapacity": "Objektlager: ingen fast kapacitet",
@@ -129,30 +95,23 @@
       "help": "Valgfrit præfiks for objekter i bucketen"
     },
     "useSsl": "Brug SSL/TLS",
-    "priority": {
-      "label": "Prioritet",
-      "help": "Prioritetsniveau (1-100): Højere værdier = højere prioritet"
-    },
     "isActive": {
       "label": "Node er aktiv",
-      "help": "Inaktive noder deltager ikke i replikering"
+      "help": "Nye filer kopieres ikke til en inaktiv node. Kopier, der allerede ligger på den, bliver"
     },
     "required": "*"
   },
   "messages": {
-    "loadError": "Kunne ikke indlæse replikeringsindstillinger",
-    "saveSuccess": "Konfiguration gemt succesfuldt!",
-    "saveFailed": "Kunne ikke gemme konfiguration",
     "nodeAddSuccess": "Lagernode tilføjet succesfuldt!",
     "nodeUpdateSuccess": "Lagernode opdateret succesfuldt!",
     "nodeSaveFailed": "Kunne ikke gemme lagernode",
     "nodeDeleteSuccess": "Lagernoden \"{{name}}\" er slettet",
     "nodeDeleteFailed": "Kunne ikke slette lagernode",
-    "syncSuccess": "Node synkroniseret succesfuldt!",
-    "syncFailed": "Kunne ikke synkronisere node",
+    "syncSuccess": "Helbredskontrollen er færdig",
+    "syncFailed": "Helbredskontrollen mislykkedes",
     "refreshed": "Indstillingerne er genindlæst",
-    "planNeeded": "Disse indstillinger og lagernoderne kan kun ændres med Enterprise-planen. Kopikontakten ovenfor virker i alle udgaver.",
-    "licenseReadOnly": "Jeres licens er skrivebeskyttet lige nu, så indstillingerne kan ikke ændres."
+    "planNeeded": "Lagernoderne kan kun ændres med Enterprise-planen. Kontakten til kopiering ovenfor virker i alle udgaver.",
+    "licenseReadOnly": "Jeres licens er skrivebeskyttet i øjeblikket, så lagernoderne kan ikke ændres."
   },
   "healthStatus": {
     "pathNotFound": "Lagersti findes ikke",
