@@ -9,6 +9,7 @@ import {
 } from './scanResultsModel';
 import { shortName, shortVersion } from '../../../../utils/shorten';
 import { safeUrl } from '../../../../utils/safeUrl';
+import { scanTypeLabel } from '../../../../utils/scanType';
 
 const TYPE_META = {
   vulnerability: { label: 'Vulnerability Scan', icon: Bug },
@@ -568,7 +569,7 @@ export const ScanDetailsModal = ({ scan, onClose }) => {
             </h2>
             <div className="text-xs text-gray-500 mt-1 flex flex-wrap gap-x-3">
               <span className="capitalize">{scan.status}</span>
-              <span className="capitalize">{scan.scan_type} · {scan.priority}</span>
+              <span className="capitalize">{scanTypeLabel(scan.scan_type)} · {scan.priority}</span>
               <span>Started {formatDate(scan.started_at)}</span>
               <span>Duration {formatDuration(scan.duration)}</span>
             </div>

@@ -27,6 +27,7 @@ const (
 	JobMalware   = "malware"
 	JobSBOM      = "sbom"       // Syft on the artifact
 	JobMavenSBOM = "maven-sbom" // cdxgen on a POM
+	JobMatchSBOM = "match-sbom" // Grype on an SBOM
 	JobCheckTool = "check-tool"
 )
 
@@ -35,6 +36,7 @@ const (
 	CapMalware   = "malware"
 	CapSBOM      = "sbom"
 	CapMavenSBOM = "maven-sbom"
+	CapMatchSBOM = "match-sbom"
 )
 
 // Job is work for a scan worker. Files are sent separately. It names no
@@ -76,6 +78,7 @@ type WorkerStatus struct {
 	SBOM          bool       `json:"sbom"`
 	SBOMProblem   string     `json:"sbom_problem,omitempty"`
 	MavenSBOM     bool       `json:"maven_sbom"`
+	MatchSBOM     bool       `json:"match_sbom"`
 	VerifySecrets bool       `json:"verify_secrets"`
 }
 
@@ -87,7 +90,7 @@ func (s *WorkerStatus) Capabilities() map[string]bool {
 			out[t.Name] = true
 		}
 	}
-	for name, has := range map[string]bool{CapMalware: s.Malware, CapSBOM: s.SBOM, CapMavenSBOM: s.MavenSBOM} {
+	for name, has := range map[string]bool{CapMalware: s.Malware, CapSBOM: s.SBOM, CapMavenSBOM: s.MavenSBOM, CapMatchSBOM: s.MatchSBOM} {
 		if has {
 			out[name] = true
 		}
@@ -103,6 +106,9 @@ type Remote interface {
 	// Status is the latest report of the best equipped worker, or nil when no
 	// worker has connected since this server started.
 	Status() *WorkerStatus
+	// Can reports whether a connected worker with the capability may have files
+	// with the limits.
+	Can(l Limits, capability string) bool
 	// WaitReady waits until a worker is connected that may have files with the
 	// limits of ctx.
 	WaitReady(ctx context.Context) error
@@ -252,7 +258,7 @@ func remoteMavenSBOM(ctx context.Context, pomPath, dir string) (string, error) {
 
 // LocalStatus describes what is installed here, for a worker's report.
 func LocalStatus(ctx context.Context, sm *ScannerManager) *WorkerStatus {
-	s := &WorkerStatus{Tools: sm.Tools(), MavenSBOM: IsCDXGenAvailable(), VerifySecrets: VerifySecrets()}
+	s := &WorkerStatus{Tools: sm.Tools(), MavenSBOM: IsCDXGenAvailable(), MatchSBOM: grypeInstalled(), VerifySecrets: VerifySecrets()}
 	s.GrypeReady, s.GrypeDetail = GrypeDBStatus()
 	s.GrypeBuilt, _ = GrypeDBBuilt()
 	if engine := NewMalwareEngineFromEnv(); engine.Available() {
@@ -334,6 +340,11 @@ func runJob(ctx context.Context, sm *ScannerManager, job *Job, files []string, r
 		var path string
 		if path, err = NewSBOMGenerator(os.TempDir()).GenerateMavenSBOM(ctx, files[0], uuid.New(), uuid.New()); err == nil {
 			res.SBOM, err = os.ReadFile(path)
+		}
+	case JobMatchSBOM:
+		var found []Vulnerability
+		if found, err = matchSBOMFile(ctx, files[0]); err == nil {
+			res.Results = []*ScanResult{{ScannerName: syftGrypeScannerName, Vulnerabilities: found}}
 		}
 	case JobCheckTool:
 		tool, ok := sm.Tool(job.ToolID)

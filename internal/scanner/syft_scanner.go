@@ -21,6 +21,8 @@ type SyftScanner struct {
 	grypePath string
 }
 
+const syftGrypeScannerName = "Syft/Grype"
+
 func NewSyftScanner() *SyftScanner {
 	return &SyftScanner{
 		syftPath:  "syft",  // assumes syft is in PATH
@@ -29,7 +31,7 @@ func NewSyftScanner() *SyftScanner {
 }
 
 func (s *SyftScanner) Name() string {
-	return "Syft/Grype"
+	return syftGrypeScannerName
 }
 
 func (s *SyftScanner) SupportedTypes() []string {
@@ -116,8 +118,10 @@ func (s *SyftScanner) ScanWithMetadata(ctx context.Context, artifactPath string,
 			return nil, fmt.Errorf("read the Conan package: %w", err)
 		}
 	}
+	var declaredSBOM []byte
 	if len(comps) > 0 && artifactType != "docker" {
-		declared, err := s.scanWithGrype(ctx, componentSBOM(comps))
+		declaredSBOM = componentSBOM(comps)
+		declared, err := s.scanWithGrype(ctx, declaredSBOM)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan the package manifest with Grype: %w", err)
 		}
@@ -141,6 +145,7 @@ func (s *SyftScanner) ScanWithMetadata(ctx context.Context, artifactPath string,
 		res.Metadata = map[string]interface{}{ScanErrorMetadataKey: "archives inside the package were not scanned, because they " +
 			"are nested too deeply or unpack to more than the server scans. Upload them separately to scan them"}
 	}
+	declareSBOM(res, declaredSBOM)
 	return res, nil
 }
 

@@ -155,6 +155,13 @@ func (b *Board) Status() *scanner.WorkerStatus {
 	return b.last
 }
 
+// Can implements scanner.Remote.
+func (b *Board) Can(l scanner.Limits, capability string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.ContainsFunc(b.connectedForLocked(l), func(w *worker) bool { return w.caps[capability] })
+}
+
 // WaitReady implements scanner.Remote.
 func (b *Board) WaitReady(ctx context.Context) error {
 	limits := scanner.LimitsOf(ctx)

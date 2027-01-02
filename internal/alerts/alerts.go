@@ -85,6 +85,7 @@ type Event struct {
 	Medium       int       `json:"medium"`
 	Low          int       `json:"low"`
 	Reason       string    `json:"reason,omitempty"`
+	New          []string  `json:"new,omitempty"` // EventVulnerabilitiesFound: the findings no earlier scan had
 	CVE          string    `json:"cve,omitempty"`
 	Source       string    `json:"source,omitempty"` // the list that names the CVE as exploited
 	Time         time.Time `json:"time"`
@@ -229,6 +230,9 @@ func PlainText(ev Event) string {
 	default:
 		fmt.Fprintf(&b, "SecureStor found vulnerabilities.\n\nArtifact: %s\nCritical: %d  High: %d  Medium: %d  Low: %d\n",
 			artifactLabel(ev), ev.Critical, ev.High, ev.Medium, ev.Low)
+		if len(ev.New) > 0 {
+			fmt.Fprintf(&b, "New: %s\n", newFindings(ev))
+		}
 	}
 	if ev.TenantID != "" {
 		fmt.Fprintf(&b, "Tenant: %s\n", ev.TenantID)
@@ -284,6 +288,15 @@ func artifactLabel(ev Event) string {
 	return name
 }
 
+// newFindings lists the first of what is new.
+func newFindings(ev Event) string {
+	const most = 10
+	if len(ev.New) <= most {
+		return strings.Join(ev.New, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(ev.New[:most], ", "), len(ev.New)-most)
+}
+
 // SlackText renders an event as a Slack message.
 func SlackText(ev Event) string {
 	name := artifactLabel(ev)
@@ -297,7 +310,11 @@ func SlackText(ev Event) string {
 		return fmt.Sprintf(":rotating_light: *Actively exploited %s in %s*\n%s\nListed in %s.\n*Artifact:* %s\n%s\nCRA Art. 14: early warning due within 24 hours of awareness. Review under CRA Reporting.",
 			ev.CVE, ExploitedIn(ev), ev.Reason, ev.Source, ArtifactList(ev), ProductsText(ev))
 	default:
-		return fmt.Sprintf(":rotating_light: *SecureStor found vulnerabilities*\n*Artifact:* %s\n*Critical:* %d  *High:* %d  *Medium:* %d  *Low:* %d",
+		text := fmt.Sprintf(":rotating_light: *SecureStor found vulnerabilities*\n*Artifact:* %s\n*Critical:* %d  *High:* %d  *Medium:* %d  *Low:* %d",
 			name, ev.Critical, ev.High, ev.Medium, ev.Low)
+		if len(ev.New) > 0 {
+			text += "\n*New:* " + newFindings(ev)
+		}
+		return text
 	}
 }

@@ -8,16 +8,47 @@ period, not only until release. SecureStor watches what it stores for both.
 
 ## What runs
 
-Two background jobs run in the API server. With several replicas, a Postgres
+Three background jobs run in the API server. With several replicas, a Postgres
 advisory lock makes sure only one replica runs each job at a time.
 
 | Job | Every | What it does |
 |---|---|---|
 | KEV sync and match | `MONITOR_MATCH_INTERVAL` (15m) | Refreshes the two [lists of exploited vulnerabilities](#the-two-lists) when they are older than `KEV_SYNC_INTERVAL` (12h). Then it matches them against the findings of every artifact's latest completed scan (the same scan the download gate uses). |
+| SBOM check | 10m | Matches stored SBOMs against the vulnerability data when [there is new data](#new-vulnerabilities-between-scans), without scanning the files again. `SBOM_RECHECK_ENABLED=false` turns it off. |
 | Scan refresh | `SCAN_REFRESH_INTERVAL` (1h) | Re-scans up to `SCAN_REFRESH_BATCH` (20) artifacts whose last scan is older than `SCAN_REFRESH_AFTER` (7 days), so findings follow the scanners' current vulnerability data. [Released products come first](#released-products-come-first). |
 
 A finding matches when its CVE, or its scanner ID, is on one of the lists. Findings
 the scanner marks as fixed or false positive are ignored.
+
+### New vulnerabilities between scans
+
+The files of an artifact do not change, but new vulnerabilities are published every day. SecureStor
+refreshes the Grype vulnerability database about every 12 hours. When there is a newer one, it matches
+the stored SBOM of each artifact against it. This needs neither the files nor the other scanners. Published
+npm, Python, Rust, NuGet and Conan packages often have no SBOM of their own: for them it uses the components
+that the latest scan read in the package's manifest.
+
+- **What is new is added** to what the latest scan found, and recorded in the scan history as "SBOM
+  check". The download gate, reports, policies and the match with the lists of exploited vulnerabilities
+  use it like any other scan. **An artifact can therefore be blocked without a new upload.** A higher
+  severity of a known vulnerability counts as new.
+- **Nothing is removed.** Only a full scan can show that a vulnerability is gone.
+- **People are told once**, and only about new critical and high findings. This holds for full re-scans too.
+- The page of an artifact shows how current the vulnerability data was at the last check.
+
+Not checked this way are: other artifacts without an SBOM, artifacts whose latest scan failed or whose scan
+workflow does not use Grype, and packages cached from remote repositories. Full scans still cover them,
+and also find what an SBOM cannot show: malware, secrets and the findings of other scanners. An SBOM that
+leaves components out gives incomplete results.
+
+SBOMs are checked one after the other, each time there is new data. Grype needs a few seconds for a small one
+and can need minutes for one with thousands of components. npm, Python, Rust, NuGet and Conan packages without
+an SBOM take part after their first full scan with this version. With separate scan workers, update
+the workers too: older ones cannot do this.
+
+An SBOM of an artifact in a [storage zone that files may not leave](production-hardening.md#storage-zones) goes
+only to scan workers [inside the zones](SCAN_WORKERS.md#storage-zones). Without one, these SBOMs are tried
+again every hour and the others are checked as usual.
 
 ### Released products come first
 

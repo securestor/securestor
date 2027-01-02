@@ -235,6 +235,7 @@ monitoring:
   enabled: true
   kevFeedURL: ""           # empty: CISA's feed; set a file:// path or internal URL when air-gapped
   kevEUFeedURL: ""         # the same for the EU list; empty: ENISA's feed, "off": not used
+  sbomRecheck: true        # match stored SBOMs against new vulnerability data
   scanRefreshAfter: 168h   # 0 disables re-scans
   scanRefreshBatch: 20     # artifacts re-scanned per hour, released products first
 

@@ -348,10 +348,16 @@ func TestConfinedFilesGoToTrustedWorkersOnly(t *testing.T) {
 	if err := s.WaitReady(ctx); !errors.Is(err, ErrNoTrustedWorker) {
 		t.Errorf("with a worker outside only: %v", err)
 	}
+	if s.Can(confined, scanner.CapMalware) || !s.Can(scanner.Limits{}, scanner.CapMalware) {
+		t.Error("wrong about what the worker outside can do")
+	}
 
 	s.as(zoneToken, current("inside"))
 	if err := s.WaitReady(ctx); err != nil {
 		t.Errorf("with a worker inside: %v", err)
+	}
+	if !s.Can(confined, scanner.CapMalware) || s.Can(confined, "unknown") {
+		t.Error("wrong about what the worker inside can do")
 	}
 	done := s.start(ctx, &scanner.Job{Kind: scanner.JobMalware, Limits: confined}, "secret")
 	for name, got := range map[string]int{
