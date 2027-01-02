@@ -19,6 +19,7 @@ export const SCREEN_ENTITLEMENTS = {
   'air-gapped-mode': { feature: 'air_gapped_mode', mode: 'locked', enterpriseImage: true },
   'cra-reporting': { feature: 'compliance_reports', mode: 'locked', enterpriseImage: true },
   'evidence-export': { feature: 'compliance_reports', mode: 'locked', enterpriseImage: true },
+  'storage-report': { feature: 'compliance_reports', mode: 'locked', enterpriseImage: true },
   replication: { feature: 'geo_replication', mode: 'view-only' },
   'policy-editor': { feature: 'policy_gates', mode: 'view-only', enterpriseImage: true },
   'scim-provisioning': { feature: 'scim_provisioning', mode: 'locked', preview: true, enterpriseImage: true },

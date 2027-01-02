@@ -39,9 +39,25 @@ export const CopyState = ({ zone }) => (
       <p className={note}>
         {{ open: 'Files are being checked', done: `Files were checked on ${when(zone.check.finished_at)}`, stopped: 'The check was stopped' }[zone.check.state]}:{' '}
         {count(zone.check.files_checked)} read, {count(zone.check.files_repaired)} repaired
-        {zone.check.files_lost > 0 && <strong className="text-red-700 dark:text-red-300">, {count(zone.check.files_lost)} damaged or missing without a good copy. Restore them from a backup; the server&apos;s log names them</strong>}.
+        {zone.check.files_lost > 0 && <strong className="text-red-700 dark:text-red-300">, {count(zone.check.files_lost)} damaged or missing without a good copy. Restore them from a backup; they are named below</strong>}
+        {zone.check.files_unknown > 0 && <strong className="text-red-700 dark:text-red-300">, {files(zone.check.files_unknown)} that nothing mentions</strong>}.
+        {zone.check.state === 'done' && zone.check.listed === false && ' This check did not look for unknown files.'}
         {zone.check.state === 'open' && zone.check.last_error && <span className="block text-amber-700 dark:text-amber-300">Waiting: {zone.check.last_error}</span>}
       </p>
+    )}
+    {zone.check?.findings?.length > 0 && (
+      <details className={note}>
+        <summary className="cursor-pointer">What the check found in {zone.name}</summary>
+        <ul className="mt-1 max-h-60 space-y-1 overflow-auto text-xs">
+          {zone.check.findings.map((f) => (
+            <li key={`${f.problem}/${f.tenant_id}/${f.repository_id}/${f.key}`} className="break-all">
+              {f.problem === 'lost' ? `Damaged or missing: ${f.storage_id}, stored as ` : 'Unknown: '}<code>{f.key}</code>{f.repository_id && ` (repository ${f.repository_id})`}
+            </li>
+          ))}
+        </ul>
+        {zone.check.files_lost + zone.check.files_unknown > zone.check.findings.length && <p className="text-xs">These are the first {zone.check.findings.length}.</p>}
+        {zone.check.files_unknown > 0 && <p className="mt-1">Nothing was removed. Unknown files can be what an older version of SecureStor or a restored backup left behind, or somebody put them there. Find out before you delete one.</p>}
+      </details>
     )}
   </div>
 );

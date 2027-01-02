@@ -327,9 +327,10 @@ func unchanged(ctx context.Context, tx *sql.Tx, f file, expect *location) error 
 
 func upsert(ctx context.Context, tx *sql.Tx, f file, l location) error {
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO blob_locations (tenant_id, repository_id, storage_id, zone_id, object_key, generation, size, sha256, stored_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		ON CONFLICT (tenant_id, repository_id, storage_id) DO UPDATE SET zone_id = $4, object_key = $5, generation = $6, size = $7, sha256 = $8, stored_at = $9`,
+		INSERT INTO blob_locations AS l (tenant_id, repository_id, storage_id, zone_id, object_key, generation, size, sha256, stored_at, zone_since)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+		ON CONFLICT (tenant_id, repository_id, storage_id) DO UPDATE SET zone_id = $4, object_key = $5, generation = $6, size = $7, sha256 = $8, stored_at = $9,
+			zone_since = CASE WHEN l.zone_id <> $4 THEN now() WHEN l.stored_at = $9 AND l.sha256 = $8 THEN l.zone_since ELSE $9 END`,
 		f.tenant, f.repo, f.ArtifactID, l.zone, l.key, l.generation, l.size, l.sha256, l.storedAt)
 	return err
 }

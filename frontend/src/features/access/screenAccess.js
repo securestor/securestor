@@ -44,6 +44,7 @@ export const SCREEN_ACCESS = Object.freeze({
   'compliance-reports': ACCESS.VIEW_AUDIT,
   'enterprise-compliance': ACCESS.VIEW_AUDIT,
   'evidence-export': ACCESS.VIEW_AUDIT,
+  'storage-report': ACCESS.VIEW_AUDIT,
   'enterprise-evidence': ACCESS.VIEW_AUDIT,
   'data-retention': ACCESS.VIEW_AUDIT,
   'legal-holds': ACCESS.VIEW_AUDIT,

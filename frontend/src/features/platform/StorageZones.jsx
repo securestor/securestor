@@ -339,7 +339,7 @@ const StorageZones = () => {
   }, [moving, reload]);
 
   const check = async (z, on) => {
-    const message = 'Every file in the zone is read, which can take long and may cost money at a cloud provider. Damaged or missing files are restored from a copy.';
+    const message = 'Every file in the zone is read, which can take long and may cost money at a cloud provider. Damaged or missing files are restored from a copy. Then the zone is searched for files that nothing mentions.';
     if (on && !(await confirmAction({ action: 'checkFiles', title: `Check the files in ${z.name}?`, message }))) return;
     try {
       await (on ? platformApi.checkZoneFiles(z.id) : platformApi.stopZoneCheck(z.id));

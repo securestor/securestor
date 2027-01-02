@@ -27,6 +27,7 @@ import {
   TrendingUp,
   Award,
   Boxes,
+  MapPin,
   Workflow,
 } from "lucide-react";
 
@@ -76,6 +77,7 @@ export const NAV_ITEMS = [
       { id: "products", icon: Boxes, label: "Products" },
       { id: "cra-reporting", icon: ShieldAlert, label: "CRA Reporting" },
       { id: "evidence-export", icon: Database, label: "Evidence Export" },
+      { id: "storage-report", icon: MapPin, label: "Where Our Files Are" },
       { id: "data-retention", icon: Clock, label: "Data Retention Policies" },
       { id: "legal-holds", icon: Gavel, label: "Legal Holds" },
       { id: "data-erasure", icon: Trash2, label: "Data Erasure" },

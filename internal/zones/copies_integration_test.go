@@ -554,7 +554,8 @@ func TestIntegrationCheckZone(t *testing.T) {
 	must(t, m.RunChecks(ctx))
 	all, err = m.checks(ctx)
 	must(t, err)
-	if s := all[DefaultID]; s.State != "done" || s.Checked != 5 || s.Repaired != 2 || s.Lost != 1 {
+	if s := all[DefaultID]; s.State != "done" || s.Checked != 5 || s.Repaired != 2 || s.Lost != 1 || !s.Listed || s.Unknown != 0 ||
+		len(s.Findings) != 1 || s.Findings[0].Problem != "lost" || s.Findings[0].StorageID != "lost" {
 		t.Errorf("check %+v", s)
 	}
 	must(t, m.StartCheck(ctx, cloud, "admin"))

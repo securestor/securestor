@@ -1,6 +1,6 @@
 # Storage zones: confidential files at home, the rest in the cloud
 
-Status: stages 0, 1, 1b and 2 are built (January 2027); 3 is proposed. See [Stage 1](#stage-1-as-built), [Stage 2](#stage-2-as-built) and [Stage 1b as built](#stage-1b-as-built).
+Status: all stages are built (January 2027). See [Stage 1](#stage-1-as-built), [Stage 2](#stage-2-as-built), [Stage 1b](#stage-1b-as-built) and [Stage 3 as built](#stage-3-as-built).
 
 ## The question
 
@@ -463,6 +463,19 @@ while any file is outside Default, and says to move the repositories back first.
 - **Backups leave copies out.** Each folder is looked up in the database, not recognized by its name, because a file and its copy can change places. A folder that became a copy during the backup is kept.
 - **After a restore every copy is read again** before it counts. Good ones stay, the others are made again.
 - **Tested against** the S3 emulator, with a connection that is cut, not with a real provider's outage.
+
+## Stage 3 as built
+
+- **The check has a third part.** It reads the files, then the copies, then lists the zone. A file counts as unknown only if no row names it, it is still there, and then still no row names it, because files come and go during the listing. A zone that does not answer before or after the listing is not taken for an empty one.
+- **Not taken for unknown:** files from before zones that are not recorded yet, and files of products, which are never recorded. In a bucket, objects outside `files/` are not SecureStor's business.
+- **Whose an unknown object in a bucket is,** nobody can tell: its name is random. Each report says how many there are in the zone.
+- **`zone_since` is new.** The time of the upload stays the same in a move, so it did not say since when a file is in its zone. For files moved before this version the report leaves it out.
+- **The report is one state of the database:** all its queries run in one read-only transaction.
+- **Changes of a zone's rules** are in the audit log of the platform administrator's organization. The report takes the time, the change and the reason, and neither names nor other zones.
+- **Not one byte of the signed file can change,** also not where the signature does not reach, such as the layout of the envelope. A file that was reformatted is refused.
+- **The PDF is not signed.** It has the signed report as an attachment, so that both are of the same moment.
+- **The audit log is signed for each report,** so the report names its state at that moment. If the log does not verify, the report is marked incomplete.
+- **Checks do not run by themselves,** because reading everything costs money at a provider.
 
 ## Decisions needed
 
