@@ -52,7 +52,7 @@ Fields with * are only needed if they apply to the product, and are never report
 GET /api/v1/products/:id/releases/:releaseId/user-information?format=html&lang=da&download=true
 ```
 
-`format` is `json` (the default) or `html`, and `lang`, for the HTML page, is `en` (the default) or `da`. The page is made from what is recorded now. The information has to stay available for at least ten years, or until support ends if that is later (Art. 13(18)), so keep the file that you gave to your users. SecureStor does not publish it for you.
+`format` is `json` (the default) or `html`, and `lang`, for the HTML page, is `en` (the default) or `da`. The page is made from what is recorded now. The information has to stay available for at least ten years, or until support ends if that is later (Art. 13(18)), so keep the file that you gave to your users. With a plan that includes the [technical file](#the-technical-file), each [frozen version](#frozen-versions) keeps the page as it was. SecureStor does not publish it for you.
 
 ## Releases
 
@@ -320,13 +320,14 @@ The archive contains:
 | `vulnerabilities/csaf/<id>.json` | The published CSAF advisories about the release's vulnerabilities, and drafts for the others that affect or may affect it |
 | `vulnerabilities/waivers.json` | Active waivers that apply to the release's artifacts (`accepted-risks.json` in older files) |
 | `risk-assessment/risk-assessment.md`, `.json` | The approved [risk assessment](#risk-assessment), to read and as data |
+| `user-information/user-information.en.html`, `.da.html`, `.json` | The [page for your users](#user-information), once any field of the user information is filled in |
 | `incidents/cra-reports.json` | Art. 14 reports that name the release or are about its artifacts, with the [messages to customers](#tell-your-customers) |
 | `vulnerabilities/customer-notices.json` | What customers were told about the advisories, if they were. Drafts are not included |
 | `declaration-of-conformity-DRAFT.md` | A draft EU declaration of conformity (Annex V) with the product, manufacturer, artifact digests, category and support period filled in |
 | `documents/<kind>/<file>` | Your own documents, see below |
 | `manifest.json`, `manifest.sig` | SHA-256 of every other file, and the signature of this list |
 
-Some Annex VII items can only come from the manufacturer: the user information, the design and architecture description, the coordinated vulnerability disclosure policy, how updates are distributed securely, the harmonised standards applied and other test reports. The checklist marks them so until you add the document. The risk assessment comes from the [form](#risk-assessment) or from your document. The declaration is a draft: it says so at the top and is not valid until completed, signed and dated.
+Some Annex VII items can only come from the manufacturer: the design and architecture description, the coordinated vulnerability disclosure policy, how updates are distributed securely, the harmonised standards applied and other test reports. The checklist marks them so until you add the document. The user information comes from the [fields of the product](#user-information) or from your document: without a document, the checklist names the points of Annex II that are still missing. The risk assessment comes from the [form](#risk-assessment) or from your document. The declaration is a draft: it says so at the top and is not valid until completed, signed and dated.
 
 ### Your own documents
 
@@ -341,7 +342,7 @@ Security administrators add them on the page of a release, at most 100 MB each. 
 
 | `kind` | Answers |
 |---|---|
-| `user_information` | Annex VII (1): user information and instructions |
+| `user_information` | Annex VII (1): user information and instructions, if you do not use the [fields](#user-information), and photographs of hardware |
 | `architecture` | Annex VII (2)(a) |
 | `disclosure_policy` | Annex VII (2)(b): coordinated vulnerability disclosure policy |
 | `update_distribution` | Annex VII (2)(b): how updates are distributed securely |
@@ -363,7 +364,7 @@ GET  /api/v1/products/:id/releases/:releaseId/technical-files/:version    downlo
 ```
 
 - **The first version comes on its own.** A released release with artifacts is frozen about 15 to 20 minutes after its last change, once its artifacts are scanned, or after a day in any case. This applies to existing releases too: their first version shows the data of the day it is frozen, not of the release. Releases whose protection was lifted are left out.
-- **After a change, freeze again.** The page says when documents or artifacts were added or removed since the last version, or a risk assessment was approved. New scan results alone do not count as a change.
+- **After a change, freeze again.** The page says when documents or artifacts were added or removed since the last version, a risk assessment was approved, or the information for users changed. New scan results alone do not count as a change.
 - **Signed.** `manifest.sig` is an Ed25519 signature over `manifest.json`, made with the key of the audit log. The README in the archive says how to check it. Keep a copy of the public key outside SecureStor.
 - **Checked.** SecureStor compares the stored file with its SHA-256 before each download, and refuses one that is damaged.
 - **Kept.** The database refuses to change a version, and to delete it while the release is protected (see [Released files stay available](#released-files-stay-available)). It stays readable when the plan ends.

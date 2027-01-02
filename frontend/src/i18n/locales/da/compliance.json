@@ -536,7 +536,7 @@
       "title": "Fastfrosne tekniske filer",
       "help": "En fastfrossen fil er signeret og ændres aldrig. SecureStor fastfryser selv den første efter udgivelsen, når artefakterne er scannet. Fastfrys en ny version efter en ændring.",
       "empty": "Endnu ikke fastfrosset.",
-      "outdated": "Dokumenter, artefakter eller risikovurderingen er ændret siden den seneste fastfrosne fil.",
+      "outdated": "Dokumenter, artefakter, risikovurderingen eller brugerinformationen er ændret siden den seneste fastfrosne fil.",
       "freeze": "Fastfrys nu",
       "freezing": "Fastfryser…",
       "note": "Bemærkning (valgfri)",
