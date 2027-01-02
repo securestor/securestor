@@ -5,6 +5,11 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 
 ## Unreleased
 
+- **The minimum age covers ConanCenter, Hugging Face and the Terraform registries.** With
+  `DOWNLOAD_GATE_MIN_AGE_DAYS`, clients of these now get the newest version, revision or commit that is old
+  enough, as for npm, PyPI, NuGet and Maven. **If you have set it, newer versions that were served until now
+  are refused.** Exceptions such as `terraform:hashicorp/*` let packages through. See
+  [Malicious and brand-new packages](docs/MALICIOUS_PACKAGES.md).
 - **The Replication page shows only what works.** Quorum size, sync frequency, health check interval,
   failover timeout and the priority of a node could be changed, but had no effect, so they are gone from the
   page. The API still accepts them. The column "Files", which always showed 0, is gone too, and "Last Sync" is

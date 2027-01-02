@@ -79,6 +79,9 @@ func (h *RemoteProxyHandler) ProxyTerraform(c *gin.Context) {
 		h.proxyArtifact(c, &proxySpec{
 			artifactType: "terraform", artifactPath: p, remoteURL: base + "/v1/" + strings.Join(segs[1:], "/"), accept: "application/json",
 			contentType: "application/json", maxBytes: h.cfg.maxMetadataBytes, mutable: true, skipGate: true,
+			rewrite: func(c *gin.Context, body []byte) ([]byte, string) {
+				return h.filterTerraform(c, strings.Join(segs[2:names+2], "/"), p, body), ""
+			},
 		})
 		return
 	}
@@ -181,7 +184,9 @@ func (h *RemoteProxyHandler) tfLocate(c *gin.Context, version, remote string) {
 		return
 	}
 	spec.ownedBy(c.Request.Context())
-	if h.respondIfBlocked(c, "terraform", h.soon(h.resolveTenantID(c), spec, tfVerdictWait)) {
+	tenantID := h.resolveTenantID(c)
+	if h.respondIfBlocked(c, "terraform", h.screen(c.Request.Context(), tenantID, spec, spec.cacheKey())) ||
+		h.respondIfBlocked(c, "terraform", h.soon(tenantID, spec, tfVerdictWait)) {
 		return
 	}
 	link, query, _ := strings.Cut(remoteLink(c, spec.artifactPath), "?")

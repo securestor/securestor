@@ -101,6 +101,7 @@ func (h *RemoteProxyHandler) ProxyHuggingFace(c *gin.Context, kind string) {
 		h.hfLookupFailed(c, kind, name, revision, err)
 		return
 	}
+	commit = h.hfSettled(c, kind, name, revision, commit)
 	file := ""
 	if len(rest) > 1 {
 		file = strings.Join(rest[1:], "/")
