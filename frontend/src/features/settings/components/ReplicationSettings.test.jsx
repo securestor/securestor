@@ -7,8 +7,10 @@ import ReplicationSettings from './ReplicationSettings';
 import { api } from '../../../services/api';
 
 let mockEntitlements;
+let mockUser;
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock('../../../context/LicenseContext', () => ({ useLicense: () => ({ entitlements: mockEntitlements }) }));
+vi.mock('../../../hooks/useCurrentUser', () => ({ useCurrentUser: () => mockUser }));
 vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ showDeleted: vi.fn() }) }));
 vi.mock('./CopyControl', () => ({ default: () => <div>copy control</div> }));
 vi.mock('./DefaultZone', () => ({ default: () => null }));
@@ -17,6 +19,7 @@ vi.mock('../../../services/api', () => ({ api: { get: vi.fn(), put: vi.fn(), pos
 const plan = (available) => ({ features: { geo_replication: { available, licensed: available, required_plan: 'Enterprise' } } });
 
 beforeEach(() => {
+  mockUser = { isSuperAdmin: true, loading: false };
   api.get.mockImplementation((path) => Promise.resolve(path.endsWith('/nodes') ? [] : { default_quorum_size: 2 }));
 });
 
@@ -49,5 +52,27 @@ describe('ReplicationSettings', () => {
     api.get.mockRejectedValue(new Error('down'));
     await userEvent.click(screen.getByRole('button', { name: 'buttons.refresh' }));
     await waitFor(() => expect(screen.queryByText('Failed to load storage nodes: down') || screen.queryByText('messages.loadError')).toBeInTheDocument());
+  });
+
+  it('lets only platform administrators change the storage nodes', async () => {
+    mockEntitlements = plan(true);
+    const node = { id: 'n1', node_name: 'node1', node_path: '/app/storage/node1', node_type: 'local', priority: 1, is_active: true };
+    api.get.mockImplementation((path) => Promise.resolve(path.endsWith('/nodes') ? [node] : { default_quorum_size: 2 }));
+    const changes = () => [screen.getByRole('button', { name: 'buttons.addNode' }), screen.getByTitle('nodes.tooltips.edit'), screen.getByTitle('nodes.tooltips.delete')];
+
+    const { unmount } = render(<ReplicationSettings />);
+    await screen.findByText('node1');
+    changes().forEach((button) => expect(button).toBeEnabled());
+    expect(screen.queryByText('nodes.platformOnly')).not.toBeInTheDocument();
+    unmount();
+
+    mockUser = { isSuperAdmin: false, loading: false };
+    render(<ReplicationSettings />);
+    await screen.findByText('node1');
+    changes().forEach((button) => expect(button).toBeDisabled());
+    expect(screen.getByText('nodes.platformOnly')).toBeInTheDocument();
+    // What the organisation's administrator may still do
+    expect(screen.getByTitle('nodes.tooltips.checkHealth')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'buttons.saveConfiguration' })).toBeEnabled();
   });
 });

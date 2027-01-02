@@ -85,6 +85,8 @@ func (m *memBackend) HoldBlobs(context.Context, *models.Repository, []string, bo
 	return nil, nil
 }
 
+func (m *memBackend) RemoveIfUnused(context.Context, *models.Repository, string) error { return nil }
+
 func (m *memBackend) ImagesUsingBlob(_ context.Context, repo *models.Repository, digest string) ([]*models.Artifact, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

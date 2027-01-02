@@ -16,6 +16,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - **Most vulnerabilities show their CVSS score.** The scores of Grype and OSV-Scanner were lost, and
   Trivy's were used only if they came from NVD. Scores that are still missing, also in older scans, come
   from SecureStor's [vulnerability database](docs/VULNERABILITY_DATABASE.md). CVSS 3 comes first, then 4, then 2.
+- **Layers of unfinished pushes no longer fill the storage.** If a Docker push was refused or given up after
+  layers were uploaded, these stayed in storage for good. They are now removed after seven days, unless an
+  image uses them by then. This also covers Hugging Face uploads without a commit. Layers
+  that earlier versions left behind stay.
 - **New vulnerabilities are found without a new scan.** When there is newer vulnerability data, usually
   once a day, SecureStor matches the stored SBOM of each artifact, or the components in its package
   manifest, against it and adds what is new to the findings. Before, this waited for the weekly
