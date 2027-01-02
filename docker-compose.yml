@@ -444,6 +444,7 @@ services:
     secrets:
       - admin_password
       - super_admin_password
+      - kms_master_key
     environment:
       PORT: 8080
       TZ: UTC
@@ -472,7 +473,10 @@ services:
       # Enterprise Encryption Configuration (HA)
       ENCRYPTION_ENABLED: "true"
       ENCRYPTION_ENFORCED: "true"
-      ENCRYPTION_MODE: mock
+      # "local" for new installations (init-secrets.sh). mock protects nothing, and
+      # data written with it cannot be read with another mode.
+      ENCRYPTION_MODE: ${HA_ENCRYPTION_MODE:-mock}
+      LOCAL_KMS_KEY_FILE: /run/secrets/kms_master_key
       KEY_CACHE_TTL_MINUTES: 5
       KEY_ROTATION_DAYS: 90
       AWS_KMS_KEY_ID: "alias/securestor-master-key"
@@ -518,6 +522,7 @@ services:
     secrets:
       - admin_password
       - super_admin_password
+      - kms_master_key
     environment:
       PORT: 8080
       TZ: UTC
@@ -546,7 +551,10 @@ services:
       # Enterprise Encryption Configuration (HA)
       ENCRYPTION_ENABLED: "true"
       ENCRYPTION_ENFORCED: "true"
-      ENCRYPTION_MODE: mock
+      # "local" for new installations (init-secrets.sh). mock protects nothing, and
+      # data written with it cannot be read with another mode.
+      ENCRYPTION_MODE: ${HA_ENCRYPTION_MODE:-mock}
+      LOCAL_KMS_KEY_FILE: /run/secrets/kms_master_key
       KEY_CACHE_TTL_MINUTES: 5
       KEY_ROTATION_DAYS: 90
       AWS_KMS_KEY_ID: "alias/securestor-master-key"
@@ -592,6 +600,7 @@ services:
     secrets:
       - admin_password
       - super_admin_password
+      - kms_master_key
     environment:
       PORT: 8080
       TZ: UTC
@@ -620,7 +629,10 @@ services:
       # Enterprise Encryption Configuration (HA)
       ENCRYPTION_ENABLED: "true"
       ENCRYPTION_ENFORCED: "true"
-      ENCRYPTION_MODE: mock
+      # "local" for new installations (init-secrets.sh). mock protects nothing, and
+      # data written with it cannot be read with another mode.
+      ENCRYPTION_MODE: ${HA_ENCRYPTION_MODE:-mock}
+      LOCAL_KMS_KEY_FILE: /run/secrets/kms_master_key
       KEY_CACHE_TTL_MINUTES: 5
       KEY_ROTATION_DAYS: 90
       AWS_KMS_KEY_ID: "alias/securestor-master-key"
@@ -810,6 +822,8 @@ secrets:
     file: ./secrets/admin_password.txt
   super_admin_password:
     file: ./secrets/super_admin_password.txt
+  kms_master_key: # only the ha profile
+    file: ./secrets/kms_master_key.txt
 
 volumes:
   postgres_data:

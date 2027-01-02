@@ -10,9 +10,9 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# production enables strict startup checks (random JWT secret, real KMS,
-# Postgres TLS with sslmode=verify-full). Use "development" to evaluate with the
-# bundled database.
+# Every name except development, dev, local and test has strict startup checks
+# (random JWT secret, real KMS, Postgres TLS with sslmode=verify-full). Use
+# "development" to evaluate with the bundled database.
 environment: production
 
 # First admin, created on the first start in the organisation (tenant) below.
@@ -113,6 +113,21 @@ storage:
     accessMode: ReadWriteMany
     existingClaim: ""
 
+# SecureStor's own encrypted backups of the database, and of files on volumes.
+# Object stores are not in them: turn on versioning in the bucket.
+backups:
+  enabled: true            # false: you back up in another way, such as the database service's backups
+  # A volume of its own for the backups and the copy of the audit checkpoints,
+  # apart from the data. Required with storage.objectStore, where pods keep
+  # only temporary files. Without it they are on the storage volume. Turning it
+  # on later does not move the backups that are already there.
+  volume:
+    enabled: false
+    size: 100Gi
+    storageClass: ""
+    accessMode: ReadWriteMany # ReadWriteOnce is enough for one API replica
+    existingClaim: ""
+
 encryption:
   enabled: true
   enforced: false
@@ -160,7 +175,9 @@ scanners:
 # without the API's keys, database or storage. See docs/SCAN_WORKERS.md.
 # With secrets.existingSecret, add the key scan-worker-token (openssl rand -hex 32).
 scanWorkers:
-  enabled: false           # false: scanners run in the API pods
+  # auto: on, except in a development environment. false: scanners run in the
+  # API pods, where a file that exploits one could reach the keys and the database
+  enabled: auto
   replicas: 2
   slots: 2                 # jobs one worker runs at once
   depscanDB: app           # app | full (over 40 GB) | off
@@ -246,8 +263,9 @@ vulnerabilityDatabase:
   sourceURL: ""            # empty: OSV's public export; set an internal URL when air-gapped
 
 # Credentials. Either reference an existing Secret with the keys
-# database-url, redis-url, jwt-secret and audit-chain-signing-key (optionally
-# aws-kms-key-id and database-migration-url), or let the chart create one from
+# database-url, redis-url, jwt-secret, audit-chain-signing-key,
+# smtp-encryption-key and scan-worker-token (optionally aws-kms-key-id and
+# database-migration-url), or let the chart create one from
 # the values below (convenient for evaluation only).
 secrets:
   existingSecret: ""
@@ -268,6 +286,9 @@ secrets:
   # to keep it, or add its public key to AUDIT_CHAIN_TRUSTED_KEYS (extraEnv) so
   # older checkpoints still verify. See docs/AUDIT_LOG_INTEGRITY.md.
   auditChainSigningKey: ""
+  # Encrypts the tenants' SMTP passwords: 32 or more random characters. Required
+  # in production. Generated when empty and kept across upgrades.
+  smtpEncryptionKey: ""
 
 # Optional single-instance PostgreSQL and Redis for evaluation. For production
 # use managed or HA services and set secrets.databaseUrl / secrets.redisUrl.

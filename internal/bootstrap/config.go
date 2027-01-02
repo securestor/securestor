@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/securestor/securestor/internal/config"
 	"github.com/securestor/securestor/internal/service"
 )
 
@@ -30,7 +31,7 @@ type Config struct {
 	SuperAdminEmail    string
 	SuperAdminPassword string
 
-	// Production is set from ENVIRONMENT=production. The first admin is then only
+	// Production is set by every ENVIRONMENT that is not a development one. The first admin is then only
 	// created from an explicitly configured identity, never from the built-in defaults.
 	Production bool
 
@@ -95,7 +96,7 @@ func configFrom(getenv func(string) string, readFile func(string) ([]byte, error
 		SuperAdminUsername: def("BOOTSTRAP_SUPER_ADMIN_USERNAME", ""),
 		SuperAdminEmail:    def("BOOTSTRAP_SUPER_ADMIN_EMAIL", ""),
 
-		Production:       strings.EqualFold(strings.TrimSpace(getenv("ENVIRONMENT")), "production"),
+		Production:       config.IsProduction(getenv("ENVIRONMENT")),
 		adminUsernameSet: strings.TrimSpace(getenv("BOOTSTRAP_ADMIN_USERNAME")) != "",
 		adminEmailSet:    strings.TrimSpace(getenv("BOOTSTRAP_ADMIN_EMAIL")) != "",
 	}

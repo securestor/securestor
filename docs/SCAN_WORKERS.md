@@ -1,11 +1,13 @@
 # Scan workers
 
-By default the scanner programs (Trivy, Grype, Syft and the others) run inside
-the API container. They open files that anyone with upload rights can supply, as
+The scanner programs (Trivy, Grype, Syft and the others) can run inside the API
+container. They open files that anyone with upload rights can supply, as
 the same user that can read the API's storage. A scan worker moves them to a
-container of their own.
+container of their own. That is the default of the Helm chart in production, and of a new
+Compose bundle on a server with Landlock. Outside development, the API logs a warning at the
+start when scanners run inside it.
 
-| | In the API (`embedded`, default) | In workers (`worker`) |
+| | In the API (`embedded`) | In workers (`worker`) |
 |---|---|---|
 | Scanner can read the API's files | Yes | No |
 | Database password, encryption key, storage access nearby | Yes | No |
@@ -36,14 +38,17 @@ and run `docker compose up -d`.
 docker compose --profile default --profile scan-workers up -d --build
 ```
 
-**Helm.** Set `scanWorkers.enabled=true`. With `secrets.existingSecret`, first
-add the key `scan-worker-token` to that Secret.
+A new installation has both already if `./init.sh` found Landlock.
+
+**Helm.** `scanWorkers.enabled` is `auto`: on, except with `environment: development`, `dev`,
+`local` or `test`. With `secrets.existingSecret`, first add the key `scan-worker-token` to that Secret.
 
 The first start downloads the vulnerability data, which takes some
 minutes. Scans wait until it is there. **Scanners → Settings → Where scanners
 run** lists the workers and says what each is doing.
 
-To go back, set `SCAN_EXECUTION=embedded` and restart the API.
+To go back, set `SCAN_EXECUTION=embedded` and restart the API. With Helm, set
+`scanWorkers.enabled=false`.
 
 ## Requirements
 

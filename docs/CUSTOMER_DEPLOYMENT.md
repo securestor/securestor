@@ -75,6 +75,10 @@ the cloud. For a single Docker server, follow
   and there first): restoring a backup in SecureStor locks every table and index at once, and
   with the default of 64 it can end with `out of shared memory`. The change needs
   a database restart and a few megabytes of memory.
+- Nodes with Linux 5.13 or later and Landlock, for the [scan workers](SCAN_WORKERS.md), which are on by
+  default in production: two pods with 3 to 8 GiB of memory and a 30 GiB volume each. Without
+  Landlock they do not start. `scanWorkers.enabled=false` runs the scanners in the API
+  pods instead, next to its keys and database.
 - Redis 7. Recommended: Redis with Sentinel (`redis.sentinelAddrs`).
 
 ### Steps
@@ -94,12 +98,14 @@ kubectl -n securestor create secret generic securestor-secrets \
   --from-literal=jwt-secret="$(openssl rand -hex 48)" \
   --from-literal=audit-chain-signing-key="$(openssl rand -base64 32)" \
   --from-literal=aws-kms-key-id='alias/securestor-acme' \
+  --from-literal=smtp-encryption-key="$(openssl rand -base64 32)" \
+  --from-literal=scan-worker-token="$(openssl rand -hex 32)" \
   --from-literal=admin-password='<initial admin password>'
-
-# Encrypts the tenants' SMTP passwords
-kubectl -n securestor create secret generic securestor-smtp \
-  --from-literal=encryption-key="$(openssl rand -base64 32)"
 ```
+
+`helm install` names the keys that are missing. `smtp-encryption-key` encrypts the
+tenants' SMTP passwords. If you already have the Secret `securestor-smtp` from an earlier
+version of this guide, keep it and its entry in `api.extraEnv`.
 
 `database-migration-url` is the owner of the database and is used for schema
 changes. `database-url` is a separate user without owner rights, so that
@@ -164,8 +170,6 @@ storage:
 api:
   replicas: 3
   extraEnv:
-    - name: SMTP_ENCRYPTION_KEY
-      valueFrom: { secretKeyRef: { name: securestor-smtp, key: encryption-key } }
     # Only with AWS KMS and a static access key:
     - name: AWS_ACCESS_KEY_ID
       valueFrom: { secretKeyRef: { name: securestor-aws, key: access-key-id } }
@@ -196,9 +200,14 @@ The Docker `backup.sh` does not apply. Back up:
 
 - **PostgreSQL:** the operator's continuous backups (CloudNativePG: base
   backups plus WAL archiving to object storage).
+- **SecureStor's own encrypted backups** cover the database and files on volumes, and are on the
+  storage volume unless you set `backups.volume.enabled=true`. With `storage.objectStore`, pods
+  keep only temporary files: the chart then asks you to choose that volume, or
+  `backups.enabled=false` if the two points above and below cover everything. Object stores are
+  not in these backups: turn on versioning in the bucket.
 - **Artifact volumes:** CSI volume snapshots or Velero, scheduled shortly
   after the database backup.
-- **Secrets:** `securestor-secrets`, `securestor-smtp`, `securestor-kms` (with a
+- **Secrets:** `securestor-secrets`, `securestor-kms` (with a
   local master key), the PostgreSQL CA and the TLS secret, stored in the
   customer's secret manager.
 - **The AWS KMS key** is not part of any backup; keep rotation on and

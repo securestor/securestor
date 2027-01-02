@@ -14,7 +14,7 @@ func TestLoadRedisURL(t *testing.T) {
 		{"production keeps the address", "production", remote, remote},
 		{"line break from a secret file", "production", remote + "\n", remote},
 		{"development uses this machine", "development", "", local},
-		{"staging uses this machine", "staging", "", local},
+		{"staging without Redis", "staging", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("ENVIRONMENT", tt.environment)

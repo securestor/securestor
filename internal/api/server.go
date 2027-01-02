@@ -318,7 +318,7 @@ func newOriginPolicy(cfg *config.Config) *middleware.OriginPolicy {
 		return out
 	}
 	return middleware.NewOriginPolicy(
-		!strings.EqualFold(cfg.Environment, "production"),
+		!cfg.IsProduction(),
 		split(cfg.CORSAllowedOrigins),
 		split(cfg.CORSAllowedBaseDomains),
 	)
@@ -326,7 +326,7 @@ func newOriginPolicy(cfg *config.Config) *middleware.OriginPolicy {
 
 func (s *Server) setupRoutes() {
 	// Configure Gin mode based on environment
-	if s.config.Environment == "production" {
+	if s.config.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	} else {
 		gin.SetMode(gin.DebugMode)

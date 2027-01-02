@@ -1,0 +1,35 @@
+{{- /* Refuses settings that would lose data or not start. Creates nothing. */ -}}
+{{- $objects := .Values.storage.objectStore.backend -}}
+{{- $volume := .Values.backups.volume -}}
+{{- if and $objects .Values.backups.enabled (not $volume.enabled) (ne .Values.encryption.mode "mock") -}}
+{{- fail "With storage.objectStore, pods keep only temporary files, so SecureStor's backups would be lost with the pod. Set backups.volume.enabled=true to keep them on a volume, or backups.enabled=false if you back up the database and the bucket in another way" -}}
+{{- end -}}
+{{- $multi := or (gt (int .Values.api.replicas) 1) .Values.api.autoscaling.enabled -}}
+{{- if and $volume.enabled $multi (ne $volume.accessMode "ReadWriteMany") (not $volume.existingClaim) -}}
+{{- fail "backups.volume: more than one API replica needs accessMode ReadWriteMany" -}}
+{{- end -}}
+{{- /* Only possible against a cluster: helm template finds no Secret */ -}}
+{{- with .Values.secrets.existingSecret -}}
+{{- with lookup "v1" "Secret" $.Release.Namespace . -}}
+{{- $data := .data | default dict -}}
+{{- $missing := list -}}
+{{- $needed := list "database-url" "jwt-secret" -}}
+{{- if include "securestor.scanWorkers" $ -}}
+{{- $needed = append $needed "scan-worker-token" -}}
+{{- end -}}
+{{- if include "securestor.production" $ -}}
+{{- if not (include "securestor.extraEnvSets" (dict "root" $ "name" "SMTP_ENCRYPTION_KEY")) -}}
+{{- $needed = append $needed "smtp-encryption-key" -}}
+{{- end -}}
+{{- if not (or (include "securestor.extraEnvSets" (dict "root" $ "name" "AUDIT_CHAIN_SIGNING_KEY")) (include "securestor.extraEnvSets" (dict "root" $ "name" "AUDIT_CHAIN_KEY_FILE"))) -}}
+{{- $needed = append $needed "audit-chain-signing-key" -}}
+{{- end -}}
+{{- end -}}
+{{- range $needed -}}
+{{- if not (index $data .) -}}{{- $missing = append $missing . -}}{{- end -}}
+{{- end -}}
+{{- if $missing -}}
+{{- fail (printf "The Secret %s lacks the keys %s. See charts/securestor/README.md for what each is" $.Values.secrets.existingSecret (join ", " $missing)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

@@ -41,3 +41,29 @@ app.kubernetes.io/component: {{ .component }}
 {{- define "securestor.pvcName" -}}
 {{- default (printf "%s-storage" (include "securestor.fullname" .)) .Values.storage.persistence.existingClaim -}}
 {{- end -}}
+
+{{- /* "true" unless the environment is a development one: the same rule as the server's (config.IsProduction) */ -}}
+{{- define "securestor.production" -}}
+{{- if not (has (.Values.environment | toString | trim | lower) (list "" "development" "dev" "local" "test")) -}}true{{- end -}}
+{{- end -}}
+
+{{- /* "true" if scanners run in separate workers */ -}}
+{{- define "securestor.scanWorkers" -}}
+{{- $enabled := toString .Values.scanWorkers.enabled -}}
+{{- if eq $enabled "auto" -}}
+{{- include "securestor.production" . -}}
+{{- else if eq $enabled "true" -}}true
+{{- else if ne $enabled "false" -}}
+{{- fail "scanWorkers.enabled must be auto, true or false" -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* "true" if api.extraEnv sets the variable: (dict "root" . "name" "X") */ -}}
+{{- define "securestor.extraEnvSets" -}}
+{{- $name := .name -}}
+{{- range .root.Values.api.extraEnv -}}{{- if eq .name $name -}}true{{- end -}}{{- end -}}
+{{- end -}}
+
+{{- define "securestor.backupPvcName" -}}
+{{- default (printf "%s-backups" (include "securestor.fullname" .)) .Values.backups.volume.existingClaim -}}
+{{- end -}}

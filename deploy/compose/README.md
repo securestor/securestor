@@ -164,10 +164,11 @@ Schedule a daily backup, for example with cron:
   for user 1000.
 - Identity provider: configure OIDC or SAML in the admin UI after sign-in.
 
-## Scan workers (optional)
+## Scan workers
 
-Scanners normally run in the API container. To run them in a separate, sandboxed
-container without the API's keys, database and storage, set in `.env`:
+Scanners should run in a separate, sandboxed container without the API's keys, database and
+storage. `./init.sh` sets this up for a new installation if the server has Landlock. Otherwise, and
+in installations from before, they run in the API container. To change that, set in `.env`:
 
 ```
 SCAN_EXECUTION=worker

@@ -23,14 +23,20 @@ var relaxedEnvironments = map[string]bool{"development": true, "dev": true, "loc
 // placeholderSMTPKey is the old built-in SMTP_ENCRYPTION_KEY fallback.
 const placeholderSMTPKey = "your-32-byte-encryption-key-change-this!"
 
-func isProduction(environment string) bool {
-	return strings.EqualFold(strings.TrimSpace(environment), "production")
+// IsProduction reports whether the production rules apply to an ENVIRONMENT.
+// They apply to every name that is not a development one, so that "prod",
+// "staging" or a typing error does not turn the checks off. Without a name,
+// the server runs as development.
+func IsProduction(environment string) bool {
+	name := strings.ToLower(strings.TrimSpace(environment))
+	return name != "" && !relaxedEnvironments[name]
 }
 
+// IsProduction reports whether the production rules apply.
+func (c *Config) IsProduction() bool { return IsProduction(c.Environment) }
+
 // IsRelaxed reports whether the environment is a development one.
-func (c *Config) IsRelaxed() bool {
-	return relaxedEnvironments[strings.ToLower(strings.TrimSpace(c.Environment))]
-}
+func (c *Config) IsRelaxed() bool { return !c.IsProduction() }
 
 // Warnings lists insecure settings that are allowed in this environment but
 // should not reach users. The server logs them at start.
@@ -42,7 +48,13 @@ func (c *Config) Warnings() []string {
 	if strings.TrimSpace(c.SMTPEncryptionKey) == "" {
 		w = append(w, "SMTP_ENCRYPTION_KEY is not set: tenant SMTP passwords use a built-in key")
 	}
+	if c.BackupEnabled && strings.EqualFold(strings.TrimSpace(os.Getenv("STORAGE_TEMPORARY")), "true") && pathWithin(c.StoragePath, c.BackupDir) {
+		w = append(w, "BACKUP_DIR is on temporary storage (STORAGE_TEMPORARY=true): backups are lost with the server; put it on a volume of its own, or set BACKUP_ENABLED=false and back up in another way")
+	}
 	if !c.IsRelaxed() {
+		if !strings.EqualFold(strings.TrimSpace(os.Getenv("SCAN_EXECUTION")), "worker") {
+			w = append(w, "scanners run in the API server, next to its keys, database and storage: a file that exploits a scanner could reach them; use separate scan workers with SCAN_EXECUTION=worker (docs/SCAN_WORKERS.md)")
+		}
 		switch anchor := strings.TrimSpace(c.AuditChainAnchorFile); {
 		case strings.EqualFold(anchor, "off"):
 			w = append(w, "AUDIT_CHAIN_ANCHOR_FILE=off: deleting the newest audit entries together with their checkpoints is not detectable")
@@ -141,20 +153,13 @@ func (c *Config) publishedKeyWarnings() []string {
 }
 
 // ValidateProduction rejects insecure defaults. A secret that was published by
-// mistake is refused in every environment. Outside development
-// (development, dev, local, test) a sample JWT secret is always refused;
-// ENVIRONMENT=production adds the full set of checks.
+// mistake is refused in every environment. The other checks apply outside
+// development (development, dev, local, test), whatever the name is.
 func (c *Config) ValidateProduction() error {
 	if err := c.refusePublished(); err != nil {
 		return err
 	}
-	if !isProduction(c.Environment) {
-		if c.IsRelaxed() {
-			return nil
-		}
-		if containsAny(strings.ToLower(strings.TrimSpace(c.JWTSecret)), knownPlaceholderSecrets) {
-			return fmt.Errorf("JWT_SECRET is a sample placeholder value; generate a random secret (allowed only with ENVIRONMENT=development)")
-		}
+	if !c.IsProduction() {
 		return nil
 	}
 
@@ -194,6 +199,9 @@ func (c *Config) ValidateProduction() error {
 	}
 	if err := c.validateProductionRedis(); err != nil {
 		errs = append(errs, err)
+	}
+	if name := strings.TrimSpace(c.Environment); len(errs) > 0 && !strings.EqualFold(name, "production") {
+		errs = append(errs, fmt.Errorf("ENVIRONMENT=%s has the same rules as production; only development, dev, local and test do not", name))
 	}
 	return errors.Join(errs...)
 }

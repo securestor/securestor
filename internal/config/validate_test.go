@@ -14,9 +14,14 @@ func TestValidateProduction(t *testing.T) {
 		wantErr string
 	}{
 		{"development allows defaults", Config{Environment: "development", JWTSecret: "your-secret-key", EncryptionMode: "mock"}, ""},
-		{"ha allows the mock kms", Config{Environment: "ha", JWTSecret: "a-real-random-secret-value", EncryptionMode: "mock"}, ""},
-		{"non-development refuses the sample of .env.example", Config{Environment: "staging", JWTSecret: "change_me_for_local_dev_only"}, "placeholder"},
-		{"non-development refuses a sample JWT secret", Config{Environment: "staging", JWTSecret: "your-secret-key", EncryptionMode: "mock"}, "placeholder"},
+		{"any name for development allows defaults", Config{Environment: " Test ", JWTSecret: "your-secret-key", EncryptionMode: "mock"}, ""},
+		{"prod refuses the mock kms", Config{Environment: "prod", JWTSecret: strong, EncryptionMode: "mock", DatabaseURL: verifiedDatabaseURL}, "ENCRYPTION_MODE=mock"},
+		{"ha refuses the mock kms", Config{Environment: "ha", JWTSecret: strong, EncryptionMode: "mock", DatabaseURL: verifiedDatabaseURL}, "ENCRYPTION_MODE=mock"},
+		{"staging refuses unverified database TLS", Config{Environment: "staging", JWTSecret: strong, EncryptionMode: "aws", DatabaseURL: "postgresql://db.internal/securestor?sslmode=disable"}, "sslmode=verify-full"},
+		{"a typing error does not turn the checks off", Config{Environment: "producton", JWTSecret: "short", EncryptionMode: "aws", DatabaseURL: verifiedDatabaseURL}, "ENVIRONMENT=producton has the same rules as production"},
+		{"staging accepts secure settings", Config{Environment: "staging", JWTSecret: strong, EncryptionMode: "aws", DatabaseURL: verifiedDatabaseURL, SMTPEncryptionKey: strong, AuditChainSigningKey: "injected"}, ""},
+		{"non-development refuses the sample of .env.example", Config{Environment: "staging", JWTSecret: "change_me_for_local_dev_only"}, "JWT_SECRET must be at least"},
+		{"non-development refuses a sample JWT secret", Config{Environment: "staging", JWTSecret: "your-secret-key-change-in-production-0000", EncryptionMode: "mock"}, "placeholder"},
 		{"production requires an SMTP key", Config{Environment: "production", JWTSecret: strong, EncryptionMode: "aws", DatabaseURL: verifiedDatabaseURL, SMTPEncryptionKey: ""}, "SMTP_ENCRYPTION_KEY"},
 		{"production refuses the sample SMTP key", Config{Environment: "production", JWTSecret: strong, EncryptionMode: "aws", DatabaseURL: verifiedDatabaseURL, SMTPEncryptionKey: "your-32-byte-encryption-key-change-this!"}, "SMTP_ENCRYPTION_KEY"},
 		{"production accepts strong secret, real kms, and verified database TLS", Config{Environment: "production", JWTSecret: strong, EncryptionMode: "aws", DatabaseURL: verifiedDatabaseURL, SMTPEncryptionKey: strong, AuditChainSigningKey: "injected"}, ""},
@@ -162,9 +167,15 @@ func TestValidateProductionRedis(t *testing.T) {
 			denyWarnParts: []string{"REDIS_URL", "TLS"},
 		},
 		{
-			name:        "non-production staging does not require password",
-			environment: "staging",
+			name:        "development does not require password",
+			environment: "development",
 			redisURL:    "redis://redis.internal:6379/0",
+		},
+		{
+			name:         "staging requires password",
+			environment:  "staging",
+			redisURL:     "redis://redis.internal:6379/0",
+			wantErrParts: []string{"REDIS_URL must include a password"},
 		},
 		{
 			name:          "empty Redis URL leaves cache disabled",
@@ -298,5 +309,29 @@ func TestAuditAnchorWarnings(t *testing.T) {
 	dev := Config{Environment: "development", StoragePath: "/data", AuditChainAnchorFile: "/data/audit/checkpoints.jsonl"}
 	if has(dev.Warnings(), "AUDIT_CHAIN_ANCHOR") {
 		t.Errorf("development: warnings = %v", dev.Warnings())
+	}
+}
+
+func TestWarningsAboutBackupsAndScanners(t *testing.T) {
+	has := func(c Config, part string) bool { return strings.Contains(strings.Join(c.Warnings(), "\n"), part) }
+	inside := Config{Environment: "production", StoragePath: "/data", BackupDir: "/data/backups", BackupEnabled: true}
+	outside, off := inside, inside
+	outside.BackupDir, off.BackupEnabled = "/backups", false
+
+	if has(inside, "BACKUP_DIR") {
+		t.Error("warned about backups on lasting storage")
+	}
+	t.Setenv("STORAGE_TEMPORARY", "true")
+	if !has(inside, "BACKUP_DIR is on temporary storage") || has(outside, "BACKUP_DIR") || has(off, "BACKUP_DIR") {
+		t.Error("backups on temporary storage: wrong warnings")
+	}
+
+	dev := Config{Environment: "development"}
+	if !has(inside, "scanners run in the API server") || has(dev, "scanners run") {
+		t.Error("scanners in the API: wrong warnings")
+	}
+	t.Setenv("SCAN_EXECUTION", "worker")
+	if has(inside, "scanners run") {
+		t.Error("warned although scan workers are used")
 	}
 }
