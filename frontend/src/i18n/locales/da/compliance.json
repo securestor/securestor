@@ -372,7 +372,8 @@
       "releases": "Udgivelser",
       "vulnerabilities": "Sårbarheder",
       "advisories": "Meddelelser",
-      "risks": "Risikovurdering"
+      "risks": "Risikovurdering",
+      "userInfo": "Brugerinformation"
     },
     "dialog": {
       "createTitle": "Nyt produkt",
@@ -547,7 +548,56 @@
       "download": "Download version {{version}}"
     },
     "unsaved": "Kassér den tekst, der ikke er gemt?",
-    "unsavedNote": "Meddelelsen har ændringer, der ikke er gemt."
+    "unsavedNote": "Meddelelsen har ændringer, der ikke er gemt.",
+    "unsavedUserInfo": "Brugerinformationen har ændringer, der ikke er gemt.",
+    "userInfo": {
+      "help": "Det, du skal fortælle produktets brugere (CRA, bilag II). Versionen og slutdatoen for dens support registreres for hver udgivelse.",
+      "open_one": "{{count}} punkt mangler stadig: {{points}}",
+      "open_other": "{{count}} punkter mangler stadig: {{points}}",
+      "allComplete": "Alt, hvad ethvert produkt har brug for, er udfyldt.",
+      "missingCount_one": "{{count}} punkt mangler",
+      "missingCount_other": "{{count}} punkter mangler",
+      "complete": "Fuldstændigt",
+      "ifApplies": "Kun hvis det er relevant",
+      "optional": "Hvis det er relevant",
+      "stillMissing": "Mangler stadig: {{fields}}",
+      "underEdit": "Ret dette med knappen Rediger øverst: {{fields}}",
+      "saved": "Brugerinformationen er gemt",
+      "groups": {
+        "identity": "1–3 Fabrikant og produkt",
+        "purpose": "4–5 Formål og risici",
+        "support": "6–7 Erklæring og support",
+        "instructions": "8 Vejledning",
+        "sbom": "9 Softwarestykliste (SBOM)"
+      },
+      "groupHelp": {
+        "identity": "Hvordan brugerne kan kontakte dig, og hvordan de genkender produktet. Webadresser starter med https://.",
+        "purpose": "Hvad produktet gør, hvad du forudsætter om stedet, hvor det bruges, og hvad der kan gå galt.",
+        "support": "Angiv adressen på EU-overensstemmelseserklæringen, hvis den findes på internettet. Skriv, hvilken hjælp brugerne får ved sikkerhedsproblemer.",
+        "instructions": "Én adresse med hele vejledningen er nok. Skriv ellers en tekst til hvert emne.",
+        "sbom": "Kun hvis brugerne må få softwarestyklisten."
+      },
+      "fields": {
+        "digital_contact": "E-mailadresse eller anden digital kontakt",
+        "website": "Websted",
+        "disclosure_policy_url": "Adresse på din politik for offentliggørelse af sårbarheder",
+        "product_type": "Type, model eller anden identifikation",
+        "main_functions": "Vigtigste funktioner",
+        "security_environment": "Sikkerhedsmiljø",
+        "security_properties": "Sikkerhedsegenskaber",
+        "risks": "Kendte eller forudsigelige risici, også ved forkert brug",
+        "declaration_url": "Adresse på EU-overensstemmelseserklæringen",
+        "support_kind": "Type af sikkerhedssupport",
+        "instructions_url": "Adresse på vejledningen",
+        "secure_use": "Sikker opsætning og brug",
+        "data_effects": "Hvordan ændringer af produktet kan påvirke datasikkerheden",
+        "installing_updates": "Installation af sikkerhedsopdateringer",
+        "decommissioning": "Udfasning og fjernelse af brugerdata",
+        "auto_updates_off": "Sådan slås automatiske sikkerhedsopdateringer fra",
+        "integration": "Oplysninger til fabrikanter, der indbygger det i deres produkt",
+        "sbom_location": "Hvor brugerne finder den"
+      }
+    }
   },
   "dashboard": {
     "title": "Compliance-oversigt",

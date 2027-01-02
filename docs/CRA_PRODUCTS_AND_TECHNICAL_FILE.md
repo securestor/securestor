@@ -22,7 +22,29 @@ GET    /api/v1/products/:id                 product with its releases
 PUT    /api/v1/products/:id
 DELETE /api/v1/products/:id                 also deletes its releases; refused while one is protected
 PUT    /api/v1/products/:id/projects        {add, remove}: the projects it is made from
+GET    /api/v1/products/:id/user-information   what its users have to be told, and what is missing
+PUT    /api/v1/products/:id/user-information   replaces it
 ```
+
+### User information
+
+Annex II lists nine points that the users of a product have to be told (Art. 13(18)). The tab **User information** of a product has a field for what is not recorded elsewhere, and says which points are still missing. All fields are optional, and security administrators fill them in.
+
+| Point | From the product or release | Fields of the tab |
+|---|---|---|
+| 1. Manufacturer | `manufacturer`, `manufacturer_address` | `digital_contact` (email or `https://` address), `website`* |
+| 2. Reporting vulnerabilities | `security_contact` | `disclosure_policy_url` |
+| 3. Product | `name`, `version` | `product_type` |
+| 4. Purpose | `intended_purpose` | `main_functions`, `security_environment`, `security_properties` |
+| 5. Risks | | `risks` |
+| 6. Declaration of conformity | | `declaration_url`* |
+| 7. Support | `support_until` | `support_kind` |
+| 8. Instructions | | `instructions_url`, or a text for each topic: `secure_use`, `data_effects`, `installing_updates`, `decommissioning`, `auto_updates_off`*, `integration`* |
+| 9. SBOM | | `sbom_location`* |
+
+Fields with * are only needed if they apply to the product, and are never reported as missing. Web addresses start with `https://`. Texts have at most 5,000 characters, and addresses, the type and `sbom_location` at most 500. SecureStor checks that something is filled in, not whether it is right.
+
+`PUT` replaces all fields: one that is left out becomes empty. Changing the product with `PUT /api/v1/products/:id` leaves them alone.
 
 ## Releases
 
