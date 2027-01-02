@@ -60,6 +60,16 @@ if [ ! -f .env ]; then
 	echo "Created .env with generated secrets. Now edit the domain, TLS, KMS and image settings."
 else
 	echo ".env exists; not changed."
+	# Not switched on here: workers need more memory and disk
+	if ! grep -q '^SCAN_EXECUTION=worker' .env && grep -qw landlock /sys/kernel/security/lsm 2>/dev/null; then
+		cat <<'MSG'
+Scanners run in the API container, next to its keys and database. This server can
+run them in a sandboxed container of their own instead (about 8 GB of memory and
+15 GB of disk). Recommended: set these in .env, then run docker compose up -d:
+  SCAN_EXECUTION=worker
+  COMPOSE_PROFILES=scan-workers
+MSG
+	fi
 fi
 chmod 600 .env
 

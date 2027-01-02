@@ -21,7 +21,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   the key `scan-worker-token` to your Secret (`openssl rand -hex 32`) and check that the nodes have Linux 5.13 or
   later with Landlock. If you use storage zones with "Files may not leave this zone", set
   `scanWorkers.insideZones=true` if the workers may have these files; otherwise their scans fail. `scanWorkers.enabled=false` keeps the
-  scanners in the API pods. New installations of the Compose bundle use workers too if the server has Landlock. See [Scan workers](docs/SCAN_WORKERS.md).
+  scanners in the API pods. New installations of the Compose bundle use workers too if the server has Landlock. Existing ones are not changed: run
+  `./init.sh`, which says how to turn them on. See [Scan workers](docs/SCAN_WORKERS.md).
 - **Helm: an installation as in the guide starts.** The chart now supplies `SMTP_ENCRYPTION_KEY`, from the
   key `smtp-encryption-key` of your Secret or generated, and names the keys that a Secret lacks.
   A `SMTP_ENCRYPTION_KEY` in `api.extraEnv` is used as before.
