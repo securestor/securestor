@@ -19,12 +19,20 @@ const (
 	screenTimeout     = 20 * time.Minute
 )
 
+// mergeKey says which packages may be matched in one run: those of the same Linux
+// distribution, whose storage zones have the same rules. What a confined zone
+// holds goes only to scan workers in the zone.
+type mergeKey struct {
+	distro string
+	limits scanner.Limits
+}
+
 // screened is an artifact whose packages are in merged SBOMs.
 type screened struct {
 	artifact *models.Artifact
 	scanID   uuid.UUID
 	sha      string
-	places   map[string][]int // by distribution
+	places   map[mergeKey][]int
 }
 
 // ScreenSBOMs matches the stored SBOMs of many artifacts together, which takes
@@ -34,7 +42,7 @@ type screened struct {
 func (s *ScanService) ScreenSBOMs(ctx context.Context, artifactIDs []uuid.UUID, built time.Time) []uuid.UUID {
 	done := map[uuid.UUID]bool{}
 	var waiting []*screened
-	merged := map[string]*scanner.MergedSBOM{}
+	merged := map[mergeKey]*scanner.MergedSBOM{}
 	packages := func() (n int) {
 		for _, m := range merged {
 			n += m.Len()
@@ -45,7 +53,7 @@ func (s *ScanService) ScreenSBOMs(ctx context.Context, artifactIDs []uuid.UUID, 
 		for _, a := range s.screenMerged(ctx, merged, waiting, built) {
 			done[a] = true
 		}
-		waiting, merged = nil, map[string]*scanner.MergedSBOM{}
+		waiting, merged = nil, map[mergeKey]*scanner.MergedSBOM{}
 	}
 	for _, id := range artifactIDs {
 		if ctx.Err() != nil {
@@ -67,12 +75,16 @@ func (s *ScanService) ScreenSBOMs(ctx context.Context, artifactIDs []uuid.UUID, 
 
 // mergeSBOMs adds the artifact's packages to merged, or returns nil if it must be
 // checked alone.
-func (s *ScanService) mergeSBOMs(ctx context.Context, id uuid.UUID, merged map[string]*scanner.MergedSBOM) *screened {
+func (s *ScanService) mergeSBOMs(ctx context.Context, id uuid.UUID, merged map[mergeKey]*scanner.MergedSBOM) *screened {
 	artifact, err := s.artifactRepo.GetByID(id)
 	if err != nil {
 		return nil // RecheckSBOM reports it
 	}
-	base, documents, sha, err := s.sbomDocuments(database.WithTenantScope(ctx, artifact.TenantID), artifact)
+	ctx, err = s.withZoneLimits(database.WithTenantScope(ctx, artifact.TenantID), artifact)
+	if err != nil {
+		return nil
+	}
+	base, documents, sha, err := s.sbomDocuments(ctx, artifact)
 	if err != nil || base == nil || base.Results == nil || !matchedWithGrype(base.Results.VulnerabilityResults) {
 		return nil
 	}
@@ -84,31 +96,32 @@ func (s *ScanService) mergeSBOMs(ctx context.Context, id uuid.UUID, merged map[s
 		}
 		all = append(all, p)
 	}
-	a := &screened{artifact: artifact, scanID: base.ID, sha: sha, places: map[string][]int{}}
+	a := &screened{artifact: artifact, scanID: base.ID, sha: sha, places: map[mergeKey][]int{}}
 	for _, p := range all {
-		if merged[p.Distro] == nil {
-			merged[p.Distro] = &scanner.MergedSBOM{}
+		key := mergeKey{p.Distro, scanner.LimitsOf(ctx)}
+		if merged[key] == nil {
+			merged[key] = &scanner.MergedSBOM{}
 		}
-		a.places[p.Distro] = append(a.places[p.Distro], merged[p.Distro].Add(p)...)
+		a.places[key] = append(a.places[key], merged[key].Add(p)...)
 	}
 	return a
 }
 
-// screenMerged runs Grype once for each distribution and returns the artifacts
+// screenMerged runs Grype once for each mergeKey and returns the artifacts
 // without news.
-func (s *ScanService) screenMerged(ctx context.Context, merged map[string]*scanner.MergedSBOM, artifacts []*screened, built time.Time) []uuid.UUID {
-	found := map[string]map[int][]scanner.Vulnerability{}
-	for distro, m := range merged {
+func (s *ScanService) screenMerged(ctx context.Context, merged map[mergeKey]*scanner.MergedSBOM, artifacts []*screened, built time.Time) []uuid.UUID {
+	found := map[mergeKey]map[int][]scanner.Vulnerability{}
+	for key, m := range merged {
 		users := 0
 		for _, a := range artifacts {
-			if _, ok := a.places[distro]; ok {
+			if _, ok := a.places[key]; ok {
 				users++
 			}
 		}
 		if users < 2 {
 			continue // nothing to gain: check it alone
 		}
-		findings, err := s.matchMerged(ctx, distro, m)
+		findings, err := s.matchMerged(ctx, key, m)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -117,14 +130,14 @@ func (s *ScanService) screenMerged(ctx context.Context, merged map[string]*scann
 				"artifacts", users, "packages", m.Len(), "error", err)
 			continue
 		}
-		found[distro] = findings
+		found[key] = findings
 	}
 	var done []uuid.UUID
 	for _, a := range artifacts {
 		var list []scanner.Vulnerability
 		complete := true
-		for distro, places := range a.places {
-			findings, ok := found[distro]
+		for key, places := range a.places {
+			findings, ok := found[key]
 			complete = complete && ok
 			for _, i := range places {
 				list = append(list, findings[i]...)
@@ -142,15 +155,15 @@ func (s *ScanService) screenMerged(ctx context.Context, merged map[string]*scann
 	return done
 }
 
-func (s *ScanService) matchMerged(ctx context.Context, distro string, m *scanner.MergedSBOM) (map[int][]scanner.Vulnerability, error) {
+func (s *ScanService) matchMerged(ctx context.Context, key mergeKey, m *scanner.MergedSBOM) (map[int][]scanner.Vulnerability, error) {
 	if m.Len() == 0 {
 		return map[int][]scanner.Vulnerability{}, nil
 	}
-	document, err := m.Document(distro)
+	document, err := m.Document(key.distro)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, screenTimeout)
+	ctx, cancel := context.WithTimeout(scanner.WithLimits(ctx, key.limits), screenTimeout)
 	defer cancel()
 	found, err := s.matchSBOM(ctx, document)
 	if err != nil {

@@ -165,8 +165,13 @@ func (h *ZonesHandler) move(c *gin.Context) {
 type zoneRequest struct {
 	Name        *string         `json:"name"`
 	Description *string         `json:"description" binding:"omitempty,max=1000"`
-	Kind        string          `json:"kind"` // disk, object_store
+	Kind        string          `json:"kind"` // disk, folder, object_store
 	Confined    *bool           `json:"confined"`
+	Online      *bool           `json:"online_lookups"`
+	SameFile    *string         `json:"same_file"` // allow, warn, block
+	InBackup    *bool           `json:"in_backup"`
+	Folder      string          `json:"folder"` // the name of an approved folder
+	Location    *string         `json:"location"`
 	AllTenants  *bool           `json:"all_tenants"`
 	TenantIDs   *[]uuid.UUID    `json:"tenant_ids"`
 	Provider    *string         `json:"provider" binding:"omitempty,max=40"`
@@ -183,6 +188,7 @@ func bindZone(c *gin.Context) (zoneRequest, zones.Input, bool) {
 		return req, zones.Input{}, false
 	}
 	in := zones.Input{Name: req.Name, Description: req.Description, Kind: req.Kind, Confined: req.Confined, AllTenants: req.AllTenants,
+		Online: req.Online, SameFile: req.SameFile, InBackup: req.InBackup, Folder: req.Folder, Location: req.Location,
 		TenantIDs: req.TenantIDs, Provider: req.Provider, KeepKeys: req.KeepKeys, Reason: req.Reason, By: c.GetString("username")}
 	if req.Connection != nil {
 		check := req.Connection.check()
@@ -210,8 +216,44 @@ func (h *PlatformHandler) ListZones(c *gin.Context) {
 		zoneFailed(c, err)
 		return
 	}
+	folders, err := m.ListFolders(ctx)
+	if err != nil {
+		zoneFailed(c, err)
+		return
+	}
+	place, err := m.BackupPlace(ctx)
+	if err != nil {
+		zoneFailed(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"zones": list, "moves": moves, "master_key": h.sources.MasterKey, "no_object_stores": m.NoObjectStores,
-		"disk_available": m.Disk != nil, "servers_not_ready": hosts})
+		"disk_available": m.Disk != nil, "servers_not_ready": hosts, "folders": folders, "backups": h.sources.BlobBackups, "backup_place": place})
+}
+
+// StateBackupPlace records where the administrator says that the backups are.
+func (h *PlatformHandler) StateBackupPlace(c *gin.Context) {
+	var req struct {
+		Statement string `json:"statement" binding:"required,max=500"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Enter where the backup folder is, in up to 500 characters."})
+		return
+	}
+	m := h.sources.Zones
+	was, err := m.BackupPlace(c.Request.Context())
+	if err == nil {
+		err = m.StateBackupPlace(c.Request.Context(), req.Statement, c.GetString("username"))
+	}
+	if err != nil {
+		zoneFailed(c, err)
+		return
+	}
+	old := ""
+	if was != nil {
+		old = was.Text
+	}
+	zoneAudit(c, h.audit, h.callerTenant(c), "backup", uuid.Nil, "backup_place_stated", old, req.Statement, nil)
+	c.Status(http.StatusNoContent)
 }
 
 // CheckZone tests a connection for a zone, with an upload in several parts.
@@ -287,7 +329,8 @@ func (h *PlatformHandler) UpdateZone(c *gin.Context) {
 		action = "storage_zone_confined"
 	}
 	zoneAudit(c, h.audit, h.callerTenant(c), "storage_zone", id, action, change.Was.Name, change.Is.Name,
-		map[string]any{"confined": change.Is.Confined, "all_tenants": change.Is.AllTenants, "connection_changed": in.Connection != nil, "reason": in.Reason})
+		map[string]any{"confined": change.Is.Confined, "online_lookups": change.Is.Online, "same_file": change.Is.SameFile, "in_backup": change.Is.InBackup,
+			"location": change.Is.Settings.Location, "all_tenants": change.Is.AllTenants, "connection_changed": in.Connection != nil, "reason": in.Reason})
 	c.JSON(http.StatusOK, gin.H{"saved": true, "result": res})
 }
 

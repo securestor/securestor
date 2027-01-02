@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -46,11 +47,11 @@ func ReadSBOMPackages(document []byte) (*SBOMPackages, error) {
 	for _, c := range *doc.Components {
 		if text(c["type"]) == "operating-system" { // the first counts
 			delete(c, "bom-ref")
-			b, err := json.Marshal(c)
+			distro, err := inOrder(c)
 			if err != nil {
-				return nil, ErrNotMergeable
+				return nil, err
 			}
-			out.Distro = string(b)
+			out.Distro = distro
 			break
 		}
 	}
@@ -123,7 +124,23 @@ func matchable(c cdxComponent) (string, error) {
 			out["properties"] = b
 		}
 	}
-	b, err := json.Marshal(out) // keys in order
+	return inOrder(out)
+}
+
+// inOrder returns the component with all fields in order, so that it is the
+// same text whatever tool wrote it.
+func inOrder(c cdxComponent) (string, error) {
+	out := make(map[string]any, len(c))
+	for key, raw := range c {
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		var v any
+		if d.Decode(&v) != nil {
+			return "", ErrNotMergeable
+		}
+		out[key] = v
+	}
+	b, err := json.Marshal(out)
 	if err != nil {
 		return "", ErrNotMergeable
 	}

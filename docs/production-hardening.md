@@ -377,6 +377,7 @@ A zone is a place for files. The zone **Default** is the storage described above
 - Without typed keys, the servers use their own identity (IRSA, Workload Identity). Typed keys are saved encrypted.
 - For a storage with a certificate of your own authority, paste that certificate under "More settings".
 - Choose which organizations may use the zone. Each organization sets its default for new repositories under **Replication**.
+- **A folder, such as a network drive.** The page never asks for a path. Approve the folder first, in the settings of every API server: `STORAGE_ZONE_DIRS=nas=/mnt/nas,archive=/mnt/archive`. Each name can have one zone. The folder may not overlap with SecureStor's own folders, and the user of the server (1000 in the image) must be able to write there. With Helm, use `storage.zoneVolumes`. Files in such a zone are not encrypted by the zone, and they do not survive the loss of the drive.
 - If `BLOB_BACKEND` is a bucket, you can also add one zone on the servers' disks (`STORAGE_PATH`). All API servers must then share these disks.
 
 **Files may not leave this zone.** With this option:
@@ -384,21 +385,33 @@ A zone is a place for files. The zone **Default** is the storage described above
 - files are not copied to storage nodes, and copies that exist are recalled;
 - unfinished uploads are kept in the zone, and the shared proxy cache is not used;
 - `blobcopy` and `replicate-s3` leave these repositories out and list them;
-- only a platform administrator can move a repository out, with a reason that is recorded in the audit log.
+- only a platform administrator can move a repository out, with a reason that is recorded in the audit log;
+- scan workers get the files only if you mark them as [inside the zones](SCAN_WORKERS.md#storage-zones). **With `SCAN_EXECUTION=worker`, set this up first: until then, scans of these files fail;**
+- found secrets are not tried at their provider, and a Maven POM cannot choose which servers are asked;
+- a file that is uploaded to a repository in another zone as well is reported to the administrators, or refused. Choose which in the zone's settings. Files are compared as a whole: an image by its manifest, not by its layers.
 
-It does not cover everything yet. Backups in `BACKUP_DIR` contain the files, transfer bundles can be exported, scan workers on other machines receive the files they scan, some scanners look up package names online, and everybody with read access can download.
+Package names are a choice of their own, for every zone: **Scanners may look up package names on the internet**. Without it, OSV-Scanner does not run, and its scans are marked as incomplete. Newer versions are not looked up either.
+
+It does not cover:
+
+- people and programs that may read the repository: they can download its files;
+- the database with names, checksums and scan results, and its backups and replicas;
+- SecureStor's backups, which contain the files on disks and in folders. They are encrypted. State on the page where `BACKUP_DIR` is; SecureStor cannot check it;
+- temporary copies on the disk of the server or worker that scans or unpacks a file, and the proxy cache on the servers' disks.
+
+**If a drive is not mounted,** its zone is unavailable: requests get `503`, and nothing is written to the empty folder on the server's own disk. The page names the servers that do not see the drive. Files are not reported as deleted, and backups fail instead of leaving them out.
 
 **Move a repository** in its tab **Storage**. New files go to the new zone at once. The others are copied one by one, read back and compared, and only then deleted in the old zone. Uploads and downloads go on, and another server continues if one stops. The tab says what a move waits for. Old files in a bucket are kept for an hour for downloads that are still running. **If the bucket has versioning, the provider keeps deleted files** until its lifecycle rule removes them.
 
 **Encryption and recovery.** Files in object store zones are encrypted with AES-256-GCM before they are sent. Their names in the bucket are random. To read them you need three things: the bucket, a backup of the **database**, and the **master key** (`LOCAL_KMS_KEY_FILE` or the AWS KMS key). Without the last two, nobody can recover them.
 
-**Backups.** SecureStor's own backups contain the files on the servers' disks, but not those in object store zones. Turn on versioning or replication at the provider.
+**Backups.** SecureStor's own backups contain the files on the servers' disks and in folder zones, but not those in object store zones. Turn on versioning or replication at the provider. A folder zone can be left out if its drive has a backup of its own. To restore one, mount the drive and approve the folder under the same name first. On a new, empty drive, also create the folder that the error message names.
 
 **If a bucket does not answer,** only its repositories fail, with `503`. The servers stay ready, and other repositories work as usual. SecureStor never stores a file in another zone instead.
 
 **A copy of the production database**, for staging for example, points at the production buckets. Do not start it with access to the master key or the network of the buckets.
 
-**Going back to an older version** is possible only while no file is outside Default. Move the repositories back first; the down migration refuses otherwise.
+**Going back to an older version** is possible only while no file is outside Default. Move the repositories back and delete zones in folders first; the down migration refuses otherwise.
 
 **Background jobs.** The compliance scheduler, tenant purge, audit-chain checkpoints and replication-node health checks each run on one replica at a time. Each job's leader holds a PostgreSQL session advisory lock, and another replica takes over within about 15 seconds of the leader's database session ending. The `securestor_leader{job}` metric shows which replica leads which job. Session-level locks need a direct or session-pooled database connection, not a transaction-mode PgBouncer.
 
@@ -620,6 +633,10 @@ Replication**). Without other settings these are the folders `/app/storage/node1
 - **For one repository:** the tab **Copies**, or
   `PUT /api/v1/repositories/{id}/copies {"policy": "never"}`. For artifact administrators. You can also
   choose it when you create the repository. `inherit` follows the organisation.
+
+Files that SecureStor fetched from public registries are copied as well, up to
+`PROXY_LEGACY_CACHE_MAX_MB` each. Version lists and other indexes are not: they change all the time. What
+was fetched before an upgrade is copied when it is fetched again.
 
 If the setting cannot be read, nothing is copied. Files without copies are only in the main storage:
 have a [backup](#backups-and-restore).

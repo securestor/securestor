@@ -1,6 +1,6 @@
 # Storage zones: confidential files at home, the rest in the cloud
 
-Status: stages 0 and 1 are built (December 2026); 1b, 2 and 3 are proposed. See [Stage 1 as built](#stage-1-as-built).
+Status: stages 0, 1 and 2 are built (January 2027); 1b and 3 are proposed. See [Stage 1](#stage-1-as-built) and [Stage 2 as built](#stage-2-as-built).
 
 ## The question
 
@@ -389,8 +389,8 @@ pause and in both directions. So:
 |---|---|---|---|
 | 0 | Replication honours the tenant's switch and a new choice per repository, "tenant's setting" or "never copy", for the proxy's copies too; unfinished uploads are encrypted; the word "Hosted"; remove "Sovereign Cloud" | S | With the switch off, or "never copy" chosen, new files reach no node and existing copies are removed when the administrator confirms it; an unfinished upload in a bucket is unreadable |
 | 1 | Zones, router, locations, encryption, moves, screens; S3-compatible presets, private certificates and the stricter check | L | The tests below pass |
-| 1b | Copies between zones, with retries and progress | M | The tests for copies below pass |
-| 2 | The other ways out; folder zones; reading from a copy and switching to it; converting nodes | M | Each row of the table has a test that tries it and is refused; a drive unmounted during uploads leaves no file on the server's disk |
+| 1b | Copies between zones, with retries and progress; then reading from a copy and switching to it, and converting nodes | M | The tests for copies below pass |
+| 2 | The other ways out; folder zones | M | Each row of the table has a test that tries it and is refused; a drive unmounted during uploads leaves no file on the server's disk |
 | 3 | Report, check, command line verification | M | Changing one byte of a report, or one object in a bucket, is found |
 
 Stage 0 is useful on its own. It also has "recall copies": the copies are removed, every
@@ -421,7 +421,7 @@ Tests for copies, in stage 1b:
 - Copy a confined zone to one that is not confined: refused in the page and the API.
 - Move repositories while their files are being copied.
 
-Tests for reading from a copy, in stage 2: take the main zone away during downloads;
+Tests for reading from a copy, in stage 1b: take the main zone away during downloads;
 they finish with the right checksum, uploads are refused with a clear message, and a
 copy of an older generation is never served.
 
@@ -436,6 +436,18 @@ while any file is outside Default, and says to move the repositories back first.
 - **Copies are read back** before the old file is deleted.
 - **"Connect cloud storage" was never released.** Its connection becomes a zone on upgrade; the write gate and the switch are gone.
 - **Tested against** the S3 emulator versitygw only. No product is called "tested" yet: MinIO or Ceph comes first.
+
+## Stage 2 as built
+
+- **Reading from a copy and converting nodes moved to 1b.** Both need copies between zones.
+- **The marker of a folder zone is a folder**, `securestor-zone-<ID>`, not a file. It is created with the zone and never again. All other folders are created one by one below it, so without the drive there is nothing to write into, even if the drive goes away in the middle of an upload. A result counts only if the folder is the same one before and after the operation.
+- **Files in a folder zone have random names**, and replaced ones are kept for an hour, as in a bucket: servers cannot lock a file for each other on every network drive.
+- **A scan job carries the rules of its zone.** A server gives a confined file only to workers with a token from `SCAN_WORKER_ZONE_TOKEN`, and only if they say that they know the rules. If the zone cannot be looked up, the scan does not run.
+- **The check for the same file** is in the one place that records artifacts. It compares whole files: not image layers, and not files inside a package.
+- **`MayLeave`** refuses repositories that do not exist, too, and makes no exception that the audit log cannot record. The Enterprise module for transfer bundles has to call it.
+- **Backups fail** if the drive of a zone in them is missing. A restore checks all folders before it replaces anything.
+- **Not covered**, and said on the screen: downloads, the database and its copies, temporary copies during scans, the proxy cache on the servers' disks.
+- **Tested with** folders that are renamed during uploads, not with a real NFS or SMB drive.
 
 ## Decisions needed
 

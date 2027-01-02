@@ -3,7 +3,8 @@
 //
 // The zone Default is what the installation used before zones: its disks, or
 // the bucket of its BLOB_ settings. Other zones are object stores, in which
-// every file is encrypted and has a random name, and, when Default is a
+// every file is encrypted and has a random name; folders that the server's
+// administrator has approved, such as a network drive; and, when Default is a
 // bucket, the servers' disks.
 //
 // The table blob_locations says where each file is. The rules that make this
@@ -32,6 +33,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 
 	"github.com/securestor/securestor/internal/database"
 	"github.com/securestor/securestor/internal/storage"
@@ -45,6 +47,7 @@ const (
 	KindDefault     = "default"
 	KindDisk        = "disk"
 	KindObjectStore = "object_store"
+	KindFolder      = "folder"
 )
 
 // ErrNoRepository refuses a file for a repository that does not exist: nothing
@@ -69,7 +72,10 @@ type Manager struct {
 	Disk func() (*storage.BlobStorage, error)
 	// DiskDir is the folder in which the disk zone's marker is.
 	DiskDir string
-	Seal    Sealer
+	// Folders are the approved folders, and FolderStore opens the store in one.
+	Folders     []Folder
+	FolderStore func(dir string) (*storage.BlobStorage, error)
+	Seal        Sealer
 	// NoObjectStores, if set, is why object store zones cannot be added.
 	NoObjectStores string
 	// RecallCopies removes the copies of a repository from the replication
@@ -77,6 +83,12 @@ type Manager struct {
 	RecallCopies func(ctx context.Context, tenantID, repositoryID uuid.UUID, since time.Time) (bool, error)
 	// OnMoved, if set, is told about each finished move.
 	OnMoved func(ctx context.Context, m *Move)
+	// OnLeft records that files may leave their zone as an exception. Without
+	// a record there is no exception.
+	OnLeft func(ctx context.Context, l Leaving) error
+	// OnSameFile, if set, is told about a file of a confined zone that was
+	// uploaded to another zone.
+	OnSameFile func(ctx context.Context, s SameFile)
 
 	// Intervals; zero: the defaults.
 	PollEvery, MoveEvery, SweepEvery, WriteLease, ReadGrace, ServerGone time.Duration
@@ -103,12 +115,16 @@ type place struct {
 	id       uuid.UUID
 	kind     string
 	revision int64
-	own      *storage.Own // Default and disk
+	own      *storage.Own // Default, disk and folder
 	store    storage.ObjectStore
 	key      []byte
 }
 
-func (p *place) remote() bool { return p.own == nil || p.own.Store() != nil }
+// remote: replaced files are kept for a while, for downloads that have begun.
+// On a network drive not even an open file is safe from being deleted.
+func (p *place) remote() bool {
+	return p.own == nil || p.kind == KindFolder || p.own.Store() != nil
+}
 
 // Unavailable is returned for files in a zone that this server cannot open.
 type Unavailable struct {
@@ -178,6 +194,15 @@ func (m *Manager) openZone(ctx context.Context, z *record) (*place, error) {
 		p.own = &own
 		return p, nil
 	}
+	if z.Kind == KindFolder {
+		bs, err := m.folderStore(z)
+		if err != nil {
+			return nil, err
+		}
+		own := bs.Own()
+		p.own = &own
+		return p, nil
+	}
 	check, err := m.Seal.connection(z)
 	if err != nil {
 		return nil, err
@@ -214,32 +239,22 @@ type execer interface {
 // ServersNotReady lists the running servers that do not know zones: they run
 // an older version, or have just started.
 func (m *Manager) ServersNotReady(ctx context.Context) ([]string, error) {
-	rows, err := m.DB.QueryContext(database.WithSystemScope(ctx), `
-		SELECT n.hostname FROM cluster_nodes n
-		WHERE n.last_heartbeat > now() - $1 * interval '1 second'
-		  AND NOT EXISTS (SELECT 1 FROM storage_servers s WHERE s.node_id = n.node_id AND s.zones)
-		ORDER BY 1`, or(m.ServerGone, 2*time.Minute).Seconds())
-	if err != nil {
-		return nil, fmt.Errorf("list the servers: %w", err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var host string
-		if err := rows.Scan(&host); err != nil {
-			return nil, err
-		}
-		out = append(out, host)
-	}
-	return out, rows.Err()
+	return m.hosts(ctx, `SELECT n.hostname `+runningServers+` AND NOT COALESCE(s.zones, false) ORDER BY 1`, m.serverGone())
 }
+
+func (m *Manager) serverGone() float64 { return or(m.ServerGone, 2*time.Minute).Seconds() }
 
 func (m *Manager) register(ctx context.Context) error {
 	host, _ := os.Hostname()
-	ctx, cancel := context.WithTimeout(database.WithSystemScope(ctx), 10*time.Second)
+	ctx, cancel := context.WithTimeout(database.WithSystemScope(ctx), 20*time.Second)
 	defer cancel()
-	_, err := m.DB.ExecContext(ctx, `INSERT INTO storage_servers (node_id, hostname, zones) VALUES ($1, $2, true)
-		ON CONFLICT (node_id) DO UPDATE SET hostname = $2, zones = true, seen_at = now()`, m.NodeID, host)
+	unseen, err := m.unseenZones(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = m.DB.ExecContext(ctx, `INSERT INTO storage_servers (node_id, hostname, zones, folders, unseen_zones) VALUES ($1, $2, true, $3, $4::uuid[])
+		ON CONFLICT (node_id) DO UPDATE SET hostname = $2, zones = true, folders = $3, unseen_zones = $4::uuid[], seen_at = now()`,
+		m.NodeID, host, pq.Array(m.folderNames()), pq.Array(unseen))
 	return err
 }
 

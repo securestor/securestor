@@ -72,7 +72,7 @@ func (s *TruffleHogScanner) ScanWithMetadata(ctx context.Context, artifactPath s
 		"--no-update",
 		"--no-filter-unverified", // Show all unverified results, not just first per chunk
 	}
-	verify := VerifySecrets()
+	verify := LimitsOf(ctx).Online("trufflehog")
 	if !verify {
 		args = append(args, "--no-verification")
 	}

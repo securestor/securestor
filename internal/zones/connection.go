@@ -20,7 +20,7 @@ import (
 	"github.com/securestor/securestor/internal/storage"
 )
 
-// Settings describe an object store, without secrets.
+// Settings describe an object store, without secrets, or a folder.
 type Settings struct {
 	Provider   string `json:"provider,omitempty"` // the preset it was entered with
 	Backend    string `json:"backend,omitempty"`
@@ -34,6 +34,10 @@ type Settings struct {
 	AccountURL string `json:"account_url,omitempty"`
 	CACert     string `json:"ca_cert,omitempty"` // PEM; public
 	PartSizeMB int    `json:"part_size_mb,omitempty"`
+	// Of a folder zone: the approved folder, and where the administrator says
+	// that the drive is
+	Folder   string `json:"folder,omitempty"`
+	Location string `json:"location,omitempty"`
 }
 
 type secrets struct {

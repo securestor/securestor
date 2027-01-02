@@ -59,6 +59,11 @@ func TestMergedSBOM(t *testing.T) {
 	if osOf("11") == osOf("12") || osOf("11") == "" || a.Distro != "" {
 		t.Error("distributions are not told apart")
 	}
+	// Two tools can write the same one with the fields in another order
+	same := read(`{"swid":{"version":"11","name":"debian"},"type":"operating-system","name":"debian","version":"11"}`, "")
+	if same.Distro != read(`{"version":"11","name":"debian","type":"operating-system","swid":{"name":"debian","version":"11"}}`, "").Distro {
+		t.Error("the order of the fields makes another distribution")
+	}
 	if doc, err = m.Document(osOf("11")); err != nil || !strings.Contains(string(doc), `"operating-system"`) {
 		t.Errorf("%v: %s", err, doc)
 	}

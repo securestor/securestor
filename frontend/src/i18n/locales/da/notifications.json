@@ -16,7 +16,8 @@
     "account": "Din konto",
     "retention": "Dataopbevaring",
     "promotions": "Promoveringer til godkendelse",
-    "releases": "Udgivelser i risiko"
+    "releases": "Udgivelser i risiko",
+    "storage": "Lagerzoner"
   },
   "categoryHints": {
     "vulnerabilities": "En scanning fandt kritiske eller høje sårbarheder i en artefakt.",
@@ -26,7 +27,8 @@
     "audit": "Revisionsloggen bestod ikke integritetskontrollen.",
     "account": "Ændringer af din egen konto, fx en ny adgangskode eller API-nøgle.",
     "retention": "En planlagt opbevaringsregel slettede versioner eller mislykkedes.",
-    "releases": "Et build i et trin af en livscyklus opfylder ikke længere trinnets politik, fx på grund af en ny sårbarhed."
+    "releases": "Et build i et trin af en livscyklus opfylder ikke længere trinnets politik, fx på grund af en ny sårbarhed.",
+    "storage": "En fil, der ikke må forlade sin lagerzone, blev også uploadet til et repository i en anden zone."
   },
   "severities": {
     "info": "Info",

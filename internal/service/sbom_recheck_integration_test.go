@@ -254,6 +254,23 @@ func TestRecheckSBOM(t *testing.T) {
 	if strings.Join(matched, ", ") != "the manifest, the manifest" {
 		t.Errorf("matched %v", matched)
 	}
+
+	// The check obeys the storage zone, and does not run if that is unknown
+	want, zoneErr := scanner.Limits{Confined: true, Offline: true}, error(nil)
+	s.limits = func(context.Context, uuid.UUID, uuid.UUID) (scanner.Limits, error) { return want, zoneErr }
+	calls := 0
+	s.matchSBOM = func(ctx context.Context, _ []byte) ([]scanner.Vulnerability, error) {
+		calls++
+		if got := scanner.LimitsOf(ctx); got != want {
+			t.Errorf("matched with %+v", got)
+		}
+		return nil, nil
+	}
+	recheck(0)
+	zoneErr = errors.New("no database")
+	if _, err := s.RecheckSBOM(ctx, f.artifact, built); !errors.Is(err, zoneErr) || calls != 1 {
+		t.Errorf("zone unknown: %v, matched %d times", err, calls)
+	}
 }
 
 func TestNewFindings(t *testing.T) {

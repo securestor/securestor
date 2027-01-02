@@ -47,6 +47,7 @@ func testDB(t *testing.T) *sql.DB {
 	must(t, database.RunMigrations(db))
 	for _, q := range []string{"DELETE FROM tenants WHERE slug LIKE 'zt-%'", "DELETE FROM zone_moves", "DELETE FROM blob_pending", "DELETE FROM blob_locations",
 		"UPDATE repositories SET zone_id = NULL", "UPDATE tenants SET default_zone_id = NULL", "DELETE FROM storage_zones WHERE kind <> 'default'",
+		"DELETE FROM storage_statements",
 		"UPDATE storage_zones SET confined = false, all_tenants = true", "DELETE FROM storage_servers", "DELETE FROM cluster_nodes"} {
 		_, err := db.Exec(q)
 		must(t, err)
@@ -101,8 +102,8 @@ func newServer(t *testing.T, db *sql.DB, dir string, objects storage.ObjectStore
 	return m
 }
 
-// down rolls back the migration that added the storage zones (0060), and the
-// newer ones before it.
+// down goes back to the version before zones (migration 0060), whatever was
+// added after them.
 func down(db *sql.DB) error {
 	m := database.NewMigrator(db)
 	status, err := m.Status(context.Background())
@@ -111,11 +112,13 @@ func down(db *sql.DB) error {
 	}
 	steps := 0
 	for _, v := range status {
-		if v.Version >= 60 && v.AppliedAt != nil {
+		if v.Version >= 60 && v.Applied {
 			steps++
 		}
 	}
-	_, err = m.Down(context.Background(), steps)
+	if _, err = m.Down(context.Background(), steps); err != nil {
+		err = errors.Join(err, database.RunMigrations(db))
+	}
 	return err
 }
 

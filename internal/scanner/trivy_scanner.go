@@ -70,6 +70,9 @@ func (s *TrivyScanner) Scan(ctx context.Context, artifactPath string, artifactTy
 			"--quiet",
 		}
 	}
+	if LimitsOf(ctx) != (Limits{}) {
+		args = append(args, "--offline-scan") // a POM names the servers that Trivy would ask
+	}
 	cmd := toolenv.Command(ctx, s.trivyPath, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -61,6 +61,11 @@ func (s *ScanService) recheckSBOM(ctx context.Context, artifact *models.Artifact
 		return 0, s.scanRepo.SaveSBOMCheck(ctx, artifact.TenantID, artifact.ID, check)
 	}
 
+	// An SBOM says what is in a file, so it goes only where the file may go
+	ctx, err = s.withZoneLimits(ctx, artifact)
+	if err != nil {
+		return 0, err
+	}
 	var found []scanner.Vulnerability
 	for _, doc := range documents {
 		more, err := s.matchSBOM(ctx, doc)

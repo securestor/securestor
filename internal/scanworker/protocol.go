@@ -6,6 +6,9 @@
 // send the findings back. A worker holds no database password, encryption key
 // or storage access, and is told no tenant, user or artifact ID.
 //
+// Files that may not leave their storage zone go only to workers that present
+// a token from SCAN_WORKER_ZONE_TOKEN.
+//
 //	POST /worker/v1/hello              worker token   what the worker has installed; every 15 s
 //	POST /worker/v1/claim              worker token   waits for a job; 204 when there is none
 //	GET  /worker/v1/jobs/{id}/files/n  job token      a file of the job
@@ -18,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +55,8 @@ type Hello struct {
 	Slots     int                   `json:"slots"`
 	Isolation string                `json:"isolation"`
 	Status    *scanner.WorkerStatus `json:"status"`
+	// Limits: the worker obeys Job.Limits. Older ones do not know them.
+	Limits bool `json:"limits"`
 }
 
 // ClaimRequest asks for a job.
@@ -76,25 +82,52 @@ type File struct {
 	Size int64  `json:"size"`
 }
 
+var errNoToken = errors.New("set SCAN_WORKER_TOKEN or SCAN_WORKER_TOKEN_FILE, for example to the output of: openssl rand -hex 32")
+
 // TokensFromEnv reads SCAN_WORKER_TOKEN, or the lines of the file
 // SCAN_WORKER_TOKEN_FILE. The server accepts every token and a worker uses the
 // first, so a token can be replaced without an interruption.
 func TokensFromEnv() ([]string, error) {
-	raw := os.Getenv("SCAN_WORKER_TOKEN")
-	if path := strings.TrimSpace(os.Getenv("SCAN_WORKER_TOKEN_FILE")); path != "" {
+	tokens, err := tokensFrom("SCAN_WORKER_TOKEN")
+	if err == nil && len(tokens) == 0 {
+		err = errNoToken
+	}
+	return tokens, err
+}
+
+// serverTokens reads the tokens that a server accepts. Workers that present
+// one of trusted also get files that may not leave their storage zone.
+func serverTokens() (tokens, trusted []string, err error) {
+	if tokens, err = tokensFrom("SCAN_WORKER_TOKEN"); err != nil {
+		return nil, nil, err
+	}
+	if trusted, err = tokensFrom("SCAN_WORKER_ZONE_TOKEN"); err != nil {
+		return nil, nil, err
+	}
+	if len(tokens)+len(trusted) == 0 {
+		return nil, nil, errNoToken
+	}
+	for _, t := range trusted {
+		if slices.Contains(tokens, t) {
+			return nil, nil, errors.New("SCAN_WORKER_ZONE_TOKEN and SCAN_WORKER_TOKEN have a token in common: every worker would be trusted with files that may not leave their storage zone. If that is what you want, set SCAN_WORKER_ZONE_TOKEN only")
+		}
+	}
+	return tokens, trusted, nil
+}
+
+func tokensFrom(name string) ([]string, error) {
+	raw := os.Getenv(name)
+	if path := strings.TrimSpace(os.Getenv(name + "_FILE")); path != "" {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("SCAN_WORKER_TOKEN_FILE: %w", err)
+			return nil, fmt.Errorf("%s_FILE: %w", name, err)
 		}
 		raw = string(data)
 	}
 	tokens := strings.Fields(raw)
-	if len(tokens) == 0 {
-		return nil, errors.New("set SCAN_WORKER_TOKEN or SCAN_WORKER_TOKEN_FILE, for example to the output of: openssl rand -hex 32")
-	}
 	for _, t := range tokens {
 		if len(t) < minTokenLength {
-			return nil, fmt.Errorf("a scan worker token has fewer than %d characters", minTokenLength)
+			return nil, fmt.Errorf("%s: a token has fewer than %d characters", name, minTokenLength)
 		}
 	}
 	return tokens, nil

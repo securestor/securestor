@@ -48,6 +48,8 @@ type PlatformSources struct {
 	Zones *zones.Manager
 	// MasterKey says where the key is that protects the zones: local, aws, mock.
 	MasterKey string
+	// BlobBackups: backups are on and hold files.
+	BlobBackups bool
 	// Jobs lists the background jobs that run on one server at a time.
 	Jobs func(ctx context.Context) ([]PlatformJob, error)
 	// Backups reports whether backups succeed (healthy, degraded, not_configured).
@@ -117,6 +119,7 @@ func (h *PlatformHandler) RegisterRoutes(rg *gin.RouterGroup) {
 		g.GET("/storage/zones", h.ListZones)
 		g.POST("/storage/zones", h.CreateZone)
 		g.POST("/storage/zones/check", h.CheckZone)
+		g.PUT("/storage/backup-place", h.StateBackupPlace)
 		g.PATCH("/storage/zones/:zone_id", h.UpdateZone)
 		g.DELETE("/storage/zones/:zone_id", h.DeleteZone)
 	}

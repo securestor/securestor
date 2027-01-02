@@ -74,6 +74,10 @@ func (s *OSVScanner) ScanWithMetadata(ctx context.Context, artifactPath string, 
 		}, nil
 	}
 
+	if !LimitsOf(ctx).Online("osv-scanner") {
+		return nil, errOffline
+	}
+
 	// OSV-Scanner with JSON output
 	args := []string{
 		"--format", "json",

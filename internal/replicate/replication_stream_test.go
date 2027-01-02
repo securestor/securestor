@@ -76,3 +76,30 @@ func TestReplicateStaysInNode(t *testing.T) {
 		t.Errorf("files were written: %v %v", files, err)
 	}
 }
+
+// Cached public packages keep the path that they have in their registry.
+func TestReplicateNestedPath(t *testing.T) {
+	node := StorageNode{ID: "a", Path: t.TempDir(), NodeType: "local"}
+	rs := testService(t, []StorageNode{node})
+	const name = "@acme/tool/-/tool-1.0.0.tgz"
+	// A version list that an earlier version left where the folder has to be
+	old := filepath.Join(node.Path, "repo/proxy/npm/@acme/tool")
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{"first", "second"} { // the second replaces the first
+		if err := rs.replicateToLocal(context.Background(), node, "repo/proxy/npm", name, strings.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(node.Path, "repo/proxy/npm", name)); err != nil || string(got) != data {
+			t.Fatalf("copy: %q, %v", got, err)
+		}
+	}
+	// Only files below the folder of the copies are replaced
+	if err := rs.replicateToLocal(context.Background(), node, "repo/proxy/npm/"+name, "x/y", strings.NewReader("z")); err == nil {
+		t.Error("a file in place of the folder was replaced")
+	}
+}

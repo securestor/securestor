@@ -8,7 +8,8 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
 - **New vulnerabilities are found without a new scan.** When there is newer vulnerability data, usually
   once a day, SecureStor matches the stored SBOM of each artifact, or the components in its package
   manifest, against it and adds what is new to the findings. Before, this waited for the weekly
-  re-scan. The artifact's page shows how current the data is.
+  re-scan. Many artifacts are checked in one run, and only those with news one by one.
+  The artifact's page shows how current the data is.
   See [New vulnerabilities between scans](docs/POST_RELEASE_MONITORING.md#new-vulnerabilities-between-scans).
   **Check before the upgrade:** with the download gate on, an artifact can now be blocked as soon as a
   new critical vulnerability in it is known. Separate scan workers must be updated too.
@@ -23,6 +24,10 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   `REDIS_URL`, a production server runs without Redis and no longer looks for one on `localhost`.
   Spaces and line breaks around the address are ignored, and a wrong address no longer appears in the
   log, where it showed the password.
+- **Public packages are copied to storage nodes on a disk.** SecureStor did not create the folders that
+  most packages from npm, PyPI, Maven, Docker and other public registries need, so these copies failed
+  with `no such file or directory` in the log. Downloads and nodes in buckets were not affected. Version
+  lists and other indexes are no longer copied to any node, because they are soon out of date.
 - **Public models, C and C++ libraries, and Terraform modules through SecureStor.** Remote repositories
   can now read from the Hugging Face Hub (models and datasets), ConanCenter, and the public Terraform
   and OpenTofu registries, including their providers. Files are cached, checked against the
@@ -85,6 +90,13 @@ before 1.0.0, a minor version (0.2.0) may change behaviour. The notes say so.
   only a platform administrator can move the repository out, with a reason. Available in every edition.
   Nothing changes until you add a zone. See [Storage zones](docs/production-hardening.md#storage-zones),
   also for what is **not** in SecureStor's backups.
+- **A network drive can be a storage zone.** The server's administrator approves the folder with
+  `STORAGE_ZONE_DIRS`. While the drive is not mounted, its files are unavailable, but nothing is written to
+  the wrong disk and nothing looks deleted.
+- **"Files may not leave this zone" now also covers scans, backups and the same file elsewhere.** Scan workers
+  get such files only with `SCAN_WORKER_ZONE_TOKEN`; **if you use scan workers, set it up, or scans of
+  these repositories fail.** A copy of a file that is uploaded to another zone is reported or refused. Scanners can be
+  kept from looking up package names online, for any zone. The screen lists what the rule does not cover.
 - **Storage that does not answer is reported as `503`** with `Retry-After`, not as `500`, so clients know
   that they can try again. This covers all package formats.
 - **Downloads during a replacement work with several servers on one disk.** When another server replaced a

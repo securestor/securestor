@@ -101,6 +101,10 @@ storage:
     count: 0
     size: 50Gi
     storageClass: ""
+  # Volumes that platform administrators may use for storage zones, such as a
+  # network drive. Each needs a ReadWriteMany claim if there are several API
+  # replicas: [{ name: nas, existingClaim: my-nfs-claim }]
+  zoneVolumes: []
   persistence:
     size: 100Gi
     storageClass: ""
@@ -160,6 +164,9 @@ scanWorkers:
   replicas: 2
   slots: 2                 # jobs one worker runs at once
   depscanDB: app           # app | full (over 40 GB) | off
+  # true: the workers run inside your storage zones, so they also get files that
+  # may not leave them. false: such files cannot be scanned
+  insideZones: false
   verifySecrets: false     # try found secrets at the service they belong to
   # Requires Landlock on the nodes (Linux 5.13 or later). optional: run without
   # it when it is missing; scanners can then read each other's files.

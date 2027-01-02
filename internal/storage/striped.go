@@ -251,6 +251,9 @@ func (bs *BlobStorage) putOwn(ctx context.Context, tenantID, repositoryID, artif
 		BlockSize:      blockSize,
 		Generation:     gen,
 	}
+	if bs.existing {
+		meta.ShardRoots = nil // each server may have the drive at another path
+	}
 
 	// Open every shard file of the new generation
 	writers := make([]*shardWriter, total)
@@ -267,7 +270,7 @@ func (bs *BlobStorage) putOwn(ctx context.Context, tenantID, repositoryID, artif
 	}
 	for i := 0; i < total; i++ {
 		p := bs.shardPath(&meta, tenantID, repositoryID, artifactID, i)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := bs.mkdirAll(filepath.Dir(p)); err != nil {
 			abort()
 			return PutResult{}, fmt.Errorf("failed to create shard directory: %w", err)
 		}
@@ -348,19 +351,23 @@ func (bs *BlobStorage) putOwn(ctx context.Context, tenantID, repositoryID, artif
 	// Commit: switch the metadata (primary + a copy on every shard volume)
 	unlock := bs.locks.acquire(blobKey(tenantID, repositoryID, artifactID), true)
 	old, _ := bs.readMetadata(tenantID, repositoryID, artifactID)
-	if err := os.MkdirAll(bs.getArtifactPath(tenantID, repositoryID, artifactID), 0o755); err != nil {
+	if err := bs.mkdirAll(bs.getArtifactPath(tenantID, repositoryID, artifactID)); err != nil {
 		unlock()
 		abort()
 		return PutResult{}, fmt.Errorf("failed to create artifact directory: %w", err)
 	}
-	for _, p := range bs.metadataCopies(roots, tenantID, repositoryID, artifactID) {
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err == nil {
+	for i, p := range bs.metadataCopies(roots, tenantID, repositoryID, artifactID) {
+		err := bs.mkdirAll(filepath.Dir(p))
+		if err == nil {
 			err = writeFileAtomic(p, metaJSON, gen)
 		}
-		if err != nil {
+		if err != nil && i == 0 {
 			unlock()
 			abort()
 			return PutResult{}, fmt.Errorf("failed to write metadata: %w", err)
+		}
+		if err != nil { // the new version is in use already
+			slog.WarnContext(ctx, "a copy of a file's metadata was not written", "component", "storage", "path", p, "error", err)
 		}
 	}
 	unlock()

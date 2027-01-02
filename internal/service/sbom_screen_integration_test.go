@@ -145,6 +145,31 @@ func TestScreenSBOMs(t *testing.T) {
 		}
 	}
 
+	// What a confined zone holds is not merged with anything else
+	other := uuid.New()
+	if _, err := db.Exec(`INSERT INTO repositories (repository_id, tenant_id, name, type) VALUES ($1, $2, 'confined', 'npm')`, other, f.tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE artifacts SET repository_id = $1 WHERE artifact_id IN ($2, $3)`, other, clean, known); err != nil {
+		t.Fatal(err)
+	}
+	s.limits = func(_ context.Context, _, repo uuid.UUID) (scanner.Limits, error) {
+		return scanner.Limits{Confined: repo == other}, nil
+	}
+	plain := s.matchSBOM
+	confined := map[bool]int{}
+	s.matchSBOM = func(ctx context.Context, doc []byte) ([]scanner.Vulnerability, error) {
+		confined[scanner.LimitsOf(ctx).Confined]++
+		if scanner.LimitsOf(ctx).Confined != strings.Contains(string(doc), "react") {
+			t.Errorf("limits %+v for %s", scanner.LimitsOf(ctx), doc)
+		}
+		return plain(ctx, doc)
+	}
+	if rest := s.ScreenSBOMs(ctx, []uuid.UUID{clean, known, manifest, fresh}, built); !slices.Equal(rest, []uuid.UUID{fresh}) || confined[true] != 1 || confined[false] != 1 {
+		t.Errorf("with zones: %v, runs %v", rest, confined)
+	}
+	s.limits, s.matchSBOM = nil, plain
+
 	// Nothing counts as checked when the run fails or a finding has no owner
 	two := []uuid.UUID{clean, known}
 	fail = errors.New("grype broke")

@@ -18,6 +18,32 @@ import (
 
 type ArtifactRepository struct {
 	db *sql.DB
+	// sameFile, if set, reports whether a file may not be in the artifact's
+	// repository, because it is also in a storage zone that files may not leave.
+	sameFile func(*models.Artifact) (bool, error)
+}
+
+// SetSameFileCheck sets the check of every new or replaced file.
+func (r *ArtifactRepository) SetSameFileCheck(check func(*models.Artifact) (refused bool, err error)) {
+	r.sameFile = check
+}
+
+// ErrSameFile refuses a file that is also in a storage zone that files may not
+// leave. It is meant for the uploader, so it does not say where.
+var ErrSameFile = errors.New("this file is also kept in a storage zone that files may not leave, so it cannot be uploaded here; ask an administrator")
+
+func (r *ArtifactRepository) checkSameFile(a *models.Artifact) error {
+	if r.sameFile == nil {
+		return nil
+	}
+	refused, err := r.sameFile(a)
+	if err != nil {
+		return err
+	}
+	if refused {
+		return ErrSameFile
+	}
+	return nil
 }
 
 func NewArtifactRepository(db *sql.DB) *ArtifactRepository {
@@ -83,6 +109,9 @@ func (r *ArtifactRepository) updateExisting(artifact *models.Artifact) (bool, er
 			if held {
 				return false, ErrUnderLegalHold
 			}
+			if err := r.checkSameFile(artifact); err != nil {
+				return false, err
+			}
 		}
 		if err := r.Update(artifact); err != nil {
 			if IsLegalHoldViolation(err) {
@@ -123,6 +152,9 @@ func uploaderExpr(param string) string {
 
 // insert adds the artifact, or returns ErrArtifactExists.
 func (r *ArtifactRepository) insert(artifact *models.Artifact) error {
+	if err := r.checkSameFile(artifact); err != nil {
+		return err
+	}
 	metadataJSON, err := marshalMetadata(artifact.Metadata)
 	if err != nil {
 		return fmt.Errorf("failed to marshal metadata: %w", err)

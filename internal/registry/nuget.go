@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/securestor/securestor/internal/models"
 	"github.com/securestor/securestor/internal/nuget"
+	"github.com/securestor/securestor/internal/repository"
 	"github.com/securestor/securestor/internal/validation"
 )
 
@@ -655,6 +656,10 @@ func (s *Service) nugetPush(c *gin.Context, repoName string) {
 	}
 	a := s.newArtifact(p, repo, name, version, fh.Size, "sha256:"+hex.EncodeToString(h256.Sum(nil)), storageID, meta)
 	if err := s.publish(ctx, repo, a, storageID); err != nil {
+		if errors.Is(err, repository.ErrSameFile) {
+			nugetError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrExists) { // published by someone else since the check above
 			nugetError(c, http.StatusConflict, "package "+m.ID+" "+norm+" already exists; versions are immutable")
 			return

@@ -180,9 +180,7 @@ func (h *RemoteProxyHandler) tfLocate(c *gin.Context, version, remote string) {
 	if !ok {
 		return
 	}
-	if v, ok := c.Get(proxyRepositoryContextKey); ok {
-		spec.repositoryID, _ = v.(uuid.UUID)
-	}
+	spec.ownedBy(c.Request.Context())
 	if h.respondIfBlocked(c, "terraform", h.soon(h.resolveTenantID(c), spec, tfVerdictWait)) {
 		return
 	}
@@ -229,7 +227,7 @@ func (h *RemoteProxyHandler) soon(tenantID uuid.UUID, spec *proxySpec, wait time
 			}
 			entry, fetched = fresh, leader && fresh.origin == "remote"
 		}
-		check := h.checkProxied(ctx, tenantID, spec.artifactType, spec.artifactPath, key, h.store.objectPath(entry.Object))
+		check := h.checkProxied(ctx, tenantID, spec, key, h.store.objectPath(entry.Object))
 		h.afterServe(tenantID, spec, key, entry, nil, check, fetched)
 		v = check.verdict
 	}()

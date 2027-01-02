@@ -235,8 +235,8 @@ type RemoteProxyHandler struct {
 
 	cfg       proxyConfig
 	store     *proxyStore
-	shared    *proxySharedTier                                                 // nil without a shared object-storage tier
-	confined  func(ctx context.Context, tenantID, repositoryID uuid.UUID) bool // nil: none
+	shared    *proxySharedTier // nil without a shared object-storage tier
+	zones     ZoneLimits       // nil: none
 	tokens    *registryTokenCache
 	flights   *flightGroup
 	hostRules []proxyHostRule
@@ -320,11 +320,9 @@ func (h *RemoteProxyHandler) SetReplicationMixin(mixin *ReplicationMixin) {
 	h.replicationMixin = mixin
 }
 
-// SetConfined tells for which repositories files may not leave their storage
-// zone. The shared tier is not used for them.
-func (h *RemoteProxyHandler) SetConfined(confined func(ctx context.Context, tenantID, repositoryID uuid.UUID) bool) {
-	h.confined = confined
-}
+// SetZones tells the rules of the repositories' storage zones. What may not
+// leave its zone is kept out of the shared tier, and scans obey them, too.
+func (h *RemoteProxyHandler) SetZones(z ZoneLimits) { h.zones = z }
 
 // InvalidateCacheKey drops one proxied entry ("<type>:<path>") from the proxy cache.
 func (h *RemoteProxyHandler) InvalidateCacheKey(cacheKey string) {
@@ -1141,12 +1139,7 @@ func (h *RemoteProxyHandler) proxyArtifact(c *gin.Context, spec *proxySpec) {
 	cacheKey := spec.cacheKey()
 	spec.head = c.Request.Method == http.MethodHead
 	tenantID := h.resolveTenantID(c)
-	if v, ok := c.Get(proxyRepositoryContextKey); ok {
-		if id, ok := v.(uuid.UUID); ok {
-			spec.repositoryID = id
-			spec.thisServer = h.confined != nil && h.shared != nil && h.confined(ctx, tenantID, id)
-		}
-	}
+	spec.ownedBy(ctx)
 
 	// Known malware and versions that are too new are refused before anything is fetched
 	if h.respondIfBlocked(c, spec.artifactType, h.screen(ctx, tenantID, spec, cacheKey)) {
@@ -1203,7 +1196,7 @@ func (h *RemoteProxyHandler) proxyArtifact(c *gin.Context, spec *proxySpec) {
 		if manifest != nil {
 			check = h.checkDockerManifest(ctx, tenantID, cacheKey, manifest, spec.head)
 		} else {
-			check = h.checkProxied(ctx, tenantID, artifactType, artifactPath, cacheKey, file.Name())
+			check = h.checkProxied(ctx, tenantID, spec, cacheKey, file.Name())
 		}
 	}
 
@@ -1397,7 +1390,7 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 		h.persistCachedArtifact(tenantID, spec, cacheKey, entry)
 	}
 
-	if fetched {
+	if fetched && spec.copied() {
 		h.replicate(tenantID, spec, entry)
 	}
 
@@ -1407,7 +1400,7 @@ func (h *RemoteProxyHandler) afterServe(tenantID uuid.UUID, spec *proxySpec, cac
 	bg := context.Background()
 	applicable := h.proxyScanApplicable(spec)
 	scan := func() (proxyScanResult, error) {
-		return h.scanInSlot(bg, spec.artifactType, spec.artifactPath, h.store.objectPath(entry.Object))
+		return h.scanInSlot(bg, tenantID, spec, h.store.objectPath(entry.Object))
 	}
 	if manifest != nil {
 		if manifest.image == nil || spec.head {
@@ -1484,6 +1477,11 @@ func (h *RemoteProxyHandler) recordScanFailure(ctx context.Context, tenantID uui
 		slog.Error("failed to record failed proxy scan", "cache_key", cacheKey, "error", err)
 	}
 }
+
+// copied reports whether the item goes to the replication nodes. Version lists and other indexes do
+// not: they are out of date within minutes, and a list can have the name of the folder that its
+// files are in (npm).
+func (s *proxySpec) copied() bool { return !s.mutable || !s.skipGate }
 
 func (h *RemoteProxyHandler) replicate(tenantID uuid.UUID, spec *proxySpec, entry *proxyCacheEntry) {
 	if h.replicationMixin == nil || !h.replicationMixin.IsEnabled() || tenantID == uuid.Nil {
@@ -2816,10 +2814,6 @@ func (h *RemoteProxyHandler) GetRepositories(c *gin.Context) {
 // /api/v1/proxy/<format>, serves the request.
 const proxyMountContextKey = "proxy.mount"
 
-// proxyRepositoryContextKey holds the ID of the remote repository a request
-// was made to, when it came through a repository endpoint.
-const proxyRepositoryContextKey = "proxy.repository_id"
-
 // ServeRemote answers a read on a remote repository's own endpoint (for
 // example /pypi/<repo>/simple/requests/) from the proxy. format is the
 // repository's type; path is the path the proxy route for that format takes
@@ -2831,7 +2825,8 @@ func (h *RemoteProxyHandler) ServeRemote(c *gin.Context, format, path, mount str
 	c.Set("tenant_id", tenantID)
 	c.Set(proxyMountContextKey, mount)
 	if repositoryID != uuid.Nil {
-		c.Set(proxyRepositoryContextKey, repositoryID)
+		ctx := c.Request.Context()
+		c.Request = c.Request.WithContext(withProxyOwner(ctx, proxyOwner{repositoryID, h.shared != nil && h.zones.confined(ctx, tenantID, repositoryID)}))
 	}
 	replaced := false
 	for i := range c.Params {

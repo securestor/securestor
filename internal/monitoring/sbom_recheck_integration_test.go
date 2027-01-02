@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/securestor/securestor/internal/database"
+	"github.com/securestor/securestor/internal/scanner"
 )
 
 func TestRecheckSBOMs(t *testing.T) {
@@ -105,6 +106,12 @@ func TestRecheckSBOMs(t *testing.T) {
 	got, fail = nil, errors.New("grype is broken")
 	if _, err := m.RecheckSBOMs(context.Background()); err == nil || len(got) != sbomRecheckMaxFailures {
 		t.Errorf("tried %v, %v; it should give up after %d", got, err, sbomRecheckMaxFailures)
+	}
+
+	// Those that no worker may have do not keep the others from their check
+	got, fail = nil, scanner.ErrMatchNotAllowed
+	if n, err := m.RecheckSBOMs(context.Background()); err != nil || n != 0 || len(got) != 3+2*sbomRecheckMaxFailures {
+		t.Errorf("tried %v, %v; want all", got, err)
 	}
 
 	// Many at once: only those with news are checked alone

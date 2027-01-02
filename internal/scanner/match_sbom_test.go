@@ -31,6 +31,16 @@ func TestMatchSBOMInWorker(t *testing.T) {
 	if err != nil || len(got) != 1 || f.job.Kind != JobMatchSBOM || len(f.files) != 1 || !f.status.Capabilities()[f.job.Needs[0]] {
 		t.Errorf("%v, %v, job %+v", got, err, f.job)
 	}
+	// An SBOM that may not leave its storage zone waits for no worker outside it
+	confined := Limits{Confined: true}
+	f.job = nil
+	if _, err := MatchSBOM(WithLimits(ctx, confined), []byte("{}")); !errors.Is(err, ErrMatchNotAllowed) || f.job != nil {
+		t.Errorf("without a worker inside the zone: %v, job %+v", err, f.job)
+	}
+	f.may = confined
+	if _, err := MatchSBOM(WithLimits(ctx, confined), []byte("{}")); err != nil || f.job == nil || f.job.Limits != confined {
+		t.Errorf("with one: %v, job %+v", err, f.job)
+	}
 	// "nothing found" must not be read from an answer without a result
 	for _, res := range []*JobResult{{}, {Results: []*ScanResult{nil}}, {Error: "failed"}} {
 		f.result = res

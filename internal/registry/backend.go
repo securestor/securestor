@@ -337,7 +337,7 @@ func (s *Service) replace(ctx context.Context, repo *models.Repository, a, old *
 	err := s.Backend.SaveArtifact(ctx, a)
 	unused := oldID
 	switch {
-	case errors.Is(err, repository.ErrUnderLegalHold), errors.Is(err, repository.ErrPromoted), errors.Is(err, repository.ErrReleased):
+	case errors.Is(err, repository.ErrUnderLegalHold), errors.Is(err, repository.ErrPromoted), errors.Is(err, repository.ErrReleased), errors.Is(err, repository.ErrSameFile):
 		unused = storageID
 	case err != nil:
 		unused = ""

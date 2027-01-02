@@ -88,6 +88,9 @@ type ScanService struct {
 	// matchSBOM finds the vulnerabilities of an SBOM (sbom_recheck.go).
 	matchSBOM func(ctx context.Context, document []byte) ([]scanner.Vulnerability, error)
 
+	// limits, if set, returns the rules of a repository's storage zone.
+	limits func(ctx context.Context, tenantID, repositoryID uuid.UUID) (scanner.Limits, error)
+
 	// queue, if set, runs scans on the bounded, durable worker pool (scan_queue.go).
 	queue *ScanQueue
 }
@@ -128,6 +131,23 @@ func (s *ScanService) SetScanTypeProvider(p func(ctx context.Context, artifact *
 // SetScanSourceProvider registers a ScanSourceProvider.
 func (s *ScanService) SetScanSourceProvider(p ScanSourceProvider) {
 	s.scanSource = p
+}
+
+// SetZoneLimits makes scans obey the storage zone of the artifact's repository.
+func (s *ScanService) SetZoneLimits(f func(ctx context.Context, tenantID, repositoryID uuid.UUID) (scanner.Limits, error)) {
+	s.limits = f
+}
+
+// withZoneLimits makes what ctx is used for obey the storage zone of the artifact.
+func (s *ScanService) withZoneLimits(ctx context.Context, artifact *models.Artifact) (context.Context, error) {
+	if s.limits == nil {
+		return ctx, nil
+	}
+	l, err := s.limits(ctx, artifact.TenantID, artifact.RepositoryID)
+	if err != nil {
+		return ctx, fmt.Errorf("look up the storage zone before the scan: %w", err)
+	}
+	return scanner.WithLimits(ctx, l), nil
 }
 
 // SetNotifications enables in-app notifications for scans that find critical
@@ -191,7 +211,10 @@ func (s *ScanService) SetEncryptionServices(
 // wrong (content unreadable, temp space, scanners) the scan ends as 'failed'
 // with the reason, never stuck as running and never as a clean result.
 func (s *ScanService) ScanArtifact(ctx context.Context, artifact *models.Artifact, scan *models.SecurityScan) error {
-	err := scanner.WaitReady(ctx)
+	ctx, err := s.withZoneLimits(ctx, artifact)
+	if err == nil {
+		err = scanner.WaitReady(ctx)
+	}
 	if err == nil {
 		var release func()
 		if release, err = acquireScanSlot(ctx); err == nil {

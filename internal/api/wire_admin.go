@@ -21,13 +21,14 @@ import (
 func (s *Server) wirePlatformAdmin() {
 	s.nodeID = s.zones.NodeID
 	sources := handlers.PlatformSources{
-		NodeID:     s.nodeID,
-		Storage:    s.storageState,
-		Zones:      s.zones,
-		MasterKey:  strings.ToLower(s.config.EncryptionMode),
-		Jobs:       s.jobStates,
-		RLS:        func(ctx context.Context) (*database.RLSStatus, error) { return database.GetRLSStatus(ctx, s.db) },
-		MFAMinimum: s.config.MFAMinimumPolicy,
+		NodeID:      s.nodeID,
+		Storage:     s.storageState,
+		Zones:       s.zones,
+		MasterKey:   strings.ToLower(s.config.EncryptionMode),
+		BlobBackups: s.config.BackupEnabled && s.config.BackupIncludeBlobs,
+		Jobs:        s.jobStates,
+		RLS:         func(ctx context.Context) (*database.RLSStatus, error) { return database.GetRLSStatus(ctx, s.db) },
+		MFAMinimum:  s.config.MFAMinimumPolicy,
 	}
 	if s.cacheService != nil || s.config.RedisURL != "" {
 		sources.Cache = s.cacheState
