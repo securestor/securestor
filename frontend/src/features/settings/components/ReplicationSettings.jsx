@@ -18,6 +18,7 @@ import logger from '../../../utils/logger';
 import { confirmAction } from '../../../components/common/ConfirmDialog/confirmAction';
 import { useToast } from '../../../context/ToastContext';
 import { useLicense } from '../../../context/LicenseContext';
+import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { evaluateScreen } from '../../licensing/screenEntitlements';
 import CopyControl from './CopyControl';
 import DefaultZone from './DefaultZone';
@@ -30,6 +31,11 @@ const ReplicationSettings = () => {
   const { entitlements } = useLicense();
   const plan = evaluateScreen('replication', entitlements);
   const viewOnly = plan.state === 'view-only';
+  // A node is a folder on the server or a bucket it signs in to: the server
+  // accepts changes only from platform administrators
+  const { isSuperAdmin, loading: userLoading } = useCurrentUser();
+  const nodesLocked = viewOnly || !isSuperAdmin;
+  const nodesNote = !viewOnly && !userLoading && !isSuperAdmin;
   const [config, setConfig] = useState({
     defaultQuorumSize: 2,
     syncFrequency: 'daily',
@@ -639,7 +645,8 @@ const ReplicationSettings = () => {
               </button>
             )}
             <button
-              disabled={viewOnly}
+              disabled={nodesLocked}
+              aria-describedby={nodesNote ? 'replication-nodes-note' : undefined}
               onClick={() => handleOpenDialog()}
               className="disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
             >
@@ -648,6 +655,12 @@ const ReplicationSettings = () => {
             </button>
           </div>
         </div>
+
+        {nodesNote && (
+          <p id="replication-nodes-note" className="mb-4 text-sm text-amber-800 dark:text-amber-300">
+            {t('nodes.platformOnly')}
+          </p>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -691,7 +704,8 @@ const ReplicationSettings = () => {
                       {t('nodes.emptyDescription')}
                     </p>
                     <button
-                      disabled={viewOnly}
+                      disabled={nodesLocked}
+                      aria-describedby={nodesNote ? 'replication-nodes-note' : undefined}
               onClick={() => handleOpenDialog()}
                       className="disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
                     >
@@ -793,7 +807,8 @@ const ReplicationSettings = () => {
                             <RefreshCw className="w-4 h-4" />
                           </button>
                           <button
-                            disabled={viewOnly}
+                            disabled={nodesLocked}
+                            aria-describedby={nodesNote ? 'replication-nodes-note' : undefined}
                             onClick={() => handleOpenDialog(node)}
                             className="disabled:opacity-50 disabled:cursor-not-allowed p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400"
                             title={t('nodes.tooltips.edit')}
@@ -801,7 +816,8 @@ const ReplicationSettings = () => {
                             <Edit className="w-4 h-4" />
                           </button>
                           <button
-                            disabled={viewOnly}
+                            disabled={nodesLocked}
+                            aria-describedby={nodesNote ? 'replication-nodes-note' : undefined}
                             onClick={() => handleDeleteNode(node)}
                             className="disabled:opacity-50 disabled:cursor-not-allowed p-2 text-gray-600 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
                             title={t('nodes.tooltips.delete')}

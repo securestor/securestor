@@ -43,6 +43,7 @@
   },
   "nodes": {
     "title": "Storage Nodes",
+    "platformOnly": "Only a platform administrator can add, change or delete storage nodes.",
     "emptyTitle": "No storage nodes configured",
     "emptyDescription": "Click \"Add Node\" to configure your first storage node",
     "table": {

@@ -43,6 +43,7 @@
   },
   "nodes": {
     "title": "Lagernoder",
+    "platformOnly": "Kun en platformadministrator kan tilføje, ændre eller slette lagernoder.",
     "emptyTitle": "Ingen lagernoder konfigureret",
     "emptyDescription": "Klik på \"Tilføj node\" for at konfigurere din første lagernode",
     "table": {
